@@ -33,10 +33,15 @@ final class AutomationHTTPTransport: @unchecked Sendable {
         let keepAwakeHold: @Sendable (Data) -> Response
         let keepAwakeRelease: @Sendable (Data) -> Response
         let keepAwakeStatus: @Sendable () async -> Response
+        let systemStats: @Sendable () async -> Response
 
         static let keepAwakeUnavailable = Response(
             status: 503,
             json: AutomationHTTPTransport.errorJSON("unavailable", "keepawake handler 尚未接線")
+        )
+        static let systemStatsUnavailable = Response(
+            status: 503,
+            json: AutomationHTTPTransport.errorJSON("unavailable", "system stats handler 尚未接線")
         )
 
         init(
@@ -47,7 +52,8 @@ final class AutomationHTTPTransport: @unchecked Sendable {
             eventStreamsActive: @escaping @Sendable (Bool) -> Void,
             keepAwakeHold: @escaping @Sendable (Data) -> Response = { _ in Self.keepAwakeUnavailable },
             keepAwakeRelease: @escaping @Sendable (Data) -> Response = { _ in Self.keepAwakeUnavailable },
-            keepAwakeStatus: @escaping @Sendable () async -> Response = { Self.keepAwakeUnavailable }
+            keepAwakeStatus: @escaping @Sendable () async -> Response = { Self.keepAwakeUnavailable },
+            systemStats: @escaping @Sendable () async -> Response = { Self.systemStatsUnavailable }
         ) {
             self.state = state
             self.scenes = scenes
@@ -57,6 +63,7 @@ final class AutomationHTTPTransport: @unchecked Sendable {
             self.keepAwakeHold = keepAwakeHold
             self.keepAwakeRelease = keepAwakeRelease
             self.keepAwakeStatus = keepAwakeStatus
+            self.systemStats = systemStats
         }
     }
 
@@ -296,10 +303,12 @@ final class AutomationHTTPTransport: @unchecked Sendable {
             dispatchKeepAwakeMutation(id, body: request.body, hold: false, bearer: provided)
         case ("GET", "/v1/keepawake"):
             callMainThread(id) { [handlers] in await handlers.keepAwakeStatus() }
+        case ("GET", "/v1/stats"):
+            callMainThread(id) { [handlers] in await handlers.systemStats() }
         default:
             respond(id, status: 404, json: Self.errorJSON(
                 "notFound",
-                "可用端點：POST /v1/command、GET /v1/state、GET /v1/scenes、GET /v1/doctor、GET /v1/events、GET /v1/health、POST /v1/keepawake/hold、POST /v1/keepawake/release、GET /v1/keepawake"
+                "可用端點：POST /v1/command、GET /v1/state、GET /v1/scenes、GET /v1/doctor、GET /v1/events、GET /v1/health、POST /v1/keepawake/hold、POST /v1/keepawake/release、GET /v1/keepawake、GET /v1/stats"
             ))
         }
     }
@@ -318,6 +327,8 @@ final class AutomationHTTPTransport: @unchecked Sendable {
             return handlers.keepAwakeRelease(body)
         case ("GET", "/v1/keepawake"):
             return await handlers.keepAwakeStatus()
+        case ("GET", "/v1/stats"):
+            return await handlers.systemStats()
         default:
             return nil
         }

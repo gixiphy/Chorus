@@ -50,6 +50,7 @@ final class AppState {
     // MARK: 系統狀態（REQ-20261124-2）
     let systemMonitorPreferences: SystemMonitorPreferences
     let systemMonitor: SystemMonitorStore
+    let systemMonitorOneShot: SystemMonitorOneShot
 
     init(instance: InstanceConfig = .current) {
         // 最先開：啟動本身（列舉、iCloud Drive 探測）的停頓也要量得到
@@ -198,6 +199,7 @@ final class AppState {
             preferences: systemMonitorPreferences,
             sampler: SystemMonitorSampler()
         )
+        systemMonitorOneShot = SystemMonitorOneShot()
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
         // 與光環境顧問共用同一份引擎 registry（設定頁只有一組引擎選擇）
@@ -272,6 +274,9 @@ final class AppState {
         focus.events = automationEvents
 
         timeline.mark("automationServer")
+        automationServer.systemStats = { [weak self] in
+            await self?.systemStatsResponse() ?? AutomationHTTPTransport.Handlers.systemStatsUnavailable
+        }
         // C09 keepawake handlers — C08 接上租約與 Fi A4 clearLeases。
         let keepAwakeController = keepAwake
         automationServer.setKeepAwakeHandlers(

@@ -43,6 +43,8 @@ final class ControlHTTPServer {
     @ObservationIgnored private var keepAwakeHold: (@MainActor (Data) -> AutomationHTTPTransport.Response)?
     @ObservationIgnored private var keepAwakeRelease: (@MainActor (Data) -> AutomationHTTPTransport.Response)?
     @ObservationIgnored private var keepAwakeStatus: (@MainActor () -> AutomationHTTPTransport.Response)?
+    /// 系統狀態 one-shot（M2）；未設定時路由回 503。
+    var systemStats: (@MainActor () async -> AutomationHTTPTransport.Response)?
     /// Fi A4：token rotation / 停用 automation 時立即清租約。
     @ObservationIgnored private var keepAwakeClearLeases: (@MainActor () -> Void)?
     /// 連線層（背景 queue）。nil ＝ 介面沒開。
@@ -187,6 +189,9 @@ final class ControlHTTPServer {
             },
             keepAwakeStatus: { @MainActor [weak self] in
                 self?.keepAwakeStatus?() ?? AutomationHTTPTransport.Handlers.keepAwakeUnavailable
+            },
+            systemStats: { @MainActor [weak self] in
+                await self?.systemStats?() ?? AutomationHTTPTransport.Handlers.systemStatsUnavailable
             }
         )
         let created = AutomationHTTPTransport(token: token, handlers: handlers)
