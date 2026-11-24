@@ -30,11 +30,15 @@ struct DockSettingsView: View {
                 ))
                 .disabled(!settings.dock.touchBarEnabled)
 
-                if !TouchBarPrivateBridge.abiVerified {
-                    Text("私有呈現 ABI 尚未驗證：正式啟動不會呈現 Touch Bar（晚上由 Fi 統一真機測試）。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                if !appState.dockCoordinator.blockReasons.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(appState.dockCoordinator.blockReasons, id: \.self) { reason in
+                            Text(reason.chineseDescription)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
 
                 HStack {
