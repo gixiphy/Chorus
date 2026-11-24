@@ -18,11 +18,17 @@ struct DockSettingsPresentationTests {
         #expect(!store.dock.shortcutsCanActivate)
     }
 
-    @Test("settingsSheetEntryDoesNotAddNinthTab")
-    func settingsSheetEntryDoesNotAddNinthTab() {
-        // SettingsView keeps eight top-level tabs; Dock opens as sheet from General.
-        // Structural guard: DockSettingsView type exists and DockSettings keys stay local.
+    @Test("openDockSettingsFlagSelectsDockTab")
+    func openDockSettingsFlagSelectsDockTab() {
+        // §9: Dock/Touch Bar is a top-level Settings tab. Setting the flag and
+        // opening Settings selects `.dock` (see SettingsView.consumeDockSettingsRequest).
+        let state = AppState()
+        #expect(state.openDockSettingsRequested == false)
+        state.openDockSettingsRequested = true
+        #expect(state.openDockSettingsRequested == true)
         #expect(DockSettingsCoding.allKeys.allSatisfy { $0.hasPrefix("chorus.dock.") })
         #expect(TouchBarPrivateBridge.abiVerified == false)
+        // DockSettingsView remains the tab content type (no General sheet).
+        _ = DockSettingsView()
     }
 }

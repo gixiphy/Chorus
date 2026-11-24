@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import SwiftUI
 
@@ -7,8 +8,13 @@ struct DockMenuSection: View {
     var body: some View {
         Section("Dock") {
             Button("Dock 與 Touch Bar…") {
-                // Settings sheet is opened from SettingsView; menu offers a reload/pause surface.
                 appState.openDockSettingsRequested = true
+                NSApp.activate(ignoringOtherApps: true)
+                if #available(macOS 14.0, *) {
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                } else {
+                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                }
             }
             Button("重新讀取 Dock") {
                 appState.dockCoordinator.reloadCatalog()

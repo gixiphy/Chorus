@@ -4,47 +4,66 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
+    /// Selected settings tab. Dock/Touch Bar uses a stable tag so menu/status-item can deep-link.
+    @State private var selectedTab: SettingsTab = .general
 
     var body: some View {
-        TabView {
-            Tab("一般", systemImage: "gearshape") {
+        TabView(selection: $selectedTab) {
+            Tab("一般", systemImage: "gearshape", value: .general) {
                 GeneralSettingsTab()
             }
-            Tab("顯示器", systemImage: "display") {
+            Tab("顯示器", systemImage: "display", value: .display) {
                 DisplaySettingsTab()
             }
-            Tab("音訊", systemImage: "speaker.wave.2") {
+            Tab("音訊", systemImage: "speaker.wave.2", value: .audio) {
                 AudioSettingsTab()
             }
-            Tab("系統狀態", systemImage: "cpu") {
+            Tab("系統狀態", systemImage: "cpu", value: .systemMonitor) {
                 SystemMonitorSettingsTab()
             }
-            Tab("視窗排列", systemImage: "rectangle.split.3x1") {
+            Tab("Dock 與 Touch Bar", systemImage: "rectangle.and.hand.point.up.left", value: .dock) {
+                DockSettingsView()
+            }
+            Tab("視窗排列", systemImage: "rectangle.split.3x1", value: .windowArrangement) {
                 WindowArrangementSettingsView()
             }
-            Tab("同步", systemImage: "arrow.triangle.2.circlepath") {
+            Tab("同步", systemImage: "arrow.triangle.2.circlepath", value: .sync) {
                 SyncSettingsTab()
             }
-            Tab("AI 引擎", systemImage: "brain") {
+            Tab("AI 引擎", systemImage: "brain", value: .advisor) {
                 AdvisorSettingsTab()
             }
-            Tab("備份", systemImage: "icloud") {
+            Tab("備份", systemImage: "icloud", value: .backup) {
                 BackupSettingsTab()
             }
-            Tab("診斷", systemImage: "stethoscope") {
+            Tab("診斷", systemImage: "stethoscope", value: .diagnostics) {
                 DiagnosticsSettingsTab()
             }
         }
-        // 八個分頁；過窄會把後段擠進 » 溢出選單
+        // 九個分頁；過窄會把後段擠進 » 溢出選單
         .frame(width: 720, height: 480)
         .environment(appState)
+        .onAppear { consumeDockSettingsRequest() }
+        .onChange(of: appState.openDockSettingsRequested) { _, requested in
+            if requested { consumeDockSettingsRequest() }
+        }
     }
+
+    private func consumeDockSettingsRequest() {
+        guard appState.openDockSettingsRequested else { return }
+        selectedTab = .dock
+        appState.openDockSettingsRequested = false
+    }
+}
+
+private enum SettingsTab: Hashable {
+    case general, display, audio, systemMonitor, dock
+    case windowArrangement, sync, advisor, backup, diagnostics
 }
 
 private struct GeneralSettingsTab: View {
     @Environment(AppState.self) private var appState
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var showDockSettings = false
 
     var body: some View {
         Form {
@@ -67,28 +86,6 @@ private struct GeneralSettingsTab: View {
                     appState.headsetBattery.menuBarSettingChanged()
                 }
             ))
-            Button("Dock 與 Touch Bar…") {
-                showDockSettings = true
-            }
-            .sheet(isPresented: $showDockSettings) {
-                NavigationStack {
-                    DockSettingsView()
-                        .environment(appState)
-                        .navigationTitle("Dock 與 Touch Bar")
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("完成") { showDockSettings = false }
-                            }
-                        }
-                }
-                .frame(minWidth: 520, minHeight: 480)
-            }
-            .onChange(of: appState.openDockSettingsRequested) { _, requested in
-                if requested {
-                    showDockSettings = true
-                    appState.openDockSettingsRequested = false
-                }
-            }
 
             LabeledContent("版本") {
                 let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
