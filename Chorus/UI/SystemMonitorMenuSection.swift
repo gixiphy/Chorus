@@ -51,6 +51,7 @@ struct SystemMonitorMenuSection: View {
                         if metrics.contains(.thermal) {
                             row("熱狀態", thermalText(snap?.power?.thermal))
                         }
+                        SystemMonitorExtendedRows(metrics: metrics, snapshot: snap)
                     }
                     .font(.caption)
                 }

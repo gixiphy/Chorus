@@ -33,6 +33,20 @@ struct SystemMonitorSettingsTab: View {
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
+            Section("進階指標") {
+                metricToggle("分核心 CPU", .cpuCores)
+                metricToggle("磁碟 I/O", .diskIO)
+                metricToggle("電池健康度與循環次數", .batteryHealth)
+                metricToggle("本使用者行程 Top", .processes)
+                VStack(alignment: .leading, spacing: 4) {
+                    metricToggle("Wi-Fi 訊號與頻道", .wifiSignal)
+                    Text("不讀取網路名稱，不需要定位權限")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!appState.systemMonitorPreferences.enabled)
+
             Section("更新頻率") {
                 Picker(
                     "間隔",
