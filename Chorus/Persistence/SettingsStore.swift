@@ -97,6 +97,13 @@ final class SettingsStore {
         static let windowArrangementShortcuts = "chorus.windowArrangement.shortcuts"
         static let windowArrangementShortcutsBuild = "chorus.windowArrangement.shortcutsBuild"
         static let volumeModes = "chorus.audio.volumeModes"
+        static let dockTouchBarEnabled = DockSettingsCoding.touchBarEnabledKey
+        static let dockShortcutsEnabled = DockSettingsCoding.shortcutsEnabledKey
+        static let dockShortcutModifiers = DockSettingsCoding.shortcutModifiersKey
+        static let dockShortcutSnapshot = DockSettingsCoding.shortcutSnapshotKey
+        static let dockIncludeRunningApps = DockSettingsCoding.includeRunningAppsKey
+        static let dockShowHUD = DockSettingsCoding.showHUDKey
+        static let dockHardwareOverride = DockSettingsCoding.hardwareOverrideKey
         static let remoteBrightnessEnabled = "chorus.remote.brightnessEnabled"
         static let remoteVolumeEnabled = "chorus.remote.volumeEnabled"
         static let remoteEndpointNames = "chorus.remote.endpointNames"
@@ -667,6 +674,11 @@ final class SettingsStore {
         didSet { defaults.set(cloudBackupEnabled, forKey: Key.cloudBackup) }
     }
 
+    /// Dock / Touch Bar / 快捷鍵備援（本機 only；不進 CloudBackup）。
+    var dock: DockSettings {
+        didSet { DockSettingsCoding.save(dock, to: defaults) }
+    }
+
     var focusPendingPeerRestores: [ControlRequest] {
         didSet {
             if focusPendingPeerRestores.isEmpty {
@@ -844,6 +856,7 @@ final class SettingsStore {
         remoteEndpointNames = defaults.dictionary(forKey: Key.remoteEndpointNames) as? [String: String] ?? [:]
         remoteDisplayOffsets = defaults.dictionary(forKey: Key.remoteDisplayOffsets) as? [String: Double] ?? [:]
         cloudBackupEnabled = defaults.bool(forKey: Key.cloudBackup)
+        dock = DockSettingsCoding.load(from: defaults)
         focusLastDuration = defaults.object(forKey: Key.focusLastDuration) as? Double ?? 1_500
         focusPendingPeerRestores = (defaults.data(forKey: Key.focusPendingRestores)
             .flatMap { try? JSONDecoder().decode([ControlRequest].self, from: $0) }) ?? []

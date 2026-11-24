@@ -44,6 +44,7 @@ struct SettingsView: View {
 private struct GeneralSettingsTab: View {
     @Environment(AppState.self) private var appState
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var showDockSettings = false
 
     var body: some View {
         Form {
@@ -66,6 +67,29 @@ private struct GeneralSettingsTab: View {
                     appState.headsetBattery.menuBarSettingChanged()
                 }
             ))
+            Button("Dock 與 Touch Bar…") {
+                showDockSettings = true
+            }
+            .sheet(isPresented: $showDockSettings) {
+                NavigationStack {
+                    DockSettingsView()
+                        .environment(appState)
+                        .navigationTitle("Dock 與 Touch Bar")
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("完成") { showDockSettings = false }
+                            }
+                        }
+                }
+                .frame(minWidth: 520, minHeight: 480)
+            }
+            .onChange(of: appState.openDockSettingsRequested) { _, requested in
+                if requested {
+                    showDockSettings = true
+                    appState.openDockSettingsRequested = false
+                }
+            }
+
             LabeledContent("版本") {
                 let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
                 let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
@@ -1508,7 +1532,8 @@ private struct BackupSettingsTab: View {
             Section("不會備份的") {
                 Text("""
                 配對資訊與自動化介面的 token（存在鑰匙串，備份是明文 JSON）、\
-                亮度與音量的當下值。換機器後配對要重做一次。
+                亮度與音量的當下值、Dock／Touch Bar／快捷鍵備援的本機偏好\
+                （chorus.dock.*）。換機器後配對要重做一次。
                 """)
                 .font(.caption2)
                 .foregroundStyle(.secondary)

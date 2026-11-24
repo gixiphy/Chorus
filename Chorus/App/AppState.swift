@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import Foundation
 import Observation
@@ -54,6 +55,14 @@ final class AppState {
     let systemMonitorStatusItem: SystemMonitorStatusItemController
     let systemSummaryResponder: SystemSummaryResponder
     let peerSystemSummaries: PeerSystemSummaryStore
+    /// Shared Carbon hotkey dispatcher (window + Dock).
+    let hotKeyCenter: HotKeyCenter
+    /// Shared on-screen display for media keys and Dock shortcuts.
+    let keyOSD: KeyOSDController
+    /// Dock catalog + Touch Bar / shortcut entries.
+    let dockCoordinator: DockCoordinator
+    /// Settings sheet request from menu.
+    var openDockSettingsRequested = false
 
     init(instance: InstanceConfig = .current) {
         // 最先開：啟動本身（列舉、iCloud Drive 探測）的停頓也要量得到
@@ -145,12 +154,67 @@ final class AppState {
         sessionManager.localCapabilities = capabilities
         pairing.localCapabilities = capabilities
 
+        let keyOSD = KeyOSDController()
+        self.keyOSD = keyOSD
+        let hotKeyCenter = HotKeyCenter()
+        self.hotKeyCenter = hotKeyCenter
         mediaKeys = MediaKeyInterceptor(
             settings: settings,
             displayManager: displayManager,
-            audioManager: audioManager
+            audioManager: audioManager,
+            osd: keyOSD
         )
         windowManager = WindowManager(settings: settings)
+        windowManager.attachHotKeyCenter(hotKeyCenter)
+
+        let dockCoordinator = DockCoordinator(settings: settings.dock)
+        self.dockCoordinator = dockCoordinator
+        let sharedKeyOSD = keyOSD
+        let dockShortcuts = DockShortcutController(
+            center: hotKeyCenter,
+            onPressed: { [weak dockCoordinator] slot in
+                Task { @MainActor in
+                    guard let dockCoordinator else { return }
+                    let result = await dockCoordinator.perform(slot: slot)
+                    guard dockCoordinator.settings.showHUD else { return }
+                    let entry = DockShortcutMapping.entry(in: dockCoordinator.catalog.snapshot, slot: slot)
+                    let icon = entry.map {
+                        NSWorkspace.shared.icon(forFile: $0.identity.appURL.path)
+                    }
+                    sharedKeyOSD.showDock(
+                        icon: icon,
+                        title: entry?.displayName ?? "—",
+                        functionKey: "F\(slot.slotIndex + 1)",
+                        pageLabel: "第 \(slot.pageIndex + 1) 頁",
+                        resultLabel: Self.dockResultLabel(result)
+                    )
+                }
+            },
+            onReleased: { [weak dockCoordinator] in
+                dockCoordinator?.commitPendingPage()
+            }
+        )
+        let dockTouchBar = DockTouchBarController { [weak dockCoordinator] identity in
+            Task { @MainActor in
+                _ = await dockCoordinator?.actionExecutor.perform(identity, availability: .available)
+            }
+        }
+        dockCoordinator.attach(shortcutController: dockShortcuts, touchBarController: dockTouchBar)
+        dockCoordinator.onSettingsChange = { newSettings in
+            settings.dock = newSettings
+        }
+        dockCoordinator.isPrimaryInstance = (instance.name == nil)
+        AppStateRegistry.dockCoordinator = dockCoordinator
+        _ = dockCoordinator.catalog.reload()
+        do {
+            let environment = TouchBarSystemEnvironment()
+            let bridge = TouchBarPrivateBridge()
+            defer { bridge.shutdown() }
+            let report = TouchBarCapability.probe(environment: environment, runtime: bridge)
+            dockCoordinator.reconcile(probe: report)
+            let conflicts = TouchBarConflictDetector.detectFromWorkspace()
+            dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
+        }
 
         timeline.mark("mediaKeys")
         virtualDriver = VirtualAudioDriverController()
@@ -386,5 +450,24 @@ final class AppState {
             + "instance=\(instance.name ?? "default") macOS \(ProcessInfo.processInfo.operatingSystemVersionString) "
             + "log=\(DiagnosticLog.shared.fileURL.path)"
         )
+    }
+
+    func refreshDockCapabilityProbe() {
+        let environment = TouchBarSystemEnvironment()
+        let bridge = TouchBarPrivateBridge()
+        defer { bridge.shutdown() }
+        let report = TouchBarCapability.probe(environment: environment, runtime: bridge)
+        dockCoordinator.reconcile(probe: report)
+        let conflicts = TouchBarConflictDetector.detectFromWorkspace()
+        dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
+    }
+
+    private static func dockResultLabel(_ result: DockActionResult) -> String {
+        switch result {
+        case .launched: String(localized: "已啟動")
+        case .activated: String(localized: "已啟用")
+        case .unavailable: String(localized: "無法使用")
+        case .failed: String(localized: "失敗")
+        }
     }
 }

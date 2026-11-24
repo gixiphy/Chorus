@@ -1,0 +1,189 @@
+import ChorusCore
+import SwiftUI
+
+struct DockSettingsView: View {
+    @Environment(AppState.self) private var appState
+    @State private var draftModifiers: DockShortcutModifiers = .controlOption
+    @State private var keyTestMessage: String = ""
+
+    var body: some View {
+        @Bindable var settings = appState.settings
+        Form {
+            Section("Touch Bar Dock") {
+                Toggle("啟用 Touch Bar Dock", isOn: Binding(
+                    get: { settings.dock.touchBarEnabled },
+                    set: { enabled in
+                        var dock = settings.dock
+                        dock.touchBarEnabled = enabled
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                    }
+                ))
+                Toggle("在 Touch Bar 顯示執行中的 App", isOn: Binding(
+                    get: { settings.dock.includeRunningApps },
+                    set: { enabled in
+                        var dock = settings.dock
+                        dock.includeRunningApps = enabled
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                    }
+                ))
+                .disabled(!settings.dock.touchBarEnabled)
+
+                if !TouchBarPrivateBridge.abiVerified {
+                    Text("私有呈現 ABI 尚未驗證：正式啟動不會呈現 Touch Bar（晚上由 Fi 統一真機測試）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack {
+                    Button(appState.dockCoordinator.manuallyPaused ? "恢復 Touch Bar" : "暫停 Touch Bar") {
+                        if appState.dockCoordinator.manuallyPaused {
+                            appState.dockCoordinator.resumeTouchBarManually()
+                        } else {
+                            appState.dockCoordinator.pauseTouchBarManually()
+                        }
+                    }
+                    Button("重新讀取 Dock") {
+                        appState.dockCoordinator.reloadCatalog()
+                    }
+                }
+            }
+
+            Section("鍵盤備援") {
+                Toggle("啟用雙修飾鍵＋F 鍵", isOn: Binding(
+                    get: { settings.dock.shortcutsEnabled },
+                    set: { enabled in
+                        var dock = settings.dock
+                        dock.shortcutsEnabled = enabled
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                    }
+                ))
+                Toggle("顯示按鍵 HUD", isOn: Binding(
+                    get: { settings.dock.showHUD },
+                    set: { enabled in
+                        var dock = settings.dock
+                        dock.showHUD = enabled
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                    }
+                ))
+
+                Text("選擇恰好兩個修飾鍵（預設 ⌃⌥）。Fn 不是產品修飾鍵。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                ModifierPairPicker(modifiers: $draftModifiers)
+                    .onAppear { draftModifiers = settings.dock.shortcutModifiers }
+                Button("套用修飾鍵") {
+                    guard draftModifiers.isValidPair else {
+                        keyTestMessage = "請恰好選擇兩個修飾鍵"
+                        return
+                    }
+                    var dock = settings.dock
+                    dock.shortcutModifiers = draftModifiers
+                    settings.dock = dock
+                    appState.dockCoordinator.applySettings(dock)
+                    keyTestMessage = "已套用"
+                }
+
+                LabeledContent("目前頁碼") {
+                    Text("第 \(appState.dockCoordinator.shortcutPageIndex + 1) 頁")
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("上一頁") {
+                        let page = max(0, appState.dockCoordinator.shortcutPageIndex - 1)
+                        appState.dockCoordinator.setShortcutPage(page)
+                        appState.dockCoordinator.commitPendingPage()
+                    }
+                    Button("下一頁") {
+                        let page = appState.dockCoordinator.shortcutPageIndex + 1
+                        appState.dockCoordinator.setShortcutPage(page)
+                        appState.dockCoordinator.commitPendingPage()
+                    }
+                }
+
+                if !keyTestMessage.isEmpty {
+                    Text(keyTestMessage).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            Section("硬體覆寫") {
+                Picker("硬體判斷", selection: Binding(
+                    get: { settings.dock.hardwareOverride },
+                    set: { value in
+                        var dock = settings.dock
+                        dock.hardwareOverride = value
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                    }
+                )) {
+                    Text("自動").tag(DockHardwareOverride.automatic)
+                    Text("視為有 Touch Bar").tag(DockHardwareOverride.treatAsPresent)
+                    Text("視為無 Touch Bar").tag(DockHardwareOverride.treatAsAbsent)
+                }
+                Text("覆寫不會繞過服務／符號／ABI／工作階段檢查。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("能力診斷") {
+                if let probe = appState.dockCoordinator.lastProbe {
+                    LabeledContent("硬體") { Text(probe.hardware.rawValue) }
+                    LabeledContent("服務") { Text(probe.service.rawValue) }
+                    LabeledContent("框架") { Text(probe.framework.rawValue) }
+                    LabeledContent("可呈現") { Text(probe.presentationAllowed ? "是" : "否") }
+                    Text(probe.reasons.joined(separator: ", "))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                } else {
+                    Text("尚未探測").foregroundStyle(.secondary)
+                }
+                Button("重新探測") {
+                    appState.refreshDockCapabilityProbe()
+                }
+            }
+
+            Section("對應預覽") {
+                let snapshot = appState.dockCoordinator.catalog.snapshot
+                let (pages, active) = DockShortcutMapping.pages(
+                    from: snapshot,
+                    pendingPageIndex: appState.dockCoordinator.shortcutPageIndex
+                )
+                if pages.isEmpty {
+                    Text("尚無固定 App").foregroundStyle(.secondary)
+                } else {
+                    let page = pages[active]
+                    ForEach(Array(page.entries.enumerated()), id: \.offset) { index, entry in
+                        LabeledContent("F\(index + 1)") {
+                            Text(entry?.displayName ?? "—")
+                                .foregroundStyle(entry?.availability == .unavailable ? .secondary : .primary)
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minWidth: 480, minHeight: 420)
+    }
+}
+
+private struct ModifierPairPicker: View {
+    @Binding var modifiers: DockShortcutModifiers
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Control", isOn: $modifiers.control)
+            Toggle("Option", isOn: $modifiers.option)
+            Toggle("Command", isOn: $modifiers.command)
+            Toggle("Shift", isOn: $modifiers.shift)
+            Text(modifiers.isValidPair ? "組合有效" : "需要恰好兩個")
+                .font(.caption2)
+                .foregroundStyle(modifiers.isValidPair ? Color.secondary : Color.orange)
+        }
+    }
+}

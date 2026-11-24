@@ -2,33 +2,29 @@ import AppKit
 import Carbon.HIToolbox
 import ChorusCore
 
-/// 視窗指令的全域快捷鍵，走 Carbon `RegisterEventHotKey`。
-///
-/// 不用 `NSEvent` 全域監聽的原因：
-/// - 監聽看得到按鍵但攔不下來，`⌃⌥D` 這類字母組合會同時送進前景 App。
-/// - 方向鍵事件自帶 `.numericPad`／`.function` 旗標，拿 `modifierFlags` 做相等比對會永遠不中
-///   ——M1 的四個半屏快捷鍵就是這樣失效的。
-/// - 註冊失敗拿得到 `OSStatus`，設定頁才能逐項標示「不可用」。
+/// 視窗指令的全域快捷鍵，走 Carbon `RegisterEventHotKey`，經由共用 `HotKeyCenter` 分派。
 @MainActor
 final class WindowShortcutController {
-    private static let signature: OSType = 0x4348_574D // 'CHWM'
+    static let signature: OSType = HotKeyCenter.windowSignature
 
     private var hotKeys: [WindowCommand: EventHotKeyRef] = [:]
     private var commandsByID: [UInt32: WindowCommand] = [:]
-    private var handler: EventHandlerRef?
+    private let center: HotKeyCenter
     private let onCommand: (WindowCommand) -> Void
+    private var registeredWithCenter = false
 
-    init(onCommand: @escaping (WindowCommand) -> Void) {
+    init(center: HotKeyCenter, onCommand: @escaping (WindowCommand) -> Void) {
+        self.center = center
         self.onCommand = onCommand
     }
 
-    var isActive: Bool { handler != nil }
+    var isActive: Bool { registeredWithCenter }
 
     /// 以 `bindings` 取代目前註冊的整組快捷鍵。回傳註冊失敗的指令。
     @discardableResult
     func register(_ bindings: ShortcutBindings) -> Set<WindowCommand> {
         unregisterHotKeys()
-        installHandlerIfNeeded()
+        ensureCenterClient()
 
         var failed: Set<WindowCommand> = []
         for command in WindowCommand.allCases {
@@ -58,8 +54,10 @@ final class WindowShortcutController {
 
     func stop() {
         unregisterHotKeys()
-        if let handler { RemoveEventHandler(handler) }
-        handler = nil
+        if registeredWithCenter {
+            center.unregisterClient(signature: Self.signature)
+            registeredWithCenter = false
+        }
     }
 
     private func unregisterHotKeys() {
@@ -68,44 +66,13 @@ final class WindowShortcutController {
         commandsByID.removeAll()
     }
 
-    private func installHandlerIfNeeded() {
-        guard handler == nil else { return }
-        var spec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-        let status = InstallEventHandler(
-            GetEventDispatcherTarget(),
-            { _, event, userData in
-                guard let event, let userData else { return OSStatus(eventNotHandledErr) }
-                var hotKeyID = EventHotKeyID()
-                let status = GetEventParameter(
-                    event,
-                    EventParamName(kEventParamDirectObject),
-                    EventParamType(typeEventHotKeyID),
-                    nil,
-                    MemoryLayout<EventHotKeyID>.size,
-                    nil,
-                    &hotKeyID
-                )
-                guard status == noErr else { return status }
-                let id = hotKeyID.id
-                // Carbon 事件在主執行緒的 run loop 派送
-                MainActor.assumeIsolated {
-                    Unmanaged<WindowShortcutController>.fromOpaque(userData)
-                        .takeUnretainedValue()
-                        .fire(id: id)
-                }
-                return noErr
-            },
-            1,
-            &spec,
-            Unmanaged.passUnretained(self).toOpaque(),
-            &handler
-        )
-        if status != noErr {
-            ChorusLog.window.notice("快捷鍵事件處理器安裝失敗 status=\(status)")
+    private func ensureCenterClient() {
+        guard !registeredWithCenter else { return }
+        center.registerClient(signature: Self.signature) { [weak self] id in
+            guard id.eventKind == UInt32(kEventHotKeyPressed) else { return }
+            self?.fire(id: id.id)
         }
+        registeredWithCenter = true
     }
 
     private func fire(id: UInt32) {
