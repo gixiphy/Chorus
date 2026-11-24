@@ -81,4 +81,28 @@ struct SystemSummaryResponderTests {
         )
         #expect(peers == ["a", "c"])
     }
+
+    @Test func sharingRevokedDuringFetchReturnsNilAndDoesNotCache() async {
+        var sharing = true
+        var fetches = 0
+        let responder = SystemSummaryResponder(
+            sharingEnabled: { sharing },
+            fetch: { _ in
+                fetches += 1
+                sharing = false                         // 取樣途中撤銷
+                return SystemStatsReport(sampledAt: Date(), cpu: 33)
+            },
+            now: { 100 }                                // 固定時間：第二、三次查詢都在 10 秒快取窗內
+        )
+        // peer-a 快取起始為空
+        let first = await responder.respond(to: SystemSummaryQuery(), from: "peer-a")
+        #expect(first == nil)
+        #expect(fetches == 1)
+
+        // 分享仍為 false：再查一次不得回 cpu=33，也不得再 fetch
+        let second = await responder.respond(to: SystemSummaryQuery(), from: "peer-a")
+        #expect(second == nil)
+        #expect(second?.cpu != 33)
+        #expect(fetches == 1)
+    }
 }

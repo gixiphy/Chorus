@@ -39,6 +39,7 @@ final class SystemSummaryResponder {
             return summary
         }
         let report = await fetch(SystemMonitorMetric.peerSummaryMetrics)
+        guard sharingEnabled() else { return nil }
         let summary = SystemSummary(report: report, queryID: query.id)
         cache[peerID] = (summary, t)
         return summary
