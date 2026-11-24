@@ -250,6 +250,14 @@ do not use this path; they ship signed with the app.
 - Without permission, per-app and EQ hide as a group; device volume, brightness,
   and sync are unaffected.
 
+### System status
+
+- **Menu-bar system status** (off by default): shows whole-machine CPU, GPU,
+  memory, free disk space, network up/down rates, battery, and thermal state
+  inside the existing menu-bar icon menu. Settings has a dedicated tab with
+  per-metric toggles. Read-only, no new permissions; samples only while the
+  menu is open and the section is expanded; not included in iCloud backup.
+
 ### Settings backup and diagnostics
 
 - **iCloud Drive backup** (off by default): settings, scenes, EQ, and effect
@@ -428,3 +436,7 @@ python3 scripts/symbolicate-diagnostics.py <unzipped diagnostics/xxx-crash.json>
 - `AudioDriver/` is based on
   [proxy-audio-device](https://github.com/briankendall/proxy-audio-device)
   (Unlicense).
+- System-status collection strategy is informed by
+  [exelban/stats](https://github.com/exelban/stats) (MIT) and
+  [byrencheema/airstats](https://github.com/byrencheema/airstats) (MIT);
+  the code is original.

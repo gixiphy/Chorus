@@ -192,6 +192,12 @@ Chorus 內建**繁體中文、简体中文與英文**，預設跟著系統語言
   直接調硬體音量（不損音質），其餘用軟體衰減。
 - 沒給權限時，逐 App 與等化整組隱藏；裝置音量、亮度、同步完全不受影響。
 
+### 系統狀態
+
+- **選單列系統狀態**（預設關閉）：在既有選單列圖示的選單裡顯示整機 CPU、GPU、
+  記憶體、磁碟可用空間、網路上下速率、電池與熱狀態；設定有獨立分頁與逐項開關。
+  只讀取、不需新權限，只有選單打開且區段展開時才取樣，也不寫入 iCloud 備份。
+
 ### 設定備份與診斷
 
 - **iCloud Drive 備份**（預設關閉）：設定、場景、EQ 與效果鏈寫成一份純文字 JSON
@@ -346,3 +352,5 @@ python3 scripts/symbolicate-diagnostics.py <診斷包解開的 diagnostics/xxx-c
   風格 preset 的曲線為自行編寫。
 - `AudioDriver/` 底本為
   [proxy-audio-device](https://github.com/briankendall/proxy-audio-device)（Unlicense）。
+- 系統狀態的收集策略參考 [exelban/stats](https://github.com/exelban/stats)（MIT）與
+  [byrencheema/airstats](https://github.com/byrencheema/airstats)（MIT）的設計，程式為自行撰寫。
