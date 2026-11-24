@@ -39,6 +39,7 @@ struct MenuBarView: View {
                     audioSection
                     AlertVolumeRow()
                     AppVolumeSection()
+                    SystemMonitorMenuSection()
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 2)
@@ -65,9 +66,11 @@ struct MenuBarView: View {
         .onAppear {
             crashNotice = CrashReportCollector.shared.unacknowledged
             appState.headsetBattery.menuVisibilityChanged(true)
+            appState.systemMonitor.menuVisibilityChanged(true)
         }
         .onDisappear {
             appState.headsetBattery.menuVisibilityChanged(false)
+            appState.systemMonitor.menuVisibilityChanged(false)
         }
     }
 

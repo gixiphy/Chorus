@@ -16,6 +16,9 @@ struct SettingsView: View {
             Tab("音訊", systemImage: "speaker.wave.2") {
                 AudioSettingsTab()
             }
+            Tab("系統狀態", systemImage: "cpu") {
+                SystemMonitorSettingsTab()
+            }
             Tab("視窗排列", systemImage: "rectangle.split.3x1") {
                 WindowArrangementSettingsView()
             }

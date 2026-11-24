@@ -47,6 +47,9 @@ final class AppState {
     let automationServer: ControlHTTPServer
     /// 藍牙耳機電量（選單列＋選單內）。
     let headsetBattery: HeadsetBatteryMonitor
+    // MARK: 系統狀態（REQ-20261124-2）
+    let systemMonitorPreferences: SystemMonitorPreferences
+    let systemMonitor: SystemMonitorStore
 
     init(instance: InstanceConfig = .current) {
         // 最先開：啟動本身（列舉、iCloud Drive 探測）的停頓也要量得到
@@ -190,6 +193,12 @@ final class AppState {
         timeline.mark("alertVolume")
         headsetBattery.attach(audioManager: audioManager, settings: settings)
         timeline.mark("headsetBattery")
+        systemMonitorPreferences = SystemMonitorPreferences(defaults: instance.defaults)
+        systemMonitor = SystemMonitorStore(
+            preferences: systemMonitorPreferences,
+            sampler: SystemMonitorSampler()
+        )
+        timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
         // 與光環境顧問共用同一份引擎 registry（設定頁只有一組引擎選擇）
         audioTuner = AudioTuningAdvisor(
