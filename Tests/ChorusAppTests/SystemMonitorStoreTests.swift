@@ -498,6 +498,34 @@ struct SystemMonitorStoreTests {
         }
     }
 
+    @Test func peerSummaryPollOnlyWhenMenuExpandedAndShowEnabled() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.showPeerSummaries = true
+        var requests = 0
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.attachPeerSummaryRequester { requests += 1 }
+        #expect(requests == 0)
+        store.menuVisibilityChanged(true)
+        #expect(requests == 1)
+        prefs.showPeerSummaries = false
+        store.preferencesChanged()
+        let before = requests
+        ticker.releaseOne()
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(requests == before)
+        prefs.showPeerSummaries = true
+        store.preferencesChanged()
+        #expect(requests == before + 1)
+    }
+
     @Test func unavailableSMCStopsScheduling() async {
         let (prefs, suite) = makePreferences(metrics: [.cpu])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }

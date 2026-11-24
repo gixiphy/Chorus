@@ -18,6 +18,8 @@ struct SystemMonitorPreferencesTests {
         #expect(prefs.statusItem == .default)
         #expect(prefs.statusItem.enabled == false)
         #expect(prefs.smcEnabled == false)
+        #expect(prefs.sharePeerSummary == false)
+        #expect(prefs.showPeerSummaries == false)
     }
 
     @Test func smcEnabledRoundTripsAndDefaultsFalse() {

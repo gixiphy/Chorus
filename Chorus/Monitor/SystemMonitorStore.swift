@@ -25,6 +25,8 @@ final class SystemMonitorStore {
     @ObservationIgnored private var lastSMCEnabled: Bool
     @ObservationIgnored private var lastModuleEnabled: Bool
     @ObservationIgnored private var smcStopTask: Task<Void, Never>?
+    @ObservationIgnored private var requestPeerSummaries: (() -> Void)?
+    @ObservationIgnored private var peerPollTask: Task<Void, Never>?
 
     init(
         preferences: SystemMonitorPreferences,
@@ -40,9 +42,16 @@ final class SystemMonitorStore {
         self.lastModuleEnabled = preferences.enabled
     }
 
+    /// Inject peer-summary requester (does not sample local metrics).
+    func attachPeerSummaryRequester(_ request: @escaping () -> Void) {
+        requestPeerSummaries = request
+        updatePeerPoll()
+    }
+
     func menuVisibilityChanged(_ open: Bool) {
         menuOpen = open
         reevaluate()
+        updatePeerPoll()
     }
 
     func statusItemVisibilityChanged(visible: Bool, occluded: Bool) {
@@ -68,6 +77,34 @@ final class SystemMonitorStore {
         lastSMCEnabled = smcNow
         lastModuleEnabled = enabledNow
         reevaluate()
+        updatePeerPoll()
+    }
+
+    private func updatePeerPoll() {
+        let shouldPoll =
+            preferences.enabled
+            && menuOpen
+            && preferences.sectionExpanded
+            && preferences.showPeerSummaries
+        if shouldPoll {
+            if peerPollTask == nil {
+                requestPeerSummaries?()
+                peerPollTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        do {
+                            try await self?.sleep(.seconds(10))
+                        } catch {
+                            return
+                        }
+                        guard let self, !Task.isCancelled else { return }
+                        self.requestPeerSummaries?()
+                    }
+                }
+            }
+        } else {
+            peerPollTask?.cancel()
+            peerPollTask = nil
+        }
     }
 
     private func cadenceInputs() -> SystemMonitorCadenceInputs {

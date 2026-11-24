@@ -52,6 +52,8 @@ final class AppState {
     let systemMonitor: SystemMonitorStore
     let systemMonitorOneShot: SystemMonitorOneShot
     let systemMonitorStatusItem: SystemMonitorStatusItemController
+    let systemSummaryResponder: SystemSummaryResponder
+    let peerSystemSummaries: PeerSystemSummaryStore
 
     init(instance: InstanceConfig = .current) {
         // 最先開：啟動本身（列舉、iCloud Drive 探測）的停頓也要量得到
@@ -133,7 +135,11 @@ final class AppState {
 
         timeline.mark("advisor")
         // 能力（含 "als"）要在 sessionManager.start() 之前設定，Bonjour TXT 與 hello 才帶得到
-        var capabilities = ["display", "audio", "displayModes.v1", ControlCoordinator.deviceDirectoryCapability]
+        var capabilities = [
+            "display", "audio", "displayModes.v1",
+            ControlCoordinator.deviceDirectoryCapability,
+            SystemSummary.capability,
+        ]
         if sensor.isAvailable { capabilities.append("als") }
         // HDR 寫入未驗證前不宣告 displayHDR.v1；狀態仍可在本機 UI 顯示
         sessionManager.localCapabilities = capabilities
@@ -211,6 +217,18 @@ final class AppState {
         systemMonitorOneShot = SystemMonitorOneShot()
         systemMonitorStatusItem = SystemMonitorStatusItemController()
         systemMonitorStatusItem.attach(store: systemMonitor, preferences: systemMonitorPreferences)
+        systemSummaryResponder = SystemSummaryResponder(
+            preferences: systemMonitorPreferences,
+            oneShot: systemMonitorOneShot
+        )
+        peerSystemSummaries = PeerSystemSummaryStore()
+        coordinator.attachSystemSummary(
+            responder: systemSummaryResponder,
+            store: peerSystemSummaries
+        )
+        systemMonitor.attachPeerSummaryRequester { [weak coordinator] in
+            coordinator?.requestSystemSummaries()
+        }
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
         // 與光環境顧問共用同一份引擎 registry（設定頁只有一組引擎選擇）

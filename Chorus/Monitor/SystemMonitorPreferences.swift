@@ -11,6 +11,8 @@ final class SystemMonitorPreferences {
         static let sectionExpanded = "chorus.monitor.sectionExpanded"
         static let statusItem = "chorus.monitor.statusItem"
         static let smcEnabled = "chorus.monitor.smcEnabled"
+        static let sharePeerSummary = "chorus.monitor.sharePeerSummary"
+        static let showPeerSummaries = "chorus.monitor.showPeerSummaries"
     }
 
     private let defaults: UserDefaults
@@ -33,6 +35,14 @@ final class SystemMonitorPreferences {
 
     var smcEnabled: Bool {
         didSet { defaults.set(smcEnabled, forKey: Keys.smcEnabled) }
+    }
+
+    var sharePeerSummary: Bool {
+        didSet { defaults.set(sharePeerSummary, forKey: Keys.sharePeerSummary) }
+    }
+
+    var showPeerSummaries: Bool {
+        didSet { defaults.set(showPeerSummaries, forKey: Keys.showPeerSummaries) }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -63,6 +73,16 @@ final class SystemMonitorPreferences {
             smcEnabled = false
         } else {
             smcEnabled = defaults.bool(forKey: Keys.smcEnabled)
+        }
+        if defaults.object(forKey: Keys.sharePeerSummary) == nil {
+            sharePeerSummary = false
+        } else {
+            sharePeerSummary = defaults.bool(forKey: Keys.sharePeerSummary)
+        }
+        if defaults.object(forKey: Keys.showPeerSummaries) == nil {
+            showPeerSummaries = false
+        } else {
+            showPeerSummaries = defaults.bool(forKey: Keys.showPeerSummaries)
         }
     }
 

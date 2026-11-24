@@ -47,6 +47,9 @@ final class ControlCoordinator {
     @ObservationIgnored weak var tapEngine: TapEngine?
     /// 自動化事件流（SSE／CLI listen）。本機任何來源的變更都往這裡發一份。
     @ObservationIgnored weak var automationEvents: AutomationEventHub?
+    /// M4：系統摘要回覆／接收快取（見 `ControlCoordinator+SystemSummary`）。
+    @ObservationIgnored var systemSummaryResponder: SystemSummaryResponder?
+    @ObservationIgnored var peerSystemSummaries: PeerSystemSummaryStore?
 
     init(
         localPeerID: String,
@@ -71,6 +74,7 @@ final class ControlCoordinator {
         sessionManager.sessionClosedHandler = { [weak self] peerID in
             self?.autoController?.peerDisconnected(peerID)
             self?.deviceDirectorySessionClosed(peerID)
+            self?.systemSummaryPeerClosed(peerID)
         }
         displayManager.coordinator = self
         audioManager.coordinator = self
@@ -141,6 +145,7 @@ final class ControlCoordinator {
         // 逐裝置目錄那一組先攔：它們與下面的整機同步是兩套語意，
         // 混在同一個 switch 裡只會讓「哪些會進 LWW」越來越難看出來。
         if handleDeviceMessage(peerID: peerID, envelope.msg) { return }
+        if handleSystemSummaryMessage(peerID: peerID, envelope.msg) { return }
         switch envelope.msg {
         case let .stateUpdate(update):
             recordPeerKnown(peerID: peerID, key: update.key, value: update.value)
@@ -166,8 +171,9 @@ final class ControlCoordinator {
         case .hello, .ping, .pong:
             break
         case .deviceDirectoryQuery, .deviceDirectory, .endpointState,
-             .endpointCommand, .endpointCommandResult:
-            break // 上面的 handleDeviceMessage 已經處理完並回傳了
+             .endpointCommand, .endpointCommandResult,
+             .systemSummaryQuery, .systemSummary:
+            break // 上面的 handle* 已經處理完並回傳了
         }
     }
 
