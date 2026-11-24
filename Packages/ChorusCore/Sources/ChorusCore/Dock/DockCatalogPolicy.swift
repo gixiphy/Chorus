@@ -66,13 +66,17 @@ public enum DockCatalogPolicy {
         }
 
         // Preserve previous running order first, then append new sorted candidates.
-        let candidatesByID = Dictionary(uniqueKeysWithValues: runningCandidates.map { ($0.identity, $0) })
+        // Same identity may appear more than once (multiple PIDs); keep the first.
+        let candidatesByID = Dictionary(
+            runningCandidates.map { ($0.identity, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         for identity in previousRunningOrder {
             if let entry = candidatesByID[identity] {
                 consider(entry)
             }
         }
-        let fresh = runningCandidates
+        let fresh = candidatesByID.values
             .filter { !seenRunning.contains($0.identity) && !pinnedIDs.contains($0.identity) }
             .sorted {
                 if $0.identity.bundleIdentifier != $1.identity.bundleIdentifier {

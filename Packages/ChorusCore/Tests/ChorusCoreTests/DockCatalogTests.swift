@@ -146,4 +146,176 @@ struct DockCatalogTests {
         #expect(second.running.map(\.identity.bundleIdentifier).last == "com.apple.iCal")
         #expect(second.running.prefix(2).map(\.identity) == first.running.map(\.identity))
     }
+
+    @Test("duplicateIdentityDistinctPIDsSingleSlotKeepsFirst")
+    func duplicateIdentityDistinctPIDsSingleSlotKeepsFirst() {
+        let identity = DockAppIdentity(
+            bundleIdentifier: "local.test.dup",
+            appURL: URL(fileURLWithPath: "/tmp/Dup.app")
+        )
+        let first = DockAppEntry(
+            identity: identity,
+            displayName: "Dup",
+            isRunning: true,
+            processIdentifier: 101
+        )
+        let second = DockAppEntry(
+            identity: identity,
+            displayName: "Dup",
+            isRunning: true,
+            processIdentifier: 102
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [first, second],
+            snapshotVersion: 1
+        )
+        #expect(snapshot.running.count == 1)
+        #expect(snapshot.running[0].identity == identity)
+        #expect(snapshot.running[0].processIdentifier == 101)
+    }
+
+    @Test("duplicateIdentityPreservesPreviousOrderAndRepresentative")
+    func duplicateIdentityPreservesPreviousOrderAndRepresentative() {
+        let mail = entry(
+            bundle: "com.apple.mail",
+            path: "/System/Applications/Mail.app",
+            name: "Mail",
+            running: true
+        )
+        let notesIdentity = DockAppIdentity(
+            bundleIdentifier: "com.apple.Notes",
+            appURL: URL(fileURLWithPath: "/System/Applications/Notes.app")
+        )
+        let notesFirst = DockAppEntry(
+            identity: notesIdentity,
+            displayName: "Notes",
+            isRunning: true,
+            processIdentifier: 201
+        )
+        let first = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [notesFirst, mail],
+            snapshotVersion: 1
+        )
+        let notesAgain = DockAppEntry(
+            identity: notesIdentity,
+            displayName: "Notes",
+            isRunning: true,
+            processIdentifier: 201
+        )
+        let notesDup = DockAppEntry(
+            identity: notesIdentity,
+            displayName: "Notes",
+            isRunning: true,
+            processIdentifier: 202
+        )
+        let second = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [notesDup, mail, notesAgain],
+            previousRunningOrder: first.running.map(\.identity),
+            snapshotVersion: 2
+        )
+        #expect(second.running.map(\.identity) == first.running.map(\.identity))
+        #expect(second.running.count == 2)
+        let notesSlot = second.running.first { $0.identity == notesIdentity }
+        #expect(notesSlot?.processIdentifier == 202)
+    }
+
+    @Test("sameBundleDifferentURLsRemainTwoRunningSlots")
+    func sameBundleDifferentURLsRemainTwoRunningSlots() {
+        let a = entry(
+            bundle: "com.example.App",
+            path: "/Applications/App.app",
+            name: "App",
+            running: true
+        )
+        let b = entry(
+            bundle: "com.example.App",
+            path: "/Volumes/Other/App.app",
+            name: "App",
+            running: true
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [a, b],
+            snapshotVersion: 1
+        )
+        #expect(snapshot.running.count == 2)
+        #expect(Set(snapshot.running.map(\.identity.appURL.path)).count == 2)
+    }
+
+    @Test("duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd")
+    func duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd() {
+        let safari = entry(
+            bundle: "com.apple.Safari",
+            path: "/Applications/Safari.app",
+            name: "Safari",
+            pinned: true
+        )
+        let safariRunningA = DockAppEntry(
+            identity: safari.identity,
+            displayName: "Safari",
+            isRunning: true,
+            processIdentifier: 301
+        )
+        let safariRunningB = DockAppEntry(
+            identity: safari.identity,
+            displayName: "Safari",
+            isRunning: true,
+            processIdentifier: 302
+        )
+        let chorusA = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: "com.hermes.Chorus",
+                appURL: URL(fileURLWithPath: "/Applications/Chorus.app")
+            ),
+            displayName: "Chorus",
+            isRunning: true,
+            processIdentifier: 401
+        )
+        let chorusB = DockAppEntry(
+            identity: chorusA.identity,
+            displayName: "Chorus",
+            isRunning: true,
+            processIdentifier: 402
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [safari],
+            runningCandidates: [safariRunningA, safariRunningB, chorusA, chorusB],
+            excludedBundleIDs: ["com.hermes.Chorus"],
+            snapshotVersion: 1
+        )
+        #expect(snapshot.running.isEmpty)
+        #expect(snapshot.pinned.filter { $0.identity == safari.identity }.count == 1)
+    }
+
+    @Test("duplicateFinderCandidatesStayOnlyInFirstPinnedSlot")
+    func duplicateFinderCandidatesStayOnlyInFirstPinnedSlot() {
+        let finderPath = "/System/Library/CoreServices/Finder.app"
+        let finderA = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: DockCatalogPolicy.finderBundleIdentifier,
+                appURL: URL(fileURLWithPath: finderPath)
+            ),
+            displayName: "Finder",
+            isRunning: true,
+            processIdentifier: 501
+        )
+        let finderB = DockAppEntry(
+            identity: finderA.identity,
+            displayName: "Finder",
+            isRunning: true,
+            processIdentifier: 502
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [finderA, finderB],
+            runningCandidates: [finderA, finderB],
+            snapshotVersion: 1
+        )
+        #expect(snapshot.pinned.count == 1)
+        #expect(snapshot.pinned[0].isFinder)
+        #expect(snapshot.pinned[0].identity.bundleIdentifier == DockCatalogPolicy.finderBundleIdentifier)
+        #expect(snapshot.running.isEmpty)
+    }
 }
