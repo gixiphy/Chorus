@@ -82,13 +82,19 @@ public enum SMCCodec {
         encode(key: key, command: .readKeyInfo)
     }
 
-    public static func encodeReadBytes(_ key: SMCKey) -> [UInt8] {
-        encode(key: key, command: .readBytes)
+    /// `readBytes` requires `dataSize` / `dataType` from a prior `readKeyInfo`.
+    public static func encodeReadBytes(_ key: SMCKey, info: SMCKeyInfo) -> [UInt8] {
+        var bytes = encode(key: key, command: .readBytes)
+        writeUInt32LE(info.dataSize, to: &bytes, at: 28)
+        writeUInt32LE(info.dataType.rawValue, to: &bytes, at: 32)
+        bytes[36] = info.attributes
+        return bytes
     }
 
     public static func encodeReadIndex(_ index: UInt32) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: structSize)
-        writeUInt32LE(index, to: &bytes, at: 0)
+        // AppleSMC readIndex takes the index in data32 (offset 44), not key.
+        writeUInt32LE(index, to: &bytes, at: 44)
         bytes[42] = SMCCommand.readIndex.rawValue
         return bytes
     }

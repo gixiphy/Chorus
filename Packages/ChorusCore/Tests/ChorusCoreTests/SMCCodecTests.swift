@@ -32,6 +32,14 @@ struct SMCCodecTests {
         #expect(bytes[42] == 9)
     }
 
+    @Test func encodeReadIndexPutsIndexInData32() {
+        let bytes = SMCCodec.encodeReadIndex(42)
+        #expect(bytes.count == 80)
+        #expect(bytes[42] == 8)
+        #expect(Array(bytes[0..<4]) == [0, 0, 0, 0])
+        #expect(Array(bytes[44..<48]) == [42, 0, 0, 0])
+    }
+
     @Test func decodeFixtureKeyInfo() {
         var bytes = [UInt8](repeating: 0, count: 80)
         bytes[28] = 0x02
