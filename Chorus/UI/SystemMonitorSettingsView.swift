@@ -85,6 +85,33 @@ struct SystemMonitorSettingsTab: View {
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
+            Section("區網摘要") {
+                Toggle(
+                    "分享本機摘要給已配對裝置",
+                    isOn: Binding(
+                        get: { appState.systemMonitorPreferences.sharePeerSummary },
+                        set: { newValue in
+                            appState.systemMonitorPreferences.sharePeerSummary = newValue
+                            appState.systemMonitor.preferencesChanged()
+                        }
+                    )
+                )
+                Toggle(
+                    "在選單顯示其他裝置的摘要",
+                    isOn: Binding(
+                        get: { appState.systemMonitorPreferences.showPeerSummaries },
+                        set: { newValue in
+                            appState.systemMonitorPreferences.showPeerSummaries = newValue
+                            appState.systemMonitor.preferencesChanged()
+                        }
+                    )
+                )
+                Text("只傳數字（使用率、電量、熱狀態），不傳 App 名稱或網路名稱；舊版 Chorus 不支援時不顯示。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(!appState.systemMonitorPreferences.enabled)
+
             Section("選單列第二項目") {
                 Toggle(
                     "在選單列顯示第二個系統狀態項目（預設關）",

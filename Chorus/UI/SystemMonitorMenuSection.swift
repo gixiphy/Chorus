@@ -59,10 +59,30 @@ struct SystemMonitorMenuSection: View {
                                 ? (snap?.smcUnavailable ?? .openFailed)
                                 : snap?.smcUnavailable
                         )
+                        SystemMonitorPeerRows(
+                            show: appState.systemMonitorPreferences.showPeerSummaries,
+                            peers: peerRows()
+                        )
                     }
                     .font(.caption)
                 }
             }
+        }
+    }
+
+    private func peerRows()
+        -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)]
+    {
+        let names = Dictionary(
+            uniqueKeysWithValues: appState.pairedPeers.peers.map { ($0.peerID, $0.deviceName) }
+        )
+        return appState.peerSystemSummaries.active.map { entry in
+            (
+                peerID: entry.peerID,
+                deviceName: names[entry.peerID] ?? entry.peerID,
+                summary: entry.summary,
+                ageSeconds: entry.ageSeconds
+            )
         }
     }
 
