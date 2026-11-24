@@ -36,6 +36,7 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     displaySection
                     WindowArrangementMenuSection()
+                    DockMenuSection()
                     audioSection
                     AlertVolumeRow()
                     AppVolumeSection()

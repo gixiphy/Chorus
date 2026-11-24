@@ -933,4 +933,6 @@ enum AppStateRegistry {
     static var focus: FocusSessionController?
     /// 設定備份（B8）。結束 App 時補寫最後一分鐘的變更。
     static var cloudBackup: CloudBackup?
+    /// Dock / Touch Bar coordinator — dismissed on terminate.
+    static var dockCoordinator: DockCoordinator?
 }

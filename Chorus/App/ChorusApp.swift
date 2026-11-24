@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 只停排程、不碰 iCloud Drive：CloudDocs 卡住時結束不能跟著卡。
             // 還沒寫出去的變更在 UserDefaults 裡，下次啟動第一拍補上
             timed("cloud") { AppStateRegistry.cloudBackup?.shutdown() }
+            timed("dock") { AppStateRegistry.dockCoordinator?.shutdown() }
             timed("display") { AppStateRegistry.displayManager?.shutdown() }
             timed("keepAwake") { AppStateRegistry.keepAwake?.shutdown() }
             ChorusLog.app.notice(
