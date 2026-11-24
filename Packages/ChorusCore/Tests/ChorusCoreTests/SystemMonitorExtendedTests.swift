@@ -184,20 +184,41 @@ struct SystemMonitorExtendedTests {
         let blocked = plan(smcEnabled: true, smcBlocked: true)
         #expect(blocked?.sources.contains(.smc) != true)
 
-        // Status-item-only consumer must never schedule SMC.
-        let statusOnly = SystemMonitorCadenceInputs(
+        // Status-item TEMP column with SMC on keeps sampling after the panel closes.
+        let statusOnlyWithTemp = SystemMonitorCadenceInputs(
             enabled: true,
             menuOpen: false,
-            sectionExpanded: true,
+            sectionExpanded: false,
             configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu], interval: .two),
             statusItemEnabled: true,
             statusItemVisible: true,
-            smcEnabled: true
+            statusItemMetrics: [.cpu, .thermal],
+            smcEnabled: true,
+            statusItemDetailOpen: false
         )
-        guard case .active(let statusPlan) = SystemMonitorCadence.plan(statusOnly) else {
+        guard case .active(let statusPlan) = SystemMonitorCadence.plan(statusOnlyWithTemp) else {
             Issue.record("expected active status-item plan")
             return
         }
-        #expect(!statusPlan.sources.contains(.smc))
+        #expect(statusPlan.sources.contains(.smc))
+        #expect(statusPlan.metrics.contains(.temperatures))
+
+        // Status item without TEMP must not schedule SMC.
+        let statusOnlyNoTemp = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu], interval: .two),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: [.cpu, .gpu],
+            smcEnabled: true,
+            statusItemDetailOpen: false
+        )
+        guard case .active(let noTempPlan) = SystemMonitorCadence.plan(statusOnlyNoTemp) else {
+            Issue.record("expected active status-item plan without TEMP")
+            return
+        }
+        #expect(!noTempPlan.sources.contains(.smc))
     }
 }

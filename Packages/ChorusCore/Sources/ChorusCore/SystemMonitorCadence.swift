@@ -10,7 +10,7 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     public var statusItemVisible: Bool
     public var statusItemOccluded: Bool
     public var statusItemMetrics: Set<SystemMonitorMetric>
-    /// M3: experimental SMC readout (menu consumer only).
+    /// Experimental SMC readout for detail panel and status-item TEMP (°C).
     public var smcEnabled: Bool
     /// Once true for this run, Cadence omits `.smc` until preferences stop/retry.
     public var smcBlocked: Bool
@@ -126,7 +126,18 @@ public enum SystemMonitorCadence {
         guard menuConsumer || statusConsumer || widgetConsumer else { return .idle }
 
         let allMetrics = inputs.configuration.enabledMetrics
-        let smcConsumer = menuConsumer && inputs.smcEnabled && !inputs.smcBlocked
+        let allowedStatus = SystemMonitorStatusItemConfiguration.allowedMetrics
+        let effectiveStatusMetrics: Set<SystemMonitorMetric> = {
+            let intersection = inputs.statusItemMetrics.intersection(allowedStatus)
+            return intersection.isEmpty ? [.cpu, .thermal, .gpu, .battery] : intersection
+        }()
+        // TEMP column needs °C while the status item is visible, not only when
+        // the detail panel is open — otherwise closing the panel drops SMC.
+        let statusItemWantsSMC = statusConsumer
+            && effectiveStatusMetrics.contains(.thermal)
+            && inputs.smcEnabled
+            && !inputs.smcBlocked
+        let smcConsumer = (menuConsumer || statusItemWantsSMC) && inputs.smcEnabled && !inputs.smcBlocked
         guard !allMetrics.isEmpty || statusConsumer || smcConsumer || widgetConsumer else { return .idle }
 
         var sources = Set<SystemMonitorSource>()
@@ -166,15 +177,18 @@ public enum SystemMonitorCadence {
         }
 
         if statusConsumer {
-            let allowed = SystemMonitorStatusItemConfiguration.allowedMetrics
-            let effectiveStatusMetrics = inputs.statusItemMetrics.intersection(allowed)
-            metrics.formUnion(effectiveStatusMetrics.isEmpty ? [.cpu, .thermal, .gpu, .battery] : effectiveStatusMetrics)
+            metrics.formUnion(effectiveStatusMetrics)
             sources.insert(.fast)
             if effectiveStatusMetrics.contains(.battery) || effectiveStatusMetrics.contains(.thermal) {
                 sources.insert(.power)
             }
             if effectiveStatusMetrics.contains(.disk) {
                 sources.insert(.disk)
+            }
+            if statusItemWantsSMC {
+                sources.insert(.smc)
+                metrics.insert(.temperatures)
+                metrics.insert(.fans)
             }
             let base = max(inputs.configuration.interval.seconds, 2)
             let statusFast = inputs.statusItemOccluded ? base * 4 : base

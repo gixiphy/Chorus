@@ -87,12 +87,13 @@ final class DockCoordinator {
         DockShortcutMapping.pages(from: catalog.snapshot, pendingPageIndex: 0).0.count
     }
 
+    /// Software enablement for Dock settings / status-item copy.
+    /// Independent of hardware presentation (`touchBarPhase` stays `.disabled`
+    /// when ABI route is nil so production never presents Touch Bar).
     var statusLine: String {
-        switch touchBarPhase {
-        case .disabled: return "狀態：停用"
-        case .enabled: return "狀態：啟用"
-        case .paused: return "狀態：暫停"
-        }
+        guard settings.touchBarEnabled else { return "狀態：停用" }
+        if manuallyPaused || conflictDetected { return "狀態：暫停" }
+        return "狀態：啟用"
     }
 
     var shortcutStatusLine: String {

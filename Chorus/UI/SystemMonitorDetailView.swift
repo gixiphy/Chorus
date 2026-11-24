@@ -29,6 +29,14 @@ struct SystemMonitorDetailView: View {
     }
 
     private var modules: [SystemMonitorMetric] {
+        Self.panelModules(metrics: metrics, smcEnabled: smcEnabled)
+    }
+
+    /// Visible primary panel rows for the given settings (test seam for M2–M8 / M9–M13).
+    static func panelModules(
+        metrics: Set<SystemMonitorMetric>,
+        smcEnabled: Bool
+    ) -> [SystemMonitorMetric] {
         // Advanced metrics fold into primary rows (b144).
         let order: [SystemMonitorMetric] = [
             .cpu, .memory, .gpu, .network, .disk, .battery, .thermal, .processes,
@@ -39,6 +47,34 @@ struct SystemMonitorDetailView: View {
             result.append(.thermal)
         }
         return result
+    }
+
+    /// Nested advanced labels shown when the parent row is expanded (M9–M13).
+    static func nestedSectionLabels(
+        metrics: Set<SystemMonitorMetric>,
+        expanded: Set<SystemMonitorMetric>
+    ) -> [String] {
+        var labels: [String] = []
+        if expanded.contains(.cpu), metrics.contains(.cpuCores) {
+            labels.append("分核心 CPU")
+        }
+        if expanded.contains(.disk), metrics.contains(.diskIO) {
+            labels.append("磁碟 I/O")
+        }
+        if expanded.contains(.battery), metrics.contains(.batteryHealth) {
+            labels.append("電池健康")
+        }
+        if metrics.contains(.processes) {
+            labels.append("Top processes")
+        }
+        if expanded.contains(.network), metrics.contains(.wifiSignal) {
+            labels.append("Wi-Fi")
+        }
+        return labels
+    }
+
+    static func footerIntervalText(seconds: Int) -> String {
+        "每 \(seconds) 秒更新"
     }
 
     var body: some View {
@@ -309,7 +345,7 @@ struct SystemMonitorDetailView: View {
             }
             .buttonStyle(.plain)
             Spacer()
-            Text("每 \(updateIntervalSeconds) 秒更新")
+            Text(Self.footerIntervalText(seconds: updateIntervalSeconds))
                 .font(SystemMonitorPanelDesign.Text.caption)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
         }
@@ -406,7 +442,7 @@ struct SystemMonitorDetailView: View {
         case .cpu:
             usageBar(fraction: (snapshot?.cpu ?? 0) / 100)
             detailRow("使用率", SystemMonitorFormatting.percent(snapshot?.cpu ?? .nan))
-            if let cores = snapshot?.cpuCores, metrics.contains(.cpuCores) {
+            if metrics.contains(.cpuCores) {
                 SystemMonitorExtendedRows(metrics: [.cpuCores], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
             }

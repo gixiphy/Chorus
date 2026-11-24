@@ -113,7 +113,16 @@ struct DockSettingsView: View {
                 ModifierPairPicker(modifiers: $draftModifiers)
                     .onAppear { draftModifiers = settings.dock.shortcutModifiers }
                     .onChange(of: draftModifiers) { _, newValue in
-                        applyModifiersIfValid(newValue, settings: settings)
+                        switch DockSettingsModifierApplier.apply(
+                            newValue,
+                            settings: settings,
+                            coordinator: appState.dockCoordinator
+                        ) {
+                        case .applied:
+                            keyTestMessage = "已套用"
+                        case .rejectedInvalidCount:
+                            keyTestMessage = "需要恰好兩個"
+                        }
                     }
                     .onChange(of: settings.dock.shortcutModifiers) { _, newValue in
                         if draftModifiers != newValue {
@@ -217,25 +226,70 @@ struct DockSettingsView: View {
         .frame(minWidth: 480, minHeight: 420)
     }
 
-    private func applyModifiersIfValid(_ modifiers: DockShortcutModifiers, settings: SettingsStore) {
-        guard modifiers.isValidPair else {
-            keyTestMessage = "需要恰好兩個"
-            return
-        }
-        var dock = settings.dock
-        dock.shortcutModifiers = modifiers
-        settings.dock = dock
-        appState.dockCoordinator.applySettings(dock)
-        keyTestMessage = "已套用"
-    }
-
     private func reloadSummary(_ reload: (pinned: Int, running: Int, at: Date)) -> String {
         let time = reload.at.formatted(date: .omitted, time: .standard)
         return "已讀取 固定 \(reload.pinned)、執行中 \(reload.running)（\(time)）"
     }
 }
 
-private struct ModifierPairPicker: View {
+/// Settings-page path for D7–D10: validates the draft pair, writes Store, and
+/// re-applies coordinator shortcuts. Effect tests must drive this path — not
+/// mutate the coordinator alone — so removing onChange / re-registration fails.
+enum DockSettingsModifierApplier {
+    enum Outcome: Equatable {
+        case applied
+        case rejectedInvalidCount
+    }
+
+    @MainActor
+    static func apply(
+        _ modifiers: DockShortcutModifiers,
+        settings: SettingsStore,
+        coordinator: DockCoordinator
+    ) -> Outcome {
+        guard modifiers.isValidPair else {
+            return .rejectedInvalidCount
+        }
+        var dock = settings.dock
+        dock.shortcutModifiers = modifiers
+        settings.dock = dock
+        coordinator.applySettings(dock)
+        return .applied
+    }
+}
+
+/// Hostable settings fragment for D7–D10 effect tests (same onChange wiring as
+/// `DockSettingsView`).
+struct DockModifierPairSettingsSection: View {
+    @Binding var draftModifiers: DockShortcutModifiers
+    var settings: SettingsStore
+    var coordinator: DockCoordinator
+    @Binding var statusMessage: String
+
+    var body: some View {
+        ModifierPairPicker(modifiers: $draftModifiers)
+            .onAppear { draftModifiers = settings.dock.shortcutModifiers }
+            .onChange(of: draftModifiers) { _, newValue in
+                switch DockSettingsModifierApplier.apply(
+                    newValue,
+                    settings: settings,
+                    coordinator: coordinator
+                ) {
+                case .applied:
+                    statusMessage = "已套用"
+                case .rejectedInvalidCount:
+                    statusMessage = "需要恰好兩個"
+                }
+            }
+            .onChange(of: settings.dock.shortcutModifiers) { _, newValue in
+                if draftModifiers != newValue {
+                    draftModifiers = newValue
+                }
+            }
+    }
+}
+
+struct ModifierPairPicker: View {
     @Binding var modifiers: DockShortcutModifiers
 
     var body: some View {

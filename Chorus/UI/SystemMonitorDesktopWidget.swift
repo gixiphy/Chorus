@@ -8,6 +8,20 @@ struct SystemMonitorDesktopWidgetView: View {
     var metrics: [SystemMonitorMetric]
     var history: SystemMonitorHistory
 
+    /// Visible row titles for the given metrics (M27 test seam).
+    static func rowTitle(for metric: SystemMonitorMetric) -> String? {
+        switch metric {
+        case .cpu: return "CPU"
+        case .memory: return "記憶體"
+        case .network: return "網路"
+        default: return nil
+        }
+    }
+
+    static func rowTitles(for metrics: [SystemMonitorMetric]) -> [String] {
+        metrics.compactMap(rowTitle(for:))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(metrics, id: \.self) { metric in
@@ -33,7 +47,7 @@ struct SystemMonitorDesktopWidgetView: View {
         case .cpu:
             metricRow(
                 symbol: "cpu",
-                title: "CPU",
+                title: Self.rowTitle(for: .cpu) ?? "CPU",
                 value: SystemMonitorFormatting.percent(snapshot?.cpu ?? .nan),
                 fraction: (snapshot?.cpu ?? 0) / 100,
                 color: Color(nsColor: .systemBlue),
@@ -44,7 +58,7 @@ struct SystemMonitorDesktopWidgetView: View {
             let total = snapshot?.memory?.totalBytes ?? 0
             metricRow(
                 symbol: "memorychip",
-                title: "記憶體",
+                title: Self.rowTitle(for: .memory) ?? "記憶體",
                 value: total > 0
                     ? SystemMonitorFormatting.percent(100 * Double(used) / Double(total))
                     : "—",
@@ -60,7 +74,7 @@ struct SystemMonitorDesktopWidgetView: View {
             let peak = history.sparklineValues(for: .netDown).compactMap { $0 }.max() ?? max(down, 1)
             metricRow(
                 symbol: "network",
-                title: "網路",
+                title: Self.rowTitle(for: .network) ?? "網路",
                 value: "↓ \(SystemMonitorFormatting.rate(down))",
                 fraction: peak > 0 ? min(1, down / peak) : 0,
                 color: Color(nsColor: .systemIndigo),
@@ -113,6 +127,10 @@ final class SystemMonitorDesktopWidgetController {
     private var preferences: SystemMonitorPreferences?
     private var store: SystemMonitorStore?
     private var isObserving = false
+    /// Test seam: last show/hide decision (M26).
+    private(set) var isShowingForTesting = false
+    /// Test seam: metrics last pushed into the widget view (M27).
+    private(set) var displayedMetricsForTesting: [SystemMonitorMetric] = []
 
     func attach(store: SystemMonitorStore, preferences: SystemMonitorPreferences) {
         self.store = store
@@ -154,9 +172,12 @@ final class SystemMonitorDesktopWidgetController {
     }
 
     private func show(store: SystemMonitorStore, preferences: SystemMonitorPreferences) {
+        let metrics = preferences.desktopWidget.metrics
+        displayedMetricsForTesting = metrics
+        isShowingForTesting = true
         let root = SystemMonitorDesktopWidgetView(
             snapshot: store.snapshot,
-            metrics: preferences.desktopWidget.metrics,
+            metrics: metrics,
             history: store.history
         )
         let hosting = NSHostingView(rootView: root)
@@ -198,6 +219,8 @@ final class SystemMonitorDesktopWidgetController {
     }
 
     private func hide() {
+        isShowingForTesting = false
+        displayedMetricsForTesting = []
         panel?.orderOut(nil)
         panel = nil
     }

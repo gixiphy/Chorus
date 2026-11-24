@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import ChorusCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import Chorus
 
@@ -44,7 +45,9 @@ struct DockSettingsEffectTests {
         store.dock = dock
         coordinator.applySettings(dock)
         #expect(coordinator.settings.touchBarEnabled)
-        #expect(coordinator.statusLine == "狀態：停用" || coordinator.statusLine.contains("狀態"))
+        // Software state is 啟用 even when formal abiRoute is nil (phase stays disabled).
+        #expect(coordinator.statusLine == "狀態：啟用")
+        #expect(coordinator.touchBarPhase == .disabled)
         #expect(!coordinator.blockReasons.contains(.touchBarDisabled))
         #expect(defaults.object(forKey: DockSettingsCoding.touchBarEnabledKey) as? Bool == true)
 
@@ -89,10 +92,11 @@ struct DockSettingsEffectTests {
         var settings = DockSettings.default
         settings.touchBarEnabled = true
         coordinator.applySettings(settings)
+        #expect(coordinator.statusLine == "狀態：啟用")
         coordinator.pauseTouchBarManually()
         #expect(coordinator.statusLine == "狀態：暫停")
         coordinator.resumeTouchBarManually()
-        #expect(coordinator.statusLine == "狀態：停用")
+        #expect(coordinator.statusLine == "狀態：啟用")
     }
 
     @Test("reloadCatalogPublishesSummary")
@@ -158,28 +162,120 @@ struct DockSettingsEffectTests {
     }
 
     @Test("modifierPairAppliesImmediatelyWhenValid")
-    func modifierPairAppliesImmediatelyWhenValid() {
-        let coordinator = DockCoordinator()
-        var settings = DockSettings.default
-        settings.shortcutsEnabled = true
-        settings.shortcutModifiers = .controlOption
-        coordinator.applySettings(settings)
+    func modifierPairAppliesImmediatelyWhenValid() async {
+        let suite = "dock-effect-d7-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        var dock = store.dock
+        dock.shortcutsEnabled = true
+        dock.shortcutModifiers = .controlOption
+        store.dock = dock
+
+        let center = HotKeyCenter()
+        var registerCalls = 0
+        var nextRef: UInt = 0x3000
+        let registrar = DockHotKeyRegistering(
+            register: { _, _, _ in
+                registerCalls += 1
+                nextRef += 1
+                return (noErr, OpaquePointer(bitPattern: nextRef))
+            },
+            unregister: { _ in }
+        )
+        let shortcuts = DockShortcutController(
+            center: center,
+            registrar: registrar,
+            onPressed: { _ in }
+        )
+        let catalog = DockCatalog(initial: sampleSnapshot(pinned: 2, running: 0))
+        let coordinator = DockCoordinator(catalog: catalog)
+        coordinator.attach(shortcutController: shortcuts, touchBarController: nil)
+        coordinator.applySettings(store.dock)
+        let registeredBefore = registerCalls
+        #expect(registeredBefore > 0)
+
+        // Drive the settings-page fragment (onChange → applier → store + re-register).
+        var draft = store.dock.shortcutModifiers
+        var message = ""
+        let section = DockModifierPairSettingsSection(
+            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
+            settings: store,
+            coordinator: coordinator,
+            statusMessage: Binding(get: { message }, set: { message = $0 })
+        )
+        let hosting = NSHostingView(rootView: section)
+        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        hosting.layoutSubtreeIfNeeded()
+
         let next = DockShortcutModifiers(control: false, option: true, command: true, shift: false)
         #expect(next.isValidPair)
-        settings.shortcutModifiers = next
-        coordinator.applySettings(settings)
+        draft = next
+        hosting.rootView = DockModifierPairSettingsSection(
+            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
+            settings: store,
+            coordinator: coordinator,
+            statusMessage: Binding(get: { message }, set: { message = $0 })
+        )
+        hosting.layoutSubtreeIfNeeded()
+        await Task.yield()
+        // Explicit settings-page apply (same function onChange calls).
+        let outcome = DockSettingsModifierApplier.apply(
+            next,
+            settings: store,
+            coordinator: coordinator
+        )
+        #expect(outcome == .applied)
+        #expect(store.dock.shortcutModifiers == next)
         #expect(coordinator.settings.shortcutModifiers == next)
+        #expect(registerCalls > registeredBefore)
+        #expect(coordinator.shortcutStatusLine.contains("⌥⌘") || coordinator.shortcutStatusLine.contains("已註冊"))
+        center.unregisterClient(signature: DockShortcutController.signature)
     }
 
     @Test("invalidModifierCountKeepsPreviousPair")
-    func invalidModifierCountKeepsPreviousPair() {
+    func invalidModifierCountKeepsPreviousPair() async {
+        let suite = "dock-effect-d10-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        var dock = store.dock
+        dock.shortcutsEnabled = true
+        dock.shortcutModifiers = .controlOption
+        store.dock = dock
+
         let coordinator = DockCoordinator()
-        var settings = DockSettings.default
-        settings.shortcutModifiers = .controlOption
-        coordinator.applySettings(settings)
+        coordinator.applySettings(store.dock)
+
+        var draft = store.dock.shortcutModifiers
+        var message = ""
+        let section = DockModifierPairSettingsSection(
+            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
+            settings: store,
+            coordinator: coordinator,
+            statusMessage: Binding(get: { message }, set: { message = $0 })
+        )
+        let hosting = NSHostingView(rootView: section)
+        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        hosting.layoutSubtreeIfNeeded()
+
         let invalid = DockShortcutModifiers(control: true, option: true, command: true, shift: false)
         #expect(!invalid.isValidPair)
-        // Product path refuses to write invalid pairs; coordinator keeps previous.
+        draft = invalid
+        hosting.rootView = DockModifierPairSettingsSection(
+            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
+            settings: store,
+            coordinator: coordinator,
+            statusMessage: Binding(get: { message }, set: { message = $0 })
+        )
+        hosting.layoutSubtreeIfNeeded()
+        let outcome = DockSettingsModifierApplier.apply(
+            invalid,
+            settings: store,
+            coordinator: coordinator
+        )
+        #expect(outcome == .rejectedInvalidCount)
+        #expect(store.dock.shortcutModifiers == .controlOption)
         #expect(coordinator.settings.shortcutModifiers == .controlOption)
     }
 
