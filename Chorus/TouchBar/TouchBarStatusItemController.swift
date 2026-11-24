@@ -1,0 +1,179 @@
+import AppKit
+import ChorusCore
+import Foundation
+
+@MainActor
+final class TouchBarStatusItemController: NSObject {
+    static let autosaveName = "chorus.statusItem.touchBar"
+
+    private let hosting: StatusItemHosting
+    private var handle: StatusItemHandle?
+    private weak var coordinator: DockCoordinator?
+    private var isPrimaryInstance = true
+    private var onOpenSettings: (() -> Void)?
+    private var onRediscover: (() -> Void)?
+
+    init(hosting: StatusItemHosting = NSStatusBarHosting()) {
+        self.hosting = hosting
+        super.init()
+    }
+
+    func attach(
+        coordinator: DockCoordinator,
+        isPrimaryInstance: Bool,
+        onOpenSettings: @escaping () -> Void,
+        onRediscover: @escaping () -> Void
+    ) {
+        self.coordinator = coordinator
+        self.isPrimaryInstance = isPrimaryInstance
+        self.onOpenSettings = onOpenSettings
+        self.onRediscover = onRediscover
+        reevaluate()
+    }
+
+    func preferencesChanged() {
+        reevaluate()
+    }
+
+    func refreshMenu() {
+        guard let handle else { return }
+        configureMenu(handle)
+    }
+
+    private func reevaluate() {
+        guard let coordinator else { return }
+        let shouldShow = isPrimaryInstance && coordinator.settings.statusItemEnabled
+        if shouldShow {
+            if handle == nil {
+                let created = hosting.make()
+                created.autosaveName = Self.autosaveName
+                if let image = NSImage(
+                    systemSymbolName: "rectangle.and.hand.point.up.left",
+                    accessibilityDescription: "Touch Bar"
+                ) {
+                    if let real = created as? NSStatusItemHandle {
+                        real.item.button?.image = image
+                        real.item.button?.imagePosition = .imageOnly
+                    } else {
+                        created.title = "TB"
+                    }
+                } else {
+                    created.title = "TB"
+                }
+                handle = created
+            }
+            configureMenu(handle!)
+        } else if let handle {
+            hosting.remove(handle)
+            self.handle = nil
+        }
+    }
+
+    private func configureMenu(_ handle: StatusItemHandle) {
+        guard let coordinator else { return }
+        let menu = buildMenu(coordinator: coordinator)
+        if let real = handle as? NSStatusItemHandle {
+            real.item.menu = menu
+        } else if let fake = handle as? FakeMenuStatusHandle {
+            fake.menu = menu
+        }
+    }
+
+    private func buildMenu(coordinator: DockCoordinator) -> NSMenu {
+        let menu = NSMenu()
+
+        let phaseTitle: String
+        switch coordinator.touchBarPhase {
+        case .disabled: phaseTitle = "狀態：停用"
+        case .enabled: phaseTitle = "狀態：啟用"
+        case .paused: phaseTitle = "狀態：暫停"
+        }
+        let statusItem = NSMenuItem(title: phaseTitle, action: nil, keyEquivalent: "")
+        statusItem.isEnabled = false
+        menu.addItem(statusItem)
+
+        for reason in coordinator.blockReasons {
+            let item = NSMenuItem(title: reason.chineseDescription, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        let enable = NSMenuItem(
+            title: "啟用 Touch Bar Dock",
+            action: #selector(toggleTouchBarEnabled),
+            keyEquivalent: ""
+        )
+        enable.target = self
+        enable.state = coordinator.settings.touchBarEnabled ? .on : .off
+        menu.addItem(enable)
+
+        let pauseTitle = coordinator.manuallyPaused ? "恢復 Touch Bar" : "暫停 Touch Bar"
+        let pause = NSMenuItem(title: pauseTitle, action: #selector(togglePause), keyEquivalent: "")
+        pause.target = self
+        menu.addItem(pause)
+
+        let rediscover = NSMenuItem(title: "重新探測", action: #selector(rediscover), keyEquivalent: "")
+        rediscover.target = self
+        menu.addItem(rediscover)
+
+        let settings = NSMenuItem(
+            title: "Dock 與 Touch Bar 設定…",
+            action: #selector(openSettings),
+            keyEquivalent: ""
+        )
+        settings.target = self
+        menu.addItem(settings)
+
+        return menu
+    }
+
+    @objc func toggleTouchBarEnabled() {
+        guard let coordinator else { return }
+        var settings = coordinator.settings
+        settings.touchBarEnabled.toggle()
+        coordinator.applySettings(settings)
+        refreshMenu()
+    }
+
+    @objc func togglePause() {
+        guard let coordinator else { return }
+        if coordinator.manuallyPaused {
+            coordinator.resumeTouchBarManually()
+        } else {
+            coordinator.pauseTouchBarManually()
+        }
+        refreshMenu()
+    }
+
+    @objc func rediscover() {
+        onRediscover?()
+        refreshMenu()
+    }
+
+    @objc func openSettings() {
+        onOpenSettings?()
+    }
+}
+
+/// Test-only handle that stores an NSMenu for assertions.
+@MainActor
+final class FakeMenuStatusHandle: StatusItemHandle {
+    var title: String = ""
+    var buttonWindow: NSWindow? { nil }
+    var autosaveName: String?
+    var menu: NSMenu?
+    private var target: AnyObject?
+    private var action: Selector?
+
+    func setButtonAction(target: AnyObject?, action: Selector?) {
+        self.target = target
+        self.action = action
+    }
+
+    func performClick() {
+        guard let target, let action else { return }
+        _ = target.perform(action)
+    }
+}

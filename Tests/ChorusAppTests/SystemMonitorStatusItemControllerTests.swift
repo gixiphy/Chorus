@@ -7,7 +7,7 @@ import Testing
 @MainActor
 @Suite("SystemMonitorStatusItemController")
 struct SystemMonitorStatusItemControllerTests {
-    @Test func defaultsDoNotCreateAndToggleCreatesOnce() {
+    @Test func defaultsCreateWhenEnabledAndToggleRemoves() {
         let hosting = FakeStatusHosting()
         let controller = SystemMonitorStatusItemController(hosting: hosting)
         let suite = "test-status-\(UUID().uuidString)"
@@ -18,15 +18,10 @@ struct SystemMonitorStatusItemControllerTests {
         let sampler = FakeSystemMonitorSampler()
         let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
         controller.attach(store: store, preferences: preferences)
-        #expect(hosting.created == 0)
-
-        preferences.enabled = true
-        var status = preferences.statusItem
-        status.enabled = true
-        preferences.statusItem = status
-        controller.preferencesChanged()
+        // Migration defaults: module + status item on → created once.
         #expect(hosting.created == 1)
         #expect(hosting.alive == 1)
+        #expect(hosting.handles.first?.autosaveName == SystemMonitorStatusItemController.autosaveName)
 
         controller.preferencesChanged()
         #expect(hosting.created == 1)
@@ -35,6 +30,61 @@ struct SystemMonitorStatusItemControllerTests {
         controller.preferencesChanged()
         #expect(hosting.alive == 0)
         #expect(hosting.removed == 1)
+    }
+
+    @Test func clickTogglesDetailAndSchedulesFullSources() async throws {
+        let hosting = FakeStatusHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-status-click-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .disk, .battery],
+            interval: .two
+        )
+        let sampler = RecordingPeriodsSampler()
+        let ticker = ControllableTicker()
+        let clock = MutableClock(0)
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { clock.value() }
+        )
+        controller.attach(store: store, preferences: preferences)
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+
+        controller.performClickForTesting()
+        for _ in 0..<40 {
+            let calls = await sampler.callNames()
+            if calls.contains(where: { $0.contains("disk") || $0.contains("power") }) { break }
+            ticker.releaseOne()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let openCalls = await sampler.callNames()
+        #expect(openCalls.contains(where: { $0.contains("disk") }))
+        #expect(openCalls.contains(where: { $0.contains("power") }))
+
+        controller.performClickForTesting()
+        try await Task.sleep(for: .milliseconds(20))
+        // After close, plan drops back toward .fast-only for the title consumer.
+        let closedPlan = SystemMonitorCadence.plan(
+            SystemMonitorCadenceInputs(
+                enabled: true,
+                menuOpen: false,
+                sectionExpanded: false,
+                configuration: preferences.configuration,
+                statusItemEnabled: true,
+                statusItemVisible: true,
+                statusItemDetailOpen: false
+            )
+        )
+        guard case .active(let schedule) = closedPlan else {
+            Issue.record("expected active after close"); return
+        }
+        #expect(schedule.sources == [.fast])
     }
 
     @Test func statusItemVisibleKeepsSamplingWhenMenuClosed() async throws {
@@ -101,6 +151,19 @@ struct SystemMonitorStatusItemControllerTests {
 private final class FakeStatusHandle: StatusItemHandle {
     var title: String = ""
     var buttonWindow: NSWindow? { nil }
+    var autosaveName: String?
+    private var target: AnyObject?
+    private var action: Selector?
+
+    func setButtonAction(target: AnyObject?, action: Selector?) {
+        self.target = target
+        self.action = action
+    }
+
+    func performClick() {
+        guard let target, let action else { return }
+        _ = target.perform(action)
+    }
 }
 
 @MainActor
@@ -153,6 +216,19 @@ actor RecordingPeriodsSampler: SystemMonitorSampling {
         if request.metrics.contains(.memory) {
             partial.memory = .sampled(MemoryUsage(
                 totalBytes: 100, usedBytes: 40, compressedBytes: 0, swapUsedBytes: 0
+            ))
+        }
+        if request.metrics.contains(.disk) {
+            partial.disk = .sampled(DiskCapacity(availableBytes: 400, totalBytes: 1000))
+        }
+        if request.metrics.contains(.battery) || request.metrics.contains(.thermal) {
+            partial.power = .sampled(PowerReading(
+                hasInternalBattery: true,
+                battery: BatteryDetail(
+                    percent: 80, isCharging: false, onAC: false,
+                    minutesToEmpty: 120, minutesToFull: nil
+                ),
+                thermal: .nominal
             ))
         }
         return partial

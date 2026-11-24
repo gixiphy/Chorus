@@ -1,0 +1,145 @@
+import AppKit
+import ChorusCore
+import Foundation
+import Testing
+@testable import Chorus
+
+@MainActor
+@Suite("TouchBarStatusItemController")
+struct TouchBarStatusItemControllerTests {
+    @Test func createsAndRemovesWithSettings() {
+        let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
+        let controller = TouchBarStatusItemController(hosting: hosting)
+        let coordinator = DockCoordinator()
+        var rediscoverCount = 0
+
+        controller.attach(
+            coordinator: coordinator,
+            isPrimaryInstance: true,
+            onOpenSettings: {},
+            onRediscover: { rediscoverCount += 1 }
+        )
+        #expect(hosting.created == 1)
+        #expect(hosting.handles.first?.autosaveName == TouchBarStatusItemController.autosaveName)
+        #expect(hosting.handles.first?.menu != nil)
+
+        var settings = coordinator.settings
+        settings.statusItemEnabled = false
+        coordinator.applySettings(settings)
+        controller.preferencesChanged()
+        #expect(hosting.removed == 1)
+        #expect(hosting.handles.isEmpty)
+    }
+
+    @Test func nonPrimaryDoesNotCreate() {
+        let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
+        let controller = TouchBarStatusItemController(hosting: hosting)
+        let coordinator = DockCoordinator()
+        controller.attach(
+            coordinator: coordinator,
+            isPrimaryInstance: false,
+            onOpenSettings: {},
+            onRediscover: {}
+        )
+        #expect(hosting.created == 0)
+    }
+
+    @Test func menuReflectsEnabledAndBlockReasonsAndRediscover() {
+        let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
+        let controller = TouchBarStatusItemController(hosting: hosting)
+        let coordinator = DockCoordinator()
+        var rediscoverCount = 0
+        controller.attach(
+            coordinator: coordinator,
+            isPrimaryInstance: true,
+            onOpenSettings: {},
+            onRediscover: { rediscoverCount += 1 }
+        )
+
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
+        coordinator.reconcile(
+            probe: TouchBarCapability.probe(
+                environment: FakeTBEnv(model: "Mac17,2", service: .notObserved),
+                runtime: FakeTBRuntime(),
+                route: nil
+            )
+        )
+        controller.refreshMenu()
+
+        let menu = hosting.handles.first?.menu
+        #expect(menu != nil)
+        let titles = menu?.items.map(\.title) ?? []
+        #expect(titles.contains(where: { $0.contains("啟用 Touch Bar Dock") }))
+        #expect(titles.contains(where: { $0.contains("硬體未知") || $0.contains("ABI") }))
+        let enableItem = menu?.items.first { $0.title == "啟用 Touch Bar Dock" }
+        #expect(enableItem?.state == .on)
+
+        let rediscover = menu?.items.first { $0.title == "重新探測" }
+        #expect(rediscover?.action == #selector(TouchBarStatusItemController.rediscover))
+        controller.rediscover()
+        #expect(rediscoverCount == 1)
+    }
+}
+
+@MainActor
+@Suite("MenuBarExtrasInstaller")
+struct MenuBarExtrasInstallerTests {
+    @Test func createsMonitorBeforeTouchBar() {
+        let monitorHost = RecordingStatusHosting(label: "monitor") { _ in }
+        let touchBarHost = RecordingStatusHosting(label: "touchBar") { _ in }
+        let installer = MenuBarExtrasInstaller(
+            monitorHosting: monitorHost,
+            touchBarHosting: touchBarHost
+        )
+        let suite = "test-extras-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: FakeSystemMonitorSampler()
+        )
+        let coordinator = DockCoordinator()
+        installer.install(
+            store: store,
+            preferences: preferences,
+            peerProvider: nil,
+            dockCoordinator: coordinator,
+            isPrimaryInstance: true,
+            onOpenDockSettings: {},
+            onRediscover: {}
+        )
+        #expect(installer.makeOrder == ["monitor", "touchBar"])
+    }
+}
+
+private struct FakeTBEnv: TouchBarEnvironmentReading {
+    var model: String?
+    var service: TouchBarService
+    func modelIdentifier() -> String? { model }
+    func serviceObservation() -> TouchBarService { service }
+}
+
+@MainActor
+private final class FakeTBRuntime: TouchBarRuntimeInspecting {
+    func frameworkState() -> TouchBarProbeState { .present }
+    func inspectSymbols() -> [TouchBarSymbolObservation] {
+        [
+            .init(
+                name: "presentSystemModalTouchBar:placement:systemTrayItemIdentifier:",
+                required: true,
+                state: .present,
+                typeEncoding: "v@:@@"
+            ),
+            .init(
+                name: "dismissSystemModalTouchBar:",
+                required: true,
+                state: .present,
+                typeEncoding: "v@:@"
+            ),
+        ]
+    }
+    func shutdown() {}
+}

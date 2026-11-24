@@ -53,6 +53,8 @@ final class AppState {
     let systemMonitor: SystemMonitorStore
     let systemMonitorOneShot: SystemMonitorOneShot
     let systemMonitorStatusItem: SystemMonitorStatusItemController
+    let touchBarStatusItem: TouchBarStatusItemController
+    let menuBarExtrasInstaller: MenuBarExtrasInstaller
     let systemSummaryResponder: SystemSummaryResponder
     let peerSystemSummaries: PeerSystemSummaryStore
     /// Shared Carbon hotkey dispatcher (window + Dock).
@@ -194,7 +196,10 @@ final class AppState {
                 dockCoordinator?.commitPendingPage()
             }
         )
-        let dockTouchBar = DockTouchBarController { [weak dockCoordinator] identity in
+        // Production bridge keeps abiRoute nil — M1 physical Touch Bar presentation unproven.
+        let dockTouchBar = DockTouchBarController(
+            bridge: TouchBarPrivateBridge(abiRoute: nil)
+        ) { [weak dockCoordinator] identity in
             Task { @MainActor in
                 _ = await dockCoordinator?.actionExecutor.perform(identity, availability: .available)
             }
@@ -208,9 +213,13 @@ final class AppState {
         _ = dockCoordinator.catalog.reload()
         do {
             let environment = TouchBarSystemEnvironment()
-            let bridge = TouchBarPrivateBridge()
+            let bridge = TouchBarPrivateBridge(abiRoute: nil)
             defer { bridge.shutdown() }
-            let report = TouchBarCapability.probe(environment: environment, runtime: bridge)
+            let report = TouchBarCapability.probe(
+                environment: environment,
+                runtime: bridge,
+                route: nil
+            )
             dockCoordinator.reconcile(probe: report)
             let conflicts = TouchBarConflictDetector.detectFromWorkspace()
             dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
@@ -279,8 +288,6 @@ final class AppState {
             sampler: SystemMonitorSampler()
         )
         systemMonitorOneShot = SystemMonitorOneShot()
-        systemMonitorStatusItem = SystemMonitorStatusItemController()
-        systemMonitorStatusItem.attach(store: systemMonitor, preferences: systemMonitorPreferences)
         systemSummaryResponder = SystemSummaryResponder(
             preferences: systemMonitorPreferences,
             oneShot: systemMonitorOneShot
@@ -293,6 +300,11 @@ final class AppState {
         systemMonitor.attachPeerSummaryRequester { [weak coordinator] in
             coordinator?.requestSystemSummaries()
         }
+        // Controllers exist now; install() runs after every stored property is initialized.
+        let extras = MenuBarExtrasInstaller(sharedSystemBar: true)
+        menuBarExtrasInstaller = extras
+        systemMonitorStatusItem = extras.monitorController
+        touchBarStatusItem = extras.touchBarController
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
         // 與光環境顧問共用同一份引擎 registry（設定頁只有一組引擎選擇）
@@ -443,6 +455,40 @@ final class AppState {
         cloudBackup.updateActivation()
         timeline.mark("cloudBackup.start")
 
+        // Menu-bar extras: monitor (2nd) then Touch Bar (3rd). Chorus MenuBarExtra stays 1st.
+        menuBarExtrasInstaller.install(
+            store: systemMonitor,
+            preferences: systemMonitorPreferences,
+            peerProvider: { [weak self] in
+                guard let self else { return [] }
+                let names = Dictionary(
+                    uniqueKeysWithValues: self.pairedPeers.peers.map { ($0.peerID, $0.deviceName) }
+                )
+                return self.peerSystemSummaries.active.map { entry in
+                    (
+                        peerID: entry.peerID,
+                        deviceName: names[entry.peerID] ?? entry.peerID,
+                        summary: entry.summary,
+                        ageSeconds: entry.ageSeconds
+                    )
+                }
+            },
+            dockCoordinator: dockCoordinator,
+            isPrimaryInstance: instance.name == nil,
+            onOpenDockSettings: { [weak self] in
+                self?.openDockSettingsRequested = true
+                NSApp.activate(ignoringOtherApps: true)
+                if #available(macOS 14.0, *) {
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                } else {
+                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                }
+            },
+            onRediscover: { [weak self] in
+                self?.refreshDockCapabilityProbe()
+            }
+        )
+
         timeline.finish()
         let info = Bundle.main.infoDictionary
         ChorusLog.app.notice(
@@ -454,12 +500,17 @@ final class AppState {
 
     func refreshDockCapabilityProbe() {
         let environment = TouchBarSystemEnvironment()
-        let bridge = TouchBarPrivateBridge()
+        let bridge = TouchBarPrivateBridge(abiRoute: nil)
         defer { bridge.shutdown() }
-        let report = TouchBarCapability.probe(environment: environment, runtime: bridge)
+        let report = TouchBarCapability.probe(
+            environment: environment,
+            runtime: bridge,
+            route: nil
+        )
         dockCoordinator.reconcile(probe: report)
         let conflicts = TouchBarConflictDetector.detectFromWorkspace()
         dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
+        touchBarStatusItem.refreshMenu()
     }
 
     private static func dockResultLabel(_ result: DockActionResult) -> String {

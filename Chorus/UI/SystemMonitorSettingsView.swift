@@ -114,7 +114,7 @@ struct SystemMonitorSettingsTab: View {
 
             Section("選單列第二項目") {
                 Toggle(
-                    "在選單列顯示第二個系統狀態項目（預設關）",
+                    "在選單列顯示系統狀態項目",
                     isOn: Binding(
                         get: { appState.systemMonitorPreferences.statusItem.enabled },
                         set: { newValue in
@@ -126,13 +126,16 @@ struct SystemMonitorSettingsTab: View {
                         }
                     )
                 )
-                Text("可選 1–2 項：CPU、GPU、記憶體、網路。macOS 26 可能需要在「系統設定 → 選單列」允許顯示。")
+                Text("標題可勾選 CPU、GPU、記憶體、磁碟、網路、電池、熱狀態；點一下展開詳細資料。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 statusItemMetricToggle("CPU", .cpu)
                 statusItemMetricToggle("GPU", .gpu)
                 statusItemMetricToggle("記憶體", .memory)
+                statusItemMetricToggle("磁碟", .disk)
                 statusItemMetricToggle("網路", .network)
+                statusItemMetricToggle("電池", .battery)
+                statusItemMetricToggle("熱狀態", .thermal)
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
         }
@@ -166,13 +169,7 @@ struct SystemMonitorSettingsTab: View {
                 }
             )
         )
-        .disabled(
-            !appState.systemMonitorPreferences.statusItem.enabled
-                || (
-                    !appState.systemMonitorPreferences.statusItem.metrics.contains(metric)
-                        && appState.systemMonitorPreferences.statusItem.metrics.count >= 2
-                )
-        )
+        .disabled(!appState.systemMonitorPreferences.statusItem.enabled)
     }
 
     private func metricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {
