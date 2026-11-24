@@ -93,10 +93,10 @@ final class SystemMonitorStore {
     }
 
     private func updatePeerPoll() {
-        let detailConsumer = statusItemDetailOpen
+        // b144: peer poll only while the status-item panel is open (main menu gone).
         let shouldPoll =
             preferences.enabled
-            && ((menuOpen && preferences.sectionExpanded) || detailConsumer)
+            && statusItemDetailOpen
             && preferences.showPeerSummaries
         if shouldPoll {
             if peerPollTask == nil {

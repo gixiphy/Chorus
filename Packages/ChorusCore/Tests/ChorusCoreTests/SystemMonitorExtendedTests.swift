@@ -114,12 +114,13 @@ struct SystemMonitorExtendedTests {
         {
             let inputs = SystemMonitorCadenceInputs(
                 enabled: true,
-                menuOpen: true,
-                sectionExpanded: true,
+                menuOpen: false,
+                sectionExpanded: false,
                 configuration: SystemMonitorConfiguration(
                     enabledMetrics: metrics,
                     interval: interval
-                )
+                ),
+                statusItemDetailOpen: true
             )
             guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
                 return nil
@@ -153,8 +154,8 @@ struct SystemMonitorExtendedTests {
         ) -> SystemMonitorSchedule? {
             let inputs = SystemMonitorCadenceInputs(
                 enabled: true,
-                menuOpen: true,
-                sectionExpanded: true,
+                menuOpen: false,
+                sectionExpanded: false,
                 configuration: SystemMonitorConfiguration(
                     enabledMetrics: metrics,
                     interval: interval
@@ -162,7 +163,8 @@ struct SystemMonitorExtendedTests {
                 statusItemEnabled: statusItem,
                 statusItemVisible: statusItem,
                 smcEnabled: smcEnabled,
-                smcBlocked: smcBlocked
+                smcBlocked: smcBlocked,
+                statusItemDetailOpen: !statusItem
             )
             guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
                 return nil

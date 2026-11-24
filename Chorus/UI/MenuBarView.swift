@@ -35,12 +35,15 @@ struct MenuBarView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     displaySection
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     WindowArrangementMenuSection()
-                    DockMenuSection()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     audioSection
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     AlertVolumeRow()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     AppVolumeSection()
-                    SystemMonitorMenuSection()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 2)
@@ -67,11 +70,9 @@ struct MenuBarView: View {
         .onAppear {
             crashNotice = CrashReportCollector.shared.unacknowledged
             appState.headsetBattery.menuVisibilityChanged(true)
-            appState.systemMonitor.menuVisibilityChanged(true)
         }
         .onDisappear {
             appState.headsetBattery.menuVisibilityChanged(false)
-            appState.systemMonitor.menuVisibilityChanged(false)
         }
     }
 

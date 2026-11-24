@@ -6,10 +6,11 @@ import Testing
 struct SystemMonitorCadenceTests {
     private func inputs(
         enabled: Bool = true,
-        menuOpen: Bool = true,
-        sectionExpanded: Bool = true,
+        menuOpen: Bool = false,
+        sectionExpanded: Bool = false,
         metrics: Set<SystemMonitorMetric> = SystemMonitorConfiguration.default.enabledMetrics,
-        interval: SystemMonitorInterval = .two
+        interval: SystemMonitorInterval = .two,
+        statusItemDetailOpen: Bool = true
     ) -> SystemMonitorCadenceInputs {
         SystemMonitorCadenceInputs(
             enabled: enabled,
@@ -18,15 +19,21 @@ struct SystemMonitorCadenceTests {
             configuration: SystemMonitorConfiguration(
                 enabledMetrics: metrics,
                 interval: interval
-            )
+            ),
+            statusItemDetailOpen: statusItemDetailOpen
         )
     }
 
     @Test func lifecycleRequiresAllConditions() {
         #expect(SystemMonitorCadence.plan(inputs(enabled: false)) == .idle)
-        #expect(SystemMonitorCadence.plan(inputs(menuOpen: false)) == .idle)
-        #expect(SystemMonitorCadence.plan(inputs(sectionExpanded: false)) == .idle)
+        #expect(SystemMonitorCadence.plan(inputs(statusItemDetailOpen: false)) == .idle)
         #expect(SystemMonitorCadence.plan(inputs(metrics: [])) == .idle)
+        // menuOpen / sectionExpanded alone must not create a consumer (b144).
+        #expect(SystemMonitorCadence.plan(inputs(
+            menuOpen: true,
+            sectionExpanded: true,
+            statusItemDetailOpen: false
+        )) == .idle)
         if case .active = SystemMonitorCadence.plan(inputs()) {
             // ok
         } else {

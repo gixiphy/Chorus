@@ -110,8 +110,10 @@ public enum SystemMonitorCadence {
     public static func plan(_ inputs: SystemMonitorCadenceInputs) -> SystemMonitorPlan {
         guard inputs.enabled else { return .idle }
 
-        // Detail popover counts as a full menu consumer (all enabled sources).
-        let menuConsumer = (inputs.menuOpen && inputs.sectionExpanded) || inputs.statusItemDetailOpen
+        // b144: main menu is no longer a monitor consumer; only the status-item
+        // detail popover schedules the full metric set. menuOpen / sectionExpanded
+        // remain on the inputs struct for API compatibility but are ignored here.
+        let menuConsumer = inputs.statusItemDetailOpen
         let statusConsumer = inputs.statusItemEnabled && inputs.statusItemVisible
         guard menuConsumer || statusConsumer else { return .idle }
 

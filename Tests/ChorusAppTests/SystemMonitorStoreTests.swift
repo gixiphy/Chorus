@@ -136,7 +136,7 @@ struct SystemMonitorStoreTests {
             sleep: { _ in try await Task.sleep(for: .seconds(60)) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         try? await Task.sleep(for: .milliseconds(20))
         #expect(store.isSampling == false)
         #expect(await sampler.callNames().isEmpty)
@@ -153,7 +153,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         let calls = await sampler.callNames()
         #expect(calls.first == "reset")
@@ -166,7 +166,7 @@ struct SystemMonitorStoreTests {
         #expect(store.isSampling)
     }
 
-    @Test func collapseStopsAndClearsSnapshot() async {
+    @Test func closingDetailStopsAndClearsSnapshot() async {
         let (prefs, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let sampler = FakeSystemMonitorSampler()
@@ -177,12 +177,11 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         let before = await sampler.callNames().count
 
-        prefs.sectionExpanded = false
-        store.preferencesChanged()
+        store.statusItemDetailChanged(open: false)
         #expect(store.isSampling == false)
         #expect(store.snapshot == nil)
 
@@ -202,9 +201,9 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
-        store.menuVisibilityChanged(false)
+        store.statusItemDetailChanged(open: false)
         #expect(store.isSampling == false)
         #expect(store.snapshot == nil)
     }
@@ -219,7 +218,7 @@ struct SystemMonitorStoreTests {
             sleep: { _ in try await Task.sleep(for: .seconds(60)) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         try? await Task.sleep(for: .milliseconds(20))
         #expect(store.isSampling == false)
         #expect(await sampler.callNames().isEmpty)
@@ -237,9 +236,9 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
-        store.menuVisibilityChanged(false)
+        store.statusItemDetailChanged(open: false)
         #expect(store.snapshot == nil)
         await sampler.releaseSample()
         try? await Task.sleep(for: .milliseconds(30))
@@ -250,7 +249,7 @@ struct SystemMonitorStoreTests {
         #expect(await sampler.callNames().count == after)
     }
 
-    @Test func reexpandResetsAndSamplesDiskAgain() async {
+    @Test func reopeningDetailResetsAndSamplesDiskAgain() async {
         let (prefs, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let sampler = FakeSystemMonitorSampler()
@@ -261,12 +260,10 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
-        prefs.sectionExpanded = false
-        store.preferencesChanged()
-        prefs.sectionExpanded = true
-        store.preferencesChanged()
+        store.statusItemDetailChanged(open: false)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 4)
         let calls = await sampler.callNames()
         let resets = calls.filter { $0 == "reset" }
@@ -285,7 +282,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         prefs.configuration = SystemMonitorConfiguration(
             enabledMetrics: prefs.configuration.enabledMetrics,
@@ -309,7 +306,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         #expect(store.snapshot?.gpu != nil)
 
@@ -338,7 +335,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { clock.value() }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2) // reset + first sample (disk due)
         let before = await sampler.callNames().count
         clock.now = 2
@@ -358,7 +355,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         store.preferencesChanged()
         try? await Task.sleep(for: .milliseconds(20))
@@ -377,7 +374,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         let calls = await sampler.callNames()
         #expect(calls.contains(where: { $0.contains("smc") }))
@@ -413,7 +410,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         prefs.smcEnabled = false
         store.preferencesChanged()
@@ -434,7 +431,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         prefs.smcEnabled = true
         store.preferencesChanged()
@@ -454,7 +451,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         prefs.enabled = false
         store.preferencesChanged()
@@ -474,7 +471,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         prefs.smcEnabled = false
         store.preferencesChanged()
@@ -513,7 +510,7 @@ struct SystemMonitorStoreTests {
         )
         store.attachPeerSummaryRequester { requests += 1 }
         #expect(requests == 0)
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         #expect(requests == 1)
         prefs.showPeerSummaries = false
         store.preferencesChanged()
@@ -542,7 +539,7 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.menuVisibilityChanged(true)
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         #expect(store.smcUnavailable == true)
         ticker.releaseOne()

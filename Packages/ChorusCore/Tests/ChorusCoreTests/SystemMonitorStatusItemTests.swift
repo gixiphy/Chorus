@@ -85,8 +85,7 @@ struct SystemMonitorStatusItemTests {
         #expect(SystemMonitorCadence.plan(off) == .idle)
 
         var both = base
-        both.menuOpen = true
-        both.sectionExpanded = true
+        both.statusItemDetailOpen = true
         both.statusItemOccluded = true
         both.configuration.interval = .one
         guard case .active(let union) = SystemMonitorCadence.plan(both) else {
