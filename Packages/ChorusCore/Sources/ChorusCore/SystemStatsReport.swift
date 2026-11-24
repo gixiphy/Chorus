@@ -378,9 +378,3 @@ public struct SystemStatsReport: Sendable, Equatable, Codable {
     }
 }
 
-extension SystemMonitorMetric {
-    /// M1 seven metrics used by peer summary / one-shot defaults.
-    public static let peerSummaryMetrics: Set<SystemMonitorMetric> = [
-        .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
-    ]
-}

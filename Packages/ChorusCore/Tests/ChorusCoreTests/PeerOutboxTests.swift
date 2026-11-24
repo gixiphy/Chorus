@@ -98,6 +98,47 @@ struct PeerOutboxTests {
         _ = outbox.dequeue()
         #expect(outbox.byteCount == 200)
     }
+
+    @Test("Consecutive system summaries keep only the newest")
+    func systemSummaryCoalesces() {
+        var outbox = PeerOutbox()
+        let first = SystemSummary(sampledAt: Date(timeIntervalSince1970: 1), cpu: 1)
+        let second = SystemSummary(sampledAt: Date(timeIntervalSince1970: 2), cpu: 2)
+        #expect(outbox.enqueue(Envelope(msg: .systemSummary(first)), size: 40) == .queued)
+        #expect(outbox.enqueue(Envelope(msg: .systemSummary(second)), size: 40) == .merged)
+        #expect(outbox.count == 1)
+        guard case let .systemSummary(kept) = outbox.dequeue()?.msg else {
+            Issue.record("expected systemSummary")
+            return
+        }
+        #expect(kept.cpu == 2)
+    }
+
+    @Test("System summary does not merge across a non-replaceable barrier")
+    func systemSummaryRespectsBarrier() {
+        var outbox = PeerOutbox()
+        let early = SystemSummary(sampledAt: Date(timeIntervalSince1970: 1), cpu: 1)
+        let late = SystemSummary(sampledAt: Date(timeIntervalSince1970: 2), cpu: 2)
+        #expect(outbox.enqueue(Envelope(msg: .systemSummary(early)), size: 40) == .queued)
+        #expect(outbox.enqueue(Envelope(msg: .command(Command(key: brightness, value: 0.5))), size: 50) == .queued)
+        #expect(outbox.enqueue(Envelope(msg: .systemSummary(late)), size: 40) == .queued)
+        #expect(outbox.count == 3)
+        let messages = drain(&outbox)
+        guard case let .systemSummary(first) = messages[0] else {
+            Issue.record("expected early summary")
+            return
+        }
+        #expect(first.cpu == 1)
+        guard case .command = messages[1] else {
+            Issue.record("barrier lost")
+            return
+        }
+        guard case let .systemSummary(second) = messages[2] else {
+            Issue.record("expected late summary")
+            return
+        }
+        #expect(second.cpu == 2)
+    }
 }
 
 /// 逐裝置目錄的佇列分類。

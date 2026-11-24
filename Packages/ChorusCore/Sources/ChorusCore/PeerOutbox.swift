@@ -35,6 +35,10 @@ public struct PeerOutbox: Sendable {
         case directory
         /// 逐端點現值：同一個 (類型, 裝置, 能力) 只留最新一筆。
         case endpoint(kind: String, deviceID: String, capability: String)
+        /// 系統摘要：佇列裡只留最新一份。
+        case systemSummary
+        /// 系統摘要查詢：只留最新一份。
+        case systemSummaryQuery
 
         /// 目錄與其他 slot 之間是**雙向**的順序屏障。
         ///
@@ -112,6 +116,8 @@ public struct PeerOutbox: Sendable {
             )
         // 指令、結果與目錄查詢都不可取代：每一則都有 id，合併掉就是丟了
         // 一次操作或一次回覆。
+        case .systemSummary: .systemSummary
+        case .systemSummaryQuery: .systemSummaryQuery
         case .hello, .command, .fullState, .setDeviceOffset, .stateQuery,
              .deviceDirectoryQuery, .endpointCommand, .endpointCommandResult: nil
         }

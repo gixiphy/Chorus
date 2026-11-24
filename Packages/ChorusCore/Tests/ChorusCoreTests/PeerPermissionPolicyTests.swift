@@ -79,4 +79,11 @@ struct PeerPermissionPolicyTests {
         let decoded = try JSONDecoder().decode(PeerPermissionPolicy.self, from: JSONEncoder().encode(policy))
         #expect(decoded == policy)
     }
+
+    @Test("System summary messages stay allow under view-only")
+    func systemSummaryAlwaysAllow() {
+        let policy = PeerPermissionPolicy(acceptsSync: false, allowedControls: [])
+        #expect(policy.admission(for: .systemSummaryQuery(SystemSummaryQuery())) == .allow)
+        #expect(policy.admission(for: .systemSummary(SystemSummary(sampledAt: Date()))) == .allow)
+    }
 }

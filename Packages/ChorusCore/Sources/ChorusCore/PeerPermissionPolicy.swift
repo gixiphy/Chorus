@@ -61,7 +61,9 @@ public struct PeerPermissionPolicy: Codable, Sendable, Equatable {
             }
             return .allow
         case .hello, .ping, .pong, .stateQuery, .stateReport,
-             .deviceDirectoryQuery, .deviceDirectory, .endpointState, .endpointCommandResult:
+             .deviceDirectoryQuery, .deviceDirectory, .endpointState, .endpointCommandResult,
+             .systemSummaryQuery, .systemSummary:
+            // 純資訊：回覆與否由本機 SystemSummaryResponder 偏好決定。
             return .allow
         }
     }

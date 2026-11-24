@@ -42,6 +42,12 @@ public enum SyncMessage: Codable, Sendable {
     case endpointCommand(EndpointCommand)
     /// 指令結果（對應 `EndpointCommand.id`）。
     case endpointCommandResult(EndpointCommandResult)
+
+    // MARK: - 系統摘要（需雙方 hello 宣告 systemSummary.v1；協定版本不動）
+    /// 要求對方回報數字系統摘要。
+    case systemSummaryQuery(SystemSummaryQuery)
+    /// 數字系統摘要回覆（純資訊，不含行程名／SSID）。
+    case systemSummary(SystemSummary)
 }
 
 /// 「你現在的亮度／音量是多少？」——遙控滑桿要顯示對方的實際值，
