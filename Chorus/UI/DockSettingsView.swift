@@ -268,22 +268,32 @@ struct DockModifierPairSettingsSection: View {
     var coordinator: DockCoordinator
     @Binding var statusMessage: String
 
+    /// Binding the formal picker writes through. Apply happens in `set` so both
+    /// real Toggle interaction and effect-test flips take the same path;
+    /// `.constant` makes `set` a no-op and leaves the registrar unchanged.
+    private var pickerModifiers: Binding<DockShortcutModifiers> {
+        Binding(
+            get: { draftModifiers },
+            set: { newValue in
+                draftModifiers = newValue
+                switch DockSettingsModifierApplier.apply(
+                    newValue,
+                    settings: settings,
+                    coordinator: coordinator
+                ) {
+                case .applied:
+                    statusMessage = "已套用"
+                case .rejectedInvalidCount:
+                    statusMessage = "需要恰好兩個"
+                }
+            }
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModifierPairPicker(modifiers: $draftModifiers)
+            ModifierPairPicker(modifiers: pickerModifiers)
                 .onAppear { draftModifiers = settings.dock.shortcutModifiers }
-                .onChange(of: draftModifiers) { _, newValue in
-                    switch DockSettingsModifierApplier.apply(
-                        newValue,
-                        settings: settings,
-                        coordinator: coordinator
-                    ) {
-                    case .applied:
-                        statusMessage = "已套用"
-                    case .rejectedInvalidCount:
-                        statusMessage = "需要恰好兩個"
-                    }
-                }
                 .onChange(of: settings.dock.shortcutModifiers) { _, newValue in
                     if draftModifiers != newValue {
                         draftModifiers = newValue
@@ -295,12 +305,25 @@ struct DockModifierPairSettingsSection: View {
                     .font(.caption)
                     .foregroundStyle(statusMessage.contains("恰好") ? Color.orange : Color.secondary)
                     .accessibilityIdentifier("dock-modifier-status")
+                    .accessibilityLabel(statusMessage)
+                    .accessibilityValue(statusMessage)
+                    // Probe lives on the Text — removing the Text drops the token.
+                    .chorusRenderProbe("dock-modifier-status:\(statusMessage)")
             }
         }
         .chorusRenderProbe("dock-modifier-section-present")
-        // Emitted from the formal section body — empty until onChange writes a message.
-        .chorusRenderProbe("dock-modifier-status:\(statusMessage)")
     }
+}
+
+/// Write the formal picker's `@Binding` from effect tests (not an outer draft host).
+/// `.constant` makes `set` a no-op; removing the picker clears the hook.
+@MainActor
+enum DockModifierPickerTesting {
+    static var set: ((DockShortcutModifiers) -> Void)?
+}
+
+enum DockModifierPickerKey: String {
+    case control, option, command, shift
 }
 
 struct ModifierPairPicker: View {
@@ -308,13 +331,36 @@ struct ModifierPairPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("Control", isOn: $modifiers.control)
-            Toggle("Option", isOn: $modifiers.option)
-            Toggle("Command", isOn: $modifiers.command)
-            Toggle("Shift", isOn: $modifiers.shift)
+            modifierToggle("Control", key: .control, isOn: $modifiers.control)
+            modifierToggle("Option", key: .option, isOn: $modifiers.option)
+            modifierToggle("Command", key: .command, isOn: $modifiers.command)
+            modifierToggle("Shift", key: .shift, isOn: $modifiers.shift)
             Text(modifiers.isValidPair ? "組合有效" : "需要恰好兩個")
                 .font(.caption2)
                 .foregroundStyle(modifiers.isValidPair ? Color.secondary : Color.orange)
+                .accessibilityIdentifier("dock-modifier-pair-hint")
+                .chorusRenderProbe(
+                    "dock-modifier-pair-hint:\(modifiers.isValidPair ? "組合有效" : "需要恰好兩個")"
+                )
         }
+        .onAppear {
+            DockModifierPickerTesting.set = { newValue in
+                modifiers = newValue
+            }
+        }
+        .onDisappear {
+            DockModifierPickerTesting.set = nil
+        }
+    }
+
+    private func modifierToggle(
+        _ title: String,
+        key: DockModifierPickerKey,
+        isOn: Binding<Bool>
+    ) -> some View {
+        Toggle(title, isOn: isOn)
+            .toggleStyle(.checkbox)
+            .accessibilityIdentifier("dock-modifier-toggle-\(key.rawValue)")
+            .accessibilityLabel(title)
     }
 }

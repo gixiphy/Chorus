@@ -53,6 +53,16 @@ struct SystemMonitorDetailView: View {
         "每 \(seconds) 秒更新"
     }
 
+    /// Preference published by the formal footer `Text` so effect tests can read
+    /// the drawn interval string without relying on a sibling probe token alone.
+    struct FooterIntervalPreferenceKey: PreferenceKey {
+        static let defaultValue: String = ""
+        static func reduce(value: inout String, nextValue: () -> String) {
+            let next = nextValue()
+            if !next.isEmpty { value = next }
+        }
+    }
+
     var body: some View {
         if enabled {
             if let onToggleExpanded {
@@ -323,17 +333,29 @@ struct SystemMonitorDetailView: View {
             }
             .buttonStyle(.plain)
             Spacer()
-            Text(Self.footerIntervalText(seconds: updateIntervalSeconds))
+            footerIntervalLabel
                 .font(SystemMonitorPanelDesign.Text.caption)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                .accessibilityIdentifier("monitor-footer-interval")
-                .chorusRenderProbe(
-                    "monitor-footer-interval:\(Self.footerIntervalText(seconds: updateIntervalSeconds))"
-                )
         }
         .padding(.horizontal, SystemMonitorPanelDesign.Space.s)
         .padding(.vertical, SystemMonitorPanelDesign.Space.xs)
         .chorusRenderProbe("monitor-footer-present")
+    }
+
+    /// Footer interval `Text` — probe and preference share the same string as the label.
+    /// Shadowing `updateIntervalSeconds` only for this Text (probe outside) fails preference reads.
+    @ViewBuilder
+    private var footerIntervalLabel: some View {
+        let intervalText = Self.footerIntervalText(seconds: updateIntervalSeconds)
+        Text(intervalText)
+            .accessibilityIdentifier("monitor-footer-interval")
+            .accessibilityLabel(intervalText)
+            .accessibilityValue(intervalText)
+            .chorusRenderProbe("monitor-footer-interval:\(intervalText)")
+            .preference(
+                key: FooterIntervalPreferenceKey.self,
+                value: intervalText
+            )
     }
 
     private var smcHeadline: String {

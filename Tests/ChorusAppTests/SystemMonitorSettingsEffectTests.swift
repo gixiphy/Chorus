@@ -166,24 +166,100 @@ struct SystemMonitorSettingsEffectTests {
             preferences: preferences,
             sampler: FakeSystemMonitorSampler()
         )
-        let five = await collectPopoverTokens(
+        let sink = ChorusRenderProbeSink()
+        let footerReader = FooterIntervalReader()
+        let root = SystemMonitorPopoverRoot(
             store: store,
             preferences: preferences,
-            waitFor: "monitor-footer-interval:每 5 秒更新"
+            peerProvider: nil,
+            onOpenSettings: {}
         )
-        #expect(five.contains("monitor-footer-present"))
-        #expect(five.contains("monitor-footer-interval:每 5 秒更新"))
+        let hosting = NSHostingView(
+            rootView: ChorusRenderProbeHost(
+                sink: sink,
+                content: root.onPreferenceChange(
+                    SystemMonitorDetailView.FooterIntervalPreferenceKey.self
+                ) { footerReader.value = $0 }
+            )
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 340, height: 520)
+        )
+        defer { window.close() }
+
+        // Preference is published by the formal footer Text — a probe left outside a
+        // shadowed `let updateIntervalSeconds = 2` Text scope still says 5s/1s.
+        let fiveText = await waitForFooterInterval(
+            reader: footerReader,
+            sink: sink,
+            hosting: hosting,
+            expected: "每 5 秒更新"
+        )
+        #expect(sink.tokens.contains("monitor-footer-present"))
+        #expect(fiveText == "每 5 秒更新")
+        #expect(footerReader.value == "每 5 秒更新")
 
         configuration.interval = .one
         preferences.configuration = configuration
-        let one = await collectPopoverTokens(
+        sink.reset()
+        footerReader.value = ""
+        let oneRoot = SystemMonitorPopoverRoot(
             store: store,
             preferences: preferences,
-            waitFor: "monitor-footer-interval:每 1 秒更新"
+            peerProvider: nil,
+            onOpenSettings: {}
         )
-        #expect(one.contains("monitor-footer-present"))
-        #expect(one.contains("monitor-footer-interval:每 1 秒更新"))
-        #expect(!one.contains("monitor-footer-interval:每 5 秒更新"))
+        hosting.rootView = ChorusRenderProbeHost(
+            sink: sink,
+            content: oneRoot.onPreferenceChange(
+                SystemMonitorDetailView.FooterIntervalPreferenceKey.self
+            ) { footerReader.value = $0 }
+        )
+        hosting.layoutSubtreeIfNeeded()
+        let oneText = await waitForFooterInterval(
+            reader: footerReader,
+            sink: sink,
+            hosting: hosting,
+            expected: "每 1 秒更新"
+        )
+        #expect(oneText == "每 1 秒更新")
+        #expect(footerReader.value == "每 1 秒更新")
+        #expect(oneText != "每 5 秒更新")
+        #expect(oneText != "每 2 秒更新")
+        #expect(footerReader.value != "每 2 秒更新")
+    }
+
+    @MainActor
+    private final class FooterIntervalReader {
+        var value: String = ""
+    }
+
+    private func waitForFooterInterval(
+        reader: FooterIntervalReader,
+        sink: ChorusRenderProbeSink,
+        hosting: NSView,
+        expected: String
+    ) async -> String? {
+        for _ in 0..<120 {
+            if reader.value == expected { return reader.value }
+            let ax = AccessibilityRenderProbe.value(
+                forIdentifier: "monitor-footer-interval",
+                in: hosting
+            )
+            if ax == expected { return ax }
+            if sink.tokens.contains("monitor-footer-interval:\(expected)"),
+               reader.value == expected
+            {
+                return reader.value
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        if reader.value == expected { return reader.value }
+        return AccessibilityRenderProbe.value(forIdentifier: "monitor-footer-interval", in: hosting)
+            ?? (reader.value.isEmpty ? nil : reader.value)
     }
 
     @Test("desktopWidgetToggle")
@@ -251,7 +327,7 @@ struct SystemMonitorSettingsEffectTests {
     }
 
     @Test("smcToggleSwitchesTempColumnSource")
-    func smcToggleSwitchesTempColumnSource() async {
+    func smcToggleSwitchesTempColumnSource() async throws {
         let (preferences, suite) = makePreferences(metrics: [.cpu, .thermal])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         preferences.smcEnabled = true
@@ -277,9 +353,14 @@ struct SystemMonitorSettingsEffectTests {
             sleep: { try await ticker.sleep($0) },
             now: { clock.value() }
         )
-        let statusHosting = EffectFakeStatusHosting()
-        let statusItem = SystemMonitorStatusItemController(hosting: statusHosting)
+        // Real NSStatusItem path so assertions read formal button hosting text —
+        // EffectFakeStatusHandle.title alone would still pass without addSubview.
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         statusItem.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.thermal])
+            statusItem.preferencesChanged()
+        }
 
         store.statusItemVisibilityChanged(visible: true, occluded: false)
         store.statusItemDetailChanged(open: true)
@@ -295,6 +376,20 @@ struct SystemMonitorSettingsEffectTests {
         #expect(store.snapshot?.smc?.temperatures.first?.celsius == 52)
         #expect(store.isSampling)
 
+        // Post-close sample must merge a *new* temperature. Keeping 52°C forever
+        // would hide a merge that drops SMC fields and retains the pre-close value.
+        await sampler.setSampleResult(SystemMonitorPartial(
+            power: .sampled(PowerReading(
+                hasInternalBattery: false,
+                battery: nil,
+                thermal: .fair
+            )),
+            smc: .sampled(.reading(SMCReading(
+                temperatures: [SMCTemperature(key: "Tc0P", celsius: 53)],
+                fans: []
+            )))
+        ))
+
         clock.now = 30
         var postClose: [SystemMonitorRequest] = []
         for _ in 0..<60 {
@@ -303,23 +398,46 @@ struct SystemMonitorSettingsEffectTests {
             let all = await sampler.recordedRequests()
             if all.count > requestsAtClose {
                 postClose = Array(all.suffix(all.count - requestsAtClose))
-                if postClose.contains(where: { $0.sources.contains(.smc) }) { break }
+                if postClose.contains(where: { $0.sources.contains(.smc) }),
+                   store.snapshot?.smc?.temperatures.first?.celsius == 53
+                {
+                    break
+                }
             }
         }
         #expect(!postClose.isEmpty)
         #expect(postClose.contains(where: { $0.sources.contains(.smc) }))
-        #expect(store.snapshot?.smc?.temperatures.first?.celsius == 52)
+        #expect(store.snapshot?.smc?.temperatures.first?.celsius == 53)
 
         statusItem.preferencesChanged()
+        let button = try #require(statusItem.statusItemButtonForTesting())
+        for _ in 0..<40 {
+            // displayedTitleForTesting reads hosting.rootView — empty if addSubview removed.
+            if statusItem.displayedTitleForTesting().contains("53°C") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+            button.layoutSubtreeIfNeeded()
+        }
         let hotTitle = statusItem.displayedTitleForTesting()
-        #expect(hotTitle.contains("52°C"))
+        #expect(hotTitle.contains("53°C"))
+        #expect(!hotTitle.contains("52°C"))
+        #expect(button.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> })
 
         preferences.smcEnabled = false
         store.preferencesChanged()
         statusItem.preferencesChanged()
+        for _ in 0..<40 {
+            let title = statusItem.displayedTitleForTesting()
+            if title.contains("偏高"), !title.contains("°") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+            button.layoutSubtreeIfNeeded()
+        }
         let coolTitle = statusItem.displayedTitleForTesting()
         #expect(coolTitle.contains("偏高"))
         #expect(!coolTitle.contains("°"))
+        #expect(!coolTitle.contains("53"))
+        #expect(button.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> })
     }
 
     @Test("sharePeerSummaryGatesResponder")
@@ -354,36 +472,3 @@ struct SystemMonitorSettingsEffectTests {
     }
 }
 
-@MainActor
-private final class EffectFakeStatusHandle: StatusItemHandle {
-    var title: String = ""
-    var buttonWindow: NSWindow? { nil }
-    var autosaveName: String?
-    private var target: AnyObject?
-    private var action: Selector?
-
-    func setButtonAction(target: AnyObject?, action: Selector?) {
-        self.target = target
-        self.action = action
-    }
-
-    func performClick() {
-        guard let target, let action else { return }
-        _ = target.perform(action)
-    }
-}
-
-@MainActor
-private final class EffectFakeStatusHosting: StatusItemHosting {
-    private(set) var handles: [EffectFakeStatusHandle] = []
-
-    func make() -> StatusItemHandle {
-        let handle = EffectFakeStatusHandle()
-        handles.append(handle)
-        return handle
-    }
-
-    func remove(_ handle: StatusItemHandle) {
-        handles.removeAll { $0 === handle }
-    }
-}

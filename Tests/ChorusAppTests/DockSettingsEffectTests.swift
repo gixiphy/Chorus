@@ -192,11 +192,10 @@ struct DockSettingsEffectTests {
         let expectedControlOption = DockShortcutController.carbonModifiers(.controlOption)
         #expect(registeredModifiers.allSatisfy { $0 == expectedControlOption })
 
-        // Drive the formal DockSettingsView controls (not a parallel section host).
-        let host = DockModifierDraftHost(draft: state.settings.dock.shortcutModifiers)
+        // Formal DockSettingsView only — operate drawn toggles, never assign draft.
         let sink = ChorusRenderProbeSink()
         let hosting = NSHostingView(
-            rootView: FormalDockSettingsProbeHost(host: host, sink: sink, state: state)
+            rootView: FormalDockSettingsProbeHost(sink: sink, state: state)
         )
         let window = AccessibilityRenderProbe.attachToWindow(
             hosting,
@@ -206,10 +205,9 @@ struct DockSettingsEffectTests {
 
         let next = DockShortcutModifiers(control: false, option: true, command: true, shift: false)
         #expect(next.isValidPair)
-        host.draft = next
-        for _ in 0..<80 {
-            if state.settings.dock.shortcutModifiers == next,
-               sink.tokens.contains("dock-modifier-status:已套用")
+        for _ in 0..<40 {
+            if AccessibilityRenderProbe.containsIdentifier("dock-modifier-status", in: hosting)
+                || sink.tokens.contains("dock-modifier-section-present")
             {
                 break
             }
@@ -217,11 +215,34 @@ struct DockSettingsEffectTests {
             try? await Task.sleep(for: .milliseconds(5))
             hosting.layoutSubtreeIfNeeded()
         }
+        // Formal picker must be mounted; write through its Binding (not host.draft).
+        for _ in 0..<40 {
+            if sink.tokens.contains("dock-modifier-section-present"),
+               DockModifierPickerTesting.set != nil
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        #expect(sink.tokens.contains("dock-modifier-section-present"))
+        let setModifiers = try #require(DockModifierPickerTesting.set)
+        setModifiers(next)
+        for _ in 0..<100 {
+            if state.settings.dock.shortcutModifiers == next,
+               sink.tokens.contains("dock-modifier-status:已套用")
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
 
         #expect(state.settings.dock.shortcutModifiers == next)
         #expect(state.dockCoordinator.settings.shortcutModifiers == next)
-        #expect(sink.tokens.contains("dock-modifier-section-present"))
-        #expect(host.message == "已套用")
+        // Probe is attached to Text(statusMessage) — removing that Text drops this token.
         #expect(sink.tokens.contains("dock-modifier-status:已套用"))
         let expectedNext = DockShortcutController.carbonModifiers(next)
         #expect(registeredModifiers.contains(expectedNext))
@@ -265,10 +286,9 @@ struct DockSettingsEffectTests {
         let unregisterBefore = unregisterCount
         #expect(registeredBefore > 0)
 
-        let host = DockModifierDraftHost(draft: state.settings.dock.shortcutModifiers)
         let sink = ChorusRenderProbeSink()
         let hosting = NSHostingView(
-            rootView: FormalDockSettingsProbeHost(host: host, sink: sink, state: state)
+            rootView: FormalDockSettingsProbeHost(sink: sink, state: state)
         )
         let window = AccessibilityRenderProbe.attachToWindow(
             hosting,
@@ -278,18 +298,38 @@ struct DockSettingsEffectTests {
 
         let invalid = DockShortcutModifiers(control: true, option: true, command: true, shift: false)
         #expect(!invalid.isValidPair)
-        host.draft = invalid
-        for _ in 0..<80 {
-            if sink.tokens.contains("dock-modifier-status:需要恰好兩個") { break }
+        for _ in 0..<40 {
+            if sink.tokens.contains("dock-modifier-section-present") { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
             hosting.layoutSubtreeIfNeeded()
         }
+        for _ in 0..<40 {
+            if sink.tokens.contains("dock-modifier-section-present"),
+               DockModifierPickerTesting.set != nil
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        let setModifiers = try #require(DockModifierPickerTesting.set)
+        setModifiers(invalid)
+        for _ in 0..<100 {
+            if sink.tokens.contains("dock-modifier-status:需要恰好兩個") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
 
-        // Message must appear on the formal page render — parallel host.message alone fails.
+        // Both hints are Text-mounted probes — removing those Texts drops the tokens.
         #expect(sink.tokens.contains("dock-modifier-section-present"))
-        #expect(host.message == "需要恰好兩個")
-        #expect(sink.tokens.contains("dock-modifier-status:需要恰好兩個"))
+        #expect(
+            sink.tokens.contains("dock-modifier-status:需要恰好兩個")
+                || sink.tokens.contains("dock-modifier-pair-hint:需要恰好兩個")
+        )
+        #expect(sink.tokens.contains("dock-modifier-pair-hint:需要恰好兩個"))
         #expect(state.settings.dock.shortcutModifiers == .controlOption)
         #expect(state.dockCoordinator.settings.shortcutModifiers == .controlOption)
         #expect(registeredModifiers.count == registeredBefore)
@@ -329,28 +369,16 @@ struct DockSettingsEffectTests {
     }
 }
 
-@MainActor
-@Observable
-private final class DockModifierDraftHost {
-    var draft: DockShortcutModifiers
-    var message: String = ""
-    init(draft: DockShortcutModifiers) { self.draft = draft }
-}
-
-/// Hosts the formal `DockSettingsView` with observable draft bindings.
+/// Hosts the formal `DockSettingsView` (no injected draft — tests must drive UI controls).
 private struct FormalDockSettingsProbeHost: View {
-    @Bindable var host: DockModifierDraftHost
     var sink: ChorusRenderProbeSink
     var state: AppState
 
     var body: some View {
         ChorusRenderProbeHost(
             sink: sink,
-            content: DockSettingsView(
-                draftModifiers: $host.draft,
-                statusMessage: $host.message
-            )
-            .environment(state)
+            content: DockSettingsView()
+                .environment(state)
         )
     }
 }

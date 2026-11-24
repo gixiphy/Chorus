@@ -292,9 +292,24 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
-    /// Title string `refreshTitle()` last wrote into the status-item handle (test seam).
+    /// Title string last shown on the status item (test seam).
+    /// Prefers text from the formal `NSHostingView` stacked on the real button so
+    /// removing `button.addSubview(hosting)` fails effect tests that read this.
     func displayedTitleForTesting() -> String {
-        handle?.title ?? ""
+        if let button = (handle as? NSStatusItemHandle)?.item.button {
+            let hosted = button.subviews.compactMap { $0 as? NSHostingView<SystemMonitorStatusItemView> }
+            if let hosting = hosted.first {
+                return hosting.rootView.columns
+                    .map { "\($0.header) \($0.value)" }
+                    .joined(separator: " · ")
+            }
+        }
+        return handle?.title ?? ""
+    }
+
+    /// Real menu-bar button hosting the stacked columns (nil for fake test handles).
+    func statusItemButtonForTesting() -> NSButton? {
+        (handle as? NSStatusItemHandle)?.item.button
     }
 
     /// Test seam: stacked columns currently shown.
