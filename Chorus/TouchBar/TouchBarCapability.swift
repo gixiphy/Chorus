@@ -43,6 +43,39 @@ protocol TouchBarEnvironmentReading {
     func serviceObservation() -> TouchBarService
 }
 
+/// Fallible running-application name source for service observation.
+/// Production wraps `NSWorkspace`; tests inject failures so `.unknown` is reachable.
+protocol TouchBarRunningApplicationReading {
+    /// Returns candidate process/app names. Throws when the underlying read fails.
+    func runningApplicationNames() throws -> [String]
+}
+
+enum TouchBarRunningApplicationReadError: Error, Equatable {
+    case enumerationFailed
+}
+
+struct TouchBarWorkspaceRunningApps: TouchBarRunningApplicationReading {
+    func runningApplicationNames() throws -> [String] {
+        // `NSWorkspace.runningApplications` itself does not throw today; keep this
+        // seam so a future/platform failure maps to `.unknown` instead of crashing.
+        let apps = NSWorkspace.shared.runningApplications
+        var names: [String] = []
+        names.reserveCapacity(apps.count * 3)
+        for app in apps {
+            if let localized = app.localizedName {
+                names.append(localized)
+            }
+            if let executable = app.executableURL?.deletingPathExtension().lastPathComponent {
+                names.append(executable)
+            }
+            if let bundle = app.bundleURL?.deletingPathExtension().lastPathComponent {
+                names.append(bundle)
+            }
+        }
+        return names
+    }
+}
+
 @MainActor
 protocol TouchBarRuntimeInspecting {
     func frameworkState() -> TouchBarProbeState
@@ -57,6 +90,12 @@ struct TouchBarSystemEnvironment: TouchBarEnvironmentReading {
         "ControlStrip",
     ]
 
+    var runningApplications: any TouchBarRunningApplicationReading
+
+    init(runningApplications: any TouchBarRunningApplicationReading = TouchBarWorkspaceRunningApps()) {
+        self.runningApplications = runningApplications
+    }
+
     func modelIdentifier() -> String? {
         var size = 0
         guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else {
@@ -70,16 +109,14 @@ struct TouchBarSystemEnvironment: TouchBarEnvironmentReading {
     }
 
     func serviceObservation() -> TouchBarService {
-        let apps = NSWorkspace.shared.runningApplications
-        for app in apps {
-            let names = [
-                app.localizedName,
-                app.executableURL?.deletingPathExtension().lastPathComponent,
-                app.bundleURL?.deletingPathExtension().lastPathComponent,
-            ].compactMap { $0 }
-            if names.contains(where: { Self.candidateServiceNames.contains($0) }) {
-                return .observed
-            }
+        let names: [String]
+        do {
+            names = try runningApplications.runningApplicationNames()
+        } catch {
+            return .unknown
+        }
+        if names.contains(where: { Self.candidateServiceNames.contains($0) }) {
+            return .observed
         }
         return .notObserved
     }

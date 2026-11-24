@@ -12,6 +12,45 @@ protocol TouchBarSelectorInspecting {
     func typeEncoding(className: String, selectorName: String) -> String?
 }
 
+/// Seam that would invoke private present/dismiss entry points.
+/// Production never calls through this until ABI is verified; fakes count attempts.
+@MainActor
+protocol TouchBarPrivateInvoking: AnyObject {
+    /// Incremented immediately before any private present/dismiss call.
+    var invocationAttempts: Int { get }
+    func presentSystemModal(
+        touchBar: AnyObject,
+        placement: Int64,
+        systemTrayItemIdentifier: String?
+    )
+    func dismissSystemModal(touchBar: AnyObject)
+}
+
+enum TouchBarPresentationOutcome: Equatable, Sendable {
+    case presented
+    case dismissed
+    case refused(reason: String)
+    case alreadyIdle
+}
+
+/// Production invoker stub. Never reached while `abiVerified` is false; present refuses first.
+@MainActor
+final class DisabledTouchBarPrivateInvoker: TouchBarPrivateInvoking {
+    private(set) var invocationAttempts = 0
+
+    func presentSystemModal(
+        touchBar: AnyObject,
+        placement: Int64,
+        systemTrayItemIdentifier: String?
+    ) {
+        invocationAttempts += 1
+    }
+
+    func dismissSystemModal(touchBar: AnyObject) {
+        invocationAttempts += 1
+    }
+}
+
 struct DLTouchBarFrameworkLoader: TouchBarFrameworkLoading {
     func open(path: String) -> UnsafeMutableRawPointer? {
         dlopen(path, RTLD_LAZY | RTLD_LOCAL)
@@ -68,6 +107,11 @@ final class TouchBarPrivateBridge: TouchBarRuntimeInspecting {
     static let frameworkPath =
         "/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation"
 
+    /// Hard gate: no pinned ABI declaration for target macOS; production must not call.
+    static let abiVerified = false
+    static let presentationDisabledReason =
+        "abiUnverified: no pinned private present/dismiss ABI for this macOS; presentation disabled"
+
     private enum Candidate {
         case selector(className: String, name: String, required: Bool)
         case cSymbol(name: String, required: Bool)
@@ -118,16 +162,23 @@ final class TouchBarPrivateBridge: TouchBarRuntimeInspecting {
 
     private let loader: any TouchBarFrameworkLoading
     private let selectors: any TouchBarSelectorInspecting
+    private let invoker: any TouchBarPrivateInvoking
     private var loadState: LoadState = .notAttempted
     /// Nonisolated so `deinit` can release without hopping to the main actor.
     nonisolated(unsafe) private var openedHandle: TouchBarOpenedHandle?
+    private(set) var isPresenting = false
+    private var presentedTouchBar: AnyObject?
+
+    var invocationAttempts: Int { invoker.invocationAttempts }
 
     init(
         loader: any TouchBarFrameworkLoading = DLTouchBarFrameworkLoader(),
-        selectors: any TouchBarSelectorInspecting = ObjCTouchBarSelectorInspector()
+        selectors: any TouchBarSelectorInspecting = ObjCTouchBarSelectorInspector(),
+        invoker: any TouchBarPrivateInvoking = DisabledTouchBarPrivateInvoker()
     ) {
         self.loader = loader
         self.selectors = selectors
+        self.invoker = invoker
     }
 
     deinit {
@@ -184,7 +235,56 @@ final class TouchBarPrivateBridge: TouchBarRuntimeInspecting {
         }
     }
 
+    /// Present only when ABI is verified and required metadata is present.
+    /// Without a pinned ABI, always refuses and never invokes private entry points.
+    @discardableResult
+    func present(
+        touchBar: AnyObject,
+        placement: Int64 = 0,
+        systemTrayItemIdentifier: String? = nil
+    ) -> TouchBarPresentationOutcome {
+        guard Self.abiVerified else {
+            return .refused(reason: Self.presentationDisabledReason)
+        }
+        let symbols = inspectSymbols()
+        let requiredOK = symbols.filter(\.required).allSatisfy { $0.state == .present }
+        guard requiredOK, frameworkState() == .present else {
+            return .refused(reason: "requiredCapabilitiesMissing")
+        }
+        invoker.presentSystemModal(
+            touchBar: touchBar,
+            placement: placement,
+            systemTrayItemIdentifier: systemTrayItemIdentifier
+        )
+        isPresenting = true
+        presentedTouchBar = touchBar
+        return .presented
+    }
+
+    /// Dismiss only our own presentation. Idempotent when idle.
+    /// When ABI is unverified, clears local ownership without private dismiss.
+    @discardableResult
+    func dismiss() -> TouchBarPresentationOutcome {
+        guard isPresenting else {
+            return .alreadyIdle
+        }
+        if Self.abiVerified, let touchBar = presentedTouchBar {
+            invoker.dismissSystemModal(touchBar: touchBar)
+            isPresenting = false
+            presentedTouchBar = nil
+            return .dismissed
+        }
+        isPresenting = false
+        presentedTouchBar = nil
+        return .refused(reason: Self.presentationDisabledReason)
+    }
+
     func shutdown() {
+        if isPresenting {
+            _ = dismiss()
+        }
+        isPresenting = false
+        presentedTouchBar = nil
         switch loadState {
         case .opened:
             openedHandle?.closeOnce()

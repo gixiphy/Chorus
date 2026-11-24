@@ -47,16 +47,31 @@ private final class RecordingSelectors: TouchBarSelectorInspecting {
 
     var encodings: [String: String] = [:]
     private(set) var calls: [EncodingCall] = []
-    private(set) var invocationAttempts = 0
 
     func typeEncoding(className: String, selectorName: String) -> String? {
         calls.append(EncodingCall(className: className, selectorName: selectorName))
-        // Recording only — never treats a lookup as an invocation of private API.
         return encodings["\(className).\(selectorName)"]
     }
+}
 
-    func markInvocationAttempt() {
+@MainActor
+private final class RecordingInvoker: TouchBarPrivateInvoking {
+    private(set) var invocationAttempts = 0
+    private(set) var presentCalls = 0
+    private(set) var dismissCalls = 0
+
+    func presentSystemModal(
+        touchBar: AnyObject,
+        placement: Int64,
+        systemTrayItemIdentifier: String?
+    ) {
         invocationAttempts += 1
+        presentCalls += 1
+    }
+
+    func dismissSystemModal(touchBar: AnyObject) {
+        invocationAttempts += 1
+        dismissCalls += 1
     }
 }
 
@@ -115,23 +130,26 @@ struct TouchBarPrivateBridgeTests {
         let loader = RecordingLoader()
         loader.openResult = nil
         let selectors = makeAllPresentSelectors()
-        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors)
+        let invoker = RecordingInvoker()
+        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors, invoker: invoker)
 
         #expect(bridge.frameworkState() == .missing)
         let symbols = bridge.inspectSymbols()
         #expect(loader.containsCalls.isEmpty)
         #expect(symbols.filter { Self.expectedCSymbols.contains($0.name) }.allSatisfy { $0.state == .unknown })
         #expect(loader.openCalls == [RecordingLoader.OpenCall(path: Self.frameworkPath)])
-        #expect(selectors.invocationAttempts == 0)
+        #expect(invoker.invocationAttempts == 0)
+        #expect(bridge.invocationAttempts == 0)
     }
 
     @Test("missingSymbolIsReportedWithoutCall")
     func missingSymbolIsReportedWithoutCall() {
         let loader = RecordingLoader()
         loader.openResult = fakeHandle
-        loader.presentSymbols = [Self.optionalCloseBox] // omit control strip + server pid
+        loader.presentSymbols = [Self.optionalCloseBox]
         let selectors = makeAllPresentSelectors()
-        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors)
+        let invoker = RecordingInvoker()
+        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors, invoker: invoker)
 
         #expect(bridge.frameworkState() == .present)
         let symbols = bridge.inspectSymbols()
@@ -140,7 +158,7 @@ struct TouchBarPrivateBridgeTests {
         #expect(byName[Self.optionalCloseBox]?.state == .present)
         #expect(byName[Self.optionalServerPID]?.state == .missing)
         #expect(loader.containsCalls.map(\.symbol) == Self.expectedCSymbols)
-        #expect(selectors.invocationAttempts == 0)
+        #expect(invoker.invocationAttempts == 0)
         bridge.shutdown()
     }
 
@@ -150,7 +168,8 @@ struct TouchBarPrivateBridgeTests {
         loader.openResult = fakeHandle
         loader.presentSymbols = Set(Self.expectedCSymbols)
         let selectors = makeAllPresentSelectors()
-        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors)
+        let invoker = RecordingInvoker()
+        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors, invoker: invoker)
 
         let symbols = bridge.inspectSymbols()
         let expectedCalls = Self.expectedSelectorOrder.map {
@@ -160,7 +179,7 @@ struct TouchBarPrivateBridgeTests {
         let present = symbols.first { $0.name == Self.requiredPresent }
         #expect(present?.typeEncoding == "v@:@@")
         #expect(present?.state == .present)
-        #expect(selectors.invocationAttempts == 0)
+        #expect(invoker.invocationAttempts == 0)
         bridge.shutdown()
     }
 
@@ -173,7 +192,6 @@ struct TouchBarPrivateBridgeTests {
         selectors.encodings = [
             "NSTouchBar.\(Self.optionalLegacy)": "v@:@@",
             "NSTouchBar.\(Self.requiredDismiss)": "v@:@",
-            // required present intentionally missing; legacy present must not substitute
         ]
         let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors)
         let symbols = bridge.inspectSymbols()
@@ -221,18 +239,19 @@ struct TouchBarPrivateBridgeTests {
         loader.openResult = fakeHandle
         loader.presentSymbols = Set(Self.expectedCSymbols)
         let selectors = makeAllPresentSelectors()
-        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors)
+        let invoker = RecordingInvoker()
+        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors, invoker: invoker)
 
         #expect(bridge.frameworkState() == .present)
         bridge.shutdown()
         #expect(bridge.frameworkState() == .unknown)
         let symbols = bridge.inspectSymbols()
         #expect(symbols.allSatisfy { $0.state == .unknown })
-        // No additional open/contains after shutdown
         #expect(loader.openCalls.count == 1)
         let containsBefore = loader.containsCalls.count
         _ = bridge.inspectSymbols()
         #expect(loader.containsCalls.count == containsBefore)
+        #expect(invoker.invocationAttempts == 0)
     }
 
     @Test("frameworkFailureStillInspectsSelectors")
@@ -249,5 +268,35 @@ struct TouchBarPrivateBridgeTests {
         #expect(symbols.filter { $0.required }.map(\.name) == [Self.requiredPresent, Self.requiredDismiss])
         #expect(symbols.filter { Self.expectedCSymbols.contains($0.name) }.allSatisfy { $0.state == .unknown })
         #expect(loader.containsCalls.isEmpty)
+    }
+
+    @Test("unverifiedPresentRefusesWithoutInvocation")
+    func unverifiedPresentRefusesWithoutInvocation() {
+        let loader = RecordingLoader()
+        loader.openResult = fakeHandle
+        loader.presentSymbols = Set(Self.expectedCSymbols)
+        let selectors = makeAllPresentSelectors()
+        let invoker = RecordingInvoker()
+        let bridge = TouchBarPrivateBridge(loader: loader, selectors: selectors, invoker: invoker)
+        let bar = NSObject()
+
+        let outcome = bridge.present(touchBar: bar)
+        #expect(outcome == .refused(reason: TouchBarPrivateBridge.presentationDisabledReason))
+        #expect(invoker.invocationAttempts == 0)
+        #expect(bridge.invocationAttempts == 0)
+        #expect(!bridge.isPresenting)
+        #expect(TouchBarPrivateBridge.abiVerified == false)
+    }
+
+    @Test("invocationAttemptsIncrementsWhenInvokerCalled")
+    func invocationAttemptsIncrementsWhenInvokerCalled() {
+        // Proves the counter is live: if probe paths ever called private entry
+        // points, `invocationAttempts == 0` assertions would fail.
+        let invoker = RecordingInvoker()
+        #expect(invoker.invocationAttempts == 0)
+        invoker.presentSystemModal(touchBar: NSObject(), placement: 0, systemTrayItemIdentifier: nil)
+        #expect(invoker.invocationAttempts == 1)
+        invoker.dismissSystemModal(touchBar: NSObject())
+        #expect(invoker.invocationAttempts == 2)
     }
 }

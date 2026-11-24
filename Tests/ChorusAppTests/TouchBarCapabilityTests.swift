@@ -10,6 +10,16 @@ private struct FakeEnvironment: TouchBarEnvironmentReading {
     func serviceObservation() -> TouchBarService { service }
 }
 
+private struct FakeRunningApps: TouchBarRunningApplicationReading {
+    var names: [String] = []
+    var error: TouchBarRunningApplicationReadError?
+
+    func runningApplicationNames() throws -> [String] {
+        if let error { throw error }
+        return names
+    }
+}
+
 @MainActor
 private final class FakeRuntime: TouchBarRuntimeInspecting {
     var framework: TouchBarProbeState
@@ -217,5 +227,40 @@ struct TouchBarCapabilityTests {
             "unknown:\(Self.requiredDismissSelector)",
             "abiUnverified",
         ])
+    }
+
+    @Test("serviceReadFailureIsUnknownNotAbsent")
+    func serviceReadFailureIsUnknownNotAbsent() {
+        let environment = TouchBarSystemEnvironment(
+            runningApplications: FakeRunningApps(error: .enumerationFailed)
+        )
+        #expect(environment.serviceObservation() == .unknown)
+
+        let report = TouchBarCapability.probe(
+            environment: FakeEnvironment(model: "MacBookPro17,1", service: environment.serviceObservation()),
+            runtime: FakeRuntime()
+        )
+        #expect(report.service == .unknown)
+        #expect(report.reasons.contains("serviceUnknown"))
+        #expect(!report.reasons.contains("serviceNotObserved"))
+        #expect(report.hardware == .present)
+        #expect(report.presentationAllowed == false)
+    }
+
+    @Test("serviceNotSeeingCandidatesIsNotObserved")
+    func serviceNotSeeingCandidatesIsNotObserved() {
+        let environment = TouchBarSystemEnvironment(
+            runningApplications: FakeRunningApps(names: ["Finder", "Safari"])
+        )
+        #expect(environment.serviceObservation() == .notObserved)
+        #expect(environment.serviceObservation() != .unknown)
+    }
+
+    @Test("serviceSeeingCandidateIsObserved")
+    func serviceSeeingCandidateIsObserved() {
+        let environment = TouchBarSystemEnvironment(
+            runningApplications: FakeRunningApps(names: ["ControlStrip", "Dock"])
+        )
+        #expect(environment.serviceObservation() == .observed)
     }
 }
