@@ -15,6 +15,11 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let memoryReader: SystemMemoryReader
     private let diskReader: SystemDiskReader
     private let batteryReader: BatteryDetailReader
+    private let coreLoadReader: SystemCoreLoadReader
+    private let diskIOReader: SystemDiskIOReader
+    private let batteryHealthReader: BatteryHealthReader
+    private let processReader: SystemProcessReader
+    private let wifiReader: WiFiSignalReader
 
     private let cpuReadHook: (@Sendable () -> CPUTicks?)?
     private let networkReadHook: (@Sendable () -> [NetworkInterfaceCounters]?)?
@@ -23,10 +28,18 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let diskReadHook: (@Sendable () -> DiskCapacity?)?
     private let batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))?
     private let thermalHook: (@Sendable () -> SystemMonitorThermal)?
+    private let coreLoadReadHook: (@Sendable () -> [CPUTicks]?)?
+    private let diskIOReadHook: (@Sendable () -> (read: UInt64, write: UInt64)?)?
+    private let batteryHealthReadHook: (@Sendable () -> BatteryHealth?)?
+    private let processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)?
+    private let wifiReadHook: (@Sendable () -> WiFiSignal?)?
     private let assertionsEnabled: Bool
 
     private var cpuBaseline: (ticks: CPUTicks, at: Double)?
     private var networkBaseline: (counters: [NetworkInterfaceCounters], at: Double)?
+    private var coreBaseline: (ticks: [CPUTicks], at: Double)?
+    private var diskIOBaseline: (read: UInt64, write: UInt64, at: Double)?
+    private var processBaseline: (values: [Int32: UInt64], at: Double)?
     private var gpuUnsupported = false
 
     init(now: @escaping @Sendable () -> Double = {
@@ -39,6 +52,11 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.memoryReader = SystemMemoryReader()
         self.diskReader = SystemDiskReader()
         self.batteryReader = BatteryDetailReader()
+        self.coreLoadReader = SystemCoreLoadReader()
+        self.diskIOReader = SystemDiskIOReader()
+        self.batteryHealthReader = BatteryHealthReader()
+        self.processReader = SystemProcessReader()
+        self.wifiReader = WiFiSignalReader()
         self.cpuReadHook = nil
         self.networkReadHook = nil
         self.gpuReadHook = nil
@@ -46,6 +64,11 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.diskReadHook = nil
         self.batteryReadHook = nil
         self.thermalHook = nil
+        self.coreLoadReadHook = nil
+        self.diskIOReadHook = nil
+        self.batteryHealthReadHook = nil
+        self.processReadHook = nil
+        self.wifiReadHook = nil
         self.assertionsEnabled = true
     }
 
@@ -58,6 +81,11 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         diskReadHook: (@Sendable () -> DiskCapacity?)? = nil,
         batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))? = nil,
         thermalHook: (@Sendable () -> SystemMonitorThermal)? = nil,
+        coreLoadReadHook: (@Sendable () -> [CPUTicks]?)? = nil,
+        diskIOReadHook: (@Sendable () -> (read: UInt64, write: UInt64)?)? = nil,
+        batteryHealthReadHook: (@Sendable () -> BatteryHealth?)? = nil,
+        processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)? = nil,
+        wifiReadHook: (@Sendable () -> WiFiSignal?)? = nil,
         assertionsEnabled: Bool = true
     ) {
         self.now = now
@@ -67,6 +95,11 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.memoryReader = SystemMemoryReader()
         self.diskReader = SystemDiskReader()
         self.batteryReader = BatteryDetailReader()
+        self.coreLoadReader = SystemCoreLoadReader()
+        self.diskIOReader = SystemDiskIOReader()
+        self.batteryHealthReader = BatteryHealthReader()
+        self.processReader = SystemProcessReader()
+        self.wifiReader = WiFiSignalReader()
         self.cpuReadHook = cpuReadHook
         self.networkReadHook = networkReadHook
         self.gpuReadHook = gpuReadHook
@@ -74,6 +107,11 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.diskReadHook = diskReadHook
         self.batteryReadHook = batteryReadHook
         self.thermalHook = thermalHook
+        self.coreLoadReadHook = coreLoadReadHook
+        self.diskIOReadHook = diskIOReadHook
+        self.batteryHealthReadHook = batteryHealthReadHook
+        self.processReadHook = processReadHook
+        self.wifiReadHook = wifiReadHook
         self.assertionsEnabled = assertionsEnabled
     }
 
@@ -83,6 +121,15 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         }
         if !request.metrics.contains(.network) {
             networkBaseline = nil
+        }
+        if !request.metrics.contains(.cpuCores) {
+            coreBaseline = nil
+        }
+        if !request.metrics.contains(.diskIO) {
+            diskIOBaseline = nil
+        }
+        if !request.metrics.contains(.processes) {
+            processBaseline = nil
         }
 
         var partial = SystemMonitorPartial()
@@ -102,6 +149,12 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             }
             if request.metrics.contains(.gpu) {
                 partial.gpu = .sampled(readGPU())
+            }
+            if request.metrics.contains(.cpuCores) {
+                partial.cpuCores = .sampled(readCoreLoads(request: request, sampledAt: sampledAt))
+            }
+            if request.metrics.contains(.diskIO) {
+                partial.diskIO = .sampled(readDiskIO(request: request, sampledAt: sampledAt))
             }
         }
 
@@ -130,12 +183,32 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             partial.disk = .sampled(disk)
         }
 
+        if request.sources.contains(.batteryHealth), request.metrics.contains(.batteryHealth) {
+            let health: BatteryHealth? =
+                if let batteryHealthReadHook { batteryHealthReadHook() }
+                else { batteryHealthReader.read() }
+            partial.batteryHealth = .sampled(health)
+        }
+
+        if request.sources.contains(.processes), request.metrics.contains(.processes) {
+            partial.processes = .sampled(readProcesses(request: request, sampledAt: sampledAt))
+        }
+
+        if request.sources.contains(.wifi), request.metrics.contains(.wifiSignal) {
+            let wifi: WiFiSignal? =
+                if let wifiReadHook { wifiReadHook() } else { wifiReader.read() }
+            partial.wifi = .sampled(wifi)
+        }
+
         return partial
     }
 
     func reset() async {
         cpuBaseline = nil
         networkBaseline = nil
+        coreBaseline = nil
+        diskIOBaseline = nil
+        processBaseline = nil
         gpuUnsupported = false
     }
 
@@ -195,6 +268,94 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             previous: baseline.counters,
             current: current,
             elapsed: sampledAt - baseline.at
+        )
+    }
+
+    private func readCoreLoads(request: SystemMonitorRequest, sampledAt: Double) -> CoreLoads? {
+        let current: [CPUTicks]? =
+            if let coreLoadReadHook { coreLoadReadHook() } else { coreLoadReader.read() }
+        guard let current else {
+            coreBaseline = nil
+            return nil
+        }
+        if let baseline = coreBaseline, baseline.ticks.count != current.count {
+            coreBaseline = nil
+        }
+        defer { coreBaseline = (current, sampledAt) }
+
+        guard let period = period(for: .fast, request: request) else {
+            return nil
+        }
+        guard let baseline = coreBaseline else { return nil }
+        if SystemMonitorCadence.shouldRebuildBaseline(
+            gap: sampledAt - baseline.at,
+            period: period
+        ) {
+            return nil
+        }
+        return SystemMonitorDelta.coreLoads(previous: baseline.ticks, current: current)
+    }
+
+    private func readDiskIO(request: SystemMonitorRequest, sampledAt: Double) -> DiskIORate? {
+        let current: (read: UInt64, write: UInt64)? =
+            if let diskIOReadHook { diskIOReadHook() } else { diskIOReader.read() }
+        guard let current else {
+            diskIOBaseline = nil
+            return nil
+        }
+        defer { diskIOBaseline = (current.read, current.write, sampledAt) }
+
+        guard let period = period(for: .fast, request: request) else {
+            return nil
+        }
+        guard let baseline = diskIOBaseline else { return nil }
+        if SystemMonitorCadence.shouldRebuildBaseline(
+            gap: sampledAt - baseline.at,
+            period: period
+        ) {
+            return nil
+        }
+        return SystemMonitorDelta.diskIORate(
+            previousRead: baseline.read,
+            previousWrite: baseline.write,
+            currentRead: current.read,
+            currentWrite: current.write,
+            elapsed: sampledAt - baseline.at
+        )
+    }
+
+    private func readProcesses(
+        request: SystemMonitorRequest,
+        sampledAt: Double
+    ) -> [ProcessUsage]? {
+        let current: [Int32: (cpuNanos: UInt64, name: String)]? =
+            if let processReadHook { processReadHook() } else { processReader.read() }
+        guard let current else {
+            processBaseline = nil
+            return nil
+        }
+        defer {
+            processBaseline = (
+                Dictionary(uniqueKeysWithValues: current.map { ($0.key, $0.value.cpuNanos) }),
+                sampledAt
+            )
+        }
+
+        guard let period = period(for: .processes, request: request) else {
+            return nil
+        }
+        guard let baseline = processBaseline else { return nil }
+        if SystemMonitorCadence.shouldRebuildBaseline(
+            gap: sampledAt - baseline.at,
+            period: period
+        ) {
+            return nil
+        }
+        return SystemMonitorDelta.processTop(
+            previous: baseline.values,
+            current: current,
+            elapsed: sampledAt - baseline.at,
+            limit: 5
         )
     }
 

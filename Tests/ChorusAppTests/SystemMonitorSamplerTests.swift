@@ -16,7 +16,9 @@ struct SystemMonitorSamplerTests {
                 switch source {
                 case .fast: return (source, interval.seconds)
                 case .power: return (source, max(interval.seconds, 10))
-                case .disk: return (source, 60)
+                case .disk, .batteryHealth: return (source, 60)
+                case .processes: return (source, max(interval.seconds, 3))
+                case .wifi: return (source, 10)
                 }
             }
         )
@@ -282,6 +284,107 @@ struct SystemMonitorSamplerTests {
         await sampler.reset()
         _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
         #expect(gpu.value == 2)
+    }
+
+    @Test func processesHookOnlyWhenSourceAndMetricEnabled() async {
+        let processes = Counter()
+        let sampler = SystemMonitorSampler(
+            now: { 1 },
+            processReadHook: {
+                processes.increment()
+                return [1: (0, "a")]
+            }
+        )
+        _ = await sampler.sample(request(
+            sources: [.fast],
+            metrics: [.cpu],
+            periods: [.fast: 1]
+        ))
+        #expect(processes.value == 0)
+
+        _ = await sampler.sample(request(
+            sources: [.processes],
+            metrics: [.cpu],
+            periods: [.processes: 3]
+        ))
+        #expect(processes.value == 0)
+
+        _ = await sampler.sample(request(
+            sources: [.processes],
+            metrics: [.processes],
+            periods: [.processes: 3]
+        ))
+        #expect(processes.value == 1)
+    }
+
+    @Test func processBaselineUsesProcessesPeriod() async {
+        // interval=.one, period=3, gap 3.01 ≤ 9 → value
+        do {
+            let clock = SteadyClock(values: [0, 3.01])
+            let samples: [[Int32: (cpuNanos: UInt64, name: String)]] = [
+                [1: (0, "a")],
+                [1: (1_000_000_000, "a")],
+            ]
+            let index = Counter()
+            let sampler = SystemMonitorSampler(
+                now: clock.next,
+                processReadHook: {
+                    let i = min(index.value, samples.count - 1)
+                    index.increment()
+                    return samples[i]
+                }
+            )
+            let first = await sampler.sample(request(
+                sources: [.processes],
+                metrics: [.processes],
+                interval: .one,
+                periods: [.processes: 3]
+            ))
+            #expect(first.processes == .sampled(nil))
+            let second = await sampler.sample(request(
+                sources: [.processes],
+                metrics: [.processes],
+                interval: .one,
+                periods: [.processes: 3]
+            ))
+            if case .sampled(let value) = second.processes {
+                #expect(value != nil)
+                #expect(value?.first?.cpuPercent != nil)
+            } else {
+                Issue.record("expected process list")
+            }
+        }
+
+        // gap 9.5 > 9 → nil and rebuild
+        do {
+            let clock = SteadyClock(values: [0, 9.5])
+            let samples: [[Int32: (cpuNanos: UInt64, name: String)]] = [
+                [1: (0, "a")],
+                [1: (1_000_000_000, "a")],
+            ]
+            let index = Counter()
+            let sampler = SystemMonitorSampler(
+                now: clock.next,
+                processReadHook: {
+                    let i = min(index.value, samples.count - 1)
+                    index.increment()
+                    return samples[i]
+                }
+            )
+            _ = await sampler.sample(request(
+                sources: [.processes],
+                metrics: [.processes],
+                interval: .one,
+                periods: [.processes: 3]
+            ))
+            let second = await sampler.sample(request(
+                sources: [.processes],
+                metrics: [.processes],
+                interval: .one,
+                periods: [.processes: 3]
+            ))
+            #expect(second.processes == .sampled(nil))
+        }
     }
 }
 
