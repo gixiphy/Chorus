@@ -1,0 +1,312 @@
+import ChorusCore
+import Foundation
+import Testing
+@testable import Chorus
+
+@Suite("SystemMonitorSampler")
+struct SystemMonitorSamplerTests {
+    private func request(
+        sources: Set<SystemMonitorSource> = [.fast],
+        metrics: Set<SystemMonitorMetric> = SystemMonitorConfiguration.default.enabledMetrics,
+        interval: SystemMonitorInterval = .two,
+        periods: [SystemMonitorSource: Double]? = nil
+    ) -> SystemMonitorRequest {
+        let resolvedPeriods = periods ?? Dictionary(
+            uniqueKeysWithValues: sources.map { source -> (SystemMonitorSource, Double) in
+                switch source {
+                case .fast: return (source, interval.seconds)
+                case .power: return (source, max(interval.seconds, 10))
+                case .disk: return (source, 60)
+                }
+            }
+        )
+        return SystemMonitorRequest(
+            sources: sources,
+            metrics: metrics,
+            interval: interval,
+            periods: resolvedPeriods
+        )
+    }
+
+    @Test func disabledGPUAndNetworkDoNotInvokeHooks() async {
+        let cpu = Counter()
+        let network = Counter()
+        let gpu = Counter()
+        let memory = Counter()
+        let sampler = SystemMonitorSampler(
+            now: { 1 },
+            cpuReadHook: { cpu.increment(); return CPUTicks(user: 1, system: 1, nice: 0, idle: 1) },
+            networkReadHook: { network.increment(); return [] },
+            gpuReadHook: { _ in gpu.increment(); return .percent(10) },
+            memoryReadHook: { memory.increment(); return MemoryUsage(totalBytes: 1, usedBytes: 1, compressedBytes: 0, swapUsedBytes: 0) }
+        )
+        let partial = await sampler.sample(request(metrics: [.cpu, .memory]))
+        #expect(cpu.value == 1)
+        #expect(memory.value == 1)
+        #expect(network.value == 0)
+        #expect(gpu.value == 0)
+        #expect(partial.gpu == .notSampled)
+        #expect(partial.network == .notSampled)
+    }
+
+    @Test func powerOnlyDoesNotTouchFastBaselines() async {
+        let cpu = Counter()
+        let network = Counter()
+        let gpu = Counter()
+        let memory = Counter()
+        let clock = SteadyClock(values: [1, 2, 3])
+        let ticks = [
+            CPUTicks(user: 10, system: 10, nice: 0, idle: 80),
+            CPUTicks(user: 20, system: 20, nice: 0, idle: 160),
+            CPUTicks(user: 30, system: 30, nice: 0, idle: 240),
+        ]
+        let tickIndex = Counter()
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            cpuReadHook: {
+                cpu.increment()
+                let index = min(tickIndex.value, ticks.count - 1)
+                tickIndex.increment()
+                return ticks[index]
+            },
+            networkReadHook: { network.increment(); return [] },
+            gpuReadHook: { _ in gpu.increment(); return .percent(1) },
+            memoryReadHook: { memory.increment(); return nil },
+            batteryReadHook: { (true, BatteryDetail(percent: 50, isCharging: false, onAC: true, minutesToEmpty: nil, minutesToFull: nil)) },
+            thermalHook: { .nominal }
+        )
+
+        // Store always passes the full enabled metrics set, even when only .power is due.
+        let enabled: Set<SystemMonitorMetric> = [.cpu, .battery, .thermal]
+        _ = await sampler.sample(request(
+            sources: [.fast],
+            metrics: enabled,
+            periods: [.fast: 1]
+        ))
+        let before = cpu.value
+        _ = await sampler.sample(request(
+            sources: [.power],
+            metrics: enabled,
+            periods: [.power: 10]
+        ))
+        #expect(cpu.value == before)
+        #expect(network.value == 0)
+        #expect(gpu.value == 0)
+        #expect(memory.value == 0)
+
+        let third = await sampler.sample(request(
+            sources: [.fast],
+            metrics: enabled,
+            periods: [.fast: 1]
+        ))
+        if case .sampled(let value) = third.cpu {
+            #expect(value != nil)
+        } else {
+            Issue.record("expected sampled cpu")
+        }
+    }
+
+    @Test func firstFastCPUIsNilThenHasValue() async {
+        let clock = SteadyClock(values: [1, 2])
+        let ticks = [
+            CPUTicks(user: 10, system: 0, nice: 0, idle: 90),
+            CPUTicks(user: 20, system: 0, nice: 0, idle: 180),
+        ]
+        let index = Counter()
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            cpuReadHook: {
+                let i = min(index.value, ticks.count - 1)
+                index.increment()
+                return ticks[i]
+            }
+        )
+        let first = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
+        #expect(first.cpu == .sampled(nil))
+        let second = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
+        if case .sampled(let value) = second.cpu {
+            #expect(value != nil)
+        } else {
+            Issue.record("expected value")
+        }
+    }
+
+    @Test func baselineRebuildUsesPeriodNotInterval() async {
+        // period=1, gap 3.5 > 3 → rebuild nil
+        do {
+            let clock = SteadyClock(values: [0, 3.5])
+            let ticks = [
+                CPUTicks(user: 10, system: 0, nice: 0, idle: 90),
+                CPUTicks(user: 20, system: 0, nice: 0, idle: 180),
+            ]
+            let index = Counter()
+            let sampler = SystemMonitorSampler(
+                now: clock.next,
+                cpuReadHook: {
+                    let i = min(index.value, ticks.count - 1)
+                    index.increment()
+                    return ticks[i]
+                }
+            )
+            _ = await sampler.sample(request(
+                metrics: [.cpu], interval: .one, periods: [.fast: 1]
+            ))
+            let second = await sampler.sample(request(
+                metrics: [.cpu], interval: .one, periods: [.fast: 1]
+            ))
+            #expect(second.cpu == .sampled(nil))
+        }
+
+        // period=5, gap 7 ≤ 15 → value
+        do {
+            let clock = SteadyClock(values: [0, 7])
+            let ticks = [
+                CPUTicks(user: 10, system: 0, nice: 0, idle: 90),
+                CPUTicks(user: 20, system: 0, nice: 0, idle: 180),
+            ]
+            let index = Counter()
+            let sampler = SystemMonitorSampler(
+                now: clock.next,
+                cpuReadHook: {
+                    let i = min(index.value, ticks.count - 1)
+                    index.increment()
+                    return ticks[i]
+                }
+            )
+            _ = await sampler.sample(request(
+                metrics: [.cpu], interval: .five, periods: [.fast: 5]
+            ))
+            let second = await sampler.sample(request(
+                metrics: [.cpu], interval: .five, periods: [.fast: 5]
+            ))
+            if case .sampled(let value) = second.cpu {
+                #expect(value != nil)
+            } else {
+                Issue.record("expected value for period 5")
+            }
+        }
+
+        // interval=.one but period=8, gap 8.05 ≤ 24 → value
+        do {
+            let clock = SteadyClock(values: [0, 8.05])
+            let ticks = [
+                CPUTicks(user: 10, system: 0, nice: 0, idle: 90),
+                CPUTicks(user: 20, system: 0, nice: 0, idle: 180),
+            ]
+            let index = Counter()
+            let sampler = SystemMonitorSampler(
+                now: clock.next,
+                cpuReadHook: {
+                    let i = min(index.value, ticks.count - 1)
+                    index.increment()
+                    return ticks[i]
+                }
+            )
+            _ = await sampler.sample(request(
+                metrics: [.cpu], interval: .one, periods: [.fast: 8]
+            ))
+            let second = await sampler.sample(request(
+                metrics: [.cpu], interval: .one, periods: [.fast: 8]
+            ))
+            if case .sampled(let value) = second.cpu {
+                #expect(value != nil)
+            } else {
+                Issue.record("expected value for occluded period")
+            }
+        }
+    }
+
+    @Test func disablingCPUClearsBaseline() async {
+        let clock = SteadyClock(values: [0, 1, 2])
+        let ticks = [
+            CPUTicks(user: 10, system: 0, nice: 0, idle: 90),
+            CPUTicks(user: 20, system: 0, nice: 0, idle: 180),
+            CPUTicks(user: 30, system: 0, nice: 0, idle: 270),
+        ]
+        let index = Counter()
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            cpuReadHook: {
+                let i = min(index.value, ticks.count - 1)
+                index.increment()
+                return ticks[i]
+            }
+        )
+        _ = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
+        _ = await sampler.sample(request(metrics: [.memory], periods: [.fast: 1]))
+        let again = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
+        #expect(again.cpu == .sampled(nil))
+    }
+
+    @Test func nilCPUClearsBaselineForNextSample() async {
+        let clock = SteadyClock(values: [0, 1, 2])
+        // Sequence: establish baseline → reader fails (clears) → next read rebuilds as nil.
+        let results: [CPUTicks?] = [
+            CPUTicks(user: 10, system: 0, nice: 0, idle: 90),
+            nil,
+            CPUTicks(user: 30, system: 0, nice: 0, idle: 270),
+        ]
+        let index = Counter()
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            cpuReadHook: {
+                let i = min(index.value, results.count - 1)
+                let value = results[i]
+                index.increment()
+                return value
+            }
+        )
+        let first = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
+        #expect(first.cpu == .sampled(nil))
+        let cleared = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
+        #expect(cleared.cpu == .sampled(nil))
+        let rebuilt = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
+        #expect(rebuilt.cpu == .sampled(nil))
+    }
+
+    @Test func unsupportedGPUSkipsLaterProbesUntilReset() async {
+        let gpu = Counter()
+        let sampler = SystemMonitorSampler(
+            now: { 1 },
+            gpuReadHook: { _ in
+                gpu.increment()
+                return .unsupported
+            }
+        )
+        let first = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(first.gpu == .sampled(.unsupported))
+        #expect(gpu.value == 1)
+        let second = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(second.gpu == .sampled(.unsupported))
+        #expect(gpu.value == 1)
+        await sampler.reset()
+        _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(gpu.value == 2)
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value = 0
+    var value: Int {
+        lock.lock(); defer { lock.unlock() }
+        return _value
+    }
+    func increment() {
+        lock.lock(); defer { lock.unlock() }
+        _value += 1
+    }
+}
+
+private final class SteadyClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Double]
+    private var index = 0
+    init(values: [Double]) { self.values = values }
+    func next() -> Double {
+        lock.lock(); defer { lock.unlock() }
+        let value = values[min(index, values.count - 1)]
+        index += 1
+        return value
+    }
+}
