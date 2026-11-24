@@ -8,7 +8,7 @@ struct SystemMonitorSettingsTab: View {
         Form {
             Section {
                 Toggle(
-                    "在選單顯示系統狀態",
+                    "啟用系統監控",
                     isOn: Binding(
                         get: { appState.systemMonitorPreferences.enabled },
                         set: { newValue in
@@ -17,12 +17,15 @@ struct SystemMonitorSettingsTab: View {
                         }
                     )
                 )
-                Text("只讀取系統數值；只有選單打開且區段展開時才取樣。不需新權限，也不會寫入 iCloud 備份。")
+                Text("面板以模組列呈現：點模組展開細節。沒人看時不做完整取樣。不需新權限，也不會寫入 iCloud 備份。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("指標") {
+            Section("面板模組") {
+                Text("決定選單與狀態項目面板要顯示哪些模組；點擊模組可展開細節。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 metricToggle("CPU", .cpu)
                 metricToggle("GPU", .gpu)
                 metricToggle("記憶體", .memory)
@@ -126,7 +129,7 @@ struct SystemMonitorSettingsTab: View {
                         }
                     )
                 )
-                Text("標題可勾選 CPU、GPU、記憶體、磁碟、網路、電池、熱狀態；點一下展開詳細資料。")
+                Text("選單列標題依序顯示已勾選模組的精簡數值（不截斷）；點一下打開模組面板。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 statusItemMetricToggle("CPU", .cpu)

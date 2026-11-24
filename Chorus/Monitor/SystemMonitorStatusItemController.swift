@@ -163,28 +163,22 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             smcUnavailableReason: store.snapshot?.smcUnavailable,
             showPeerSummaries: preferences.showPeerSummaries,
             peers: peerProvider?() ?? [],
-            onToggleExpanded: nil
+            onToggleExpanded: nil,
+            onOpenSettings: { [weak self] in
+                self?.openSettings()
+            },
+            showsFooter: true
         )
-        let footer = Button("系統狀態設定…") { [weak self] in
-            guard let self else { return }
-            self.openSettings()
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 8)
+        .padding(.vertical, 4)
 
-        let root = VStack(alignment: .leading, spacing: 8) {
-            content
-            Divider()
-            footer
-        }
-        .padding(12)
-        .frame(minWidth: 260)
-
-        let hostingView = NSHostingView(rootView: root)
+        let hostingView = NSHostingView(rootView: content)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentSize = NSSize(width: 280, height: 360)
+        popover.contentSize = NSSize(
+            width: SystemMonitorPanelDesign.panelWidth,
+            height: 440
+        )
         popover.contentViewController = NSViewController()
         popover.contentViewController?.view = hostingView
         self.popover = popover

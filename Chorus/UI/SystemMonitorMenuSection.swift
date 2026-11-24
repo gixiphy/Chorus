@@ -21,7 +21,8 @@ struct SystemMonitorMenuSection: View {
                     onToggleExpanded: {
                         appState.systemMonitorPreferences.sectionExpanded.toggle()
                         appState.systemMonitor.preferencesChanged()
-                    }
+                    },
+                    showsFooter: false
                 )
             }
         }
