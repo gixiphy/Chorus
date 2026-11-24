@@ -23,7 +23,7 @@ final class MediaKeyInterceptor {
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private weak var displayManager: DisplayManager?
     @ObservationIgnored private weak var audioManager: AudioDeviceManager?
-    @ObservationIgnored private let osd = KeyOSDController()
+    @ObservationIgnored private let osd: KeyOSDController
     @ObservationIgnored private var tap: CFMachPort?
     @ObservationIgnored private var runLoopSource: CFRunLoopSource?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
@@ -40,10 +40,16 @@ final class MediaKeyInterceptor {
     nonisolated static let keyBrightnessDown: Int32 = 3
     nonisolated static let keyMute: Int32 = 7
 
-    init(settings: SettingsStore, displayManager: DisplayManager, audioManager: AudioDeviceManager) {
+    init(
+        settings: SettingsStore,
+        displayManager: DisplayManager,
+        audioManager: AudioDeviceManager,
+        osd: KeyOSDController = KeyOSDController()
+    ) {
         self.settings = settings
         self.displayManager = displayManager
         self.audioManager = audioManager
+        self.osd = osd
     }
 
     // MARK: - 生命週期

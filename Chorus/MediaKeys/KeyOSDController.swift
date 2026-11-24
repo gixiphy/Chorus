@@ -13,6 +13,30 @@ final class KeyOSDController {
     private static let bottomMargin: CGFloat = 120
 
     func show(icon: String, level: Double?, title: String) {
+        present(rootView: KeyOSDView(icon: icon, level: level, title: title))
+    }
+
+    /// Dock shortcut HUD: icon + name + F-key + page + result; no volume segment bar.
+    func showDock(
+        icon: NSImage?,
+        title: String,
+        functionKey: String,
+        pageLabel: String,
+        resultLabel: String
+    ) {
+        guard !NSScreen.screens.isEmpty else { return }
+        present(
+            rootView: DockKeyOSDView(
+                icon: icon,
+                title: title,
+                functionKey: functionKey,
+                pageLabel: pageLabel,
+                resultLabel: resultLabel
+            )
+        )
+    }
+
+    private func present<Content: View>(rootView: Content) {
         let screen = Self.screenUnderMouse()
         let origin = CGPoint(
             x: screen.frame.midX - Self.size.width / 2,
@@ -20,7 +44,7 @@ final class KeyOSDController {
         )
         let panel = ensurePanel()
         panel.setFrame(CGRect(origin: origin, size: Self.size), display: false)
-        panel.contentView = NSHostingView(rootView: KeyOSDView(icon: icon, level: level, title: title))
+        panel.contentView = NSHostingView(rootView: rootView)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
 
@@ -92,6 +116,46 @@ private struct KeyOSDView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            }
+        }
+        .padding(18)
+        .frame(width: 190, height: 190)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+private struct DockKeyOSDView: View {
+    let icon: NSImage?
+    let title: String
+    let functionKey: String
+    let pageLabel: String
+    let resultLabel: String
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Spacer()
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 54, height: 54)
+            } else {
+                Image(systemName: "app.fill")
+                    .font(.system(size: 54, weight: .regular))
+                    .foregroundStyle(.primary.opacity(0.85))
+            }
+            Spacer()
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("\(functionKey) · \(pageLabel)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(resultLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(18)

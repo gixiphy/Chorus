@@ -80,6 +80,7 @@ final class WindowManager {
     @ObservationIgnored private var capturedFrame: LayoutRect?
     @ObservationIgnored private var topologyGeneration: UInt64 = 0
     @ObservationIgnored private var shortcuts: WindowShortcutController?
+    @ObservationIgnored private var hotKeyCenter: HotKeyCenter?
     @ObservationIgnored private var dragMonitor: DragMonitor?
     @ObservationIgnored private let previewOverlay = PreviewOverlay()
     @ObservationIgnored private let arrangementPreviewOverlay = ArrangementPreviewOverlay()
@@ -923,9 +924,22 @@ final class WindowManager {
 
     // MARK: - Private
 
+    /// Inject shared Carbon hotkey center (created by AppState). Safe to call repeatedly.
+    func attachHotKeyCenter(_ center: HotKeyCenter) {
+        hotKeyCenter = center
+        if shortcuts != nil {
+            // Rebuild so the controller uses the shared center.
+            shortcuts?.stop()
+            shortcuts = nil
+            ensureShortcuts()
+        }
+    }
+
     private func ensureShortcuts() {
         guard shortcuts == nil else { return }
-        let controller = WindowShortcutController { [weak self] command in
+        let center = hotKeyCenter ?? HotKeyCenter()
+        hotKeyCenter = center
+        let controller = WindowShortcutController(center: center) { [weak self] command in
             self?.perform(command, source: .shortcut)
         }
         shortcuts = controller
