@@ -70,6 +70,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var popover: NSPopover?
     private var detailOpen = false
     private var peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?
+    private var isObserving = false
 
     init(hosting: StatusItemHosting = NSStatusBarHosting()) {
         self.hosting = hosting
@@ -85,10 +86,26 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         self.preferences = preferences
         self.peerProvider = peerProvider
         reevaluate()
+        observePreferences()
     }
 
     func preferencesChanged() {
         reevaluate()
+    }
+
+    private func observePreferences() {
+        guard let preferences else { return }
+        isObserving = true
+        withObservationTracking {
+            _ = preferences.enabled
+            _ = preferences.statusItem
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isObserving else { return }
+                self.reevaluate()
+                self.observePreferences()
+            }
+        }
     }
 
     /// Test seam: toggle the detail popover as if the status item button was clicked.

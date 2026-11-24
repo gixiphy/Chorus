@@ -52,7 +52,7 @@ struct DockSettingsPresentationTests {
         let controller = TouchBarStatusItemController(hosting: hosting)
         let coordinator = DockCoordinator()
         var settings = coordinator.settings
-        settings.statusItemEnabled = true
+        settings.touchBarEnabled = true
         coordinator.applySettings(settings)
         controller.attach(
             coordinator: coordinator,

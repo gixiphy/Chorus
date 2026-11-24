@@ -17,6 +17,7 @@ struct DockSettingsView: View {
                         dock.touchBarEnabled = enabled
                         settings.dock = dock
                         appState.dockCoordinator.applySettings(dock)
+                        appState.touchBarStatusItem.preferencesChanged()
                     }
                 ))
                 Toggle("在 Touch Bar 顯示執行中的 App", isOn: Binding(

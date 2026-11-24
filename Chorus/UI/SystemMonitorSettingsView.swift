@@ -14,6 +14,7 @@ struct SystemMonitorSettingsTab: View {
                         set: { newValue in
                             appState.systemMonitorPreferences.enabled = newValue
                             appState.systemMonitor.preferencesChanged()
+                            appState.systemMonitorStatusItem.preferencesChanged()
                         }
                     )
                 )

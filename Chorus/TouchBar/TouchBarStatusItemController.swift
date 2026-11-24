@@ -1,6 +1,7 @@
 import AppKit
 import ChorusCore
 import Foundation
+import Observation
 
 @MainActor
 final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
@@ -14,6 +15,7 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
     private var onRediscover: (() -> Void)?
     /// Blocks re-entrant `menuNeedsUpdate` while `removeAllItems` may re-enter the delegate.
     private var isRebuildingMenu = false
+    private var isObserving = false
 
     init(hosting: StatusItemHosting = NSStatusBarHosting()) {
         self.hosting = hosting
@@ -31,6 +33,7 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
         self.onOpenSettings = onOpenSettings
         self.onRediscover = onRediscover
         reevaluate()
+        observeCoordinator()
     }
 
     func preferencesChanged() {
@@ -42,9 +45,27 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
         configureMenu(handle)
     }
 
+    private func observeCoordinator() {
+        guard let coordinator else { return }
+        isObserving = true
+        withObservationTracking {
+            _ = coordinator.settings.touchBarEnabled
+            _ = coordinator.touchBarPhase
+            _ = coordinator.manuallyPaused
+            _ = coordinator.blockReasons
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isObserving else { return }
+                self.reevaluate()
+                self.observeCoordinator()
+            }
+        }
+    }
+
     private func reevaluate() {
         guard let coordinator else { return }
-        let shouldShow = isPrimaryInstance && coordinator.settings.statusItemEnabled
+        // b144: item 3 follows 「啟用 Touch Bar Dock」, not the legacy statusItemEnabled flag.
+        let shouldShow = isPrimaryInstance && coordinator.settings.touchBarEnabled
         if shouldShow {
             if handle == nil {
                 let created = hosting.make()

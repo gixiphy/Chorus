@@ -12,6 +12,9 @@ struct TouchBarStatusItemControllerTests {
         let controller = TouchBarStatusItemController(hosting: hosting)
         let coordinator = DockCoordinator()
         var rediscoverCount = 0
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
 
         controller.attach(
             coordinator: coordinator,
@@ -23,8 +26,7 @@ struct TouchBarStatusItemControllerTests {
         #expect(hosting.handles.first?.autosaveName == TouchBarStatusItemController.autosaveName)
         #expect(hosting.handles.first?.menu != nil)
 
-        var settings = coordinator.settings
-        settings.statusItemEnabled = false
+        settings.touchBarEnabled = false
         coordinator.applySettings(settings)
         controller.preferencesChanged()
         #expect(hosting.removed == 1)
@@ -48,6 +50,9 @@ struct TouchBarStatusItemControllerTests {
         let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
         let controller = TouchBarStatusItemController(hosting: hosting)
         let coordinator = DockCoordinator()
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
         controller.attach(
             coordinator: coordinator,
             isPrimaryInstance: true,
@@ -58,13 +63,10 @@ struct TouchBarStatusItemControllerTests {
         let menu = try #require(hosting.handles.first?.menu)
         #expect(menu.delegate === controller)
         let enableBefore = menu.items.first { $0.title == "啟用 Touch Bar Dock" }
-        #expect(enableBefore?.state == .off)
+        #expect(enableBefore?.state == .on)
         #expect(menu.items.contains { $0.title == "暫停 Touch Bar" })
 
         // External entries (Dock settings / Chorus menu) mutate the coordinator only.
-        var settings = coordinator.settings
-        settings.touchBarEnabled = true
-        coordinator.applySettings(settings)
         coordinator.pauseTouchBarManually()
 
         // Must NOT call refreshMenu — menuNeedsUpdate itself has to rebuild.
@@ -83,6 +85,9 @@ struct TouchBarStatusItemControllerTests {
         let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
         let controller = TouchBarStatusItemController(hosting: hosting)
         let coordinator = DockCoordinator()
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
         controller.attach(
             coordinator: coordinator,
             isPrimaryInstance: true,
@@ -94,9 +99,6 @@ struct TouchBarStatusItemControllerTests {
         let titlesBefore = menu.items.map(\.title)
         let countBefore = menu.items.count
 
-        var settings = coordinator.settings
-        settings.touchBarEnabled = true
-        coordinator.applySettings(settings)
         coordinator.pauseTouchBarManually()
 
         controller.menuWillOpen(menu)
@@ -110,6 +112,9 @@ struct TouchBarStatusItemControllerTests {
         let controller = TouchBarStatusItemController(hosting: hosting)
         let coordinator = DockCoordinator()
         var rediscoverCount = 0
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
         controller.attach(
             coordinator: coordinator,
             isPrimaryInstance: true,
@@ -117,9 +122,6 @@ struct TouchBarStatusItemControllerTests {
             onRediscover: { rediscoverCount += 1 }
         )
 
-        var settings = coordinator.settings
-        settings.touchBarEnabled = true
-        coordinator.applySettings(settings)
         coordinator.reconcile(
             probe: TouchBarCapability.probe(
                 environment: FakeTBEnv(model: "Mac17,2", service: .notObserved),
@@ -165,6 +167,9 @@ struct MenuBarExtrasInstallerTests {
             sampler: FakeSystemMonitorSampler()
         )
         let coordinator = DockCoordinator()
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
         installer.install(
             store: store,
             preferences: preferences,

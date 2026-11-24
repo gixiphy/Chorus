@@ -58,6 +58,12 @@ final class MenuBarExtrasInstaller {
             onRediscover: onRediscover
         )
     }
+
+    /// Synchronous re-evaluation for settings bindings and tests.
+    func reevaluateAll() {
+        monitorController.preferencesChanged()
+        touchBarController.preferencesChanged()
+    }
 }
 
 @MainActor
