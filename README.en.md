@@ -262,6 +262,11 @@ do not use this path; they ship signed with the app.
   user client; if this Mac cannot read it, Chorus disables SMC for the rest
   of the process. It does **not** write SMC keys or control fans. Impact on
   Developer ID notarization is **unverified**; this stage does not notarize.
+- **LAN peer system summaries** (off by default): when both peers enable share
+  and show, paired devices that advertise `systemSummary.v1` exchange a
+  numbers-only summary (CPU / memory / battery / thermal, etc.) with no
+  process names or network names. Protocol version stays 1; older peers ignore
+  the new messages safely.
 
 ### Settings backup and diagnostics
 
