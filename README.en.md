@@ -257,6 +257,11 @@ do not use this path; they ship signed with the app.
   inside the existing menu-bar icon menu. Settings has a dedicated tab with
   per-metric toggles. Read-only, no new permissions; samples only while the
   menu is open and the section is expanded; not included in iCloud backup.
+- **Experimental SMC read-only** (off by default): optionally reads AppleSMC
+  temperatures and fan RPM (commands 5 / 8 / 9). Uses the undocumented SMC
+  user client; if this Mac cannot read it, Chorus disables SMC for the rest
+  of the process. It does **not** write SMC keys or control fans. Impact on
+  Developer ID notarization is **unverified**; this stage does not notarize.
 
 ### Settings backup and diagnostics
 
