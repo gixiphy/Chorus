@@ -71,6 +71,8 @@ struct ChorusCLI {
                 try await send(try parsePerform(arguments: arguments), config: config, json: jsonOutput)
             case "keepawake":
                 exit(await runKeepAwake(arguments: arguments, config: config, json: jsonOutput))
+            case "stats":
+                exit(await runStats(config: config, json: jsonOutput))
             default:
                 fail("未知的子指令「\(subcommand)」。執行 chorus help 看用法")
             }
@@ -446,6 +448,52 @@ struct ChorusCLI {
         }
     }
 
+    private static func runStats(config: Config, json: Bool) async -> Int32 {
+        do {
+            let (status, data) = try await Client(config: config).getResponse("/v1/stats")
+            switch status {
+            case 200...299:
+                if json {
+                    print(String(decoding: data, as: UTF8.self))
+                } else {
+                    let decoder = JSONDecoder()
+                    decoder.dateDecodingStrategy = .iso8601
+                    let report = try decoder.decode(SystemStatsReport.self, from: data)
+                    for line in report.describeLines() {
+                        print(line)
+                    }
+                }
+                return 0
+            case 401:
+                FileHandle.standardError.write(
+                    Data("chorus: token 不正確。請到設定頁重新產生，或檢查 CHORUS_TOKEN。\n".utf8)
+                )
+                return 3
+            case 409:
+                FileHandle.standardError.write(
+                    Data("chorus: 系統狀態模組未開啟（monitor_disabled）\n".utf8)
+                )
+                return 5
+            default:
+                FileHandle.standardError.write(
+                    Data("chorus: HTTP \(status) \(String(decoding: data, as: UTF8.self))\n".utf8)
+                )
+                return 1
+            }
+        } catch let error as CLIError {
+            FileHandle.standardError.write(Data("chorus: \(error.message)\n".utf8))
+            return error.exitCode
+        } catch let urlError as URLError {
+            FileHandle.standardError.write(
+                Data("chorus: 連不上 Chorus（\(urlError.localizedDescription)）\n".utf8)
+            )
+            return 4
+        } catch {
+            FileHandle.standardError.write(Data("chorus: \(error)\n".utf8))
+            return 1
+        }
+    }
+
     private static func printUsage() {
         print("""
         chorus — Chorus 的命令列控制介面
@@ -464,6 +512,7 @@ struct ChorusCLI {
           chorus keepawake hold --id <name> [--ttl <秒>] [--json]
           chorus keepawake release --id <name> [--json]
           chorus keepawake status [--json]
+          chorus stats [--json]
 
         目標（省略時依屬性推斷）：
           --display <名稱>        --display-like <片段>   --display-uuid <uuid>
@@ -511,6 +560,7 @@ struct ChorusCLI {
 
         chorus doctor 結束碼：0 沒有錯誤、1 有錯誤、3 token／設定問題、4 連不上 Chorus。
         chorus keepawake 結束碼：0 成功（effective=false 仍為 0，警告印 stderr）、2 用法錯誤、3 token 錯、4 連不上 Chorus。
+        chorus stats 結束碼：0 成功、3 token 錯、4 連不上 Chorus、5 模組未開（HTTP 409 monitor_disabled）。
 
         介面需在 Chorus 設定頁「自動化介面」開啟。token 由 App 寫入
         ~/.config/chorus/config.json（權限 600），亦可用 CHORUS_TOKEN 覆寫。
