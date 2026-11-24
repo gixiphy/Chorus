@@ -103,4 +103,22 @@ struct SystemMonitorCadenceTests {
         #expect(a == b)
         #expect(a != c)
     }
+
+    @Test func desktopWidgetVisibleConsumesWidgetMetrics() {
+        let inputs = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk], interval: .two),
+            desktopWidgetVisible: true,
+            desktopWidgetMetrics: [.cpu, .memory]
+        )
+        guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
+            Issue.record("expected active"); return
+        }
+        #expect(schedule.sources.contains(.fast))
+        #expect(schedule.metrics.contains(.cpu))
+        #expect(schedule.metrics.contains(.memory))
+        #expect(!schedule.metrics.contains(.disk))
+    }
 }

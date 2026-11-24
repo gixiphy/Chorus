@@ -16,6 +16,9 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     public var smcBlocked: Bool
     /// Status-item detail popover open: schedule like menu + section expanded.
     public var statusItemDetailOpen: Bool
+    /// Desktop widget consumer (b144).
+    public var desktopWidgetVisible: Bool
+    public var desktopWidgetMetrics: Set<SystemMonitorMetric>
 
     public init(
         enabled: Bool,
@@ -28,7 +31,9 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         statusItemMetrics: Set<SystemMonitorMetric> = [.cpu, .memory],
         smcEnabled: Bool = false,
         smcBlocked: Bool = false,
-        statusItemDetailOpen: Bool = false
+        statusItemDetailOpen: Bool = false,
+        desktopWidgetVisible: Bool = false,
+        desktopWidgetMetrics: Set<SystemMonitorMetric> = [.cpu, .memory, .network]
     ) {
         self.enabled = enabled
         self.menuOpen = menuOpen
@@ -41,6 +46,8 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         self.smcEnabled = smcEnabled
         self.smcBlocked = smcBlocked
         self.statusItemDetailOpen = statusItemDetailOpen
+        self.desktopWidgetVisible = desktopWidgetVisible
+        self.desktopWidgetMetrics = desktopWidgetMetrics
     }
 }
 
@@ -115,11 +122,12 @@ public enum SystemMonitorCadence {
         // remain on the inputs struct for API compatibility but are ignored here.
         let menuConsumer = inputs.statusItemDetailOpen
         let statusConsumer = inputs.statusItemEnabled && inputs.statusItemVisible
-        guard menuConsumer || statusConsumer else { return .idle }
+        let widgetConsumer = inputs.desktopWidgetVisible
+        guard menuConsumer || statusConsumer || widgetConsumer else { return .idle }
 
         let allMetrics = inputs.configuration.enabledMetrics
         let smcConsumer = menuConsumer && inputs.smcEnabled && !inputs.smcBlocked
-        guard !allMetrics.isEmpty || statusConsumer || smcConsumer else { return .idle }
+        guard !allMetrics.isEmpty || statusConsumer || smcConsumer || widgetConsumer else { return .idle }
 
         var sources = Set<SystemMonitorSource>()
         var metrics = Set<SystemMonitorMetric>()
@@ -160,7 +168,7 @@ public enum SystemMonitorCadence {
         if statusConsumer {
             let allowed = SystemMonitorStatusItemConfiguration.allowedMetrics
             let effectiveStatusMetrics = inputs.statusItemMetrics.intersection(allowed)
-            metrics.formUnion(effectiveStatusMetrics.isEmpty ? [.cpu, .memory] : effectiveStatusMetrics)
+            metrics.formUnion(effectiveStatusMetrics.isEmpty ? [.cpu, .thermal, .gpu, .battery] : effectiveStatusMetrics)
             sources.insert(.fast)
             if effectiveStatusMetrics.contains(.battery) || effectiveStatusMetrics.contains(.thermal) {
                 sources.insert(.power)
@@ -174,6 +182,18 @@ public enum SystemMonitorCadence {
                 fastPeriod = min(existing, statusFast)
             } else {
                 fastPeriod = statusFast
+            }
+        }
+
+        if widgetConsumer {
+            let widgetMetrics = inputs.desktopWidgetMetrics.intersection([.cpu, .memory, .network])
+            metrics.formUnion(widgetMetrics.isEmpty ? [.cpu, .memory, .network] : widgetMetrics)
+            sources.insert(.fast)
+            let base = max(inputs.configuration.interval.seconds, 2)
+            if let existing = fastPeriod {
+                fastPeriod = min(existing, base)
+            } else {
+                fastPeriod = base
             }
         }
 

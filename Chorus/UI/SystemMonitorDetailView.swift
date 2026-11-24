@@ -1,13 +1,15 @@
 import ChorusCore
 import SwiftUI
 
-/// System-monitor panel: module list with disclosure (AirStats Panel layout/interaction,
-/// Chorus-owned SwiftUI rewrite; charts stay off).
+/// System-monitor panel: AirStats-style module list with 24h sparklines (Chorus-owned SwiftUI).
 struct SystemMonitorDetailView: View {
     var enabled: Bool
     var sectionExpanded: Bool
     var metrics: Set<SystemMonitorMetric>
     var snapshot: SystemMonitorSnapshot?
+    var history: SystemMonitorHistory = SystemMonitorHistory()
+    var panelExpanded: Binding<Set<SystemMonitorMetric>>?
+    var updateIntervalSeconds: Int = 2
     var smcEnabled: Bool
     var smcUnavailable: Bool
     var smcUnavailableReason: SMCUnavailableReason?
@@ -18,19 +20,25 @@ struct SystemMonitorDetailView: View {
     /// When true, show the settings footer (popover). Menu section hides it.
     var showsFooter: Bool = false
 
-    @State private var collapsed: Set<SystemMonitorMetric> = [
-        .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
-        .cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal,
-    ]
+    @State private var localExpanded: Set<SystemMonitorMetric> = [.cpu, .memory]
     @State private var smcCollapsed = true
     @State private var peersCollapsed = true
 
+    private var expandedBinding: Binding<Set<SystemMonitorMetric>> {
+        panelExpanded ?? $localExpanded
+    }
+
     private var modules: [SystemMonitorMetric] {
+        // Advanced metrics fold into primary rows (b144).
         let order: [SystemMonitorMetric] = [
-            .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
-            .cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal,
+            .cpu, .memory, .gpu, .network, .disk, .battery, .thermal, .processes,
         ]
-        return order.filter { metrics.contains($0) }
+        var result = order.filter { metrics.contains($0) }
+        // Temperature row uses thermal metric; SMC still optional below.
+        if smcEnabled, !result.contains(.thermal) {
+            result.append(.thermal)
+        }
+        return result
     }
 
     var body: some View {
@@ -76,7 +84,7 @@ struct SystemMonitorDetailView: View {
                     }
                     if smcEnabled {
                         if let last = modules.last {
-                            panelSeparator(visible: !smcCollapsed || !collapsed.contains(last))
+                            panelSeparator(visible: !smcCollapsed || expandedBinding.wrappedValue.contains(last))
                         }
                         smcModule
                     }
@@ -102,7 +110,8 @@ struct SystemMonitorDetailView: View {
     private func separator(before index: Int) -> some View {
         let previous = modules[index - 1]
         let current = modules[index]
-        let visible = !collapsed.contains(previous) || !collapsed.contains(current)
+        let visible = expandedBinding.wrappedValue.contains(previous)
+            || expandedBinding.wrappedValue.contains(current)
         return panelSeparator(visible: visible)
     }
 
@@ -115,17 +124,19 @@ struct SystemMonitorDetailView: View {
     }
 
     private func moduleRow(_ module: SystemMonitorMetric) -> some View {
-        let expanded = !collapsed.contains(module)
+        let expanded = expandedBinding.wrappedValue.contains(module)
         return VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
                     SystemMonitorPanelDesign.Motion.disclosure
                 )) {
+                    var next = expandedBinding.wrappedValue
                     if expanded {
-                        collapsed.insert(module)
+                        next.remove(module)
                     } else {
-                        collapsed.remove(module)
+                        next.insert(module)
                     }
+                    expandedBinding.wrappedValue = next
                 }
             } label: {
                 HStack(spacing: SystemMonitorPanelDesign.Space.m) {
@@ -142,6 +153,7 @@ struct SystemMonitorDetailView: View {
                         .font(SystemMonitorPanelDesign.Text.sectionHeader)
                         .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                         .lineLimit(1)
+                    sparkline(for: module)
                     Spacer(minLength: SystemMonitorPanelDesign.Space.s)
                     Text(headline(for: module))
                         .font(SystemMonitorPanelDesign.Text.headline)
@@ -167,6 +179,33 @@ struct SystemMonitorDetailView: View {
             }
         }
         .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
+    }
+
+    @ViewBuilder
+    private func sparkline(for module: SystemMonitorMetric) -> some View {
+        let series: SystemMonitorHistory.Series? = {
+            switch module {
+            case .cpu: return .cpu
+            case .gpu: return .gpu
+            case .memory: return .memoryUsed
+            case .network: return .netDown
+            case .disk: return .diskFree
+            case .battery: return .battery
+            case .thermal: return smcEnabled ? .tempC : .thermal
+            case .processes: return .processCount
+            default: return nil
+            }
+        }()
+        if let series {
+            let values = history.sparklineValues(for: series)
+            let lo = values.compactMap { $0 }.min() ?? 0
+            let hi = max(values.compactMap { $0 }.max() ?? 1, lo + 0.01)
+            SystemMonitorSparkline(
+                values: values,
+                range: lo...hi,
+                secondaryValues: module == .network ? history.sparklineValues(for: .netUp) : []
+            )
+        }
     }
 
     @ViewBuilder
@@ -260,7 +299,7 @@ struct SystemMonitorDetailView: View {
                     Image(systemName: "gearshape")
                         .font(SystemMonitorPanelDesign.Text.caption)
                         .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                    Text("系統狀態設定…")
+                    Text("設定…")
                         .font(SystemMonitorPanelDesign.Text.label)
                         .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
                 }
@@ -270,6 +309,9 @@ struct SystemMonitorDetailView: View {
             }
             .buttonStyle(.plain)
             Spacer()
+            Text("每 \(updateIntervalSeconds) 秒更新")
+                .font(SystemMonitorPanelDesign.Text.caption)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
         }
         .padding(.horizontal, SystemMonitorPanelDesign.Space.s)
         .padding(.vertical, SystemMonitorPanelDesign.Space.xs)
@@ -309,11 +351,11 @@ struct SystemMonitorDetailView: View {
         case .disk: return "磁碟"
         case .network: return "網路"
         case .battery: return "電池"
-        case .thermal: return "熱狀態"
+        case .thermal: return smcEnabled ? "溫度" : "熱狀態"
         case .cpuCores: return "分核心"
         case .diskIO: return "磁碟 I/O"
         case .batteryHealth: return "電池健康"
-        case .processes: return "行程"
+        case .processes: return "Top processes"
         case .wifiSignal: return "Wi-Fi"
         default: return module.rawValue
         }
@@ -364,6 +406,11 @@ struct SystemMonitorDetailView: View {
         case .cpu:
             usageBar(fraction: (snapshot?.cpu ?? 0) / 100)
             detailRow("使用率", SystemMonitorFormatting.percent(snapshot?.cpu ?? .nan))
+            if let cores = snapshot?.cpuCores, metrics.contains(.cpuCores) {
+                SystemMonitorExtendedRows(metrics: [.cpuCores], snapshot: snapshot)
+                    .font(SystemMonitorPanelDesign.Text.label)
+            }
+            detailRow("執行緒數", "此版無法讀取")
         case .gpu:
             if case .percent(let value) = snapshot?.gpu {
                 usageBar(fraction: value / 100)
@@ -372,10 +419,29 @@ struct SystemMonitorDetailView: View {
         case .memory:
             if let memory = snapshot?.memory, memory.totalBytes > 0 {
                 usageBar(fraction: Double(memory.usedBytes) / Double(memory.totalBytes))
-                detailRow(
-                    "已用／總計",
-                    "\(SystemMonitorFormatting.bytes(memory.usedBytes)) / \(SystemMonitorFormatting.bytes(memory.totalBytes))"
-                )
+                if let app = memory.appBytes {
+                    detailRow("App", SystemMonitorFormatting.bytes(app))
+                }
+                if let wired = memory.wiredBytes {
+                    detailRow("Wired", SystemMonitorFormatting.bytes(wired))
+                }
+                detailRow("Compressed", SystemMonitorFormatting.bytes(memory.compressedBytes))
+                if let cached = memory.cachedBytes {
+                    detailRow("Cached", SystemMonitorFormatting.bytes(cached))
+                } else {
+                    detailRow("Cached", "此版無法讀取")
+                }
+                if let pressure = memory.pressure {
+                    detailRow(
+                        "記憶體壓力",
+                        "\(pressureLabel(pressure))（約 \(Int(pressure.percentEstimate))%）"
+                    )
+                    usageBar(fraction: pressure.percentEstimate / 100)
+                } else {
+                    detailRow("記憶體壓力", "此版無法讀取")
+                }
+                detailRow("Swap", SystemMonitorFormatting.bytes(memory.swapUsedBytes))
+                detailRow("Total", SystemMonitorFormatting.bytes(memory.totalBytes))
             } else {
                 detailRow("記憶體", "—")
             }
@@ -388,6 +454,10 @@ struct SystemMonitorDetailView: View {
             } else {
                 detailRow("磁碟", "—")
             }
+            if metrics.contains(.diskIO) {
+                SystemMonitorExtendedRows(metrics: [.diskIO], snapshot: snapshot)
+                    .font(SystemMonitorPanelDesign.Text.label)
+            }
         case .network:
             if let network = snapshot?.network {
                 detailRow("下載", SystemMonitorFormatting.rate(network.downBytesPerSecond))
@@ -395,15 +465,36 @@ struct SystemMonitorDetailView: View {
             } else {
                 detailRow("網路", "—")
             }
+            if metrics.contains(.wifiSignal) {
+                SystemMonitorExtendedRows(metrics: [.wifiSignal], snapshot: snapshot)
+                    .font(SystemMonitorPanelDesign.Text.label)
+            }
         case .battery:
             batteryDetail
+            if metrics.contains(.batteryHealth) {
+                SystemMonitorExtendedRows(metrics: [.batteryHealth], snapshot: snapshot)
+                    .font(SystemMonitorPanelDesign.Text.label)
+            }
         case .thermal:
-            detailRow("熱狀態", headline(for: .thermal))
-        case .cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal:
-            SystemMonitorExtendedRows(metrics: [module], snapshot: snapshot)
+            if smcEnabled, let temp = snapshot?.smc?.temperatures.first?.celsius {
+                detailRow("溫度", String(format: "%.0f°C", temp))
+            } else {
+                detailRow("熱狀態", headline(for: .thermal))
+            }
+        case .processes:
+            detailRow("行程數", snapshot?.processes.map { "\($0.count)" } ?? "—")
+            SystemMonitorExtendedRows(metrics: [.processes], snapshot: snapshot)
                 .font(SystemMonitorPanelDesign.Text.label)
         default:
             EmptyView()
+        }
+    }
+
+    private func pressureLabel(_ level: MemoryPressureLevel) -> String {
+        switch level {
+        case .normal: return "正常"
+        case .warning: return "警告"
+        case .critical: return "嚴重"
         }
     }
 

@@ -14,6 +14,9 @@ final class SystemMonitorPreferences {
         static let sharePeerSummary = "chorus.monitor.sharePeerSummary"
         static let showPeerSummaries = "chorus.monitor.showPeerSummaries"
         static let directMenuBarApplied = "chorus.monitor.directMenuBarApplied"
+        static let desktopWidget = "chorus.monitor.desktopWidget"
+        static let panelExpanded = "chorus.monitor.panelExpanded"
+        static let widgetFrame = "chorus.monitor.widgetFrame"
     }
 
     private let defaults: UserDefaults
@@ -44,6 +47,25 @@ final class SystemMonitorPreferences {
 
     var showPeerSummaries: Bool {
         didSet { defaults.set(showPeerSummaries, forKey: Keys.showPeerSummaries) }
+    }
+
+    var desktopWidget: SystemMonitorDesktopWidgetConfiguration {
+        didSet { saveDesktopWidget() }
+    }
+
+    /// Metrics whose panel rows start expanded (CPU + memory by default).
+    var panelExpanded: Set<SystemMonitorMetric> {
+        didSet { savePanelExpanded() }
+    }
+
+    var widgetFrame: String? {
+        didSet {
+            if let widgetFrame {
+                defaults.set(widgetFrame, forKey: Keys.widgetFrame)
+            } else {
+                defaults.removeObject(forKey: Keys.widgetFrame)
+            }
+        }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -85,6 +107,18 @@ final class SystemMonitorPreferences {
         } else {
             showPeerSummaries = defaults.bool(forKey: Keys.showPeerSummaries)
         }
+        if let data = defaults.data(forKey: Keys.desktopWidget),
+           let decoded = try? JSONDecoder().decode(SystemMonitorDesktopWidgetConfiguration.self, from: data) {
+            desktopWidget = decoded
+        } else {
+            desktopWidget = .default
+        }
+        if let raw = defaults.array(forKey: Keys.panelExpanded) as? [String] {
+            panelExpanded = Set(raw.compactMap(SystemMonitorMetric.init(rawValue:)))
+        } else {
+            panelExpanded = [.cpu, .memory]
+        }
+        widgetFrame = defaults.string(forKey: Keys.widgetFrame)
 
         // One-shot migration: first launch after b143 forces module + status item on,
         // preserving stored metrics / experimental toggles. Subsequent launches respect saves.
@@ -112,5 +146,15 @@ final class SystemMonitorPreferences {
         if let data = try? JSONEncoder().encode(statusItem) {
             defaults.set(data, forKey: Keys.statusItem)
         }
+    }
+
+    private func saveDesktopWidget() {
+        if let data = try? JSONEncoder().encode(desktopWidget) {
+            defaults.set(data, forKey: Keys.desktopWidget)
+        }
+    }
+
+    private func savePanelExpanded() {
+        defaults.set(panelExpanded.map(\.rawValue).sorted(), forKey: Keys.panelExpanded)
     }
 }

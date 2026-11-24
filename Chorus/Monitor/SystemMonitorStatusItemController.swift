@@ -268,9 +268,41 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
 
     private func refreshTitle() {
         guard let preferences, let handle else { return }
-        handle.title = SystemMonitorStatusItemFormatting.statusTitle(
+        let smcCelsius: Double? = {
+            guard preferences.smcEnabled else { return nil }
+            return store?.snapshot?.smc?.temperatures.first?.celsius
+        }()
+        let columns = SystemMonitorStatusItemFormatting.stackColumns(
             snapshot: store?.snapshot,
-            configuration: preferences.statusItem
+            configuration: preferences.statusItem,
+            smcCelsius: smcCelsius
+        )
+        if let real = handle as? NSStatusItemHandle, let button = real.item.button {
+            handle.title = ""
+            let hosting = NSHostingView(rootView: SystemMonitorStatusItemView(columns: columns))
+            hosting.frame.size = hosting.fittingSize
+            button.subviews.filter { $0 is NSHostingView<SystemMonitorStatusItemView> }.forEach { $0.removeFromSuperview() }
+            button.addSubview(hosting)
+            hosting.frame.origin = .zero
+            real.item.length = max(hosting.fittingSize.width + 8, NSStatusItem.variableLength)
+        } else {
+            handle.title = SystemMonitorStatusItemFormatting.statusTitle(
+                snapshot: store?.snapshot,
+                configuration: preferences.statusItem
+            )
+        }
+    }
+
+    /// Test seam: stacked columns currently shown.
+    func stackColumnsForTesting() -> [SystemMonitorStatusColumn] {
+        guard let preferences else { return [] }
+        let smcCelsius: Double? = preferences.smcEnabled
+            ? store?.snapshot?.smc?.temperatures.first?.celsius
+            : nil
+        return SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: store?.snapshot,
+            configuration: preferences.statusItem,
+            smcCelsius: smcCelsius
         )
     }
 }
@@ -290,6 +322,12 @@ struct SystemMonitorPopoverRoot: View {
             sectionExpanded: true,
             metrics: preferences.configuration.enabledMetrics,
             snapshot: store.snapshot,
+            history: store.history,
+            panelExpanded: Binding(
+                get: { preferences.panelExpanded },
+                set: { preferences.panelExpanded = $0 }
+            ),
+            updateIntervalSeconds: preferences.configuration.interval.rawValue,
             smcEnabled: preferences.smcEnabled,
             smcUnavailable: store.smcUnavailable,
             smcUnavailableReason: store.snapshot?.smcUnavailable,

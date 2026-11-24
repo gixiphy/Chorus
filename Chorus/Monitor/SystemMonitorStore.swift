@@ -25,6 +25,7 @@ final class SystemMonitorStore {
     @ObservationIgnored private var statusItemVisible = false
     @ObservationIgnored private var statusItemOccluded = false
     @ObservationIgnored private var statusItemDetailOpen = false
+    @ObservationIgnored private var desktopWidgetVisible = false
     @ObservationIgnored private var lastSMCEnabled: Bool
     @ObservationIgnored private var lastModuleEnabled: Bool
     @ObservationIgnored private var smcStopTask: Task<Void, Never>?
@@ -67,6 +68,11 @@ final class SystemMonitorStore {
         statusItemDetailOpen = open
         reevaluate()
         updatePeerPoll()
+    }
+
+    func desktopWidgetVisibilityChanged(_ visible: Bool) {
+        desktopWidgetVisible = visible
+        reevaluate()
     }
 
     /// Test seam: replace the live snapshot without waiting for a sampler tick.
@@ -136,7 +142,9 @@ final class SystemMonitorStore {
             statusItemMetrics: Set(preferences.statusItem.metrics),
             smcEnabled: preferences.smcEnabled,
             smcBlocked: smcUnavailable,
-            statusItemDetailOpen: statusItemDetailOpen
+            statusItemDetailOpen: statusItemDetailOpen,
+            desktopWidgetVisible: desktopWidgetVisible,
+            desktopWidgetMetrics: Set(preferences.desktopWidget.metrics)
         )
     }
 

@@ -6,7 +6,7 @@ import Testing
 struct SystemMonitorStatusItemTests {
     @Test func defaultsKeepSevenMetricsWithoutTruncation() throws {
         #expect(SystemMonitorStatusItemConfiguration.default.enabled == true)
-        #expect(SystemMonitorStatusItemConfiguration.default.metrics == [.cpu, .memory])
+        #expect(SystemMonitorStatusItemConfiguration.default.metrics == [.cpu, .thermal, .gpu, .battery])
 
         let json = """
         {"enabled":true,"metrics":["cpu","memory","network","gpu","disk","battery","thermal","cpu"]}
@@ -24,16 +24,49 @@ struct SystemMonitorStatusItemTests {
     @Test func statusTitleUsesDashWhenMissing() {
         let title = SystemMonitorStatusItemFormatting.statusTitle(
             snapshot: nil,
-            configuration: .init(enabled: true, metrics: [.cpu, .memory, .disk, .battery, .thermal])
+            configuration: .init(enabled: true, metrics: [.cpu, .memory, .disk, .thermal])
         )
-        #expect(title == "CPU — · 記 — · 碟 — · 電 — · 熱 —")
+        #expect(title.contains("CPU —"))
+        #expect(title.contains("MEM —"))
+        #expect(title.contains("DISK —"))
+        #expect(title.contains("TEMP —"))
 
         let withCPU = SystemMonitorStatusItemFormatting.statusTitle(
             snapshot: SystemMonitorSnapshot(cpu: 23.4),
             configuration: .init(enabled: true, metrics: [.cpu, .memory])
         )
         #expect(withCPU.hasPrefix("CPU 23%"))
-        #expect(withCPU.contains("記 —"))
+        #expect(withCPU.contains("MEM —"))
+    }
+
+    @Test func stackColumnsFollowSelection() {
+        let snap = SystemMonitorSnapshot(
+            cpu: 34,
+            gpu: .percent(18),
+            power: PowerReading(
+                hasInternalBattery: true,
+                battery: BatteryDetail(
+                    percent: 8, isCharging: false, onAC: false,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: .nominal
+            )
+        )
+        let columns = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snap,
+            configuration: .init(enabled: true, metrics: [.cpu, .thermal, .gpu, .battery]),
+            smcCelsius: nil
+        )
+        #expect(columns.map(\.header) == ["CPU", "TEMP", "GPU", "BAT"])
+        #expect(columns.last?.tint == .critical)
+        #expect(columns.last?.isBatteryCapsule == true)
+
+        let withSMC = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snap,
+            configuration: .init(enabled: true, metrics: [.thermal]),
+            smcCelsius: 52
+        )
+        #expect(withSMC.first?.value == "52°C")
     }
 
     @Test func cadenceStatusItemConsumerAndOcclusion() {

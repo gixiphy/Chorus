@@ -53,6 +53,7 @@ final class AppState {
     let systemMonitor: SystemMonitorStore
     let systemMonitorOneShot: SystemMonitorOneShot
     let systemMonitorStatusItem: SystemMonitorStatusItemController
+    let systemMonitorDesktopWidget: SystemMonitorDesktopWidgetController
     let touchBarStatusItem: TouchBarStatusItemController
     let menuBarExtrasInstaller: MenuBarExtrasInstaller
     let systemSummaryResponder: SystemSummaryResponder
@@ -305,6 +306,7 @@ final class AppState {
         menuBarExtrasInstaller = extras
         systemMonitorStatusItem = extras.monitorController
         touchBarStatusItem = extras.touchBarController
+        systemMonitorDesktopWidget = SystemMonitorDesktopWidgetController()
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
         // 與光環境顧問共用同一份引擎 registry（設定頁只有一組引擎選擇）
@@ -493,6 +495,13 @@ final class AppState {
                 self?.refreshDockCapabilityProbe()
             }
         )
+        // Desktop widget (default off) — view-only NSPanel, no WidgetKit.
+        if !underTestHost {
+            systemMonitorDesktopWidget.attach(
+                store: systemMonitor,
+                preferences: systemMonitorPreferences
+            )
+        }
 
         timeline.finish()
         let info = Bundle.main.infoDictionary

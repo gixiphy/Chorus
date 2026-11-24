@@ -70,8 +70,6 @@ struct SystemMonitorStyleRenderTests {
         let hosting = NSHostingView(rootView: MenuBarView().environment(state))
         hosting.appearance = NSAppearance(named: .aqua)
         let fitting = hosting.fittingSize
-        // Baseline still embeds the 320pt panel in a 300pt menu — width can exceed 300.
-        // We still capture PNG evidence; the slim-menu commit will assert <= 300.
         hosting.frame = NSRect(
             x: 0,
             y: 0,
@@ -83,11 +81,94 @@ struct SystemMonitorStyleRenderTests {
         let image = SystemMonitorStyleFixtures.imageFromView(hosting)
 
         #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(image))
-        try SystemMonitorStyleFixtures.writePNG(
-            image,
-            to: dir.appendingPathComponent("before-main-menu.png")
+        // Keep writing before PNG only if missing (first commit evidence).
+        let beforeURL = dir.appendingPathComponent("before-main-menu.png")
+        if !FileManager.default.fileExists(atPath: beforeURL.path) {
+            try SystemMonitorStyleFixtures.writePNG(image, to: beforeURL)
+        }
+        #expect(fitting.width <= 300 + 0.5)
+    }
+
+    @Test("afterStatusItemAndPanelAndWidgetRender")
+    func afterStatusItemAndPanelAndWidgetRender() throws {
+        let dir = SystemMonitorStyleFixtures.evidenceDirectory()
+        let snapshot = SystemMonitorStyleFixtures.snapshot()
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        for i in 0..<24 {
+            history.append(snapshot, at: start.addingTimeInterval(Double(i) * 300))
+        }
+
+        let columns = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snapshot,
+            configuration: SystemMonitorStyleFixtures.statusItemConfiguration(),
+            smcCelsius: nil
         )
-        // Record baseline overflow for the composition tests that follow.
-        #expect(fitting.width > 0)
+        #expect(columns.count == 4)
+
+        for (appearance, name) in [
+            (NSAppearance.Name.aqua, "after-statusitem-light.png"),
+            (NSAppearance.Name.darkAqua, "after-statusitem-dark.png"),
+        ] {
+            let image = SystemMonitorStyleFixtures.renderView(
+                SystemMonitorStatusItemView(columns: columns),
+                appearance: appearance
+            )
+            #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(image))
+            try SystemMonitorStyleFixtures.writePNG(image, to: dir.appendingPathComponent(name))
+        }
+
+        let panel = SystemMonitorDetailView(
+            enabled: true,
+            sectionExpanded: true,
+            metrics: SystemMonitorStyleFixtures.panelMetrics,
+            snapshot: snapshot,
+            history: history,
+            panelExpanded: .constant([.cpu, .memory]),
+            updateIntervalSeconds: 2,
+            smcEnabled: false,
+            smcUnavailable: false,
+            smcUnavailableReason: nil,
+            showPeerSummaries: false,
+            peers: [],
+            onToggleExpanded: nil,
+            onOpenSettings: {},
+            showsFooter: true
+        )
+        for (appearance, name) in [
+            (NSAppearance.Name.aqua, "after-panel-light.png"),
+            (NSAppearance.Name.darkAqua, "after-panel-dark.png"),
+        ] {
+            let image = SystemMonitorStyleFixtures.renderView(
+                panel,
+                size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 520),
+                appearance: appearance
+            )
+            #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(image))
+            try SystemMonitorStyleFixtures.writePNG(image, to: dir.appendingPathComponent(name))
+        }
+
+        let widget = SystemMonitorDesktopWidgetView(
+            snapshot: snapshot,
+            metrics: [.cpu, .memory, .network],
+            history: history
+        )
+        let widgetImage = SystemMonitorStyleFixtures.renderView(widget, appearance: .darkAqua)
+        #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(widgetImage))
+        try SystemMonitorStyleFixtures.writePNG(
+            widgetImage,
+            to: dir.appendingPathComponent("after-widget.png")
+        )
+
+        let state = AppState()
+        let menuImage = SystemMonitorStyleFixtures.renderView(
+            MenuBarView().environment(state),
+            size: CGSize(width: 300, height: 400)
+        )
+        #expect(menuImage.size.width <= 300 + 0.5)
+        try SystemMonitorStyleFixtures.writePNG(
+            menuImage,
+            to: dir.appendingPathComponent("after-main-menu.png")
+        )
     }
 }
