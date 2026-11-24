@@ -1,0 +1,134 @@
+import Foundation
+
+public struct CoreLoads: Sendable, Equatable {
+    public var values: [Double?]
+
+    public init(_ values: [Double?]) {
+        self.values = values
+    }
+}
+
+public struct DiskIORate: Sendable, Equatable {
+    public var readBytesPerSecond: Double
+    public var writeBytesPerSecond: Double
+
+    public init(readBytesPerSecond: Double, writeBytesPerSecond: Double) {
+        self.readBytesPerSecond = readBytesPerSecond
+        self.writeBytesPerSecond = writeBytesPerSecond
+    }
+}
+
+public struct BatteryHealth: Sendable, Equatable {
+    public var cycleCount: Int?
+    public var designCapacity: Int?
+    public var maxCapacity: Int?
+    public var healthPercent: Int?
+    public var watts: Double?
+
+    public init(
+        cycleCount: Int?,
+        designCapacity: Int?,
+        maxCapacity: Int?,
+        healthPercent: Int?,
+        watts: Double?
+    ) {
+        self.cycleCount = cycleCount
+        self.designCapacity = designCapacity
+        self.maxCapacity = maxCapacity
+        self.healthPercent = healthPercent
+        self.watts = watts
+    }
+}
+
+public struct ProcessUsage: Sendable, Equatable {
+    public var pid: Int32
+    public var name: String
+    public var cpuPercent: Double
+
+    public init(pid: Int32, name: String, cpuPercent: Double) {
+        self.pid = pid
+        self.name = name
+        self.cpuPercent = cpuPercent
+    }
+}
+
+public struct WiFiSignal: Sendable, Equatable {
+    public var rssi: Int?
+    public var noise: Int?
+    public var channel: Int?
+    public var band: String?
+    public var txRateMbps: Double?
+
+    public init(
+        rssi: Int?,
+        noise: Int?,
+        channel: Int?,
+        band: String?,
+        txRateMbps: Double?
+    ) {
+        self.rssi = rssi
+        self.noise = noise
+        self.channel = channel
+        self.band = band
+        self.txRateMbps = txRateMbps
+    }
+}
+
+extension SystemMonitorDelta {
+    /// Per-core busy percent via `SystemLoadDelta.cpu`. Core count mismatch → nil.
+    /// A core whose counters regress contributes `nil` for that slot.
+    public static func coreLoads(
+        previous: [CPUTicks],
+        current: [CPUTicks]
+    ) -> CoreLoads? {
+        guard previous.count == current.count, !current.isEmpty else { return nil }
+        let values = zip(previous, current).map { prior, next in
+            SystemLoadDelta.cpu(previous: prior, current: next)
+        }
+        return CoreLoads(values)
+    }
+
+    /// Top processes by CPU% over `elapsed` seconds. Missing prior / new pid skipped.
+    public static func processTop(
+        previous: [Int32: UInt64],
+        current: [Int32: (cpuNanos: UInt64, name: String)],
+        elapsed: Double,
+        limit: Int
+    ) -> [ProcessUsage] {
+        guard elapsed.isFinite, elapsed > 0, limit > 0 else { return [] }
+        var rows: [ProcessUsage] = []
+        for (pid, info) in current {
+            guard let prior = previous[pid], info.cpuNanos >= prior else { continue }
+            let deltaNanos = info.cpuNanos - prior
+            let percent = 100.0 * Double(deltaNanos) / (elapsed * 1_000_000_000.0)
+            rows.append(ProcessUsage(pid: pid, name: info.name, cpuPercent: percent))
+        }
+        rows.sort { lhs, rhs in
+            if lhs.cpuPercent == rhs.cpuPercent {
+                return lhs.pid < rhs.pid
+            }
+            return lhs.cpuPercent > rhs.cpuPercent
+        }
+        return Array(rows.prefix(limit))
+    }
+
+    public static func batteryHealthPercent(max: Int, design: Int) -> Int? {
+        guard design > 0 else { return nil }
+        return Int((Double(max) / Double(design) * 100.0).rounded())
+    }
+
+    public static func diskIORate(
+        previousRead: UInt64,
+        previousWrite: UInt64,
+        currentRead: UInt64,
+        currentWrite: UInt64,
+        elapsed: Double
+    ) -> DiskIORate? {
+        guard elapsed.isFinite, elapsed > 0 else { return nil }
+        guard currentRead >= previousRead, currentWrite >= previousWrite else { return nil }
+        return DiskIORate(
+            readBytesPerSecond: Double(currentRead - previousRead) / elapsed,
+            writeBytesPerSecond: Double(currentWrite - previousWrite) / elapsed
+        )
+    }
+}

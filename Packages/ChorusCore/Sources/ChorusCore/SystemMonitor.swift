@@ -2,6 +2,7 @@ import Foundation
 
 public enum SystemMonitorMetric: String, CaseIterable, Codable, Sendable, Hashable {
     case cpu, gpu, memory, disk, network, battery, thermal
+    case cpuCores, diskIO, batteryHealth, processes, wifiSignal
 }
 
 public enum SystemMonitorInterval: Int, Codable, Sendable, Equatable, Hashable {
@@ -149,6 +150,7 @@ public enum SystemMonitorGPU: Sendable, Equatable {
 
 public enum SystemMonitorSource: String, Sendable, Equatable, Hashable {
     case fast, power, disk
+    case batteryHealth, processes, wifi
 }
 
 public struct SystemMonitorRequest: Sendable, Equatable {
@@ -182,6 +184,11 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var network: SystemMonitorField<NetworkRate> = .notSampled
     public var power: SystemMonitorField<PowerReading> = .notSampled
     public var disk: SystemMonitorField<DiskCapacity> = .notSampled
+    public var cpuCores: SystemMonitorField<CoreLoads> = .notSampled
+    public var diskIO: SystemMonitorField<DiskIORate> = .notSampled
+    public var batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled
+    public var processes: SystemMonitorField<[ProcessUsage]> = .notSampled
+    public var wifi: SystemMonitorField<WiFiSignal> = .notSampled
 
     public init(
         cpu: SystemMonitorField<Double> = .notSampled,
@@ -189,7 +196,12 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         memory: SystemMonitorField<MemoryUsage> = .notSampled,
         network: SystemMonitorField<NetworkRate> = .notSampled,
         power: SystemMonitorField<PowerReading> = .notSampled,
-        disk: SystemMonitorField<DiskCapacity> = .notSampled
+        disk: SystemMonitorField<DiskCapacity> = .notSampled,
+        cpuCores: SystemMonitorField<CoreLoads> = .notSampled,
+        diskIO: SystemMonitorField<DiskIORate> = .notSampled,
+        batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled,
+        processes: SystemMonitorField<[ProcessUsage]> = .notSampled,
+        wifi: SystemMonitorField<WiFiSignal> = .notSampled
     ) {
         self.cpu = cpu
         self.gpu = gpu
@@ -197,6 +209,11 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.network = network
         self.power = power
         self.disk = disk
+        self.cpuCores = cpuCores
+        self.diskIO = diskIO
+        self.batteryHealth = batteryHealth
+        self.processes = processes
+        self.wifi = wifi
     }
 }
 
@@ -207,6 +224,11 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var network: NetworkRate?
     public var power: PowerReading?
     public var disk: DiskCapacity?
+    public var cpuCores: CoreLoads?
+    public var diskIO: DiskIORate?
+    public var batteryHealth: BatteryHealth?
+    public var processes: [ProcessUsage]?
+    public var wifi: WiFiSignal?
 
     public static let empty = SystemMonitorSnapshot()
 
@@ -216,7 +238,12 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         memory: MemoryUsage? = nil,
         network: NetworkRate? = nil,
         power: PowerReading? = nil,
-        disk: DiskCapacity? = nil
+        disk: DiskCapacity? = nil,
+        cpuCores: CoreLoads? = nil,
+        diskIO: DiskIORate? = nil,
+        batteryHealth: BatteryHealth? = nil,
+        processes: [ProcessUsage]? = nil,
+        wifi: WiFiSignal? = nil
     ) {
         self.cpu = cpu
         self.gpu = gpu
@@ -224,6 +251,11 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.network = network
         self.power = power
         self.disk = disk
+        self.cpuCores = cpuCores
+        self.diskIO = diskIO
+        self.batteryHealth = batteryHealth
+        self.processes = processes
+        self.wifi = wifi
     }
 
     public func merging(_ partial: SystemMonitorPartial) -> SystemMonitorSnapshot {
@@ -234,6 +266,11 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.network { next.network = value }
         if case .sampled(let value) = partial.power { next.power = value }
         if case .sampled(let value) = partial.disk { next.disk = value }
+        if case .sampled(let value) = partial.cpuCores { next.cpuCores = value }
+        if case .sampled(let value) = partial.diskIO { next.diskIO = value }
+        if case .sampled(let value) = partial.batteryHealth { next.batteryHealth = value }
+        if case .sampled(let value) = partial.processes { next.processes = value }
+        if case .sampled(let value) = partial.wifi { next.wifi = value }
         return next
     }
 
@@ -244,7 +281,12 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             memory: metrics.contains(.memory) ? memory : nil,
             network: metrics.contains(.network) ? network : nil,
             power: (metrics.contains(.battery) || metrics.contains(.thermal)) ? power : nil,
-            disk: metrics.contains(.disk) ? disk : nil
+            disk: metrics.contains(.disk) ? disk : nil,
+            cpuCores: metrics.contains(.cpuCores) ? cpuCores : nil,
+            diskIO: metrics.contains(.diskIO) ? diskIO : nil,
+            batteryHealth: metrics.contains(.batteryHealth) ? batteryHealth : nil,
+            processes: metrics.contains(.processes) ? processes : nil,
+            wifi: metrics.contains(.wifiSignal) ? wifi : nil
         )
     }
 }

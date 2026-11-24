@@ -5,17 +5,27 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     public var menuOpen: Bool
     public var sectionExpanded: Bool
     public var configuration: SystemMonitorConfiguration
+    /// M2: secondary status item consumer (defaults keep M1 behaviour).
+    public var statusItemEnabled: Bool
+    public var statusItemVisible: Bool
+    public var statusItemOccluded: Bool
 
     public init(
         enabled: Bool,
         menuOpen: Bool,
         sectionExpanded: Bool,
-        configuration: SystemMonitorConfiguration
+        configuration: SystemMonitorConfiguration,
+        statusItemEnabled: Bool = false,
+        statusItemVisible: Bool = false,
+        statusItemOccluded: Bool = false
     ) {
         self.enabled = enabled
         self.menuOpen = menuOpen
         self.sectionExpanded = sectionExpanded
         self.configuration = configuration
+        self.statusItemEnabled = statusItemEnabled
+        self.statusItemVisible = statusItemVisible
+        self.statusItemOccluded = statusItemOccluded
     }
 }
 
@@ -23,25 +33,35 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
     public var sources: Set<SystemMonitorSource>
     public var metrics: Set<SystemMonitorMetric>
     public var interval: SystemMonitorInterval
+    /// Override for `.fast` period (status item occlusion / min interval).
+    public var fastPeriodOverride: Double?
 
     public init(
         sources: Set<SystemMonitorSource>,
         metrics: Set<SystemMonitorMetric>,
-        interval: SystemMonitorInterval
+        interval: SystemMonitorInterval,
+        fastPeriodOverride: Double? = nil
     ) {
         self.sources = sources
         self.metrics = metrics
         self.interval = interval
+        self.fastPeriodOverride = fastPeriodOverride
     }
 
     public func period(of source: SystemMonitorSource) -> Double {
         switch source {
         case .fast:
-            return interval.seconds
+            return fastPeriodOverride ?? interval.seconds
         case .power:
             return max(interval.seconds, 10)
         case .disk:
             return 60
+        case .batteryHealth:
+            return 60
+        case .processes:
+            return max(interval.seconds, 3)
+        case .wifi:
+            return 10
         }
     }
 
@@ -71,31 +91,69 @@ public enum SystemMonitorPlan: Sendable, Equatable {
 
 public enum SystemMonitorCadence {
     public static func plan(_ inputs: SystemMonitorCadenceInputs) -> SystemMonitorPlan {
-        guard inputs.enabled,
-              inputs.menuOpen,
-              inputs.sectionExpanded,
-              !inputs.configuration.enabledMetrics.isEmpty
-        else {
-            return .idle
+        guard inputs.enabled else { return .idle }
+
+        let menuConsumer = inputs.menuOpen && inputs.sectionExpanded
+        let statusConsumer = inputs.statusItemEnabled && inputs.statusItemVisible
+        guard menuConsumer || statusConsumer else { return .idle }
+
+        let allMetrics = inputs.configuration.enabledMetrics
+        guard !allMetrics.isEmpty || statusConsumer else { return .idle }
+
+        var sources = Set<SystemMonitorSource>()
+        var metrics = Set<SystemMonitorMetric>()
+        var fastPeriod: Double?
+
+        if menuConsumer {
+            metrics.formUnion(allMetrics)
+            if allMetrics.contains(where: {
+                [.cpu, .gpu, .memory, .network, .cpuCores, .diskIO].contains($0)
+            }) {
+                sources.insert(.fast)
+            }
+            if allMetrics.contains(.battery) || allMetrics.contains(.thermal) {
+                sources.insert(.power)
+            }
+            if allMetrics.contains(.disk) {
+                sources.insert(.disk)
+            }
+            if allMetrics.contains(.batteryHealth) {
+                sources.insert(.batteryHealth)
+            }
+            if allMetrics.contains(.processes) {
+                sources.insert(.processes)
+            }
+            if allMetrics.contains(.wifiSignal) {
+                sources.insert(.wifi)
+            }
+            if sources.contains(.fast) {
+                fastPeriod = inputs.configuration.interval.seconds
+            }
         }
 
-        let metrics = inputs.configuration.enabledMetrics
-        var sources = Set<SystemMonitorSource>()
-        if metrics.contains(where: { [.cpu, .gpu, .memory, .network].contains($0) }) {
+        if statusConsumer {
+            // Status item only samples a subset on `.fast`.
+            let statusMetrics = allMetrics.intersection([.cpu, .gpu, .memory, .network])
+            let effectiveStatusMetrics: Set<SystemMonitorMetric> =
+                statusMetrics.isEmpty ? [.cpu, .memory] : statusMetrics
+            metrics.formUnion(effectiveStatusMetrics)
             sources.insert(.fast)
+            let base = max(inputs.configuration.interval.seconds, 2)
+            let statusFast = inputs.statusItemOccluded ? base * 4 : base
+            if let existing = fastPeriod {
+                fastPeriod = min(existing, statusFast)
+            } else {
+                fastPeriod = statusFast
+            }
         }
-        if metrics.contains(.battery) || metrics.contains(.thermal) {
-            sources.insert(.power)
-        }
-        if metrics.contains(.disk) {
-            sources.insert(.disk)
-        }
+
         guard !sources.isEmpty else { return .idle }
 
         return .active(SystemMonitorSchedule(
             sources: sources,
             metrics: metrics,
-            interval: inputs.configuration.interval
+            interval: inputs.configuration.interval,
+            fastPeriodOverride: sources.contains(.fast) ? fastPeriod : nil
         ))
     }
 
