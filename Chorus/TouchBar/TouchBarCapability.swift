@@ -122,6 +122,21 @@ struct TouchBarSystemEnvironment: TouchBarEnvironmentReading {
     }
 }
 
+enum TouchBarPresentationPolicy {
+    /// Presentation requires hardware + framework + required symbols + an injected route.
+    static func allows(
+        hardware: TouchBarHardware,
+        framework: TouchBarProbeState,
+        requiredSymbolsOK: Bool,
+        route: TouchBarABIRoute?
+    ) -> Bool {
+        hardware == .present
+            && framework == .present
+            && requiredSymbolsOK
+            && route != nil
+    }
+}
+
 @MainActor
 enum TouchBarCapability {
     private static let knownPresentModels: Set<String> = [
@@ -130,13 +145,15 @@ enum TouchBarCapability {
 
     static func probe(
         environment: any TouchBarEnvironmentReading,
-        runtime: any TouchBarRuntimeInspecting
+        runtime: any TouchBarRuntimeInspecting,
+        route: TouchBarABIRoute? = nil
     ) -> TouchBarProbeReport {
         let model = environment.modelIdentifier()
         let hardware = classifyHardware(model: model)
         let service = environment.serviceObservation()
         let framework = runtime.frameworkState()
         let symbols = runtime.inspectSymbols()
+        let requiredOK = symbols.filter(\.required).allSatisfy { $0.state == .present }
 
         var reasons: [String] = []
         switch hardware {
@@ -177,13 +194,22 @@ enum TouchBarCapability {
             }
         }
 
-        reasons.append("abiUnverified")
+        if route == nil {
+            reasons.append("abiUnverified")
+        }
 
         var uniqueReasons: [String] = []
         var seen = Set<String>()
         for reason in reasons where seen.insert(reason).inserted {
             uniqueReasons.append(reason)
         }
+
+        let presentationAllowed = TouchBarPresentationPolicy.allows(
+            hardware: hardware,
+            framework: framework,
+            requiredSymbolsOK: requiredOK,
+            route: route
+        )
 
         return TouchBarProbeReport(
             schemaVersion: 1,
@@ -192,8 +218,8 @@ enum TouchBarCapability {
             service: service,
             framework: framework,
             symbols: symbols,
-            abiVerified: false,
-            presentationAllowed: false,
+            abiVerified: route != nil,
+            presentationAllowed: presentationAllowed,
             reasons: uniqueReasons
         )
     }

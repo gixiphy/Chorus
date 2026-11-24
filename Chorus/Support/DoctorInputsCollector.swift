@@ -46,10 +46,10 @@ enum DoctorInputsCollector {
                 )
             ]
         }
-        let abiNote = TouchBarPrivateBridge.abiVerified
-            ? String(localized: "ABI 已驗證")
-            : String(localized: "ABI 未驗證；呈現停用")
-        let presentationOK = probe.presentationAllowed && TouchBarPrivateBridge.abiVerified
+        let abiNote = probe.presentationAllowed
+            ? String(localized: "呈現條件已滿足")
+            : String(localized: "ABI 未驗證或條件不足；呈現停用")
+        let presentationOK = probe.presentationAllowed
         return [
             DoctorCheck(
                 id: "touchbar.capability",

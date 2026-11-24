@@ -116,13 +116,55 @@ struct TouchBarCapabilityTests {
     func allMetadataPresentStillDisablesPresentation() {
         let report = TouchBarCapability.probe(
             environment: FakeEnvironment(model: "MacBookPro17,1", service: .observed),
-            runtime: FakeRuntime(framework: .present, symbols: Self.allPresentSymbols())
+            runtime: FakeRuntime(framework: .present, symbols: Self.allPresentSymbols()),
+            route: nil
         )
         #expect(report.schemaVersion == 1)
         #expect(report.abiVerified == false)
         #expect(report.presentationAllowed == false)
         #expect(report.reasons == ["abiUnverified"])
         #expect(report.symbols.count == 9)
+    }
+
+    @Test(
+        "presentationPolicyTable",
+        arguments: [
+            (TouchBarHardware.present, TouchBarProbeState.present, true, true, true),
+            (.present, .present, true, false, false),
+            (.present, .present, false, true, false),
+            (.present, .missing, true, true, false),
+            (.unknown, .present, true, true, false),
+            (.absent, .present, true, true, false),
+        ] as [(TouchBarHardware, TouchBarProbeState, Bool, Bool, Bool)]
+    )
+    func presentationPolicyTable(
+        hardware: TouchBarHardware,
+        framework: TouchBarProbeState,
+        requiredOK: Bool,
+        hasRoute: Bool,
+        expected: Bool
+    ) {
+        let route: TouchBarABIRoute? = hasRoute ? TouchBarABIRoute(macOSMajorVersion: 26) : nil
+        #expect(
+            TouchBarPresentationPolicy.allows(
+                hardware: hardware,
+                framework: framework,
+                requiredSymbolsOK: requiredOK,
+                route: route
+            ) == expected
+        )
+    }
+
+    @Test("injectedRouteAllowsPresentationWhenReady")
+    func injectedRouteAllowsPresentationWhenReady() {
+        let report = TouchBarCapability.probe(
+            environment: FakeEnvironment(model: "MacBookPro17,1", service: .observed),
+            runtime: FakeRuntime(framework: .present, symbols: Self.allPresentSymbols()),
+            route: TouchBarABIRoute(macOSMajorVersion: 26)
+        )
+        #expect(report.presentationAllowed == true)
+        #expect(report.abiVerified == true)
+        #expect(!report.reasons.contains("abiUnverified"))
     }
 
     @Test("missingRequiredDisablesPresentation present selector")
