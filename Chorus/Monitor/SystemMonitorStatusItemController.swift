@@ -57,14 +57,6 @@ final class SystemMonitorStatusItemController: NSObject {
         self.store = store
         self.preferences = preferences
         reevaluate()
-        snapshotTask?.cancel()
-        snapshotTask = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                self.refreshTitle()
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-        }
     }
 
     func preferencesChanged() {
@@ -80,16 +72,33 @@ final class SystemMonitorStatusItemController: NSObject {
                 handle = created
                 configureMenu(created)
                 observeOcclusion(created)
+                startRefreshLoop()
             }
             refreshTitle()
             reportVisibility()
         } else if let handle {
+            stopRefreshLoop()
             observation?.invalidate()
             observation = nil
             hosting.remove(handle)
             self.handle = nil
             store?.statusItemVisibilityChanged(visible: false, occluded: false)
         }
+    }
+
+    private func startRefreshLoop() {
+        guard snapshotTask == nil else { return }
+        snapshotTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.refreshTitle()
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private func stopRefreshLoop() {
+        snapshotTask?.cancel()
+        snapshotTask = nil
     }
 
     private func configureMenu(_ handle: StatusItemHandle) {
