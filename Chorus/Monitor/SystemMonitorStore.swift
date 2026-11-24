@@ -18,6 +18,8 @@ final class SystemMonitorStore {
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let now: @Sendable () -> Double
     @ObservationIgnored private var menuOpen = false
+    @ObservationIgnored private var statusItemVisible = false
+    @ObservationIgnored private var statusItemOccluded = false
 
     init(
         preferences: SystemMonitorPreferences,
@@ -36,6 +38,12 @@ final class SystemMonitorStore {
         reevaluate()
     }
 
+    func statusItemVisibilityChanged(visible: Bool, occluded: Bool) {
+        statusItemVisible = visible
+        statusItemOccluded = occluded
+        reevaluate()
+    }
+
     func preferencesChanged() {
         reevaluate()
     }
@@ -45,16 +53,20 @@ final class SystemMonitorStore {
             enabled: preferences.enabled,
             menuOpen: menuOpen,
             sectionExpanded: preferences.sectionExpanded,
-            configuration: preferences.configuration
+            configuration: preferences.configuration,
+            statusItemEnabled: preferences.statusItem.enabled,
+            statusItemVisible: statusItemVisible,
+            statusItemOccluded: statusItemOccluded,
+            statusItemMetrics: Set(preferences.statusItem.metrics)
         )
     }
 
     private func reevaluate() {
         let newPlan = SystemMonitorCadence.plan(cadenceInputs())
-        let enabledMetrics = preferences.configuration.enabledMetrics
+        let retainedMetrics = retainedMetrics(for: newPlan)
 
         if newPlan == currentPlan, loopTask != nil || newPlan == .idle {
-            snapshot = snapshot?.retaining(enabledMetrics)
+            snapshot = snapshot?.retaining(retainedMetrics)
             return
         }
 
@@ -70,7 +82,7 @@ final class SystemMonitorStore {
             isSampling = false
         case .active(let schedule):
             isSampling = true
-            snapshot = snapshot?.retaining(enabledMetrics)
+            snapshot = snapshot?.retaining(retainedMetrics)
             let token = generation
             loopTask = Task { [weak self] in
                 guard let self else { return }
@@ -101,6 +113,15 @@ final class SystemMonitorStore {
                     guard self.generation == token else { return }
                 }
             }
+        }
+    }
+
+    private func retainedMetrics(for plan: SystemMonitorPlan) -> Set<SystemMonitorMetric> {
+        switch plan {
+        case .idle:
+            return preferences.configuration.enabledMetrics
+        case .active(let schedule):
+            return schedule.metrics
         }
     }
 }

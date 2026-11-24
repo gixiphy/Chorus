@@ -67,8 +67,68 @@ struct SystemMonitorSettingsTab: View {
                 .pickerStyle(.segmented)
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
+
+            Section("選單列第二項目") {
+                Toggle(
+                    "在選單列顯示第二個系統狀態項目（預設關）",
+                    isOn: Binding(
+                        get: { appState.systemMonitorPreferences.statusItem.enabled },
+                        set: { newValue in
+                            var statusItem = appState.systemMonitorPreferences.statusItem
+                            statusItem.enabled = newValue
+                            appState.systemMonitorPreferences.statusItem = statusItem
+                            appState.systemMonitor.preferencesChanged()
+                            appState.systemMonitorStatusItem.preferencesChanged()
+                        }
+                    )
+                )
+                Text("可選 1–2 項：CPU、GPU、記憶體、網路。macOS 26 可能需要在「系統設定 → 選單列」允許顯示。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                statusItemMetricToggle("CPU", .cpu)
+                statusItemMetricToggle("GPU", .gpu)
+                statusItemMetricToggle("記憶體", .memory)
+                statusItemMetricToggle("網路", .network)
+            }
+            .disabled(!appState.systemMonitorPreferences.enabled)
         }
         .formStyle(.grouped)
+    }
+
+    private func statusItemMetricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {
+        Toggle(
+            title,
+            isOn: Binding(
+                get: {
+                    appState.systemMonitorPreferences.statusItem.metrics.contains(metric)
+                },
+                set: { enabled in
+                    var statusItem = appState.systemMonitorPreferences.statusItem
+                    var metrics = statusItem.metrics
+                    if enabled {
+                        if !metrics.contains(metric) {
+                            metrics.append(metric)
+                        }
+                    } else {
+                        metrics.removeAll { $0 == metric }
+                    }
+                    statusItem.metrics = SystemMonitorStatusItemConfiguration.sanitize(metrics)
+                    if statusItem.metrics.isEmpty {
+                        statusItem.metrics = [.cpu]
+                    }
+                    appState.systemMonitorPreferences.statusItem = statusItem
+                    appState.systemMonitor.preferencesChanged()
+                    appState.systemMonitorStatusItem.preferencesChanged()
+                }
+            )
+        )
+        .disabled(
+            !appState.systemMonitorPreferences.statusItem.enabled
+                || (
+                    !appState.systemMonitorPreferences.statusItem.metrics.contains(metric)
+                        && appState.systemMonitorPreferences.statusItem.metrics.count >= 2
+                )
+        )
     }
 
     private func metricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {

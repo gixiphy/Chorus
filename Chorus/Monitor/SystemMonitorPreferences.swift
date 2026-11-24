@@ -9,6 +9,7 @@ final class SystemMonitorPreferences {
         static let enabled = "chorus.monitor.enabled"
         static let configuration = "chorus.monitor.configuration"
         static let sectionExpanded = "chorus.monitor.sectionExpanded"
+        static let statusItem = "chorus.monitor.statusItem"
     }
 
     private let defaults: UserDefaults
@@ -23,6 +24,10 @@ final class SystemMonitorPreferences {
 
     var configuration: SystemMonitorConfiguration {
         didSet { saveConfiguration() }
+    }
+
+    var statusItem: SystemMonitorStatusItemConfiguration {
+        didSet { saveStatusItem() }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -43,11 +48,23 @@ final class SystemMonitorPreferences {
         } else {
             configuration = .default
         }
+        if let data = defaults.data(forKey: Keys.statusItem),
+           let decoded = try? JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: data) {
+            statusItem = decoded
+        } else {
+            statusItem = .default
+        }
     }
 
     private func saveConfiguration() {
         if let data = try? JSONEncoder().encode(configuration) {
             defaults.set(data, forKey: Keys.configuration)
+        }
+    }
+
+    private func saveStatusItem() {
+        if let data = try? JSONEncoder().encode(statusItem) {
+            defaults.set(data, forKey: Keys.statusItem)
         }
     }
 }

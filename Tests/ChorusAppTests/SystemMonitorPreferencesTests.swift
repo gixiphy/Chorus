@@ -15,6 +15,8 @@ struct SystemMonitorPreferencesTests {
         #expect(prefs.enabled == false)
         #expect(prefs.sectionExpanded == true)
         #expect(prefs.configuration == .default)
+        #expect(prefs.statusItem == .default)
+        #expect(prefs.statusItem.enabled == false)
     }
 
     @Test func valuesRoundTripAcrossInstances() {

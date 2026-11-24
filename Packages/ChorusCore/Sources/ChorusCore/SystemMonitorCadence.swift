@@ -9,6 +9,7 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     public var statusItemEnabled: Bool
     public var statusItemVisible: Bool
     public var statusItemOccluded: Bool
+    public var statusItemMetrics: Set<SystemMonitorMetric>
 
     public init(
         enabled: Bool,
@@ -17,7 +18,8 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         configuration: SystemMonitorConfiguration,
         statusItemEnabled: Bool = false,
         statusItemVisible: Bool = false,
-        statusItemOccluded: Bool = false
+        statusItemOccluded: Bool = false,
+        statusItemMetrics: Set<SystemMonitorMetric> = [.cpu, .memory]
     ) {
         self.enabled = enabled
         self.menuOpen = menuOpen
@@ -26,6 +28,7 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         self.statusItemEnabled = statusItemEnabled
         self.statusItemVisible = statusItemVisible
         self.statusItemOccluded = statusItemOccluded
+        self.statusItemMetrics = statusItemMetrics
     }
 }
 
@@ -132,11 +135,9 @@ public enum SystemMonitorCadence {
         }
 
         if statusConsumer {
-            // Status item only samples a subset on `.fast`.
-            let statusMetrics = allMetrics.intersection([.cpu, .gpu, .memory, .network])
-            let effectiveStatusMetrics: Set<SystemMonitorMetric> =
-                statusMetrics.isEmpty ? [.cpu, .memory] : statusMetrics
-            metrics.formUnion(effectiveStatusMetrics)
+            let allowed: Set<SystemMonitorMetric> = [.cpu, .gpu, .memory, .network]
+            let effectiveStatusMetrics = inputs.statusItemMetrics.intersection(allowed)
+            metrics.formUnion(effectiveStatusMetrics.isEmpty ? [.cpu, .memory] : effectiveStatusMetrics)
             sources.insert(.fast)
             let base = max(inputs.configuration.interval.seconds, 2)
             let statusFast = inputs.statusItemOccluded ? base * 4 : base

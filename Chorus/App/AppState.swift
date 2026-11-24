@@ -51,6 +51,7 @@ final class AppState {
     let systemMonitorPreferences: SystemMonitorPreferences
     let systemMonitor: SystemMonitorStore
     let systemMonitorOneShot: SystemMonitorOneShot
+    let systemMonitorStatusItem: SystemMonitorStatusItemController
 
     init(instance: InstanceConfig = .current) {
         // 最先開：啟動本身（列舉、iCloud Drive 探測）的停頓也要量得到
@@ -200,6 +201,8 @@ final class AppState {
             sampler: SystemMonitorSampler()
         )
         systemMonitorOneShot = SystemMonitorOneShot()
+        systemMonitorStatusItem = SystemMonitorStatusItemController()
+        systemMonitorStatusItem.attach(store: systemMonitor, preferences: systemMonitorPreferences)
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
         // 與光環境顧問共用同一份引擎 registry（設定頁只有一組引擎選擇）
