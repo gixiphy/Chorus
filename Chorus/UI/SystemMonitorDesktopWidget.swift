@@ -26,6 +26,7 @@ struct SystemMonitorDesktopWidgetView: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(metrics, id: \.self) { metric in
                 row(for: metric)
+                    .accessibilityIdentifier("widget-row-\(metric.rawValue)")
             }
         }
         .padding(12)
@@ -123,14 +124,20 @@ struct SystemMonitorDesktopWidgetView: View {
 
 @MainActor
 final class SystemMonitorDesktopWidgetController {
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var preferences: SystemMonitorPreferences?
     private var store: SystemMonitorStore?
     private var isObserving = false
-    /// Test seam: last show/hide decision (M26).
-    private(set) var isShowingForTesting = false
-    /// Test seam: metrics last pushed into the widget view (M27).
-    private(set) var displayedMetricsForTesting: [SystemMonitorMetric] = []
+
+    /// Metrics actually hosted in the panel's `SystemMonitorDesktopWidgetView` (M27).
+    var hostedWidgetMetrics: [SystemMonitorMetric] {
+        (panel?.contentView as? NSHostingView<SystemMonitorDesktopWidgetView>)?.rootView.metrics ?? []
+    }
+
+    /// True only when the panel was ordered front (M26; fails if `orderFrontRegardless` is removed).
+    var isPanelVisibleForTesting: Bool {
+        panel?.isVisible == true
+    }
 
     func attach(store: SystemMonitorStore, preferences: SystemMonitorPreferences) {
         self.store = store
@@ -173,8 +180,6 @@ final class SystemMonitorDesktopWidgetController {
 
     private func show(store: SystemMonitorStore, preferences: SystemMonitorPreferences) {
         let metrics = preferences.desktopWidget.metrics
-        displayedMetricsForTesting = metrics
-        isShowingForTesting = true
         let root = SystemMonitorDesktopWidgetView(
             snapshot: store.snapshot,
             metrics: metrics,
@@ -219,8 +224,6 @@ final class SystemMonitorDesktopWidgetController {
     }
 
     private func hide() {
-        isShowingForTesting = false
-        displayedMetricsForTesting = []
         panel?.orderOut(nil)
         panel = nil
     }

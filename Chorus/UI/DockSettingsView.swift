@@ -110,31 +110,12 @@ struct DockSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                ModifierPairPicker(modifiers: $draftModifiers)
-                    .onAppear { draftModifiers = settings.dock.shortcutModifiers }
-                    .onChange(of: draftModifiers) { _, newValue in
-                        switch DockSettingsModifierApplier.apply(
-                            newValue,
-                            settings: settings,
-                            coordinator: appState.dockCoordinator
-                        ) {
-                        case .applied:
-                            keyTestMessage = "已套用"
-                        case .rejectedInvalidCount:
-                            keyTestMessage = "需要恰好兩個"
-                        }
-                    }
-                    .onChange(of: settings.dock.shortcutModifiers) { _, newValue in
-                        if draftModifiers != newValue {
-                            draftModifiers = newValue
-                        }
-                    }
-
-                if !keyTestMessage.isEmpty {
-                    Text(keyTestMessage)
-                        .font(.caption)
-                        .foregroundStyle(keyTestMessage.contains("恰好") ? Color.orange : Color.secondary)
-                }
+                DockModifierPairSettingsSection(
+                    draftModifiers: $draftModifiers,
+                    settings: settings,
+                    coordinator: appState.dockCoordinator,
+                    statusMessage: $keyTestMessage
+                )
 
                 LabeledContent("目前頁碼") {
                     Text("第 \(appState.dockCoordinator.shortcutPageIndex + 1) 頁")
@@ -258,8 +239,8 @@ enum DockSettingsModifierApplier {
     }
 }
 
-/// Hostable settings fragment for D7–D10 effect tests (same onChange wiring as
-/// `DockSettingsView`).
+/// Formal Dock-page modifier controls (embedded by `DockSettingsView`).
+/// Effect tests host this same section so removing onChange fails D7–D10.
 struct DockModifierPairSettingsSection: View {
     @Binding var draftModifiers: DockShortcutModifiers
     var settings: SettingsStore
@@ -267,25 +248,34 @@ struct DockModifierPairSettingsSection: View {
     @Binding var statusMessage: String
 
     var body: some View {
-        ModifierPairPicker(modifiers: $draftModifiers)
-            .onAppear { draftModifiers = settings.dock.shortcutModifiers }
-            .onChange(of: draftModifiers) { _, newValue in
-                switch DockSettingsModifierApplier.apply(
-                    newValue,
-                    settings: settings,
-                    coordinator: coordinator
-                ) {
-                case .applied:
-                    statusMessage = "已套用"
-                case .rejectedInvalidCount:
-                    statusMessage = "需要恰好兩個"
+        VStack(alignment: .leading, spacing: 6) {
+            ModifierPairPicker(modifiers: $draftModifiers)
+                .onAppear { draftModifiers = settings.dock.shortcutModifiers }
+                .onChange(of: draftModifiers) { _, newValue in
+                    switch DockSettingsModifierApplier.apply(
+                        newValue,
+                        settings: settings,
+                        coordinator: coordinator
+                    ) {
+                    case .applied:
+                        statusMessage = "已套用"
+                    case .rejectedInvalidCount:
+                        statusMessage = "需要恰好兩個"
+                    }
                 }
-            }
-            .onChange(of: settings.dock.shortcutModifiers) { _, newValue in
-                if draftModifiers != newValue {
-                    draftModifiers = newValue
+                .onChange(of: settings.dock.shortcutModifiers) { _, newValue in
+                    if draftModifiers != newValue {
+                        draftModifiers = newValue
+                    }
                 }
+
+            if !statusMessage.isEmpty {
+                Text(statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(statusMessage.contains("恰好") ? Color.orange : Color.secondary)
+                    .accessibilityIdentifier("dock-modifier-status")
             }
+        }
     }
 }
 

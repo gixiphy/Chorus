@@ -316,28 +316,8 @@ struct SystemMonitorPopoverRoot: View {
 
     var presentedSnapshot: SystemMonitorSnapshot? { store.snapshot }
 
-    /// Modules the panel will render from current preferences (M2–M8 seam).
-    var presentedModules: [SystemMonitorMetric] {
-        SystemMonitorDetailView.panelModules(
-            metrics: preferences.configuration.enabledMetrics,
-            smcEnabled: preferences.smcEnabled
-        )
-    }
-
-    var presentedFooterIntervalText: String {
-        SystemMonitorDetailView.footerIntervalText(
-            seconds: preferences.configuration.interval.rawValue
-        )
-    }
-
-    var presentedNestedLabels: [String] {
-        SystemMonitorDetailView.nestedSectionLabels(
-            metrics: preferences.configuration.enabledMetrics,
-            expanded: preferences.panelExpanded.union([.cpu, .memory, .disk, .network, .battery])
-        )
-    }
-
-    var body: some View {
+    /// Same detail view `body` hosts — effect tests must read these inputs, not a parallel helper.
+    var detailView: SystemMonitorDetailView {
         SystemMonitorDetailView(
             enabled: true,
             sectionExpanded: true,
@@ -358,6 +338,10 @@ struct SystemMonitorPopoverRoot: View {
             onOpenSettings: onOpenSettings,
             showsFooter: true
         )
-        .padding(.vertical, 4)
+    }
+
+    var body: some View {
+        detailView
+            .padding(.vertical, 4)
     }
 }

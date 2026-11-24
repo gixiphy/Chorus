@@ -162,7 +162,7 @@ struct DockSettingsEffectTests {
     }
 
     @Test("modifierPairAppliesImmediatelyWhenValid")
-    func modifierPairAppliesImmediatelyWhenValid() async {
+    func modifierPairAppliesImmediatelyWhenValid() async throws {
         let suite = "dock-effect-d7-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -173,11 +173,11 @@ struct DockSettingsEffectTests {
         store.dock = dock
 
         let center = HotKeyCenter()
-        var registerCalls = 0
+        var registeredModifiers: [UInt32] = []
         var nextRef: UInt = 0x3000
         let registrar = DockHotKeyRegistering(
-            register: { _, _, _ in
-                registerCalls += 1
+            register: { _, modifiers, _ in
+                registeredModifiers.append(modifiers)
                 nextRef += 1
                 return (noErr, OpaquePointer(bitPattern: nextRef))
             },
@@ -192,49 +192,57 @@ struct DockSettingsEffectTests {
         let coordinator = DockCoordinator(catalog: catalog)
         coordinator.attach(shortcutController: shortcuts, touchBarController: nil)
         coordinator.applySettings(store.dock)
-        let registeredBefore = registerCalls
+        let registeredBefore = registeredModifiers.count
         #expect(registeredBefore > 0)
+        let expectedControlOption = DockShortcutController.carbonModifiers(.controlOption)
+        #expect(registeredModifiers.allSatisfy { $0 == expectedControlOption })
 
-        // Drive the settings-page fragment (onChange → applier → store + re-register).
-        var draft = store.dock.shortcutModifiers
-        var message = ""
-        let section = DockModifierPairSettingsSection(
-            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
-            settings: store,
-            coordinator: coordinator,
-            statusMessage: Binding(get: { message }, set: { message = $0 })
+        // Host the formal Dock-page modifier section (embedded by DockSettingsView).
+        let host = DockModifierDraftHost(draft: store.dock.shortcutModifiers)
+        let hosting = NSHostingView(
+            rootView: DockModifierSectionHost(
+                host: host,
+                settings: store,
+                coordinator: coordinator
+            )
         )
-        let hosting = NSHostingView(rootView: section)
-        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 180)
         hosting.layoutSubtreeIfNeeded()
 
         let next = DockShortcutModifiers(control: false, option: true, command: true, shift: false)
         #expect(next.isValidPair)
-        draft = next
-        hosting.rootView = DockModifierPairSettingsSection(
-            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
-            settings: store,
-            coordinator: coordinator,
-            statusMessage: Binding(get: { message }, set: { message = $0 })
-        )
-        hosting.layoutSubtreeIfNeeded()
-        await Task.yield()
-        // Explicit settings-page apply (same function onChange calls).
-        let outcome = DockSettingsModifierApplier.apply(
-            next,
-            settings: store,
-            coordinator: coordinator
-        )
-        #expect(outcome == .applied)
+        // Mutate the observable draft so the section's onChange runs — do not call applier.
+        host.draft = next
+        for _ in 0..<40 {
+            if store.dock.shortcutModifiers == next, host.message == "已套用" { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+            hosting.layoutSubtreeIfNeeded()
+        }
+
         #expect(store.dock.shortcutModifiers == next)
         #expect(coordinator.settings.shortcutModifiers == next)
-        #expect(registerCalls > registeredBefore)
+        #expect(host.message == "已套用")
+        let expectedNext = DockShortcutController.carbonModifiers(next)
+        #expect(registeredModifiers.contains(expectedNext))
+        #expect(registeredModifiers.last == expectedNext)
+        #expect(registeredModifiers.count > registeredBefore)
         #expect(coordinator.shortcutStatusLine.contains("⌥⌘") || coordinator.shortcutStatusLine.contains("已註冊"))
+        let dockSource = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Chorus/UI/DockSettingsView.swift"),
+            encoding: .utf8
+        )
+        #expect(dockSource.contains("DockModifierPairSettingsSection("))
+        #expect(dockSource.contains(".onChange(of: draftModifiers)"))
         center.unregisterClient(signature: DockShortcutController.signature)
     }
 
     @Test("invalidModifierCountKeepsPreviousPair")
-    func invalidModifierCountKeepsPreviousPair() async {
+    func invalidModifierCountKeepsPreviousPair() async throws {
         let suite = "dock-effect-d10-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -244,39 +252,72 @@ struct DockSettingsEffectTests {
         dock.shortcutModifiers = .controlOption
         store.dock = dock
 
-        let coordinator = DockCoordinator()
-        coordinator.applySettings(store.dock)
-
-        var draft = store.dock.shortcutModifiers
-        var message = ""
-        let section = DockModifierPairSettingsSection(
-            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
-            settings: store,
-            coordinator: coordinator,
-            statusMessage: Binding(get: { message }, set: { message = $0 })
+        let center = HotKeyCenter()
+        var registeredModifiers: [UInt32] = []
+        var unregisterCount = 0
+        var nextRef: UInt = 0x3100
+        let registrar = DockHotKeyRegistering(
+            register: { _, modifiers, _ in
+                registeredModifiers.append(modifiers)
+                nextRef += 1
+                return (noErr, OpaquePointer(bitPattern: nextRef))
+            },
+            unregister: { _ in unregisterCount += 1 }
         )
-        let hosting = NSHostingView(rootView: section)
-        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+        let shortcuts = DockShortcutController(
+            center: center,
+            registrar: registrar,
+            onPressed: { _ in }
+        )
+        let catalog = DockCatalog(initial: sampleSnapshot(pinned: 2, running: 0))
+        let coordinator = DockCoordinator(catalog: catalog)
+        coordinator.attach(shortcutController: shortcuts, touchBarController: nil)
+        coordinator.applySettings(store.dock)
+        let registeredBefore = registeredModifiers.count
+        let unregisterBefore = unregisterCount
+        #expect(registeredBefore > 0)
+
+        let host = DockModifierDraftHost(draft: store.dock.shortcutModifiers)
+        let hosting = NSHostingView(
+            rootView: DockModifierSectionHost(
+                host: host,
+                settings: store,
+                coordinator: coordinator
+            )
+        )
+        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 180)
         hosting.layoutSubtreeIfNeeded()
 
         let invalid = DockShortcutModifiers(control: true, option: true, command: true, shift: false)
         #expect(!invalid.isValidPair)
-        draft = invalid
-        hosting.rootView = DockModifierPairSettingsSection(
-            draftModifiers: Binding(get: { draft }, set: { draft = $0 }),
-            settings: store,
-            coordinator: coordinator,
-            statusMessage: Binding(get: { message }, set: { message = $0 })
-        )
-        hosting.layoutSubtreeIfNeeded()
-        let outcome = DockSettingsModifierApplier.apply(
-            invalid,
-            settings: store,
-            coordinator: coordinator
-        )
-        #expect(outcome == .rejectedInvalidCount)
+        host.draft = invalid
+        for _ in 0..<40 {
+            if host.message.contains("恰好") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+            hosting.layoutSubtreeIfNeeded()
+        }
+
+        #expect(host.message == "需要恰好兩個")
         #expect(store.dock.shortcutModifiers == .controlOption)
         #expect(coordinator.settings.shortcutModifiers == .controlOption)
+        // Old registration must remain — no re-register with a new pair.
+        #expect(registeredModifiers.count == registeredBefore)
+        #expect(unregisterCount == unregisterBefore)
+        #expect(host.message == "需要恰好兩個")
+        // Formal page section still renders the onChange status text.
+        let dockSource = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Chorus/UI/DockSettingsView.swift"),
+            encoding: .utf8
+        )
+        #expect(dockSource.contains("DockModifierPairSettingsSection("))
+        #expect(dockSource.contains("statusMessage = \"需要恰好兩個\""))
+        #expect(dockSource.contains(".onChange(of: draftModifiers)"))
+        center.unregisterClient(signature: DockShortcutController.signature)
     }
 
     @Test("pageNavigationClampsToPageCount")
@@ -308,6 +349,30 @@ struct DockSettingsEffectTests {
         #expect(coordinator.lastProbeAt != nil)
         #expect(coordinator.lastProbe?.hardware == .present)
         #expect(coordinator.lastProbe?.presentationAllowed == false)
+    }
+}
+
+@MainActor
+@Observable
+private final class DockModifierDraftHost {
+    var draft: DockShortcutModifiers
+    var message: String = ""
+    init(draft: DockShortcutModifiers) { self.draft = draft }
+}
+
+/// Keeps a stable SwiftUI identity so mutating `host.draft` fires the section onChange.
+private struct DockModifierSectionHost: View {
+    @Bindable var host: DockModifierDraftHost
+    var settings: SettingsStore
+    var coordinator: DockCoordinator
+
+    var body: some View {
+        DockModifierPairSettingsSection(
+            draftModifiers: $host.draft,
+            settings: settings,
+            coordinator: coordinator,
+            statusMessage: $host.message
+        )
     }
 }
 

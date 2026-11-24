@@ -45,6 +45,14 @@ actor FakeSystemMonitorSampler: SystemMonitorSampling {
                 sampleGate = continuation
             }
         }
+        // Only return SMC / temperature when the request actually asked for `.smc`.
+        // A shared 52°C partial for every source would mask panel-close regressions
+        // that clear temperature then merge a non-SMC tick back to °C.
+        guard request.sources.contains(.smc) else {
+            var stripped = sampleResult
+            stripped.smc = .notSampled
+            return stripped
+        }
         return sampleResult
     }
 

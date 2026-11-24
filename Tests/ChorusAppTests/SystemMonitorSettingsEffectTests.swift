@@ -43,6 +43,27 @@ struct SystemMonitorSettingsEffectTests {
         store.preferencesChanged()
     }
 
+    private func repoRoot() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private func detailViewSource() throws -> String {
+        try String(
+            contentsOf: repoRoot().appendingPathComponent("Chorus/UI/SystemMonitorDetailView.swift"),
+            encoding: .utf8
+        )
+    }
+
+    private func widgetSource() throws -> String {
+        try String(
+            contentsOf: repoRoot().appendingPathComponent("Chorus/UI/SystemMonitorDesktopWidget.swift"),
+            encoding: .utf8
+        )
+    }
+
     @Test("masterOffIdlesSamplerAndHidesWidget")
     func masterOffIdlesSamplerAndHidesWidget() {
         let (preferences, suite) = makePreferences()
@@ -65,7 +86,7 @@ struct SystemMonitorSettingsEffectTests {
     }
 
     @Test("panelModuleToggleChangesPanelRows")
-    func panelModuleToggleChangesPanelRows() {
+    func panelModuleToggleChangesPanelRows() throws {
         let (preferences, suite) = makePreferences(metrics: [.cpu, .memory, .gpu])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let store = SystemMonitorStore(
@@ -78,10 +99,16 @@ struct SystemMonitorSettingsEffectTests {
             peerProvider: nil,
             onOpenSettings: {}
         )
-        #expect(root.presentedModules.contains(.gpu))
-        #expect(root.presentedModules.contains(.memory))
+        // Same detail view body hosts — hardcoding metrics in that construction must fail.
+        #expect(root.detailView.metrics.contains(.gpu))
+        #expect(root.detailView.metrics.contains(.memory))
+        let beforeModules = SystemMonitorDetailView.panelModules(
+            metrics: root.detailView.metrics,
+            smcEnabled: root.detailView.smcEnabled
+        )
+        #expect(beforeModules.contains(.gpu))
+        #expect(beforeModules.contains(.cpu))
 
-        // Settings-tab write path → popover modules must drop GPU.
         setPanelMetric(.gpu, enabled: false, preferences: preferences, store: store)
         let after = SystemMonitorPopoverRoot(
             store: store,
@@ -89,12 +116,25 @@ struct SystemMonitorSettingsEffectTests {
             peerProvider: nil,
             onOpenSettings: {}
         )
-        #expect(!after.presentedModules.contains(.gpu))
-        #expect(after.presentedModules.contains(.cpu))
-        #expect(after.presentedModules == SystemMonitorDetailView.panelModules(
-            metrics: preferences.configuration.enabledMetrics,
-            smcEnabled: preferences.smcEnabled
-        ))
+        #expect(!after.detailView.metrics.contains(.gpu))
+        #expect(after.detailView.metrics.contains(.cpu))
+        let afterModules = SystemMonitorDetailView.panelModules(
+            metrics: after.detailView.metrics,
+            smcEnabled: after.detailView.smcEnabled
+        )
+        #expect(!afterModules.contains(.gpu))
+        #expect(afterModules.contains(.cpu))
+
+        // Popover must keep feeding preferences into DetailView (not a fixed set).
+        let statusSource = try String(
+            contentsOf: repoRoot().appendingPathComponent(
+                "Chorus/Monitor/SystemMonitorStatusItemController.swift"
+            ),
+            encoding: .utf8
+        )
+        #expect(statusSource.contains("metrics: preferences.configuration.enabledMetrics"))
+        #expect(statusSource.contains("var detailView: SystemMonitorDetailView"))
+        #expect(statusSource.contains("detailView\n            .padding(.vertical, 4)"))
     }
 
     @Test("advancedToggleShowsSubsection", arguments: [
@@ -104,7 +144,7 @@ struct SystemMonitorSettingsEffectTests {
         .processes,
         .wifiSignal,
     ])
-    func advancedToggleShowsSubsection(_ advanced: SystemMonitorMetric) {
+    func advancedToggleShowsSubsection(_ advanced: SystemMonitorMetric) throws {
         let base: Set<SystemMonitorMetric> = [.cpu, .memory, .disk, .network, .battery]
         let (preferences, suite) = makePreferences(metrics: base)
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
@@ -112,6 +152,7 @@ struct SystemMonitorSettingsEffectTests {
             preferences: preferences,
             sampler: FakeSystemMonitorSampler()
         )
+        preferences.panelExpanded = [.cpu, .memory, .disk, .network, .battery, .processes]
 
         let before = SystemMonitorPopoverRoot(
             store: store,
@@ -119,22 +160,54 @@ struct SystemMonitorSettingsEffectTests {
             peerProvider: nil,
             onOpenSettings: {}
         )
-        #expect(!before.presentedNestedLabels.contains(label(for: advanced)))
+        #expect(!before.detailView.metrics.contains(advanced))
         if advanced == .processes {
-            #expect(!before.presentedModules.contains(.processes))
+            #expect(
+                !SystemMonitorDetailView.panelModules(
+                    metrics: before.detailView.metrics,
+                    smcEnabled: before.detailView.smcEnabled
+                ).contains(.processes)
+            )
         }
 
         setPanelMetric(advanced, enabled: true, preferences: preferences, store: store)
-        preferences.panelExpanded = [.cpu, .memory, .disk, .network, .battery, .processes]
         let after = SystemMonitorPopoverRoot(
             store: store,
             preferences: preferences,
             peerProvider: nil,
             onOpenSettings: {}
         )
-        #expect(after.presentedNestedLabels.contains(label(for: advanced)))
+        #expect(after.detailView.metrics.contains(advanced))
         if advanced == .processes {
-            #expect(after.presentedModules.contains(.processes))
+            #expect(
+                SystemMonitorDetailView.panelModules(
+                    metrics: after.detailView.metrics,
+                    smcEnabled: after.detailView.smcEnabled
+                ).contains(.processes)
+            )
+        }
+
+        // Nested rows must stay wired in the formal detail body (removing the block fails).
+        let source = try detailViewSource()
+        #expect(source.contains("accessibilityIdentifier(\"monitor-nested-\(advanced.rawValue)\")"))
+        switch advanced {
+        case .cpuCores:
+            #expect(source.contains("metrics.contains(.cpuCores)"))
+            #expect(source.contains("SystemMonitorExtendedRows(metrics: [.cpuCores]"))
+        case .diskIO:
+            #expect(source.contains("metrics.contains(.diskIO)"))
+            #expect(source.contains("SystemMonitorExtendedRows(metrics: [.diskIO]"))
+        case .batteryHealth:
+            #expect(source.contains("metrics.contains(.batteryHealth)"))
+            #expect(source.contains("SystemMonitorExtendedRows(metrics: [.batteryHealth]"))
+        case .wifiSignal:
+            #expect(source.contains("metrics.contains(.wifiSignal)"))
+            #expect(source.contains("SystemMonitorExtendedRows(metrics: [.wifiSignal]"))
+        case .processes:
+            #expect(source.contains("SystemMonitorExtendedRows(metrics: [.processes]"))
+            #expect(source.contains("accessibilityIdentifier(\"monitor-nested-processes\")"))
+        default:
+            break
         }
 
         setPanelMetric(advanced, enabled: false, preferences: preferences, store: store)
@@ -144,25 +217,11 @@ struct SystemMonitorSettingsEffectTests {
             peerProvider: nil,
             onOpenSettings: {}
         )
-        #expect(!removed.presentedNestedLabels.contains(label(for: advanced)))
-        if advanced == .processes {
-            #expect(!removed.presentedModules.contains(.processes))
-        }
-    }
-
-    private func label(for metric: SystemMonitorMetric) -> String {
-        switch metric {
-        case .cpuCores: return "分核心 CPU"
-        case .diskIO: return "磁碟 I/O"
-        case .batteryHealth: return "電池健康"
-        case .processes: return "Top processes"
-        case .wifiSignal: return "Wi-Fi"
-        default: return metric.rawValue
-        }
+        #expect(!removed.detailView.metrics.contains(advanced))
     }
 
     @Test("intervalShownInFooter")
-    func intervalShownInFooter() {
+    func intervalShownInFooter() throws {
         let (preferences, suite) = makePreferences(metrics: [.cpu])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         var configuration = preferences.configuration
@@ -178,14 +237,13 @@ struct SystemMonitorSettingsEffectTests {
             peerProvider: nil,
             onOpenSettings: {}
         )
-        #expect(root.presentedFooterIntervalText == "每 5 秒更新")
+        #expect(root.detailView.updateIntervalSeconds == 5)
+        #expect(root.detailView.showsFooter)
         #expect(
-            root.presentedFooterIntervalText
-                == SystemMonitorDetailView.footerIntervalText(
-                    seconds: preferences.configuration.interval.rawValue
-                )
+            SystemMonitorDetailView.footerIntervalText(seconds: root.detailView.updateIntervalSeconds)
+                == "每 5 秒更新"
         )
-        // Changing interval via settings must change the footer text the popover presents.
+
         configuration.interval = .one
         preferences.configuration = configuration
         let updated = SystemMonitorPopoverRoot(
@@ -194,11 +252,26 @@ struct SystemMonitorSettingsEffectTests {
             peerProvider: nil,
             onOpenSettings: {}
         )
-        #expect(updated.presentedFooterIntervalText == "每 1 秒更新")
+        #expect(updated.detailView.updateIntervalSeconds == 1)
+        #expect(
+            SystemMonitorDetailView.footerIntervalText(seconds: updated.detailView.updateIntervalSeconds)
+                == "每 1 秒更新"
+        )
+
+        let source = try detailViewSource()
+        #expect(source.contains("Self.footerIntervalText(seconds: updateIntervalSeconds)"))
+        #expect(source.contains("accessibilityIdentifier(\"monitor-footer-interval\")"))
+        let statusSource = try String(
+            contentsOf: repoRoot().appendingPathComponent(
+                "Chorus/Monitor/SystemMonitorStatusItemController.swift"
+            ),
+            encoding: .utf8
+        )
+        #expect(statusSource.contains("updateIntervalSeconds: preferences.configuration.interval.rawValue"))
     }
 
     @Test("desktopWidgetToggle")
-    func desktopWidgetToggle() {
+    func desktopWidgetToggle() throws {
         let (preferences, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let store = SystemMonitorStore(
@@ -207,37 +280,36 @@ struct SystemMonitorSettingsEffectTests {
         )
         let controller = SystemMonitorDesktopWidgetController()
         controller.attach(store: store, preferences: preferences)
-        #expect(!controller.isShowingForTesting)
+        #expect(!controller.isPanelVisibleForTesting)
+        #expect(controller.hostedWidgetMetrics.isEmpty)
 
-        // Settings-tab path: enable widget + notify controller.
         var widget = preferences.desktopWidget
         widget.enabled = true
         widget.metrics = [.cpu, .network]
         preferences.desktopWidget = widget
         store.preferencesChanged()
         controller.preferencesChanged()
-        #expect(controller.isShowingForTesting)
-        #expect(controller.displayedMetricsForTesting == [.cpu, .network])
-        #expect(
-            SystemMonitorDesktopWidgetView.rowTitles(for: controller.displayedMetricsForTesting)
-                == ["CPU", "網路"]
-        )
+        #expect(controller.isPanelVisibleForTesting)
+        #expect(controller.hostedWidgetMetrics == [.cpu, .network])
+        #expect(controller.panel != nil)
 
         widget.metrics = [.cpu, .memory, .network]
         preferences.desktopWidget = widget
         controller.preferencesChanged()
-        #expect(controller.isShowingForTesting)
-        #expect(controller.displayedMetricsForTesting.count == 3)
-        #expect(
-            SystemMonitorDesktopWidgetView.rowTitles(for: controller.displayedMetricsForTesting)
-                == ["CPU", "記憶體", "網路"]
-        )
+        #expect(controller.isPanelVisibleForTesting)
+        #expect(controller.hostedWidgetMetrics == [.cpu, .memory, .network])
 
         widget.enabled = false
         preferences.desktopWidget = widget
         controller.preferencesChanged()
-        #expect(!controller.isShowingForTesting)
-        #expect(controller.displayedMetricsForTesting.isEmpty)
+        #expect(!controller.isPanelVisibleForTesting)
+        #expect(controller.panel == nil)
+        #expect(controller.hostedWidgetMetrics.isEmpty)
+
+        let source = try widgetSource()
+        #expect(source.contains("orderFrontRegardless()"))
+        #expect(source.contains("ForEach(metrics, id: \\.self)"))
+        #expect(source.contains("accessibilityIdentifier(\"widget-row-\\(metric.rawValue)\")"))
     }
 
     @Test("smcToggleSwitchesTempColumnSource")
@@ -267,7 +339,6 @@ struct SystemMonitorSettingsEffectTests {
             now: { 0 }
         )
 
-        // Status item visible + panel open → SMC sample lands in snapshot.
         store.statusItemVisibilityChanged(visible: true, occluded: false)
         store.statusItemDetailChanged(open: true)
         for _ in 0..<40 {
@@ -277,14 +348,21 @@ struct SystemMonitorSettingsEffectTests {
         }
         #expect(store.snapshot?.smc?.temperatures.first?.celsius == 52)
 
-        // Close panel: cadence must keep SMC for TEMP column; snapshot stays °C.
+        // Close panel: snapshot must still hold °C immediately (before any later tick).
         store.statusItemDetailChanged(open: false)
-        for _ in 0..<20 {
+        #expect(store.snapshot?.smc?.temperatures.first?.celsius == 52)
+        #expect(store.isSampling)
+
+        // Next sample must keep 52°C only if cadence still requests `.smc`.
+        let callsBefore = await sampler.callNames().count
+        for _ in 0..<40 {
+            if await sampler.callNames().count > callsBefore { break }
             ticker.releaseOne()
             try? await Task.sleep(for: .milliseconds(5))
         }
+        #expect(await sampler.callNames().count > callsBefore)
+        #expect(store.snapshot?.smc?.temperatures.first?.celsius == 52)
         let smcCelsius = store.snapshot?.smc?.temperatures.first?.celsius
-        #expect(smcCelsius == 52)
         let columns = SystemMonitorStatusItemFormatting.stackColumns(
             snapshot: store.snapshot,
             configuration: preferences.statusItem,
@@ -299,8 +377,9 @@ struct SystemMonitorSettingsEffectTests {
             configuration: preferences.statusItem,
             smcCelsius: nil
         )
-        #expect(thermalOnly.first?.value == "偏高" || thermalOnly.first?.value == "正常"
-                || thermalOnly.first?.header == "TEMP")
+        // Must be thermal-state copy, not a leftover °C reading (header is always TEMP).
+        #expect(thermalOnly.first?.value == "偏高")
+        #expect(!(thermalOnly.first?.value.contains("°") ?? true))
     }
 
     @Test("sharePeerSummaryGatesResponder")
@@ -333,5 +412,4 @@ struct SystemMonitorSettingsEffectTests {
         _ = view
         #expect(preferences.showPeerSummaries)
     }
-
 }

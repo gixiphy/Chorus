@@ -49,30 +49,6 @@ struct SystemMonitorDetailView: View {
         return result
     }
 
-    /// Nested advanced labels shown when the parent row is expanded (M9–M13).
-    static func nestedSectionLabels(
-        metrics: Set<SystemMonitorMetric>,
-        expanded: Set<SystemMonitorMetric>
-    ) -> [String] {
-        var labels: [String] = []
-        if expanded.contains(.cpu), metrics.contains(.cpuCores) {
-            labels.append("分核心 CPU")
-        }
-        if expanded.contains(.disk), metrics.contains(.diskIO) {
-            labels.append("磁碟 I/O")
-        }
-        if expanded.contains(.battery), metrics.contains(.batteryHealth) {
-            labels.append("電池健康")
-        }
-        if metrics.contains(.processes) {
-            labels.append("Top processes")
-        }
-        if expanded.contains(.network), metrics.contains(.wifiSignal) {
-            labels.append("Wi-Fi")
-        }
-        return labels
-    }
-
     static func footerIntervalText(seconds: Int) -> String {
         "每 \(seconds) 秒更新"
     }
@@ -348,6 +324,7 @@ struct SystemMonitorDetailView: View {
             Text(Self.footerIntervalText(seconds: updateIntervalSeconds))
                 .font(SystemMonitorPanelDesign.Text.caption)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                .accessibilityIdentifier("monitor-footer-interval")
         }
         .padding(.horizontal, SystemMonitorPanelDesign.Space.s)
         .padding(.vertical, SystemMonitorPanelDesign.Space.xs)
@@ -445,6 +422,7 @@ struct SystemMonitorDetailView: View {
             if metrics.contains(.cpuCores) {
                 SystemMonitorExtendedRows(metrics: [.cpuCores], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
+                    .accessibilityIdentifier("monitor-nested-cpuCores")
             }
             detailRow("執行緒數", "此版無法讀取")
         case .gpu:
@@ -493,6 +471,7 @@ struct SystemMonitorDetailView: View {
             if metrics.contains(.diskIO) {
                 SystemMonitorExtendedRows(metrics: [.diskIO], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
+                    .accessibilityIdentifier("monitor-nested-diskIO")
             }
         case .network:
             if let network = snapshot?.network {
@@ -504,12 +483,14 @@ struct SystemMonitorDetailView: View {
             if metrics.contains(.wifiSignal) {
                 SystemMonitorExtendedRows(metrics: [.wifiSignal], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
+                    .accessibilityIdentifier("monitor-nested-wifiSignal")
             }
         case .battery:
             batteryDetail
             if metrics.contains(.batteryHealth) {
                 SystemMonitorExtendedRows(metrics: [.batteryHealth], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
+                    .accessibilityIdentifier("monitor-nested-batteryHealth")
             }
         case .thermal:
             if smcEnabled, let temp = snapshot?.smc?.temperatures.first?.celsius {
@@ -521,6 +502,7 @@ struct SystemMonitorDetailView: View {
             detailRow("行程數", snapshot?.processes.map { "\($0.count)" } ?? "—")
             SystemMonitorExtendedRows(metrics: [.processes], snapshot: snapshot)
                 .font(SystemMonitorPanelDesign.Text.label)
+                .accessibilityIdentifier("monitor-nested-processes")
         default:
             EmptyView()
         }
