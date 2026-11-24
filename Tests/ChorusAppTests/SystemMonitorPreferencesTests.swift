@@ -6,20 +6,46 @@ import Testing
 @MainActor
 @Suite("SystemMonitorPreferences")
 struct SystemMonitorPreferencesTests {
-    @Test func defaultsAreDisabledExpandedAndDefaultConfiguration() {
+    @Test func defaultsAreEnabledWithDirectMenuBarMigration() {
         let suite = "test-monitor-prefs-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let prefs = SystemMonitorPreferences(defaults: defaults)
-        #expect(prefs.enabled == false)
+        #expect(prefs.enabled == true)
         #expect(prefs.sectionExpanded == true)
         #expect(prefs.configuration == .default)
-        #expect(prefs.statusItem == .default)
-        #expect(prefs.statusItem.enabled == false)
+        #expect(prefs.statusItem.enabled == true)
+        #expect(prefs.statusItem.metrics == [.cpu, .memory])
         #expect(prefs.smcEnabled == false)
         #expect(prefs.sharePeerSummary == false)
         #expect(prefs.showPeerSummaries == false)
+        #expect(defaults.bool(forKey: "chorus.monitor.directMenuBarApplied") == true)
+    }
+
+    @Test func migrationForcesEnabledEvenWhenPreviouslyFalse() {
+        let suite = "test-monitor-prefs-migrate-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set(false, forKey: "chorus.monitor.enabled")
+        let encoded = try! JSONEncoder().encode(
+            SystemMonitorStatusItemConfiguration(enabled: false, metrics: [.cpu, .network])
+        )
+        defaults.set(encoded, forKey: "chorus.monitor.statusItem")
+
+        let prefs = SystemMonitorPreferences(defaults: defaults)
+        #expect(prefs.enabled == true)
+        #expect(prefs.statusItem.enabled == true)
+        #expect(prefs.statusItem.metrics == [.cpu, .network])
+        #expect(prefs.smcEnabled == false)
+
+        prefs.enabled = false
+        prefs.statusItem = .init(enabled: false, metrics: [.memory])
+        let again = SystemMonitorPreferences(defaults: defaults)
+        #expect(again.enabled == false)
+        #expect(again.statusItem.enabled == false)
+        #expect(again.statusItem.metrics == [.memory])
     }
 
     @Test func smcEnabledRoundTripsAndDefaultsFalse() {

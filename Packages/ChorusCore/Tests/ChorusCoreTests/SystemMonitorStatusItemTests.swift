@@ -4,24 +4,29 @@ import Testing
 
 @Suite("SystemMonitorStatusItem")
 struct SystemMonitorStatusItemTests {
-    @Test func defaultsAndTruncatesMetrics() throws {
-        #expect(SystemMonitorStatusItemConfiguration.default.enabled == false)
+    @Test func defaultsKeepSevenMetricsWithoutTruncation() throws {
+        #expect(SystemMonitorStatusItemConfiguration.default.enabled == true)
         #expect(SystemMonitorStatusItemConfiguration.default.metrics == [.cpu, .memory])
 
         let json = """
-        {"enabled":true,"metrics":["cpu","memory","network","gpu"]}
+        {"enabled":true,"metrics":["cpu","memory","network","gpu","disk","battery","thermal","cpu"]}
         """.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: json)
         #expect(decoded.enabled)
-        #expect(decoded.metrics == [.cpu, .memory])
+        #expect(decoded.metrics == [.cpu, .memory, .network, .gpu, .disk, .battery, .thermal])
+
+        let filtered = SystemMonitorStatusItemConfiguration.sanitize([
+            .cpu, .processes, .disk, .cpuCores, .thermal,
+        ])
+        #expect(filtered == [.cpu, .disk, .thermal])
     }
 
     @Test func statusTitleUsesDashWhenMissing() {
         let title = SystemMonitorStatusItemFormatting.statusTitle(
             snapshot: nil,
-            configuration: .init(enabled: true, metrics: [.cpu, .memory])
+            configuration: .init(enabled: true, metrics: [.cpu, .memory, .disk, .battery, .thermal])
         )
-        #expect(title == "CPU — · 記 —")
+        #expect(title == "CPU — · 記 — · 碟 — · 電 — · 熱 —")
 
         let withCPU = SystemMonitorStatusItemFormatting.statusTitle(
             snapshot: SystemMonitorSnapshot(cpu: 23.4),
@@ -90,5 +95,26 @@ struct SystemMonitorStatusItemTests {
         #expect(union.sources.contains(.fast))
         #expect(union.sources.contains(.disk))
         #expect(union.period(of: .fast) == 1)
+    }
+
+    @Test func statusItemDetailOpenSchedulesFullSources() {
+        let inputs = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(
+                enabledMetrics: [.cpu, .disk, .battery],
+                interval: .two
+            ),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemDetailOpen: true
+        )
+        guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
+            Issue.record("expected active"); return
+        }
+        #expect(schedule.sources.contains(.fast))
+        #expect(schedule.sources.contains(.disk))
+        #expect(schedule.sources.contains(.power))
     }
 }

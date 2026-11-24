@@ -20,7 +20,19 @@ struct DockSettingsCodingTests {
         #expect(settings.includeRunningApps == true)
         #expect(settings.showHUD == true)
         #expect(settings.hardwareOverride == .automatic)
+        #expect(settings.statusItemEnabled == true)
         #expect(settings.shortcutsCanActivate == false)
+    }
+
+    @Test("statusItemEnabledRoundTrips")
+    func statusItemEnabledRoundTrips() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var settings = DockSettings.default
+        settings.statusItemEnabled = false
+        DockSettingsCoding.save(settings, to: defaults)
+        let loaded = DockSettingsCoding.load(from: defaults)
+        #expect(loaded.statusItemEnabled == false)
     }
 
     @Test("roundTrip")

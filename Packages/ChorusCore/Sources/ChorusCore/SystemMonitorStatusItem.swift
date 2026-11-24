@@ -1,13 +1,15 @@
 import Foundation
 
 public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
-    public static let allowedMetrics: Set<SystemMonitorMetric> = [.cpu, .gpu, .memory, .network]
+    public static let allowedMetrics: Set<SystemMonitorMetric> = [
+        .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
+    ]
 
     public var enabled: Bool
     public var metrics: [SystemMonitorMetric]
 
     public static let `default` = SystemMonitorStatusItemConfiguration(
-        enabled: false,
+        enabled: true,
         metrics: [.cpu, .memory]
     )
 
@@ -23,7 +25,6 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
             guard !seen.contains(metric) else { continue }
             seen.insert(metric)
             result.append(metric)
-            if result.count == 2 { break }
         }
         return result
     }
@@ -36,7 +37,7 @@ extension SystemMonitorStatusItemConfiguration: Codable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         let raw = try container.decodeIfPresent([String].self, forKey: .metrics) ?? ["cpu", "memory"]
         let parsed = raw.compactMap(SystemMonitorMetric.init(rawValue:))
         metrics = Self.sanitize(parsed)
@@ -76,11 +77,29 @@ public enum SystemMonitorStatusItemFormatting {
                     return "記 \(SystemMonitorFormatting.percent(percent))"
                 }
                 return "記 —"
+            case .disk:
+                if let disk = snapshot?.disk {
+                    return "碟 \(SystemMonitorFormatting.bytes(disk.availableBytes))"
+                }
+                return "碟 —"
             case .network:
                 if let network = snapshot?.network {
                     return "網 \(SystemMonitorFormatting.rate(network.downBytesPerSecond))"
                 }
                 return "網 —"
+            case .battery:
+                if let percent = snapshot?.power?.battery?.percent {
+                    return "電 \(percent)%"
+                }
+                return "電 —"
+            case .thermal:
+                switch snapshot?.power?.thermal {
+                case .nominal: return "熱 正常"
+                case .fair: return "熱 偏高"
+                case .serious: return "熱 高"
+                case .critical: return "熱 過熱"
+                case .unknown, nil: return "熱 —"
+                }
             default:
                 return "—"
             }

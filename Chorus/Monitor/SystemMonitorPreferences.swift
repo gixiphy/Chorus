@@ -13,6 +13,7 @@ final class SystemMonitorPreferences {
         static let smcEnabled = "chorus.monitor.smcEnabled"
         static let sharePeerSummary = "chorus.monitor.sharePeerSummary"
         static let showPeerSummaries = "chorus.monitor.showPeerSummaries"
+        static let directMenuBarApplied = "chorus.monitor.directMenuBarApplied"
     }
 
     private let defaults: UserDefaults
@@ -48,7 +49,7 @@ final class SystemMonitorPreferences {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults.object(forKey: Keys.enabled) == nil {
-            enabled = false
+            enabled = true
         } else {
             enabled = defaults.bool(forKey: Keys.enabled)
         }
@@ -83,6 +84,21 @@ final class SystemMonitorPreferences {
             showPeerSummaries = false
         } else {
             showPeerSummaries = defaults.bool(forKey: Keys.showPeerSummaries)
+        }
+
+        // One-shot migration: first launch after b143 forces module + status item on,
+        // preserving stored metrics / experimental toggles. Subsequent launches respect saves.
+        // Property observers do not run during init — persist explicitly.
+        if defaults.object(forKey: Keys.directMenuBarApplied) == nil {
+            enabled = true
+            var migrated = statusItem
+            migrated.enabled = true
+            statusItem = migrated
+            defaults.set(true, forKey: Keys.enabled)
+            if let data = try? JSONEncoder().encode(statusItem) {
+                defaults.set(data, forKey: Keys.statusItem)
+            }
+            defaults.set(true, forKey: Keys.directMenuBarApplied)
         }
     }
 

@@ -14,6 +14,8 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     public var smcEnabled: Bool
     /// Once true for this run, Cadence omits `.smc` until preferences stop/retry.
     public var smcBlocked: Bool
+    /// Status-item detail popover open: schedule like menu + section expanded.
+    public var statusItemDetailOpen: Bool
 
     public init(
         enabled: Bool,
@@ -25,7 +27,8 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         statusItemOccluded: Bool = false,
         statusItemMetrics: Set<SystemMonitorMetric> = [.cpu, .memory],
         smcEnabled: Bool = false,
-        smcBlocked: Bool = false
+        smcBlocked: Bool = false,
+        statusItemDetailOpen: Bool = false
     ) {
         self.enabled = enabled
         self.menuOpen = menuOpen
@@ -37,6 +40,7 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         self.statusItemMetrics = statusItemMetrics
         self.smcEnabled = smcEnabled
         self.smcBlocked = smcBlocked
+        self.statusItemDetailOpen = statusItemDetailOpen
     }
 }
 
@@ -106,7 +110,8 @@ public enum SystemMonitorCadence {
     public static func plan(_ inputs: SystemMonitorCadenceInputs) -> SystemMonitorPlan {
         guard inputs.enabled else { return .idle }
 
-        let menuConsumer = inputs.menuOpen && inputs.sectionExpanded
+        // Detail popover counts as a full menu consumer (all enabled sources).
+        let menuConsumer = (inputs.menuOpen && inputs.sectionExpanded) || inputs.statusItemDetailOpen
         let statusConsumer = inputs.statusItemEnabled && inputs.statusItemVisible
         guard menuConsumer || statusConsumer else { return .idle }
 
@@ -151,10 +156,16 @@ public enum SystemMonitorCadence {
         }
 
         if statusConsumer {
-            let allowed: Set<SystemMonitorMetric> = [.cpu, .gpu, .memory, .network]
+            let allowed = SystemMonitorStatusItemConfiguration.allowedMetrics
             let effectiveStatusMetrics = inputs.statusItemMetrics.intersection(allowed)
             metrics.formUnion(effectiveStatusMetrics.isEmpty ? [.cpu, .memory] : effectiveStatusMetrics)
             sources.insert(.fast)
+            if effectiveStatusMetrics.contains(.battery) || effectiveStatusMetrics.contains(.thermal) {
+                sources.insert(.power)
+            }
+            if effectiveStatusMetrics.contains(.disk) {
+                sources.insert(.disk)
+            }
             let base = max(inputs.configuration.interval.seconds, 2)
             let statusFast = inputs.statusItemOccluded ? base * 4 : base
             if let existing = fastPeriod {

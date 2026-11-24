@@ -22,6 +22,7 @@ final class SystemMonitorStore {
     @ObservationIgnored private var menuOpen = false
     @ObservationIgnored private var statusItemVisible = false
     @ObservationIgnored private var statusItemOccluded = false
+    @ObservationIgnored private var statusItemDetailOpen = false
     @ObservationIgnored private var lastSMCEnabled: Bool
     @ObservationIgnored private var lastModuleEnabled: Bool
     @ObservationIgnored private var smcStopTask: Task<Void, Never>?
@@ -60,6 +61,12 @@ final class SystemMonitorStore {
         reevaluate()
     }
 
+    func statusItemDetailChanged(open: Bool) {
+        statusItemDetailOpen = open
+        reevaluate()
+        updatePeerPoll()
+    }
+
     func preferencesChanged() {
         let smcNow = preferences.smcEnabled
         let enabledNow = preferences.enabled
@@ -81,10 +88,10 @@ final class SystemMonitorStore {
     }
 
     private func updatePeerPoll() {
+        let detailConsumer = statusItemDetailOpen
         let shouldPoll =
             preferences.enabled
-            && menuOpen
-            && preferences.sectionExpanded
+            && ((menuOpen && preferences.sectionExpanded) || detailConsumer)
             && preferences.showPeerSummaries
         if shouldPoll {
             if peerPollTask == nil {
@@ -118,7 +125,8 @@ final class SystemMonitorStore {
             statusItemOccluded: statusItemOccluded,
             statusItemMetrics: Set(preferences.statusItem.metrics),
             smcEnabled: preferences.smcEnabled,
-            smcBlocked: smcUnavailable
+            smcBlocked: smcUnavailable,
+            statusItemDetailOpen: statusItemDetailOpen
         )
     }
 

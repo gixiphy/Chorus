@@ -54,6 +54,8 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
     public var includeRunningApps: Bool
     public var showHUD: Bool
     public var hardwareOverride: DockHardwareOverride
+    /// Menu-bar Touch Bar status item (3rd item). Default true when key missing.
+    public var statusItemEnabled: Bool
 
     public init(
         touchBarEnabled: Bool = false,
@@ -62,7 +64,8 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         shortcutSnapshot: DockShortcutSnapshot? = nil,
         includeRunningApps: Bool = true,
         showHUD: Bool = true,
-        hardwareOverride: DockHardwareOverride = .automatic
+        hardwareOverride: DockHardwareOverride = .automatic,
+        statusItemEnabled: Bool = true
     ) {
         self.touchBarEnabled = touchBarEnabled
         self.shortcutsEnabled = shortcutsEnabled
@@ -71,6 +74,7 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         self.includeRunningApps = includeRunningApps
         self.showHUD = showHUD
         self.hardwareOverride = hardwareOverride
+        self.statusItemEnabled = statusItemEnabled
     }
 
     public static let `default` = DockSettings()
@@ -78,6 +82,41 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
     /// Shortcuts may activate only with a valid modifier pair and supported snapshot (or nil snapshot before first apply).
     public var shortcutsCanActivate: Bool {
         shortcutsEnabled && shortcutModifiers.isValidPair && (shortcutSnapshot?.isSupported ?? true)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case touchBarEnabled, shortcutsEnabled, shortcutModifiers, shortcutSnapshot
+        case includeRunningApps, showHUD, hardwareOverride, statusItemEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        touchBarEnabled = try container.decodeIfPresent(Bool.self, forKey: .touchBarEnabled) ?? false
+        shortcutsEnabled = try container.decodeIfPresent(Bool.self, forKey: .shortcutsEnabled) ?? false
+        shortcutModifiers = try container.decodeIfPresent(
+            DockShortcutModifiers.self, forKey: .shortcutModifiers
+        ) ?? .controlOption
+        shortcutSnapshot = try container.decodeIfPresent(
+            DockShortcutSnapshot.self, forKey: .shortcutSnapshot
+        )
+        includeRunningApps = try container.decodeIfPresent(Bool.self, forKey: .includeRunningApps) ?? true
+        showHUD = try container.decodeIfPresent(Bool.self, forKey: .showHUD) ?? true
+        hardwareOverride = try container.decodeIfPresent(
+            DockHardwareOverride.self, forKey: .hardwareOverride
+        ) ?? .automatic
+        statusItemEnabled = try container.decodeIfPresent(Bool.self, forKey: .statusItemEnabled) ?? true
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(touchBarEnabled, forKey: .touchBarEnabled)
+        try container.encode(shortcutsEnabled, forKey: .shortcutsEnabled)
+        try container.encode(shortcutModifiers, forKey: .shortcutModifiers)
+        try container.encodeIfPresent(shortcutSnapshot, forKey: .shortcutSnapshot)
+        try container.encode(includeRunningApps, forKey: .includeRunningApps)
+        try container.encode(showHUD, forKey: .showHUD)
+        try container.encode(hardwareOverride, forKey: .hardwareOverride)
+        try container.encode(statusItemEnabled, forKey: .statusItemEnabled)
     }
 }
 
@@ -89,6 +128,7 @@ public enum DockSettingsCoding {
     public static let includeRunningAppsKey = DockSettings.keyPrefix + "includeRunningApps"
     public static let showHUDKey = DockSettings.keyPrefix + "showHUD"
     public static let hardwareOverrideKey = DockSettings.keyPrefix + "hardwareOverride"
+    public static let statusItemEnabledKey = DockSettings.keyPrefix + "statusItemEnabled"
 
     public static var allKeys: [String] {
         [
@@ -99,6 +139,7 @@ public enum DockSettingsCoding {
             includeRunningAppsKey,
             showHUDKey,
             hardwareOverrideKey,
+            statusItemEnabledKey,
         ]
     }
 
@@ -107,6 +148,7 @@ public enum DockSettingsCoding {
         let shortcuts = defaults.object(forKey: shortcutsEnabledKey) as? Bool ?? false
         let includeRunning = defaults.object(forKey: includeRunningAppsKey) as? Bool ?? true
         let showHUD = defaults.object(forKey: showHUDKey) as? Bool ?? true
+        let statusItem = defaults.object(forKey: statusItemEnabledKey) as? Bool ?? true
 
         let modifiers: DockShortcutModifiers
         if let data = defaults.data(forKey: shortcutModifiersKey),
@@ -140,7 +182,8 @@ public enum DockSettingsCoding {
             shortcutSnapshot: snapshot,
             includeRunningApps: includeRunning,
             showHUD: showHUD,
-            hardwareOverride: override
+            hardwareOverride: override,
+            statusItemEnabled: statusItem
         )
     }
 
@@ -150,6 +193,7 @@ public enum DockSettingsCoding {
         defaults.set(settings.includeRunningApps, forKey: includeRunningAppsKey)
         defaults.set(settings.showHUD, forKey: showHUDKey)
         defaults.set(settings.hardwareOverride.rawValue, forKey: hardwareOverrideKey)
+        defaults.set(settings.statusItemEnabled, forKey: statusItemEnabledKey)
         if let data = try? JSONEncoder().encode(settings.shortcutModifiers) {
             defaults.set(data, forKey: shortcutModifiersKey)
         }
