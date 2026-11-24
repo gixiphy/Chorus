@@ -64,6 +64,8 @@ final class DockCoordinator {
     private(set) var shortcutPageIndex: Int = 0
     private(set) var pendingShortcutPageIndex: Int?
     private(set) var lastProbe: TouchBarProbeReport?
+    private(set) var lastProbeAt: Date?
+    private(set) var lastReload: (pinned: Int, running: Int, at: Date)?
     private(set) var manuallyPaused = false
     private(set) var conflictDetected = false
     private(set) var blockReasons: [DockTouchBarBlockReason] = []
@@ -72,6 +74,49 @@ final class DockCoordinator {
     @ObservationIgnored private var shortcutController: DockShortcutController?
     @ObservationIgnored private var touchBarController: DockTouchBarController?
     @ObservationIgnored var onSettingsChange: ((DockSettings) -> Void)?
+
+    var lastShortcutResult: DockHotKeyRegistrationResult? { shortcutController?.lastResult }
+
+    var touchBarEntrySummary: (total: Int, pinned: Int, running: Int) {
+        let pinned = catalog.snapshot.pinned.count
+        let running = settings.includeRunningApps ? catalog.snapshot.running.count : 0
+        return (pinned + running, pinned, running)
+    }
+
+    var shortcutPageCount: Int {
+        DockShortcutMapping.pages(from: catalog.snapshot, pendingPageIndex: 0).0.count
+    }
+
+    var statusLine: String {
+        switch touchBarPhase {
+        case .disabled: return "狀態：停用"
+        case .enabled: return "狀態：啟用"
+        case .paused: return "狀態：暫停"
+        }
+    }
+
+    var shortcutStatusLine: String {
+        guard settings.shortcutsEnabled else { return "鍵盤備援：已停用" }
+        guard let result = lastShortcutResult else { return "鍵盤備援：—" }
+        if result.disabled { return "鍵盤備援：已停用" }
+        if let failed = result.failedIDs.keys.sorted().first {
+            return "鍵盤備援：F\(failed) 註冊失敗（被其他 App 佔用）"
+        }
+        if result.registeredIDs.isEmpty {
+            return "鍵盤備援：已啟用（尚無熱鍵）"
+        }
+        let symbols = modifierSymbols(settings.shortcutModifiers)
+        return "鍵盤備援：已註冊 \(symbols)F1–F8"
+    }
+
+    private func modifierSymbols(_ modifiers: DockShortcutModifiers) -> String {
+        var parts = ""
+        if modifiers.control { parts += "⌃" }
+        if modifiers.option { parts += "⌥" }
+        if modifiers.command { parts += "⌘" }
+        if modifiers.shift { parts += "⇧" }
+        return parts
+    }
 
     init(
         catalog: DockCatalog = DockCatalog(),
@@ -94,28 +139,42 @@ final class DockCoordinator {
     func applySettings(_ newSettings: DockSettings) {
         settings = newSettings
         onSettingsChange?(newSettings)
+        // Always recompute Touch Bar entries (even when ABI route is nil / not presented).
+        touchBarController?.update(snapshot: catalog.snapshot, settings: settings)
         reconcile()
     }
 
     func reloadCatalog() {
         _ = catalog.reload()
+        lastReload = (
+            pinned: catalog.snapshot.pinned.count,
+            running: catalog.snapshot.running.count,
+            at: Date()
+        )
         shortcutController?.apply(snapshot: catalog.snapshot, settings: settings, pageIndex: shortcutPageIndex)
         touchBarController?.update(snapshot: catalog.snapshot, settings: settings)
     }
 
     func setShortcutPage(_ page: Int) {
-        pendingShortcutPageIndex = page
+        let count = shortcutPageCount
+        if count <= 0 {
+            pendingShortcutPageIndex = 0
+            return
+        }
+        pendingShortcutPageIndex = min(max(0, page), count - 1)
     }
 
     func commitPendingPage() {
         if let pending = pendingShortcutPageIndex {
-            shortcutPageIndex = pending
+            let count = shortcutPageCount
+            shortcutPageIndex = count <= 0 ? 0 : min(max(0, pending), count - 1)
             pendingShortcutPageIndex = nil
         }
         shortcutController?.apply(snapshot: catalog.snapshot, settings: settings, pageIndex: shortcutPageIndex)
     }
 
     func pauseTouchBarManually() {
+        guard settings.touchBarEnabled else { return }
         manuallyPaused = true
         touchBarPhase = .paused
         touchBarController?.dismiss()
@@ -149,7 +208,10 @@ final class DockCoordinator {
     }
 
     func reconcile(probe: TouchBarProbeReport? = nil) {
-        if let probe { lastProbe = probe }
+        if let probe {
+            lastProbe = probe
+            lastProbeAt = Date()
+        }
         guard isPrimaryInstance else {
             shortcutController?.stop()
             touchBarController?.dismiss()
@@ -158,15 +220,12 @@ final class DockCoordinator {
             return
         }
 
-        if settings.shortcutsCanActivate {
-            shortcutController?.apply(
-                snapshot: catalog.snapshot,
-                settings: settings,
-                pageIndex: shortcutPageIndex
-            )
-        } else {
-            shortcutController?.stop()
-        }
+        // Always go through apply so lastResult reflects disabled vs registered.
+        shortcutController?.apply(
+            snapshot: catalog.snapshot,
+            settings: settings,
+            pageIndex: shortcutPageIndex
+        )
 
         let routeAvailable = touchBarController?.isPresentationRouteAvailable ?? false
         let presentationAllowed = (lastProbe?.presentationAllowed ?? false)

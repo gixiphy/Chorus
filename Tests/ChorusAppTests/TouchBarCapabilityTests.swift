@@ -79,6 +79,41 @@ struct TouchBarCapabilityTests {
         #expect(!report.reasons.contains("hardwareAbsent"))
     }
 
+    @Test("hardwareOverrideChangesHardwareOnly")
+    func hardwareOverrideChangesHardwareOnly() {
+        let present = TouchBarCapability.probe(
+            environment: FakeEnvironment(model: "Mac16,7", service: .notObserved),
+            runtime: FakeRuntime(),
+            route: nil,
+            hardwareOverride: .treatAsPresent
+        )
+        #expect(present.hardware == .present)
+        #expect(!present.reasons.contains("hardwareUnknown"))
+        #expect(!present.reasons.contains("hardwareAbsent"))
+
+        let absent = TouchBarCapability.probe(
+            environment: FakeEnvironment(model: "MacBookPro17,1", service: .observed),
+            runtime: FakeRuntime(),
+            route: nil,
+            hardwareOverride: .treatAsAbsent
+        )
+        #expect(absent.hardware == .absent)
+        #expect(absent.reasons.contains("hardwareAbsent"))
+    }
+
+    @Test("overrideNeverAllowsPresentationWithoutABI")
+    func overrideNeverAllowsPresentationWithoutABI() {
+        let report = TouchBarCapability.probe(
+            environment: FakeEnvironment(model: "MacBookPro17,1", service: .observed),
+            runtime: FakeRuntime(framework: .present, symbols: Self.allPresentSymbols()),
+            route: nil,
+            hardwareOverride: .treatAsPresent
+        )
+        #expect(report.hardware == .present)
+        #expect(report.presentationAllowed == false)
+        #expect(report.reasons.contains("abiUnverified"))
+    }
+
     @Test("knownM1IsPresent")
     func knownM1IsPresent() {
         let report = TouchBarCapability.probe(

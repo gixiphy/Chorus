@@ -510,12 +510,27 @@ final class AppState {
         let report = TouchBarCapability.probe(
             environment: environment,
             runtime: bridge,
-            route: nil
+            route: nil,
+            hardwareOverride: dockCoordinator.settings.hardwareOverride
         )
         dockCoordinator.reconcile(probe: report)
         let conflicts = TouchBarConflictDetector.detectFromWorkspace()
         dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
         touchBarStatusItem.refreshMenu()
+    }
+
+    /// Settings preview: show a sample Dock HUD when showHUD is on.
+    func previewDockHUD() {
+        guard dockCoordinator.settings.showHUD else { return }
+        let snapshot = dockCoordinator.catalog.snapshot
+        let entry = snapshot.pinned.first
+        keyOSD.showDock(
+            icon: entry.map { NSWorkspace.shared.icon(forFile: $0.identity.appURL.path) },
+            title: entry?.displayName ?? "Dock",
+            functionKey: "F1",
+            pageLabel: "第 1 頁",
+            resultLabel: "預覽"
+        )
     }
 
     private static func dockResultLabel(_ result: DockActionResult) -> String {

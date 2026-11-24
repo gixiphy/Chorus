@@ -8,6 +8,8 @@ import SwiftUI
 final class KeyOSDController {
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
+    /// Test seam: last Dock HUD title passed to `showDock` (nil until first call).
+    private(set) var lastDockHUDTitle: String?
 
     private static let size = CGSize(width: 190, height: 190)
     private static let bottomMargin: CGFloat = 120
@@ -24,6 +26,7 @@ final class KeyOSDController {
         pageLabel: String,
         resultLabel: String
     ) {
+        lastDockHUDTitle = title
         guard !NSScreen.screens.isEmpty else { return }
         present(
             rootView: DockKeyOSDView(

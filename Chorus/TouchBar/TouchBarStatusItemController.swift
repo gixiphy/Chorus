@@ -125,15 +125,18 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
         defer { isRebuildingMenu = false }
         menu.removeAllItems()
 
-        let phaseTitle: String
-        switch coordinator.touchBarPhase {
-        case .disabled: phaseTitle = "狀態：停用"
-        case .enabled: phaseTitle = "狀態：啟用"
-        case .paused: phaseTitle = "狀態：暫停"
-        }
-        let statusItem = NSMenuItem(title: phaseTitle, action: nil, keyEquivalent: "")
+        let statusItem = NSMenuItem(title: coordinator.statusLine, action: nil, keyEquivalent: "")
         statusItem.isEnabled = false
         menu.addItem(statusItem)
+
+        let summary = coordinator.touchBarEntrySummary
+        let entryItem = NSMenuItem(
+            title: "Touch Bar 項目：\(summary.total) 個（固定 \(summary.pinned)＋執行中 \(summary.running)）",
+            action: nil,
+            keyEquivalent: ""
+        )
+        entryItem.isEnabled = false
+        menu.addItem(entryItem)
 
         for reason in coordinator.blockReasons {
             let item = NSMenuItem(title: reason.chineseDescription, action: nil, keyEquivalent: "")

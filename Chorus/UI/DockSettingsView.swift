@@ -20,6 +20,10 @@ struct DockSettingsView: View {
                         appState.touchBarStatusItem.preferencesChanged()
                     }
                 ))
+                Text(appState.dockCoordinator.statusLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Toggle("在 Touch Bar 顯示執行中的 App", isOn: Binding(
                     get: { settings.dock.includeRunningApps },
                     set: { enabled in
@@ -30,6 +34,11 @@ struct DockSettingsView: View {
                     }
                 ))
                 .disabled(!settings.dock.touchBarEnabled)
+
+                let summary = appState.dockCoordinator.touchBarEntrySummary
+                Text("Touch Bar 項目：\(summary.total) 個（固定 \(summary.pinned)＋執行中 \(summary.running)）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 if !appState.dockCoordinator.blockReasons.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -50,8 +59,15 @@ struct DockSettingsView: View {
                             appState.dockCoordinator.pauseTouchBarManually()
                         }
                     }
+                    .disabled(!settings.dock.touchBarEnabled)
+
                     Button("重新讀取 Dock") {
                         appState.dockCoordinator.reloadCatalog()
+                    }
+                    if let reload = appState.dockCoordinator.lastReload {
+                        Text(reloadSummary(reload))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -66,6 +82,10 @@ struct DockSettingsView: View {
                         appState.dockCoordinator.applySettings(dock)
                     }
                 ))
+                Text(appState.dockCoordinator.shortcutStatusLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Toggle("顯示按鍵 HUD", isOn: Binding(
                     get: { settings.dock.showHUD },
                     set: { enabled in
@@ -75,6 +95,16 @@ struct DockSettingsView: View {
                         appState.dockCoordinator.applySettings(dock)
                     }
                 ))
+                .disabled(!settings.dock.shortcutsEnabled)
+                if !settings.dock.shortcutsEnabled {
+                    Text("需先啟用雙修飾鍵＋F 鍵")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Button("預覽 HUD") {
+                    appState.previewDockHUD()
+                }
+                .disabled(!settings.dock.showHUD)
 
                 Text("選擇恰好兩個修飾鍵（預設 ⌃⌥）。Fn 不是產品修飾鍵。")
                     .font(.caption)
@@ -82,16 +112,19 @@ struct DockSettingsView: View {
 
                 ModifierPairPicker(modifiers: $draftModifiers)
                     .onAppear { draftModifiers = settings.dock.shortcutModifiers }
-                Button("套用修飾鍵") {
-                    guard draftModifiers.isValidPair else {
-                        keyTestMessage = "請恰好選擇兩個修飾鍵"
-                        return
+                    .onChange(of: draftModifiers) { _, newValue in
+                        applyModifiersIfValid(newValue, settings: settings)
                     }
-                    var dock = settings.dock
-                    dock.shortcutModifiers = draftModifiers
-                    settings.dock = dock
-                    appState.dockCoordinator.applySettings(dock)
-                    keyTestMessage = "已套用"
+                    .onChange(of: settings.dock.shortcutModifiers) { _, newValue in
+                        if draftModifiers != newValue {
+                            draftModifiers = newValue
+                        }
+                    }
+
+                if !keyTestMessage.isEmpty {
+                    Text(keyTestMessage)
+                        .font(.caption)
+                        .foregroundStyle(keyTestMessage.contains("恰好") ? Color.orange : Color.secondary)
                 }
 
                 LabeledContent("目前頁碼") {
@@ -100,19 +133,21 @@ struct DockSettingsView: View {
                 }
                 HStack {
                     Button("上一頁") {
-                        let page = max(0, appState.dockCoordinator.shortcutPageIndex - 1)
+                        let page = appState.dockCoordinator.shortcutPageIndex - 1
                         appState.dockCoordinator.setShortcutPage(page)
                         appState.dockCoordinator.commitPendingPage()
                     }
+                    .disabled(appState.dockCoordinator.shortcutPageIndex <= 0)
                     Button("下一頁") {
                         let page = appState.dockCoordinator.shortcutPageIndex + 1
                         appState.dockCoordinator.setShortcutPage(page)
                         appState.dockCoordinator.commitPendingPage()
                     }
-                }
-
-                if !keyTestMessage.isEmpty {
-                    Text(keyTestMessage).font(.caption).foregroundStyle(.secondary)
+                    .disabled(
+                        appState.dockCoordinator.shortcutPageCount == 0
+                            || appState.dockCoordinator.shortcutPageIndex
+                                >= appState.dockCoordinator.shortcutPageCount - 1
+                    )
                 }
             }
 
@@ -124,6 +159,7 @@ struct DockSettingsView: View {
                         dock.hardwareOverride = value
                         settings.dock = dock
                         appState.dockCoordinator.applySettings(dock)
+                        appState.refreshDockCapabilityProbe()
                     }
                 )) {
                     Text("自動").tag(DockHardwareOverride.automatic)
@@ -141,6 +177,11 @@ struct DockSettingsView: View {
                     LabeledContent("服務") { Text(probe.service.rawValue) }
                     LabeledContent("框架") { Text(probe.framework.rawValue) }
                     LabeledContent("可呈現") { Text(probe.presentationAllowed ? "是" : "否") }
+                    if let at = appState.dockCoordinator.lastProbeAt {
+                        LabeledContent("最後探測") {
+                            Text(at, format: .dateTime.hour().minute().second())
+                        }
+                    }
                     Text(probe.reasons.joined(separator: ", "))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -174,6 +215,23 @@ struct DockSettingsView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 420)
+    }
+
+    private func applyModifiersIfValid(_ modifiers: DockShortcutModifiers, settings: SettingsStore) {
+        guard modifiers.isValidPair else {
+            keyTestMessage = "需要恰好兩個"
+            return
+        }
+        var dock = settings.dock
+        dock.shortcutModifiers = modifiers
+        settings.dock = dock
+        appState.dockCoordinator.applySettings(dock)
+        keyTestMessage = "已套用"
+    }
+
+    private func reloadSummary(_ reload: (pinned: Int, running: Int, at: Date)) -> String {
+        let time = reload.at.formatted(date: .omitted, time: .standard)
+        return "已讀取 固定 \(reload.pinned)、執行中 \(reload.running)（\(time)）"
     }
 }
 

@@ -13,6 +13,9 @@ final class DockTouchBarController: NSObject, NSTouchBarDelegate {
     /// True when the attached bridge has an injected presentation route.
     var isPresentationRouteAvailable: Bool { bridge.isPresentationRouteAvailable }
 
+    /// Current computed Touch Bar entries (updated even when not presented).
+    var entryCount: Int { entries.count }
+
     init(
         bridge: TouchBarPrivateBridge = TouchBarPrivateBridge(),
         onActivate: @escaping (DockAppIdentity) -> Void

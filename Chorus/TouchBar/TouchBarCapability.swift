@@ -1,4 +1,5 @@
 import AppKit
+import ChorusCore
 import Foundation
 
 enum TouchBarHardware: String, Codable, Sendable {
@@ -146,10 +147,11 @@ enum TouchBarCapability {
     static func probe(
         environment: any TouchBarEnvironmentReading,
         runtime: any TouchBarRuntimeInspecting,
-        route: TouchBarABIRoute? = nil
+        route: TouchBarABIRoute? = nil,
+        hardwareOverride: DockHardwareOverride = .automatic
     ) -> TouchBarProbeReport {
         let model = environment.modelIdentifier()
-        let hardware = classifyHardware(model: model)
+        let hardware = classifyHardware(model: model, override: hardwareOverride)
         let service = environment.serviceObservation()
         let framework = runtime.frameworkState()
         let symbols = runtime.inspectSymbols()
@@ -224,11 +226,21 @@ enum TouchBarCapability {
         )
     }
 
-    private static func classifyHardware(model: String?) -> TouchBarHardware {
-        guard let model else { return .unknown }
-        if knownPresentModels.contains(model) {
+    private static func classifyHardware(
+        model: String?,
+        override: DockHardwareOverride
+    ) -> TouchBarHardware {
+        switch override {
+        case .treatAsPresent:
             return .present
+        case .treatAsAbsent:
+            return .absent
+        case .automatic:
+            guard let model else { return .unknown }
+            if knownPresentModels.contains(model) {
+                return .present
+            }
+            return .unknown
         }
-        return .unknown
     }
 }

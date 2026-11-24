@@ -31,6 +31,9 @@ struct DockCoordinatorTests {
     @Test("manualPauseAndResume")
     func manualPauseAndResume() {
         let coordinator = DockCoordinator()
+        var settings = DockSettings.default
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
         coordinator.pauseTouchBarManually()
         #expect(coordinator.touchBarPhase == .paused)
         #expect(coordinator.manuallyPaused)
@@ -38,6 +41,14 @@ struct DockCoordinatorTests {
         coordinator.resumeTouchBarManually()
         #expect(!coordinator.manuallyPaused)
         #expect(!coordinator.blockReasons.contains(.manuallyPaused))
+    }
+
+    @Test("pauseRequiresTouchBarEnabled")
+    func pauseRequiresTouchBarEnabled() {
+        let coordinator = DockCoordinator()
+        coordinator.pauseTouchBarManually()
+        #expect(!coordinator.manuallyPaused)
+        #expect(coordinator.touchBarPhase == .disabled)
     }
 
     @Test("conflictPausesWithoutAutoResume")
@@ -87,11 +98,12 @@ struct DockCoordinatorTests {
 
     @Test("pendingPageCommitsOnRelease")
     func pendingPageCommitsOnRelease() {
+        // Empty catalog → page count 0; setShortcutPage clamps to 0.
         let coordinator = DockCoordinator()
         coordinator.setShortcutPage(2)
-        #expect(coordinator.pendingShortcutPageIndex == 2)
+        #expect(coordinator.pendingShortcutPageIndex == 0)
         coordinator.commitPendingPage()
-        #expect(coordinator.shortcutPageIndex == 2)
+        #expect(coordinator.shortcutPageIndex == 0)
         #expect(coordinator.pendingShortcutPageIndex == nil)
     }
 }
