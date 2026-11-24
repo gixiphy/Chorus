@@ -1,0 +1,363 @@
+import ChorusCore
+import Foundation
+import Testing
+@testable import Chorus
+
+actor FakeSystemMonitorSampler: SystemMonitorSampling {
+    private(set) var calls: [String] = []
+    private var sampleGate: CheckedContinuation<Void, Never>?
+    private var holdNextSample = false
+    private var sampleResult = SystemMonitorPartial(
+        cpu: .sampled(12),
+        gpu: .sampled(.percent(20)),
+        memory: .sampled(MemoryUsage(
+            totalBytes: 100, usedBytes: 40, compressedBytes: 0, swapUsedBytes: 0
+        )),
+        network: .sampled(NetworkRate(downBytesPerSecond: 1, upBytesPerSecond: 2)),
+        power: .sampled(PowerReading(
+            hasInternalBattery: true,
+            battery: BatteryDetail(
+                percent: 80, isCharging: false, onAC: true,
+                minutesToEmpty: 60, minutesToFull: nil
+            ),
+            thermal: .nominal
+        )),
+        disk: .sampled(DiskCapacity(availableBytes: 50, totalBytes: 100))
+    )
+
+    func setHoldNextSample(_ hold: Bool) {
+        holdNextSample = hold
+    }
+
+    func releaseSample() {
+        sampleGate?.resume()
+        sampleGate = nil
+    }
+
+    func sample(_ request: SystemMonitorRequest) async -> SystemMonitorPartial {
+        let sources = request.sources.map(\.rawValue).sorted().joined(separator: ",")
+        calls.append(
+            "sample(sources:\(sources);interval:\(request.interval.rawValue);metrics:\(request.metrics.count))"
+        )
+        if holdNextSample {
+            holdNextSample = false
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                sampleGate = continuation
+            }
+        }
+        return sampleResult
+    }
+
+    func reset() async {
+        calls.append("reset")
+    }
+
+    func stopSMC() async {
+        calls.append("stopSMC")
+    }
+
+    func callNames() -> [String] { calls }
+}
+
+final class ControllableTicker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiters: [CheckedContinuation<Void, Error>] = []
+
+    func sleep(_: Duration) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.lock()
+            waiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    func releaseOne() {
+        lock.lock()
+        let waiter = waiters.isEmpty ? nil : waiters.removeFirst()
+        lock.unlock()
+        waiter?.resume()
+    }
+}
+
+final class MutableClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _now: Double
+    init(_ now: Double) { _now = now }
+    var now: Double {
+        get { lock.lock(); defer { lock.unlock() }; return _now }
+        set { lock.lock(); defer { lock.unlock() }; _now = newValue }
+    }
+    func value() -> Double { now }
+}
+
+@MainActor
+@Suite("SystemMonitorStore")
+struct SystemMonitorStoreTests {
+    private func makePreferences(
+        enabled: Bool = true,
+        expanded: Bool = true,
+        metrics: Set<SystemMonitorMetric> = SystemMonitorConfiguration.default.enabledMetrics,
+        interval: SystemMonitorInterval = .two
+    ) -> (SystemMonitorPreferences, String) {
+        let suite = "test-monitor-store-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let prefs = SystemMonitorPreferences(defaults: defaults)
+        prefs.enabled = enabled
+        prefs.sectionExpanded = expanded
+        prefs.configuration = SystemMonitorConfiguration(
+            enabledMetrics: metrics,
+            interval: interval
+        )
+        return (prefs, suite)
+    }
+
+    private func waitFor(
+        _ sampler: FakeSystemMonitorSampler,
+        callCount: Int,
+        timeoutMs: Int = 200
+    ) async {
+        for _ in 0..<timeoutMs {
+            if await sampler.callNames().count >= callCount { return }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    @Test func disabledDoesNotSampleWhenMenuOpens() async {
+        let (prefs, suite) = makePreferences(enabled: false)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { _ in try await Task.sleep(for: .seconds(60)) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(store.isSampling == false)
+        #expect(await sampler.callNames().isEmpty)
+    }
+
+    @Test func enabledOpenExpandedStartsWithResetThenSample() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        let calls = await sampler.callNames()
+        #expect(calls.first == "reset")
+        #expect(calls.count >= 2)
+        #expect(calls[1].contains("sample(sources:"))
+        #expect(calls[1].contains("disk"))
+        #expect(calls[1].contains("fast"))
+        #expect(calls[1].contains("power"))
+        #expect(calls[1].contains("interval:2"))
+        #expect(store.isSampling)
+    }
+
+    @Test func collapseStopsAndClearsSnapshot() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        let before = await sampler.callNames().count
+
+        prefs.sectionExpanded = false
+        store.preferencesChanged()
+        #expect(store.isSampling == false)
+        #expect(store.snapshot == nil)
+
+        ticker.releaseOne()
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await sampler.callNames().count == before)
+    }
+
+    @Test func closingMenuStopsSampling() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        store.menuVisibilityChanged(false)
+        #expect(store.isSampling == false)
+        #expect(store.snapshot == nil)
+    }
+
+    @Test func allMetricsDisabledDoesNotSample() async {
+        let (prefs, suite) = makePreferences(metrics: [])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { _ in try await Task.sleep(for: .seconds(60)) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(store.isSampling == false)
+        #expect(await sampler.callNames().isEmpty)
+    }
+
+    @Test func inFlightSampleIsDroppedAfterMenuCloses() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        store.menuVisibilityChanged(false)
+        #expect(store.snapshot == nil)
+        await sampler.releaseSample()
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(store.snapshot == nil)
+        let after = await sampler.callNames().count
+        ticker.releaseOne()
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await sampler.callNames().count == after)
+    }
+
+    @Test func reexpandResetsAndSamplesDiskAgain() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        prefs.sectionExpanded = false
+        store.preferencesChanged()
+        prefs.sectionExpanded = true
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 4)
+        let calls = await sampler.callNames()
+        let resets = calls.filter { $0 == "reset" }
+        #expect(resets.count >= 2)
+        #expect(calls.last?.contains("disk") == true)
+    }
+
+    @Test func changingIntervalRestartsLoop() async {
+        let (prefs, suite) = makePreferences(interval: .two)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        prefs.configuration = SystemMonitorConfiguration(
+            enabledMetrics: prefs.configuration.enabledMetrics,
+            interval: .one
+        )
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 4)
+        let calls = await sampler.callNames()
+        #expect(calls.filter { $0 == "reset" }.count >= 2)
+        #expect(calls.contains(where: { $0.contains("interval:1") }))
+    }
+
+    @Test func disablingGPUClearsSnapshotField() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        #expect(store.snapshot?.gpu != nil)
+
+        var metrics = prefs.configuration.enabledMetrics
+        metrics.remove(.gpu)
+        prefs.configuration = SystemMonitorConfiguration(
+            enabledMetrics: metrics,
+            interval: prefs.configuration.interval
+        )
+        store.preferencesChanged()
+        #expect(store.snapshot?.gpu == nil)
+        await waitFor(sampler, callCount: 4)
+        let later = await sampler.callNames().last ?? ""
+        #expect(later.contains("metrics:6"))
+    }
+
+    @Test func emptyDueDoesNotCallSample() async {
+        let (prefs, suite) = makePreferences(metrics: [.disk], interval: .two)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let clock = MutableClock(0)
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { clock.value() }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2) // reset + first sample (disk due)
+        let before = await sampler.callNames().count
+        clock.now = 2
+        ticker.releaseOne()
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await sampler.callNames().count == before)
+    }
+
+    @Test func identicalPlanDoesNotRestart() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        store.preferencesChanged()
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await sampler.callNames().filter { $0 == "reset" }.count == 1)
+    }
+}
