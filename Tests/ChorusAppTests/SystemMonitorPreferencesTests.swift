@@ -16,10 +16,11 @@ struct SystemMonitorPreferencesTests {
         #expect(prefs.sectionExpanded == true)
         #expect(prefs.configuration == .default)
         #expect(prefs.statusItem.enabled == true)
-        #expect(prefs.statusItem.metrics == [.cpu, .memory])
+        #expect(prefs.statusItem.metrics == [.cpu, .thermal, .gpu, .battery])
         #expect(prefs.smcEnabled == false)
         #expect(prefs.sharePeerSummary == false)
         #expect(prefs.showPeerSummaries == false)
+        #expect(prefs.desktopWidget.enabled == false)
         #expect(defaults.bool(forKey: "chorus.monitor.directMenuBarApplied") == true)
     }
 
