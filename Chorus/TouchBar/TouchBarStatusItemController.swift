@@ -12,6 +12,8 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
     private var isPrimaryInstance = true
     private var onOpenSettings: (() -> Void)?
     private var onRediscover: (() -> Void)?
+    /// Blocks re-entrant `menuNeedsUpdate` while `removeAllItems` may re-enter the delegate.
+    private var isRebuildingMenu = false
 
     init(hosting: StatusItemHosting = NSStatusBarHosting()) {
         self.hosting = hosting
@@ -78,6 +80,7 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
             menu = existing
         } else {
             menu = NSMenu()
+            menu.delegate = self
         }
         rebuild(menu, coordinator: coordinator)
         if let real = handle as? NSStatusItemHandle {
@@ -87,13 +90,18 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
         }
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard !isRebuildingMenu else { return }
         guard let coordinator else { return }
         rebuild(menu, coordinator: coordinator)
     }
 
+    /// AppKit forbids structural menu changes here; rebuild happens in `menuNeedsUpdate`.
+    func menuWillOpen(_ menu: NSMenu) {}
+
     private func rebuild(_ menu: NSMenu, coordinator: DockCoordinator) {
-        menu.delegate = self
+        isRebuildingMenu = true
+        defer { isRebuildingMenu = false }
         menu.removeAllItems()
 
         let phaseTitle: String
