@@ -33,6 +33,12 @@ enum TouchBarPresentationOutcome: Equatable, Sendable {
     case alreadyIdle
 }
 
+/// Injected present/dismiss route. Production AppState passes `nil` until TB-3.
+struct TouchBarABIRoute: Equatable, Sendable {
+    /// macOS major version this route was verified against (TB-R).
+    var macOSMajorVersion: Int
+}
+
 /// Production invoker stub. Never reached while `abiVerified` is false; present refuses first.
 @MainActor
 final class DisabledTouchBarPrivateInvoker: TouchBarPrivateInvoking {
@@ -112,6 +118,12 @@ final class TouchBarPrivateBridge: TouchBarRuntimeInspecting {
     static let presentationDisabledReason =
         "abiUnverified: no pinned private present/dismiss ABI for this macOS; presentation disabled"
 
+    /// Instance route injected at init. Default `nil` keeps production presentation refused.
+    private let abiRoute: TouchBarABIRoute?
+
+    /// True only when a non-nil route was injected (tests / future TB-3).
+    var isPresentationRouteAvailable: Bool { abiRoute != nil }
+
     private enum Candidate {
         case selector(className: String, name: String, required: Bool)
         case cSymbol(name: String, required: Bool)
@@ -174,11 +186,13 @@ final class TouchBarPrivateBridge: TouchBarRuntimeInspecting {
     init(
         loader: any TouchBarFrameworkLoading = DLTouchBarFrameworkLoader(),
         selectors: any TouchBarSelectorInspecting = ObjCTouchBarSelectorInspector(),
-        invoker: any TouchBarPrivateInvoking = DisabledTouchBarPrivateInvoker()
+        invoker: any TouchBarPrivateInvoking = DisabledTouchBarPrivateInvoker(),
+        abiRoute: TouchBarABIRoute? = nil
     ) {
         self.loader = loader
         self.selectors = selectors
         self.invoker = invoker
+        self.abiRoute = abiRoute
     }
 
     deinit {
@@ -235,15 +249,15 @@ final class TouchBarPrivateBridge: TouchBarRuntimeInspecting {
         }
     }
 
-    /// Present only when ABI is verified and required metadata is present.
-    /// Without a pinned ABI, always refuses and never invokes private entry points.
+    /// Present only when an injected route is available and required metadata is present.
+    /// Without a route, always refuses and never invokes private entry points.
     @discardableResult
     func present(
         touchBar: AnyObject,
         placement: Int64 = 0,
         systemTrayItemIdentifier: String? = nil
     ) -> TouchBarPresentationOutcome {
-        guard Self.abiVerified else {
+        guard abiRoute != nil else {
             return .refused(reason: Self.presentationDisabledReason)
         }
         let symbols = inspectSymbols()
@@ -262,13 +276,13 @@ final class TouchBarPrivateBridge: TouchBarRuntimeInspecting {
     }
 
     /// Dismiss only our own presentation. Idempotent when idle.
-    /// When ABI is unverified, clears local ownership without private dismiss.
+    /// When no route is injected, clears local ownership without private dismiss.
     @discardableResult
     func dismiss() -> TouchBarPresentationOutcome {
         guard isPresenting else {
             return .alreadyIdle
         }
-        if Self.abiVerified, let touchBar = presentedTouchBar {
+        if abiRoute != nil, let touchBar = presentedTouchBar {
             invoker.dismissSystemModal(touchBar: touchBar)
             isPresenting = false
             presentedTouchBar = nil

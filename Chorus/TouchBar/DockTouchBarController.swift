@@ -10,6 +10,9 @@ final class DockTouchBarController: NSObject, NSTouchBarDelegate {
     private(set) var isPresented = false
     private var entries: [DockAppEntry] = []
 
+    /// True when the attached bridge has an injected presentation route.
+    var isPresentationRouteAvailable: Bool { bridge.isPresentationRouteAvailable }
+
     init(
         bridge: TouchBarPrivateBridge = TouchBarPrivateBridge(),
         onActivate: @escaping (DockAppIdentity) -> Void
@@ -19,16 +22,11 @@ final class DockTouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     func update(snapshot: DockSnapshot, settings: DockSettings) {
-        var items = snapshot.pinned
-        if settings.includeRunningApps {
-            items.append(contentsOf: snapshot.running)
-        }
-        entries = items
-        rebuildTouchBar()
-        if isPresented {
-            // Refresh content only; do not auto re-present after user dismiss.
-            _ = presentIfAllowed(snapshot: snapshot, settings: settings)
-        }
+        refreshEntries(snapshot: snapshot, settings: settings)
+        guard isPresented, let touchBar else { return }
+        // Refresh the live presentation once; do not call presentIfAllowed (avoids recursion).
+        let outcome = bridge.present(touchBar: touchBar)
+        isPresented = (outcome == .presented)
     }
 
     @discardableResult
@@ -37,11 +35,11 @@ final class DockTouchBarController: NSObject, NSTouchBarDelegate {
             dismiss()
             return .refused(reason: "touchBarDisabled")
         }
-        guard TouchBarPrivateBridge.abiVerified else {
+        guard bridge.isPresentationRouteAvailable else {
             dismiss()
             return .refused(reason: TouchBarPrivateBridge.presentationDisabledReason)
         }
-        update(snapshot: snapshot, settings: settings)
+        refreshEntries(snapshot: snapshot, settings: settings)
         guard let touchBar else {
             return .refused(reason: "touchBarUnavailable")
         }
@@ -60,6 +58,15 @@ final class DockTouchBarController: NSObject, NSTouchBarDelegate {
         bridge.shutdown()
         touchBar = nil
         entries = []
+    }
+
+    private func refreshEntries(snapshot: DockSnapshot, settings: DockSettings) {
+        var items = snapshot.pinned
+        if settings.includeRunningApps {
+            items.append(contentsOf: snapshot.running)
+        }
+        entries = items
+        rebuildTouchBar()
     }
 
     private func rebuildTouchBar() {
