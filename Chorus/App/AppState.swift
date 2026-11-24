@@ -170,9 +170,16 @@ final class AppState {
 
         timeline.mark("wiring")
         let tapRegistry = AudioProcessRegistry()
+        // PERF1-R6: no runtime XCTest switches in Release — Debug test-host skip at most.
+        // Hosted ChorusAppTests share UserDefaults (audioTapsEnabled=true) and would
+        // otherwise call CoreAudio beginProbe on the main thread during AppState.init,
+        // wedging the runner before XCTest can connect (M2 host hang).
         #if DEBUG
+        let underTestHost =
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
         let tapBackend: any TapBackend
-        if instance.fakeTaps {
+        if instance.fakeTaps || underTestHost {
             let fake = FakeTapBackend()
             TestSupport.fakeTapBackend = fake
             tapBackend = fake
@@ -180,6 +187,7 @@ final class AppState {
             tapBackend = CoreAudioTapBackend()
         }
         #else
+        let underTestHost = false
         let tapBackend: any TapBackend = CoreAudioTapBackend()
         #endif
         tapEngine = TapEngine(backend: tapBackend, registry: tapRegistry, settings: settings)
@@ -306,14 +314,6 @@ final class AppState {
         // 綁定型模式跨重啟保留：螢幕 > App > Agent > 負載
         keepAwake.restoreSavedMode()
         // §6.6：殘留偵測在 restore 之後；選項關閉仍允許只讀 probe。
-        // PERF1-R6: no runtime XCTest switches in Release — Debug test-host skip at most.
-        #if DEBUG
-        let underTestHost =
-            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || NSClassFromString("XCTestCase") != nil
-        #else
-        let underTestHost = false
-        #endif
         if !underTestHost {
             Task { @MainActor [weak keepAwakeController] in
                 await keepAwakeController?.lidGuard.detectLeftover()
@@ -348,7 +348,11 @@ final class AppState {
             automationServer.updateActivation()
         }
         timeline.mark("automationServer.start")
-        tapEngine.start()
+        // Test host already uses FakeTapBackend; still skip start so a future
+        // accidental CoreAudio backend cannot wedge XCTest connection again.
+        if !underTestHost {
+            tapEngine.start()
+        }
         timeline.mark("taps.start")
         // 上次沒正常結束時把限時場景接回來。**要等列舉完**——顯示器與音訊
         // 裝置還沒到齊時還原會誤判「裝置已不在」，所以是延後的，不在這裡直接跑

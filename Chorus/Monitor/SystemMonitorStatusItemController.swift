@@ -65,6 +65,7 @@ final class SystemMonitorStatusItemController: NSObject {
 
     private func reevaluate() {
         guard let preferences else { return }
+        // Default off: no NSStatusItem, no refresh loop (M2-6).
         let shouldShow = preferences.enabled && preferences.statusItem.enabled
         if shouldShow {
             if handle == nil {
@@ -72,20 +73,23 @@ final class SystemMonitorStatusItemController: NSObject {
                 handle = created
                 configureMenu(created)
                 observeOcclusion(created)
-                startRefreshLoop()
             }
             refreshTitle()
             reportVisibility()
-        } else if let handle {
+        } else {
+            // Default off / toggled off: never leave a status item or refresh loop running.
             stopRefreshLoop()
-            observation?.invalidate()
-            observation = nil
-            hosting.remove(handle)
-            self.handle = nil
+            if let handle {
+                observation?.invalidate()
+                observation = nil
+                hosting.remove(handle)
+                self.handle = nil
+            }
             store?.statusItemVisibilityChanged(visible: false, occluded: false)
         }
     }
 
+    /// Title refresh only while the item is enabled and visible (someone can see it).
     private func startRefreshLoop() {
         guard snapshotTask == nil else { return }
         snapshotTask = Task { [weak self] in
@@ -138,6 +142,7 @@ final class SystemMonitorStatusItemController: NSObject {
 
     private func reportVisibility() {
         guard handle != nil else {
+            stopRefreshLoop()
             store?.statusItemVisibilityChanged(visible: false, occluded: false)
             return
         }
@@ -147,6 +152,12 @@ final class SystemMonitorStatusItemController: NSObject {
             occluded = !window.occlusionState.contains(.visible)
         } else {
             occluded = false
+        }
+        // Refresh loop only while enabled item is visible (being looked at).
+        if occluded {
+            stopRefreshLoop()
+        } else {
+            startRefreshLoop()
         }
         store?.statusItemVisibilityChanged(visible: true, occluded: occluded)
     }
