@@ -44,6 +44,41 @@ struct TouchBarStatusItemControllerTests {
         #expect(hosting.created == 0)
     }
 
+    @Test func menuWillOpenPicksUpExternalCoordinatorChangesWithoutRefreshMenu() throws {
+        let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
+        let controller = TouchBarStatusItemController(hosting: hosting)
+        let coordinator = DockCoordinator()
+        controller.attach(
+            coordinator: coordinator,
+            isPrimaryInstance: true,
+            onOpenSettings: {},
+            onRediscover: {}
+        )
+
+        let menu = try #require(hosting.handles.first?.menu)
+        #expect(menu.delegate === controller)
+        let enableBefore = menu.items.first { $0.title == "啟用 Touch Bar Dock" }
+        #expect(enableBefore?.state == .off)
+        #expect(menu.items.contains { $0.title == "暫停 Touch Bar" })
+
+        // External entries (Dock settings / Chorus menu) mutate the coordinator only.
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
+        coordinator.pauseTouchBarManually()
+
+        // Must NOT call refreshMenu — the open path itself has to rebuild.
+        controller.menuWillOpen(menu)
+
+        let refreshed = try #require(hosting.handles.first?.menu)
+        let enableAfter = refreshed.items.first { $0.title == "啟用 Touch Bar Dock" }
+        #expect(enableAfter?.state == .on)
+        #expect(refreshed.items.contains { $0.title == "恢復 Touch Bar" })
+        #expect(refreshed.items.contains { $0.title == "狀態：暫停" })
+        #expect(refreshed.items.contains { $0.title == "已手動暫停 Touch Bar" })
+        #expect(!refreshed.items.contains { $0.title == "Touch Bar Dock 未啟用" })
+    }
+
     @Test func menuReflectsEnabledAndBlockReasonsAndRediscover() {
         let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
         let controller = TouchBarStatusItemController(hosting: hosting)

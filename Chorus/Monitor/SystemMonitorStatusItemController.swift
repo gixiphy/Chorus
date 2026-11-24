@@ -97,6 +97,14 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         togglePopover()
     }
 
+    /// Test seam: snapshot currently bound into the open popover root (nil if closed).
+    func popoverBoundSnapshotForTesting() -> SystemMonitorSnapshot? {
+        guard let hosting = popover?.contentViewController?.view as? NSHostingView<SystemMonitorPopoverRoot> else {
+            return nil
+        }
+        return hosting.rootView.presentedSnapshot
+    }
+
     private func reevaluate() {
         guard let preferences else { return }
         let shouldShow = preferences.enabled && preferences.statusItem.enabled
@@ -153,25 +161,15 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
 
     private func openPopover() {
         guard let preferences, let store, let handle else { return }
-        let content = SystemMonitorDetailView(
-            enabled: true,
-            sectionExpanded: true,
-            metrics: preferences.configuration.enabledMetrics,
-            snapshot: store.snapshot,
-            smcEnabled: preferences.smcEnabled,
-            smcUnavailable: store.smcUnavailable,
-            smcUnavailableReason: store.snapshot?.smcUnavailable,
-            showPeerSummaries: preferences.showPeerSummaries,
-            peers: peerProvider?() ?? [],
-            onToggleExpanded: nil,
+        let root = SystemMonitorPopoverRoot(
+            store: store,
+            preferences: preferences,
+            peerProvider: peerProvider,
             onOpenSettings: { [weak self] in
                 self?.openSettings()
-            },
-            showsFooter: true
+            }
         )
-        .padding(.vertical, 4)
-
-        let hostingView = NSHostingView(rootView: content)
+        let hostingView = NSHostingView(rootView: root)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
@@ -257,5 +255,33 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             snapshot: store?.snapshot,
             configuration: preferences.statusItem
         )
+    }
+}
+
+/// Popover root that re-reads the observable store (and peers) on each view update.
+struct SystemMonitorPopoverRoot: View {
+    var store: SystemMonitorStore
+    var preferences: SystemMonitorPreferences
+    var peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?
+    var onOpenSettings: () -> Void
+
+    var presentedSnapshot: SystemMonitorSnapshot? { store.snapshot }
+
+    var body: some View {
+        SystemMonitorDetailView(
+            enabled: true,
+            sectionExpanded: true,
+            metrics: preferences.configuration.enabledMetrics,
+            snapshot: store.snapshot,
+            smcEnabled: preferences.smcEnabled,
+            smcUnavailable: store.smcUnavailable,
+            smcUnavailableReason: store.snapshot?.smcUnavailable,
+            showPeerSummaries: preferences.showPeerSummaries,
+            peers: peerProvider?() ?? [],
+            onToggleExpanded: nil,
+            onOpenSettings: onOpenSettings,
+            showsFooter: true
+        )
+        .padding(.vertical, 4)
     }
 }

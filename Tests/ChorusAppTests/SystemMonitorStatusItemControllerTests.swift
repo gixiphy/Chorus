@@ -87,6 +87,41 @@ struct SystemMonitorStatusItemControllerTests {
         #expect(schedule.sources == [.fast])
     }
 
+    @Test func openPopoverTracksLiveStoreSnapshotChanges() {
+        let hosting = FakeStatusHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-status-live-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .memory, .disk],
+            interval: .two
+        )
+        let sampler = FakeSystemMonitorSampler()
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 10, memory: MemoryUsage(
+            totalBytes: 100, usedBytes: 40, compressedBytes: 0, swapUsedBytes: 0
+        )))
+        controller.attach(store: store, preferences: preferences)
+
+        controller.performClickForTesting()
+        #expect(controller.popoverBoundSnapshotForTesting()?.disk == nil)
+
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(
+            cpu: 10,
+            memory: MemoryUsage(
+                totalBytes: 100, usedBytes: 40, compressedBytes: 0, swapUsedBytes: 0
+            ),
+            disk: DiskCapacity(availableBytes: 400, totalBytes: 1000)
+        ))
+
+        // Panel must follow the store while open — not the snapshot copied at open.
+        #expect(controller.popoverBoundSnapshotForTesting()?.disk?.availableBytes == 400)
+        #expect(controller.popoverBoundSnapshotForTesting()?.disk?.totalBytes == 1000)
+    }
+
     @Test func statusItemVisibleKeepsSamplingWhenMenuClosed() async throws {
         let suite = "test-status-sample-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

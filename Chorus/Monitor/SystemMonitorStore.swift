@@ -67,6 +67,11 @@ final class SystemMonitorStore {
         updatePeerPoll()
     }
 
+    /// Test seam: replace the live snapshot without waiting for a sampler tick.
+    func replaceSnapshotForTesting(_ value: SystemMonitorSnapshot?) {
+        snapshot = value
+    }
+
     func preferencesChanged() {
         let smcNow = preferences.smcEnabled
         let enabledNow = preferences.enabled

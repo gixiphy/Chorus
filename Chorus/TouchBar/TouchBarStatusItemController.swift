@@ -3,7 +3,7 @@ import ChorusCore
 import Foundation
 
 @MainActor
-final class TouchBarStatusItemController: NSObject {
+final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
     static let autosaveName = "chorus.statusItem.touchBar"
 
     private let hosting: StatusItemHosting
@@ -71,7 +71,15 @@ final class TouchBarStatusItemController: NSObject {
 
     private func configureMenu(_ handle: StatusItemHandle) {
         guard let coordinator else { return }
-        let menu = buildMenu(coordinator: coordinator)
+        let menu: NSMenu
+        if let real = handle as? NSStatusItemHandle, let existing = real.item.menu {
+            menu = existing
+        } else if let fake = handle as? FakeMenuStatusHandle, let existing = fake.menu {
+            menu = existing
+        } else {
+            menu = NSMenu()
+        }
+        rebuild(menu, coordinator: coordinator)
         if let real = handle as? NSStatusItemHandle {
             real.item.menu = menu
         } else if let fake = handle as? FakeMenuStatusHandle {
@@ -79,8 +87,14 @@ final class TouchBarStatusItemController: NSObject {
         }
     }
 
-    private func buildMenu(coordinator: DockCoordinator) -> NSMenu {
-        let menu = NSMenu()
+    func menuWillOpen(_ menu: NSMenu) {
+        guard let coordinator else { return }
+        rebuild(menu, coordinator: coordinator)
+    }
+
+    private func rebuild(_ menu: NSMenu, coordinator: DockCoordinator) {
+        menu.delegate = self
+        menu.removeAllItems()
 
         let phaseTitle: String
         switch coordinator.touchBarPhase {
@@ -125,8 +139,6 @@ final class TouchBarStatusItemController: NSObject {
         )
         settings.target = self
         menu.addItem(settings)
-
-        return menu
     }
 
     @objc func toggleTouchBarEnabled() {
