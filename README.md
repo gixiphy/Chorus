@@ -227,6 +227,11 @@ chorus doctor               # 檢查權限、探索、各裝置連線與音訊�
 chorus keepawake hold --id my-task --ttl 600   # 取得或續訂租約（預設 600 秒，範圍 30–3600 秒）
 chorus keepawake status                        # 查詢當前防睡與租約狀態
 chorus keepawake release --id my-task          # 任務結束時釋放租約
+
+# 系統狀態（需在設定開啟「系統狀態」；走本機自動化 HTTP GET /v1/stats）：
+chorus stats                                   # 人讀輸出
+chorus stats --json                            # 原始 JSON（schema 1）
+# 結束碼：0 成功、3 token 錯、4 連不上、5 模組未開（HTTP 409 monitor_disabled）
 ```
 
 **心跳租約包裝腳本範例（wrapper 心跳迴圈）**：

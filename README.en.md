@@ -292,6 +292,11 @@ chorus doctor               # check permissions, discovery, peer connections and
 chorus keepawake hold --id my-task --ttl 600   # acquire or renew lease (default 600s, range 30–3600s)
 chorus keepawake status                        # inspect current keep-awake and lease state
 chorus keepawake release --id my-task          # release lease on completion
+
+# System stats (enable System Status in Settings; uses local automation GET /v1/stats):
+chorus stats                                   # human-readable lines
+chorus stats --json                            # raw JSON (schema 1)
+# Exit codes: 0 ok, 3 bad token, 4 unreachable, 5 module off (HTTP 409 monitor_disabled)
 ```
 
 **Heartbeat lease wrapper script example (heartbeat loop)**:
