@@ -52,6 +52,13 @@ struct SystemMonitorMenuSection: View {
                             row("熱狀態", thermalText(snap?.power?.thermal))
                         }
                         SystemMonitorExtendedRows(metrics: metrics, snapshot: snap)
+                        SystemMonitorSMCRows(
+                            smcEnabled: appState.systemMonitorPreferences.smcEnabled,
+                            reading: snap?.smc,
+                            unavailable: appState.systemMonitor.smcUnavailable
+                                ? (snap?.smcUnavailable ?? .openFailed)
+                                : snap?.smcUnavailable
+                        )
                     }
                     .font(.caption)
                 }

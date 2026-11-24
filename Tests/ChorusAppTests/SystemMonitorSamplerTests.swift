@@ -19,6 +19,7 @@ struct SystemMonitorSamplerTests {
                 case .disk, .batteryHealth: return (source, 60)
                 case .processes: return (source, max(interval.seconds, 3))
                 case .wifi: return (source, 10)
+                case .smc: return (source, max(interval.seconds, 5))
                 }
             }
         )

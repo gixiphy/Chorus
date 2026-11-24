@@ -10,6 +10,10 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     public var statusItemVisible: Bool
     public var statusItemOccluded: Bool
     public var statusItemMetrics: Set<SystemMonitorMetric>
+    /// M3: experimental SMC readout (menu consumer only).
+    public var smcEnabled: Bool
+    /// Once true for this run, Cadence omits `.smc` until preferences stop/retry.
+    public var smcBlocked: Bool
 
     public init(
         enabled: Bool,
@@ -19,7 +23,9 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         statusItemEnabled: Bool = false,
         statusItemVisible: Bool = false,
         statusItemOccluded: Bool = false,
-        statusItemMetrics: Set<SystemMonitorMetric> = [.cpu, .memory]
+        statusItemMetrics: Set<SystemMonitorMetric> = [.cpu, .memory],
+        smcEnabled: Bool = false,
+        smcBlocked: Bool = false
     ) {
         self.enabled = enabled
         self.menuOpen = menuOpen
@@ -29,6 +35,8 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         self.statusItemVisible = statusItemVisible
         self.statusItemOccluded = statusItemOccluded
         self.statusItemMetrics = statusItemMetrics
+        self.smcEnabled = smcEnabled
+        self.smcBlocked = smcBlocked
     }
 }
 
@@ -65,6 +73,8 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
             return max(interval.seconds, 3)
         case .wifi:
             return 10
+        case .smc:
+            return max(interval.seconds, 5)
         }
     }
 
@@ -101,7 +111,8 @@ public enum SystemMonitorCadence {
         guard menuConsumer || statusConsumer else { return .idle }
 
         let allMetrics = inputs.configuration.enabledMetrics
-        guard !allMetrics.isEmpty || statusConsumer else { return .idle }
+        let smcConsumer = menuConsumer && inputs.smcEnabled && !inputs.smcBlocked
+        guard !allMetrics.isEmpty || statusConsumer || smcConsumer else { return .idle }
 
         var sources = Set<SystemMonitorSource>()
         var metrics = Set<SystemMonitorMetric>()
@@ -128,6 +139,11 @@ public enum SystemMonitorCadence {
             }
             if allMetrics.contains(.wifiSignal) {
                 sources.insert(.wifi)
+            }
+            if inputs.smcEnabled, !inputs.smcBlocked {
+                sources.insert(.smc)
+                metrics.insert(.temperatures)
+                metrics.insert(.fans)
             }
             if sources.contains(.fast) {
                 fastPeriod = inputs.configuration.interval.seconds

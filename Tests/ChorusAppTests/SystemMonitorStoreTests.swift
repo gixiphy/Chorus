@@ -56,6 +56,10 @@ actor FakeSystemMonitorSampler: SystemMonitorSampling {
         calls.append("stopSMC")
     }
 
+    func setSampleResult(_ partial: SystemMonitorPartial) {
+        sampleResult = partial
+    }
+
     func callNames() -> [String] { calls }
 }
 
@@ -359,5 +363,163 @@ struct SystemMonitorStoreTests {
         store.preferencesChanged()
         try? await Task.sleep(for: .milliseconds(20))
         #expect(await sampler.callNames().filter { $0 == "reset" }.count == 1)
+    }
+
+    @Test func smcEnabledSchedulesSMCSource() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.smcEnabled = true
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        let calls = await sampler.callNames()
+        #expect(calls.contains(where: { $0.contains("smc") }))
+    }
+
+    @Test func idleMenuClosingSMCToggleCallsStopSMC() async {
+        let (prefs, suite) = makePreferences(enabled: true)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.smcEnabled = true
+        let sampler = FakeSystemMonitorSampler()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await Task.sleep(for: $0) },
+            now: { 0 }
+        )
+        // Menu closed → idle; flipping smc off must still stop.
+        prefs.smcEnabled = false
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 1)
+        #expect(await sampler.callNames().contains("stopSMC"))
+    }
+
+    @Test func activeSMCToggleOffStopsAndDropsSource() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.smcEnabled = true
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        prefs.smcEnabled = false
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 4)
+        let calls = await sampler.callNames()
+        #expect(calls.contains("stopSMC"))
+        #expect(calls.last?.contains("smc") != true)
+    }
+
+    @Test func falseToTrueDoesNotStopSMC() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        prefs.smcEnabled = true
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 4)
+        #expect(await sampler.callNames().contains("stopSMC") == false)
+    }
+
+    @Test func moduleDisableStopsSMC() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.smcEnabled = true
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        prefs.enabled = false
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 3)
+        #expect(await sampler.callNames().contains("stopSMC"))
+    }
+
+    @Test func rapidSMCOffOnStopsBeforeReset() async {
+        let (prefs, suite) = makePreferences()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.smcEnabled = true
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        prefs.smcEnabled = false
+        store.preferencesChanged()
+        prefs.smcEnabled = true
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 5)
+        let calls = await sampler.callNames()
+        let stopIndex = calls.firstIndex(of: "stopSMC")
+        let laterResets = calls.enumerated().compactMap { index, name -> Int? in
+            guard name == "reset", let stopIndex, index > stopIndex else { return nil }
+            return index
+        }
+        #expect(stopIndex != nil)
+        #expect(!laterResets.isEmpty)
+        if let stopIndex, let resetAfter = laterResets.first {
+            #expect(resetAfter > stopIndex)
+            let sampleAfter = calls.enumerated().first {
+                $0.offset > resetAfter && $0.element.contains("smc")
+            }
+            #expect(sampleAfter != nil)
+        }
+    }
+
+    @Test func unavailableSMCStopsScheduling() async {
+        let (prefs, suite) = makePreferences(metrics: [.cpu])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.smcEnabled = true
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setSampleResult(SystemMonitorPartial(
+            cpu: .sampled(1),
+            smc: .sampled(.unavailable(.openFailed))
+        ))
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.menuVisibilityChanged(true)
+        await waitFor(sampler, callCount: 2)
+        #expect(store.smcUnavailable == true)
+        ticker.releaseOne()
+        try? await Task.sleep(for: .milliseconds(40))
+        let later = await sampler.callNames().suffix(2)
+        #expect(later.contains(where: { $0.contains("smc") }) != true)
     }
 }

@@ -3,6 +3,13 @@ import Foundation
 public enum SystemMonitorMetric: String, CaseIterable, Codable, Sendable, Hashable {
     case cpu, gpu, memory, disk, network, battery, thermal
     case cpuCores, diskIO, batteryHealth, processes, wifiSignal
+    case temperatures, fans
+}
+
+/// SMC sample payload for Partial merge (reading or permanent disable for this run).
+public enum SystemMonitorSMCStatus: Sendable, Equatable {
+    case reading(SMCReading)
+    case unavailable(SMCUnavailableReason)
 }
 
 public enum SystemMonitorInterval: Int, Codable, Sendable, Equatable, Hashable {
@@ -151,6 +158,7 @@ public enum SystemMonitorGPU: Sendable, Equatable {
 public enum SystemMonitorSource: String, Sendable, Equatable, Hashable {
     case fast, power, disk
     case batteryHealth, processes, wifi
+    case smc
 }
 
 public struct SystemMonitorRequest: Sendable, Equatable {
@@ -189,6 +197,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled
     public var processes: SystemMonitorField<[ProcessUsage]> = .notSampled
     public var wifi: SystemMonitorField<WiFiSignal> = .notSampled
+    public var smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled
 
     public init(
         cpu: SystemMonitorField<Double> = .notSampled,
@@ -201,7 +210,8 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         diskIO: SystemMonitorField<DiskIORate> = .notSampled,
         batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled,
         processes: SystemMonitorField<[ProcessUsage]> = .notSampled,
-        wifi: SystemMonitorField<WiFiSignal> = .notSampled
+        wifi: SystemMonitorField<WiFiSignal> = .notSampled,
+        smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled
     ) {
         self.cpu = cpu
         self.gpu = gpu
@@ -214,6 +224,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.batteryHealth = batteryHealth
         self.processes = processes
         self.wifi = wifi
+        self.smc = smc
     }
 }
 
@@ -229,6 +240,8 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var batteryHealth: BatteryHealth?
     public var processes: [ProcessUsage]?
     public var wifi: WiFiSignal?
+    public var smc: SMCReading?
+    public var smcUnavailable: SMCUnavailableReason?
 
     public static let empty = SystemMonitorSnapshot()
 
@@ -243,7 +256,9 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         diskIO: DiskIORate? = nil,
         batteryHealth: BatteryHealth? = nil,
         processes: [ProcessUsage]? = nil,
-        wifi: WiFiSignal? = nil
+        wifi: WiFiSignal? = nil,
+        smc: SMCReading? = nil,
+        smcUnavailable: SMCUnavailableReason? = nil
     ) {
         self.cpu = cpu
         self.gpu = gpu
@@ -256,6 +271,8 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.batteryHealth = batteryHealth
         self.processes = processes
         self.wifi = wifi
+        self.smc = smc
+        self.smcUnavailable = smcUnavailable
     }
 
     public func merging(_ partial: SystemMonitorPartial) -> SystemMonitorSnapshot {
@@ -271,11 +288,25 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.batteryHealth { next.batteryHealth = value }
         if case .sampled(let value) = partial.processes { next.processes = value }
         if case .sampled(let value) = partial.wifi { next.wifi = value }
+        if case .sampled(let status) = partial.smc {
+            switch status {
+            case .reading(let reading):
+                next.smc = reading
+                next.smcUnavailable = nil
+            case .unavailable(let reason):
+                next.smc = nil
+                next.smcUnavailable = reason
+            case nil:
+                next.smc = nil
+                next.smcUnavailable = nil
+            }
+        }
         return next
     }
 
     public func retaining(_ metrics: Set<SystemMonitorMetric>) -> SystemMonitorSnapshot {
-        SystemMonitorSnapshot(
+        let keepSMC = metrics.contains(.temperatures) || metrics.contains(.fans)
+        return SystemMonitorSnapshot(
             cpu: metrics.contains(.cpu) ? cpu : nil,
             gpu: metrics.contains(.gpu) ? gpu : nil,
             memory: metrics.contains(.memory) ? memory : nil,
@@ -286,7 +317,9 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             diskIO: metrics.contains(.diskIO) ? diskIO : nil,
             batteryHealth: metrics.contains(.batteryHealth) ? batteryHealth : nil,
             processes: metrics.contains(.processes) ? processes : nil,
-            wifi: metrics.contains(.wifiSignal) ? wifi : nil
+            wifi: metrics.contains(.wifiSignal) ? wifi : nil,
+            smc: keepSMC ? smc : nil,
+            smcUnavailable: keepSMC ? smcUnavailable : nil
         )
     }
 }

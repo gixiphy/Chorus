@@ -10,6 +10,7 @@ final class SystemMonitorPreferences {
         static let configuration = "chorus.monitor.configuration"
         static let sectionExpanded = "chorus.monitor.sectionExpanded"
         static let statusItem = "chorus.monitor.statusItem"
+        static let smcEnabled = "chorus.monitor.smcEnabled"
     }
 
     private let defaults: UserDefaults
@@ -28,6 +29,10 @@ final class SystemMonitorPreferences {
 
     var statusItem: SystemMonitorStatusItemConfiguration {
         didSet { saveStatusItem() }
+    }
+
+    var smcEnabled: Bool {
+        didSet { defaults.set(smcEnabled, forKey: Keys.smcEnabled) }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -53,6 +58,11 @@ final class SystemMonitorPreferences {
             statusItem = decoded
         } else {
             statusItem = .default
+        }
+        if defaults.object(forKey: Keys.smcEnabled) == nil {
+            smcEnabled = false
+        } else {
+            smcEnabled = defaults.bool(forKey: Keys.smcEnabled)
         }
     }
 

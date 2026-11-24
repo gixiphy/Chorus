@@ -78,7 +78,7 @@ actor SystemMonitorOneShot {
     }
 
     static func sanitize(_ metrics: Set<SystemMonitorMetric>) -> Set<SystemMonitorMetric> {
-        metrics.subtracting([.processes])
+        metrics.subtracting([.processes, .temperatures, .fans])
     }
 
     static func sources(for metrics: Set<SystemMonitorMetric>) -> Set<SystemMonitorSource> {

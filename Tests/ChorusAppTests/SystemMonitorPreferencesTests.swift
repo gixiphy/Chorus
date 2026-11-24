@@ -17,6 +17,19 @@ struct SystemMonitorPreferencesTests {
         #expect(prefs.configuration == .default)
         #expect(prefs.statusItem == .default)
         #expect(prefs.statusItem.enabled == false)
+        #expect(prefs.smcEnabled == false)
+    }
+
+    @Test func smcEnabledRoundTripsAndDefaultsFalse() {
+        let suite = "test-monitor-prefs-smc-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let writer = SystemMonitorPreferences(defaults: defaults)
+        #expect(writer.smcEnabled == false)
+        writer.smcEnabled = true
+        let reader = SystemMonitorPreferences(defaults: defaults)
+        #expect(reader.smcEnabled == true)
     }
 
     @Test func valuesRoundTripAcrossInstances() {

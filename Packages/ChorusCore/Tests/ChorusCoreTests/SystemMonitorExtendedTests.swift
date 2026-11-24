@@ -11,6 +11,8 @@ struct SystemMonitorExtendedTests {
         #expect(!defaults.contains(.batteryHealth))
         #expect(!defaults.contains(.processes))
         #expect(!defaults.contains(.wifiSignal))
+        #expect(!defaults.contains(.temperatures))
+        #expect(!defaults.contains(.fans))
 
         let legacy = """
         {"enabledMetrics":["cpu","gpu","memory","disk","network","battery","thermal"],"interval":2}
@@ -21,6 +23,8 @@ struct SystemMonitorExtendedTests {
         #expect(!decoded.enabledMetrics.contains(.batteryHealth))
         #expect(!decoded.enabledMetrics.contains(.processes))
         #expect(!decoded.enabledMetrics.contains(.wifiSignal))
+        #expect(!decoded.enabledMetrics.contains(.temperatures))
+        #expect(!decoded.enabledMetrics.contains(.fans))
     }
 
     @Test func coreLoadsPerCoreAndHandlesMismatchOrRegression() {
@@ -137,5 +141,61 @@ struct SystemMonitorExtendedTests {
         let health = plan(metrics: [.batteryHealth])
         #expect(health?.sources == [.batteryHealth])
         #expect(health?.period(of: .batteryHealth) == 60)
+    }
+
+    @Test func cadenceSchedulesSMCOnlyWhenEnabledAndNotBlocked() {
+        func plan(
+            smcEnabled: Bool,
+            smcBlocked: Bool = false,
+            statusItem: Bool = false,
+            metrics: Set<SystemMonitorMetric> = [.cpu],
+            interval: SystemMonitorInterval = .two
+        ) -> SystemMonitorSchedule? {
+            let inputs = SystemMonitorCadenceInputs(
+                enabled: true,
+                menuOpen: true,
+                sectionExpanded: true,
+                configuration: SystemMonitorConfiguration(
+                    enabledMetrics: metrics,
+                    interval: interval
+                ),
+                statusItemEnabled: statusItem,
+                statusItemVisible: statusItem,
+                smcEnabled: smcEnabled,
+                smcBlocked: smcBlocked
+            )
+            guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
+                return nil
+            }
+            return schedule
+        }
+
+        let off = plan(smcEnabled: false)
+        #expect(off?.sources.contains(.smc) != true)
+
+        let on = plan(smcEnabled: true)
+        #expect(on?.sources.contains(.smc) == true)
+        #expect(on?.metrics.contains(.temperatures) == true)
+        #expect(on?.metrics.contains(.fans) == true)
+        #expect(on?.period(of: .smc) == 5)
+
+        let blocked = plan(smcEnabled: true, smcBlocked: true)
+        #expect(blocked?.sources.contains(.smc) != true)
+
+        // Status-item-only consumer must never schedule SMC.
+        let statusOnly = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: true,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu], interval: .two),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            smcEnabled: true
+        )
+        guard case .active(let statusPlan) = SystemMonitorCadence.plan(statusOnly) else {
+            Issue.record("expected active status-item plan")
+            return
+        }
+        #expect(!statusPlan.sources.contains(.smc))
     }
 }

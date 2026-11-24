@@ -7,6 +7,8 @@ import Observation
 final class SystemMonitorStore {
     private(set) var snapshot: SystemMonitorSnapshot?
     private(set) var isSampling = false
+    /// UI flag: SMC failed for this run; Cadence omits `.smc` until stop/retry.
+    private(set) var smcUnavailable = false
 
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var loopTask: Task<Void, Never>?
@@ -20,6 +22,9 @@ final class SystemMonitorStore {
     @ObservationIgnored private var menuOpen = false
     @ObservationIgnored private var statusItemVisible = false
     @ObservationIgnored private var statusItemOccluded = false
+    @ObservationIgnored private var lastSMCEnabled: Bool
+    @ObservationIgnored private var lastModuleEnabled: Bool
+    @ObservationIgnored private var smcStopTask: Task<Void, Never>?
 
     init(
         preferences: SystemMonitorPreferences,
@@ -31,6 +36,8 @@ final class SystemMonitorStore {
         self.sampler = sampler
         self.sleep = sleep
         self.now = now
+        self.lastSMCEnabled = preferences.smcEnabled
+        self.lastModuleEnabled = preferences.enabled
     }
 
     func menuVisibilityChanged(_ open: Bool) {
@@ -45,6 +52,21 @@ final class SystemMonitorStore {
     }
 
     func preferencesChanged() {
+        let smcNow = preferences.smcEnabled
+        let enabledNow = preferences.enabled
+        let shouldStopSMC =
+            (lastSMCEnabled && !smcNow) || (lastModuleEnabled && !enabledNow)
+        if shouldStopSMC {
+            smcUnavailable = false
+            if var snap = snapshot {
+                snap.smc = nil
+                snap.smcUnavailable = nil
+                snapshot = snap
+            }
+            smcStopTask = Task { await sampler.stopSMC() }
+        }
+        lastSMCEnabled = smcNow
+        lastModuleEnabled = enabledNow
         reevaluate()
     }
 
@@ -57,7 +79,9 @@ final class SystemMonitorStore {
             statusItemEnabled: preferences.statusItem.enabled,
             statusItemVisible: statusItemVisible,
             statusItemOccluded: statusItemOccluded,
-            statusItemMetrics: Set(preferences.statusItem.metrics)
+            statusItemMetrics: Set(preferences.statusItem.metrics),
+            smcEnabled: preferences.smcEnabled,
+            smcBlocked: smcUnavailable
         )
     }
 
@@ -86,6 +110,7 @@ final class SystemMonitorStore {
             let token = generation
             loopTask = Task { [weak self] in
                 guard let self else { return }
+                await self.smcStopTask?.value
                 await self.sampler.reset()
                 while !Task.isCancelled, self.generation == token {
                     let t = self.now()
@@ -104,6 +129,12 @@ final class SystemMonitorStore {
                         for source in due {
                             self.lastRead[source] = t
                         }
+                        if case .sampled(let status) = partial.smc,
+                           case .unavailable? = status {
+                            self.smcUnavailable = true
+                            self.reevaluate()
+                            return
+                        }
                     }
                     do {
                         try await self.sleep(.seconds(schedule.tick))
@@ -119,7 +150,12 @@ final class SystemMonitorStore {
     private func retainedMetrics(for plan: SystemMonitorPlan) -> Set<SystemMonitorMetric> {
         switch plan {
         case .idle:
-            return preferences.configuration.enabledMetrics
+            var metrics = preferences.configuration.enabledMetrics
+            if preferences.smcEnabled, !smcUnavailable {
+                metrics.insert(.temperatures)
+                metrics.insert(.fans)
+            }
+            return metrics
         case .active(let schedule):
             return schedule.metrics
         }

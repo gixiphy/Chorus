@@ -33,6 +33,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let batteryHealthReadHook: (@Sendable () -> BatteryHealth?)?
     private let processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)?
     private let wifiReadHook: (@Sendable () -> WiFiSignal?)?
+    private let smcSampleHook: (@Sendable () async -> SystemMonitorSMCStatus?)?
     private let assertionsEnabled: Bool
 
     private var cpuBaseline: (ticks: CPUTicks, at: Double)?
@@ -41,6 +42,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private var diskIOBaseline: (read: UInt64, write: UInt64, at: Double)?
     private var processBaseline: (values: [Int32: UInt64], at: Double)?
     private var gpuUnsupported = false
+    private let smcSession: SMCSensorSession
 
     init(now: @escaping @Sendable () -> Double = {
         ProcessInfo.processInfo.systemUptime
@@ -69,7 +71,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.batteryHealthReadHook = nil
         self.processReadHook = nil
         self.wifiReadHook = nil
+        self.smcSampleHook = nil
         self.assertionsEnabled = true
+        self.smcSession = SMCSensorSession()
     }
 
     init(
@@ -86,6 +90,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         batteryHealthReadHook: (@Sendable () -> BatteryHealth?)? = nil,
         processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)? = nil,
         wifiReadHook: (@Sendable () -> WiFiSignal?)? = nil,
+        smcSampleHook: (@Sendable () async -> SystemMonitorSMCStatus?)? = nil,
+        smcSession: SMCSensorSession = SMCSensorSession(),
         assertionsEnabled: Bool = true
     ) {
         self.now = now
@@ -112,7 +118,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.batteryHealthReadHook = batteryHealthReadHook
         self.processReadHook = processReadHook
         self.wifiReadHook = wifiReadHook
+        self.smcSampleHook = smcSampleHook
         self.assertionsEnabled = assertionsEnabled
+        self.smcSession = smcSession
     }
 
     func sample(_ request: SystemMonitorRequest) async -> SystemMonitorPartial {
@@ -200,6 +208,11 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             partial.wifi = .sampled(wifi)
         }
 
+        if request.sources.contains(.smc),
+           request.metrics.contains(.temperatures) || request.metrics.contains(.fans) {
+            partial.smc = .sampled(await readSMC())
+        }
+
         return partial
     }
 
@@ -210,9 +223,28 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         diskIOBaseline = nil
         processBaseline = nil
         gpuUnsupported = false
+        // Intentionally leave SMC discovery keys intact for this process lifetime.
     }
 
-    func stopSMC() async {}
+    func stopSMC() async {
+        await smcSession.stop()
+    }
+
+    private func readSMC() async -> SystemMonitorSMCStatus {
+        if let smcSampleHook {
+            return await smcSampleHook() ?? .unavailable(.openFailed)
+        }
+        let reading = await smcSession.sample(budget: SMCSensorPolicy.maxSampleKeysPerTick)
+        let state = await smcSession.state
+        switch state {
+        case .unavailable(let reason):
+            return .unavailable(reason)
+        case .ready:
+            return .reading(reading ?? .empty)
+        case .discovering, .off:
+            return .reading(reading ?? .empty)
+        }
+    }
 
     private func period(for source: SystemMonitorSource, request: SystemMonitorRequest) -> Double? {
         if let period = request.periods[source] {

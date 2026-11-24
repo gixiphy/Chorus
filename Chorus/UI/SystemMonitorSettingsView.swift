@@ -68,6 +68,23 @@ struct SystemMonitorSettingsTab: View {
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
+            Section("實驗性") {
+                Toggle(
+                    "實驗性：讀取 SMC 溫度與風扇（只讀）",
+                    isOn: Binding(
+                        get: { appState.systemMonitorPreferences.smcEnabled },
+                        set: { newValue in
+                            appState.systemMonitorPreferences.smcEnabled = newValue
+                            appState.systemMonitor.preferencesChanged()
+                        }
+                    )
+                )
+                Text("使用未公開的 SMC 介面；此 Mac 讀不到時會自動停用；不會控制風扇。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(!appState.systemMonitorPreferences.enabled)
+
             Section("選單列第二項目") {
                 Toggle(
                     "在選單列顯示第二個系統狀態項目（預設關）",
