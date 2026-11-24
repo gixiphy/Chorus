@@ -21,7 +21,7 @@ struct SettingsView: View {
             Tab("系統狀態", systemImage: "cpu", value: .systemMonitor) {
                 SystemMonitorSettingsTab()
             }
-            Tab("Dock 與 Touch Bar", systemImage: "rectangle.and.hand.point.up.left", value: .dock) {
+            Tab("Dock", systemImage: "rectangle.and.hand.point.up.left", value: .dock) {
                 DockSettingsView()
             }
             Tab("視窗排列", systemImage: "rectangle.split.3x1", value: .windowArrangement) {

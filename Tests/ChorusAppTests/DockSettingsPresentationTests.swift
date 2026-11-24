@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import Foundation
 import Testing
@@ -30,5 +31,38 @@ struct DockSettingsPresentationTests {
         #expect(TouchBarPrivateBridge.abiVerified == false)
         // DockSettingsView remains the tab content type (no General sheet).
         _ = DockSettingsView()
+    }
+
+    @Test("dockTabLabelIsDock")
+    func dockTabLabelIsDock() throws {
+        // Lock the user-visible settings tab title "Dock" (window title follows the tab).
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let settingsSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Chorus/UI/SettingsView.swift"),
+            encoding: .utf8
+        )
+        #expect(settingsSource.contains("Tab(\"Dock\""))
+        #expect(!settingsSource.contains("Dock 與 Touch Bar"))
+
+        // Status-item menu uses the shortened settings entry.
+        let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
+        let controller = TouchBarStatusItemController(hosting: hosting)
+        let coordinator = DockCoordinator()
+        var settings = coordinator.settings
+        settings.statusItemEnabled = true
+        coordinator.applySettings(settings)
+        controller.attach(
+            coordinator: coordinator,
+            isPrimaryInstance: true,
+            onOpenSettings: {},
+            onRediscover: {}
+        )
+        let menu = try #require(hosting.handles.first?.menu)
+        #expect(menu.items.contains { $0.title == "Dock 設定…" })
+        #expect(!menu.items.contains { $0.title.contains("Dock 與 Touch Bar") })
+        #expect(hosting.handles.first?.title == "Dock" || hosting.handles.first?.title == "")
     }
 }

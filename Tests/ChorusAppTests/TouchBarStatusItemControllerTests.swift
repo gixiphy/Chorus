@@ -133,6 +133,8 @@ struct TouchBarStatusItemControllerTests {
         #expect(menu != nil)
         let titles = menu?.items.map(\.title) ?? []
         #expect(titles.contains(where: { $0.contains("啟用 Touch Bar Dock") }))
+        #expect(titles.contains("Dock 設定…"))
+        #expect(!titles.contains(where: { $0.contains("Dock 與 Touch Bar") }))
         #expect(titles.contains(where: { $0.contains("硬體未知") || $0.contains("ABI") }))
         let enableItem = menu?.items.first { $0.title == "啟用 Touch Bar Dock" }
         #expect(enableItem?.state == .on)

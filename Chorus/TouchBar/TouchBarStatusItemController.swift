@@ -51,16 +51,16 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
                 created.autosaveName = Self.autosaveName
                 if let image = NSImage(
                     systemSymbolName: "rectangle.and.hand.point.up.left",
-                    accessibilityDescription: "Touch Bar"
+                    accessibilityDescription: "Dock"
                 ) {
                     if let real = created as? NSStatusItemHandle {
                         real.item.button?.image = image
                         real.item.button?.imagePosition = .imageOnly
                     } else {
-                        created.title = "TB"
+                        created.title = "Dock"
                     }
                 } else {
-                    created.title = "TB"
+                    created.title = "Dock"
                 }
                 handle = created
             }
@@ -141,7 +141,7 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(rediscover)
 
         let settings = NSMenuItem(
-            title: "Dock 與 Touch Bar 設定…",
+            title: "Dock 設定…",
             action: #selector(openSettings),
             keyEquivalent: ""
         )
