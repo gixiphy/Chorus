@@ -6,6 +6,8 @@ import Observation
 @Observable
 final class SystemMonitorStore {
     private(set) var snapshot: SystemMonitorSnapshot?
+    /// In-memory 24h sparklines; cleared on process restart.
+    private(set) var history = SystemMonitorHistory()
     private(set) var isSampling = false
     /// UI flag: SMC failed for this run; Cadence omits `.smc` until stop/retry.
     private(set) var smcUnavailable = false
@@ -70,6 +72,9 @@ final class SystemMonitorStore {
     /// Test seam: replace the live snapshot without waiting for a sampler tick.
     func replaceSnapshotForTesting(_ value: SystemMonitorSnapshot?) {
         snapshot = value
+        if let value {
+            history.append(value)
+        }
     }
 
     func preferencesChanged() {
@@ -175,7 +180,13 @@ final class SystemMonitorStore {
                             )
                         )
                         guard !Task.isCancelled, self.generation == token else { return }
-                        self.snapshot = (self.snapshot ?? .empty).merging(partial)
+                        var merged = (self.snapshot ?? .empty).merging(partial)
+                        if var memory = merged.memory, memory.pressure == nil {
+                            memory.pressure = Self.mapPressure(MemoryPressureMonitor.shared.level)
+                            merged.memory = memory
+                        }
+                        self.snapshot = merged
+                        self.history.append(merged)
                         for source in due {
                             self.lastRead[source] = t
                         }
@@ -208,6 +219,14 @@ final class SystemMonitorStore {
             return metrics
         case .active(let schedule):
             return schedule.metrics
+        }
+    }
+
+    private static func mapPressure(_ level: MemoryPressureMonitor.Level) -> MemoryPressureLevel {
+        switch level {
+        case .normal: return .normal
+        case .warning: return .warning
+        case .critical: return .critical
         }
     }
 }

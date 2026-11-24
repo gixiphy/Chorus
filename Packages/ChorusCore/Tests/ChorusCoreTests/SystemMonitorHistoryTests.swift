@@ -1,0 +1,87 @@
+import Foundation
+import Testing
+@testable import ChorusCore
+
+@Suite("SystemMonitorHistory")
+struct SystemMonitorHistoryTests {
+    @Test("ringOverwritesAfterCapacity")
+    func ringOverwritesAfterCapacity() {
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        for i in 0..<(SystemMonitorHistory.longCapacity + 10) {
+            let at = start.addingTimeInterval(Double(i) * SystemMonitorHistory.longBucketSeconds)
+            history.append(.cpu, Double(i), at: at)
+        }
+        let values = history.long[.cpu]?.orderedValues() ?? []
+        #expect(values.count <= SystemMonitorHistory.longCapacity)
+        #expect(values.compactMap { $0 }.count <= SystemMonitorHistory.longCapacity)
+        // Newest value should be the last appended.
+        #expect(values.compactMap { $0 }.last == Double(SystemMonitorHistory.longCapacity + 9))
+    }
+
+    @Test("sameBucketAverages")
+    func sameBucketAverages() {
+        var buffer = SystemMonitorHistory.Buffer(capacity: 10, bucketSeconds: 60)
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        buffer.append(10, at: start)
+        buffer.append(30, at: start.addingTimeInterval(10))
+        let values = buffer.orderedValues()
+        #expect(values.count == 1)
+        #expect(values.first == 20)
+    }
+
+    @Test("emptyBucketsAreNil")
+    func emptyBucketsAreNil() {
+        var buffer = SystemMonitorHistory.Buffer(capacity: 10, bucketSeconds: 60)
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        buffer.append(1, at: start)
+        buffer.append(2, at: start.addingTimeInterval(180)) // buckets 0 and 3
+        let values = buffer.orderedValues()
+        #expect(values.count == 4)
+        #expect(values[0] == 1)
+        #expect(values[1] == nil)
+        #expect(values[2] == nil)
+        #expect(values[3] == 2)
+    }
+
+    @Test("shortBufferFallbackWhenLongSparse")
+    func shortBufferFallbackWhenLongSparse() {
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(.cpu, 11, at: start)
+        history.append(.cpu, 22, at: start.addingTimeInterval(1))
+        let spark = history.sparklineValues(for: .cpu, minimumLongPoints: 3)
+        #expect(spark.compactMap { $0 } == [11, 22])
+    }
+
+    @Test("snapshotAppendFillsSeries")
+    func snapshotAppendFillsSeries() {
+        var history = SystemMonitorHistory()
+        let snap = SystemMonitorSnapshot(
+            cpu: 34,
+            gpu: .percent(18),
+            memory: MemoryUsage(
+                totalBytes: 18_000_000_000,
+                usedBytes: 10_000_000_000,
+                compressedBytes: 1,
+                swapUsedBytes: 0,
+                pressure: .warning
+            ),
+            network: NetworkRate(downBytesPerSecond: 100, upBytesPerSecond: 50),
+            power: PowerReading(
+                hasInternalBattery: true,
+                battery: BatteryDetail(
+                    percent: 76, isCharging: false, onAC: false,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: .nominal
+            ),
+            disk: DiskCapacity(availableBytes: 100, totalBytes: 200),
+            processes: [ProcessUsage(pid: 1, name: "a", cpuPercent: 1)]
+        )
+        history.append(snap, at: Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(history.short[.cpu]?.nonNilCount == 1)
+        #expect(history.short[.memoryPressure]?.nonNilCount == 1)
+        #expect(history.short[.processCount]?.orderedValues().last == 1)
+    }
+}

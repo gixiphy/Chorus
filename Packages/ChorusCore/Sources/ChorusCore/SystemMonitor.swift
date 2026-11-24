@@ -73,22 +73,52 @@ public enum SystemMonitorThermal: String, Sendable, Equatable, Codable {
     }
 }
 
+public enum MemoryPressureLevel: String, Sendable, Equatable, Codable {
+    case normal, warning, critical
+
+    public var percentEstimate: Double {
+        switch self {
+        case .normal: return 10
+        case .warning: return 60
+        case .critical: return 90
+        }
+    }
+}
+
 public struct MemoryUsage: Sendable, Equatable {
     public var totalBytes: UInt64
     public var usedBytes: UInt64
     public var compressedBytes: UInt64
     public var swapUsedBytes: UInt64
+    /// App / active pages when the reader provides a breakdown.
+    public var appBytes: UInt64?
+    public var wiredBytes: UInt64?
+    public var cachedBytes: UInt64?
+    /// From Dispatch memory-pressure events (no sysctl percent in-tree).
+    public var pressure: MemoryPressureLevel?
+
+    public var pressurePercent: Double? {
+        pressure?.percentEstimate
+    }
 
     public init(
         totalBytes: UInt64,
         usedBytes: UInt64,
         compressedBytes: UInt64,
-        swapUsedBytes: UInt64
+        swapUsedBytes: UInt64,
+        appBytes: UInt64? = nil,
+        wiredBytes: UInt64? = nil,
+        cachedBytes: UInt64? = nil,
+        pressure: MemoryPressureLevel? = nil
     ) {
         self.totalBytes = totalBytes
         self.usedBytes = usedBytes
         self.compressedBytes = compressedBytes
         self.swapUsedBytes = swapUsedBytes
+        self.appBytes = appBytes
+        self.wiredBytes = wiredBytes
+        self.cachedBytes = cachedBytes
+        self.pressure = pressure
     }
 }
 

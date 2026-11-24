@@ -48,11 +48,16 @@ public enum SystemMonitorDelta {
         let rawUsed = pageSize == 0 ? UInt64(0) : pages &* pageSize
         let used = min(rawUsed, total)
         let compressedBytes = pageSize == 0 ? UInt64(0) : compressor &* pageSize
+        let wiredBytes = pageSize == 0 ? UInt64(0) : wired &* pageSize
+        let appBytes = pageSize == 0 ? UInt64(0) : active &* pageSize
         return MemoryUsage(
             totalBytes: total,
             usedBytes: used,
             compressedBytes: compressedBytes,
-            swapUsedBytes: swapUsed
+            swapUsedBytes: swapUsed,
+            appBytes: appBytes,
+            wiredBytes: wiredBytes,
+            cachedBytes: nil
         )
     }
 

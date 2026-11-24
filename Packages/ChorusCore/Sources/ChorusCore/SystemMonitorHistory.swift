@@ -1,0 +1,153 @@
+import Foundation
+
+/// In-memory 24h ring buffers for system-monitor sparklines (not persisted across relaunch).
+public struct SystemMonitorHistory: Sendable, Equatable {
+    public enum Series: String, Sendable, CaseIterable, Hashable {
+        case cpu, gpu, memoryUsed, memoryPressure
+        case netDown, netUp, diskFree, battery
+        case thermal, tempC, processCount
+    }
+
+    /// 5-minute buckets → 288 slots = 24 hours.
+    public static let longCapacity = 288
+    public static let longBucketSeconds: TimeInterval = 5 * 60
+    /// Short buffer: roughly 2 minutes at ~2s sampling.
+    public static let shortCapacity = 60
+
+    public struct Sample: Sendable, Equatable {
+        public var sum: Double
+        public var count: Int
+        public var average: Double { sum / Double(count) }
+    }
+
+    public struct Buffer: Sendable, Equatable {
+        public let capacity: Int
+        public let bucketSeconds: TimeInterval
+        public private(set) var epoch: Date?
+        /// Absolute bucket index → running sum / count.
+        public private(set) var samples: [Int: Sample] = [:]
+
+        public init(capacity: Int, bucketSeconds: TimeInterval) {
+            self.capacity = capacity
+            self.bucketSeconds = bucketSeconds
+        }
+
+        public static func == (lhs: Buffer, rhs: Buffer) -> Bool {
+            lhs.capacity == rhs.capacity
+                && lhs.bucketSeconds == rhs.bucketSeconds
+                && lhs.epoch == rhs.epoch
+                && lhs.samples == rhs.samples
+        }
+
+        public mutating func append(_ value: Double?, at date: Date) {
+            guard let value, value.isFinite else { return }
+            if epoch == nil { epoch = date }
+            guard let epoch else { return }
+            let bucket = Int(floor(date.timeIntervalSince(epoch) / bucketSeconds))
+            guard bucket >= 0 else { return }
+            var entry = samples[bucket] ?? Sample(sum: 0, count: 0)
+            entry.sum += value
+            entry.count += 1
+            samples[bucket] = entry
+            prune(keepingThrough: bucket)
+        }
+
+        private mutating func prune(keepingThrough newest: Int) {
+            let oldestAllowed = newest - capacity + 1
+            for key in samples.keys where key < oldestAllowed {
+                samples.removeValue(forKey: key)
+            }
+        }
+
+        /// Chronological oldest→newest; gaps inside the span are nil.
+        public func orderedValues() -> [Double?] {
+            guard let newest = samples.keys.max() else { return [] }
+            let oldest = max(samples.keys.min() ?? newest, newest - capacity + 1)
+            return (oldest...newest).map { bucket in
+                samples[bucket]?.average
+            }
+        }
+
+        public var nonNilCount: Int {
+            samples.count
+        }
+    }
+
+    public private(set) var long: [Series: Buffer]
+    public private(set) var short: [Series: Buffer]
+
+    public init() {
+        var longMap: [Series: Buffer] = [:]
+        var shortMap: [Series: Buffer] = [:]
+        for series in Series.allCases {
+            longMap[series] = Buffer(capacity: Self.longCapacity, bucketSeconds: Self.longBucketSeconds)
+            shortMap[series] = Buffer(capacity: Self.shortCapacity, bucketSeconds: 1)
+        }
+        long = longMap
+        short = shortMap
+    }
+
+    public mutating func append(_ snapshot: SystemMonitorSnapshot, at date: Date = Date()) {
+        append(.cpu, snapshot.cpu, at: date)
+        if case .percent(let gpu) = snapshot.gpu {
+            append(.gpu, gpu, at: date)
+        }
+        if let memory = snapshot.memory, memory.totalBytes > 0 {
+            append(.memoryUsed, Double(memory.usedBytes), at: date)
+            if let pressure = memory.pressurePercent {
+                append(.memoryPressure, pressure, at: date)
+            }
+        }
+        if let network = snapshot.network {
+            append(.netDown, network.downBytesPerSecond, at: date)
+            append(.netUp, network.upBytesPerSecond, at: date)
+        }
+        if let disk = snapshot.disk {
+            append(.diskFree, Double(disk.availableBytes), at: date)
+        }
+        if let battery = snapshot.power?.battery?.percent {
+            append(.battery, Double(battery), at: date)
+        }
+        if let thermal = snapshot.power?.thermal {
+            append(.thermal, Double(thermal.level), at: date)
+        }
+        if let temp = snapshot.smc?.temperatures.first?.celsius {
+            append(.tempC, temp, at: date)
+        }
+        if let processes = snapshot.processes {
+            append(.processCount, Double(processes.count), at: date)
+        }
+    }
+
+    public mutating func append(_ series: Series, _ value: Double?, at date: Date) {
+        if var longBuffer = long[series] {
+            longBuffer.append(value, at: date)
+            long[series] = longBuffer
+        }
+        if var shortBuffer = short[series] {
+            shortBuffer.append(value, at: date)
+            short[series] = shortBuffer
+        }
+    }
+
+    /// Prefer 24h buffer when it has enough points; otherwise short buffer.
+    public func sparklineValues(for series: Series, minimumLongPoints: Int = 3) -> [Double?] {
+        if let longBuffer = long[series], longBuffer.nonNilCount >= minimumLongPoints {
+            return longBuffer.orderedValues()
+        }
+        return short[series]?.orderedValues() ?? []
+    }
+}
+
+extension SystemMonitorThermal {
+    /// 0…3 scale for sparklines when SMC °C is unavailable.
+    public var level: Int {
+        switch self {
+        case .nominal: return 0
+        case .fair: return 1
+        case .serious: return 2
+        case .critical: return 3
+        case .unknown: return 0
+        }
+    }
+}
