@@ -452,7 +452,12 @@ final class AppState {
         // 裝置還沒到齊時還原會誤判「裝置已不在」，所以是延後的，不在這裡直接跑
         focus.scheduleResume()
         timeline.mark("focus.resume")
-        cloudBackup.updateActivation()
+        // Test host shares UserDefaults with the installed app; cloudBackupEnabled can
+        // already be true. Starting the minute tick here races XCTest (updateActivation
+        // → tick → snapshot) and can abort the host mid-suite. Same skip as tap/automation.
+        if !underTestHost {
+            cloudBackup.updateActivation()
+        }
         timeline.mark("cloudBackup.start")
 
         // Menu-bar extras: monitor (2nd) then Touch Bar (3rd). Chorus MenuBarExtra stays 1st.
