@@ -277,6 +277,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             configuration: preferences.statusItem,
             smcCelsius: smcCelsius
         )
+        // Same column values for real NSStatusItem hosting and test handles.
+        let title = columns.map { "\($0.header) \($0.value)" }.joined(separator: " · ")
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             handle.title = ""
             let hosting = NSHostingView(rootView: SystemMonitorStatusItemView(columns: columns))
@@ -286,11 +288,13 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             hosting.frame.origin = .zero
             real.item.length = max(hosting.fittingSize.width + 8, NSStatusItem.variableLength)
         } else {
-            handle.title = SystemMonitorStatusItemFormatting.statusTitle(
-                snapshot: store?.snapshot,
-                configuration: preferences.statusItem
-            )
+            handle.title = title
         }
+    }
+
+    /// Title string `refreshTitle()` last wrote into the status-item handle (test seam).
+    func displayedTitleForTesting() -> String {
+        handle?.title ?? ""
     }
 
     /// Test seam: stacked columns currently shown.

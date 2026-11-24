@@ -27,6 +27,7 @@ struct SystemMonitorDesktopWidgetView: View {
             ForEach(metrics, id: \.self) { metric in
                 row(for: metric)
                     .accessibilityIdentifier("widget-row-\(metric.rawValue)")
+                    .chorusRenderProbe("widget-row-\(metric.rawValue)")
             }
         }
         .padding(12)

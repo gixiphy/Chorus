@@ -5,6 +5,27 @@ struct DockSettingsView: View {
     @Environment(AppState.self) private var appState
     @State private var draftModifiers: DockShortcutModifiers = .controlOption
     @State private var keyTestMessage: String = ""
+    /// Optional test bindings that drive the same controls the formal page hosts.
+    private var testDraftModifiers: Binding<DockShortcutModifiers>?
+    private var testStatusMessage: Binding<String>?
+
+    init(
+        draftModifiers: Binding<DockShortcutModifiers>? = nil,
+        statusMessage: Binding<String>? = nil
+    ) {
+        testDraftModifiers = draftModifiers
+        testStatusMessage = statusMessage
+        _draftModifiers = State(initialValue: draftModifiers?.wrappedValue ?? .controlOption)
+        _keyTestMessage = State(initialValue: statusMessage?.wrappedValue ?? "")
+    }
+
+    private var draftModifiersBinding: Binding<DockShortcutModifiers> {
+        testDraftModifiers ?? $draftModifiers
+    }
+
+    private var statusMessageBinding: Binding<String> {
+        testStatusMessage ?? $keyTestMessage
+    }
 
     var body: some View {
         @Bindable var settings = appState.settings
@@ -111,10 +132,10 @@ struct DockSettingsView: View {
                     .foregroundStyle(.secondary)
 
                 DockModifierPairSettingsSection(
-                    draftModifiers: $draftModifiers,
+                    draftModifiers: draftModifiersBinding,
                     settings: settings,
                     coordinator: appState.dockCoordinator,
-                    statusMessage: $keyTestMessage
+                    statusMessage: statusMessageBinding
                 )
 
                 LabeledContent("目前頁碼") {
@@ -276,6 +297,9 @@ struct DockModifierPairSettingsSection: View {
                     .accessibilityIdentifier("dock-modifier-status")
             }
         }
+        .chorusRenderProbe("dock-modifier-section-present")
+        // Emitted from the formal section body — empty until onChange writes a message.
+        .chorusRenderProbe("dock-modifier-status:\(statusMessage)")
     }
 }
 

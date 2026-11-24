@@ -5,6 +5,7 @@ import Testing
 
 actor FakeSystemMonitorSampler: SystemMonitorSampling {
     private(set) var calls: [String] = []
+    private(set) var sampleRequests: [SystemMonitorRequest] = []
     private var sampleGate: CheckedContinuation<Void, Never>?
     private var holdNextSample = false
     private var sampleResult = SystemMonitorPartial(
@@ -35,6 +36,7 @@ actor FakeSystemMonitorSampler: SystemMonitorSampling {
     }
 
     func sample(_ request: SystemMonitorRequest) async -> SystemMonitorPartial {
+        sampleRequests.append(request)
         let sources = request.sources.map(\.rawValue).sorted().joined(separator: ",")
         calls.append(
             "sample(sources:\(sources);interval:\(request.interval.rawValue);metrics:\(request.metrics.count))"
@@ -69,6 +71,8 @@ actor FakeSystemMonitorSampler: SystemMonitorSampling {
     }
 
     func callNames() -> [String] { calls }
+
+    func recordedRequests() -> [SystemMonitorRequest] { sampleRequests }
 }
 
 final class ControllableTicker: @unchecked Sendable {

@@ -180,6 +180,8 @@ struct SystemMonitorDetailView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("monitor-module-\(module.rawValue)")
+            .chorusRenderProbe("monitor-module-\(module.rawValue)")
 
             if expanded {
                 VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xs) {
@@ -325,9 +327,13 @@ struct SystemMonitorDetailView: View {
                 .font(SystemMonitorPanelDesign.Text.caption)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                 .accessibilityIdentifier("monitor-footer-interval")
+                .chorusRenderProbe(
+                    "monitor-footer-interval:\(Self.footerIntervalText(seconds: updateIntervalSeconds))"
+                )
         }
         .padding(.horizontal, SystemMonitorPanelDesign.Space.s)
         .padding(.vertical, SystemMonitorPanelDesign.Space.xs)
+        .chorusRenderProbe("monitor-footer-present")
     }
 
     private var smcHeadline: String {
@@ -423,6 +429,7 @@ struct SystemMonitorDetailView: View {
                 SystemMonitorExtendedRows(metrics: [.cpuCores], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
                     .accessibilityIdentifier("monitor-nested-cpuCores")
+                    .chorusRenderProbe("monitor-nested-cpuCores")
             }
             detailRow("執行緒數", "此版無法讀取")
         case .gpu:
@@ -472,6 +479,7 @@ struct SystemMonitorDetailView: View {
                 SystemMonitorExtendedRows(metrics: [.diskIO], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
                     .accessibilityIdentifier("monitor-nested-diskIO")
+                    .chorusRenderProbe("monitor-nested-diskIO")
             }
         case .network:
             if let network = snapshot?.network {
@@ -484,6 +492,7 @@ struct SystemMonitorDetailView: View {
                 SystemMonitorExtendedRows(metrics: [.wifiSignal], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
                     .accessibilityIdentifier("monitor-nested-wifiSignal")
+                    .chorusRenderProbe("monitor-nested-wifiSignal")
             }
         case .battery:
             batteryDetail
@@ -491,6 +500,7 @@ struct SystemMonitorDetailView: View {
                 SystemMonitorExtendedRows(metrics: [.batteryHealth], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
                     .accessibilityIdentifier("monitor-nested-batteryHealth")
+                    .chorusRenderProbe("monitor-nested-batteryHealth")
             }
         case .thermal:
             if smcEnabled, let temp = snapshot?.smc?.temperatures.first?.celsius {
@@ -503,6 +513,7 @@ struct SystemMonitorDetailView: View {
             SystemMonitorExtendedRows(metrics: [.processes], snapshot: snapshot)
                 .font(SystemMonitorPanelDesign.Text.label)
                 .accessibilityIdentifier("monitor-nested-processes")
+                .chorusRenderProbe("monitor-nested-processes")
         default:
             EmptyView()
         }

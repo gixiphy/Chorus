@@ -163,14 +163,11 @@ struct DockSettingsEffectTests {
 
     @Test("modifierPairAppliesImmediatelyWhenValid")
     func modifierPairAppliesImmediatelyWhenValid() async throws {
-        let suite = "dock-effect-d7-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = SettingsStore(defaults: defaults)
-        var dock = store.dock
+        let state = AppState()
+        var dock = state.settings.dock
         dock.shortcutsEnabled = true
         dock.shortcutModifiers = .controlOption
-        store.dock = dock
+        state.settings.dock = dock
 
         let center = HotKeyCenter()
         var registeredModifiers: [UInt32] = []
@@ -188,69 +185,62 @@ struct DockSettingsEffectTests {
             registrar: registrar,
             onPressed: { _ in }
         )
-        let catalog = DockCatalog(initial: sampleSnapshot(pinned: 2, running: 0))
-        let coordinator = DockCoordinator(catalog: catalog)
-        coordinator.attach(shortcutController: shortcuts, touchBarController: nil)
-        coordinator.applySettings(store.dock)
+        state.dockCoordinator.attach(shortcutController: shortcuts, touchBarController: nil)
+        state.dockCoordinator.applySettings(state.settings.dock)
         let registeredBefore = registeredModifiers.count
         #expect(registeredBefore > 0)
         let expectedControlOption = DockShortcutController.carbonModifiers(.controlOption)
         #expect(registeredModifiers.allSatisfy { $0 == expectedControlOption })
 
-        // Host the formal Dock-page modifier section (embedded by DockSettingsView).
-        let host = DockModifierDraftHost(draft: store.dock.shortcutModifiers)
+        // Drive the formal DockSettingsView controls (not a parallel section host).
+        let host = DockModifierDraftHost(draft: state.settings.dock.shortcutModifiers)
+        let sink = ChorusRenderProbeSink()
         let hosting = NSHostingView(
-            rootView: DockModifierSectionHost(
-                host: host,
-                settings: store,
-                coordinator: coordinator
-            )
+            rootView: FormalDockSettingsProbeHost(host: host, sink: sink, state: state)
         )
-        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 180)
-        hosting.layoutSubtreeIfNeeded()
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 520, height: 720)
+        )
+        defer { window.close() }
 
         let next = DockShortcutModifiers(control: false, option: true, command: true, shift: false)
         #expect(next.isValidPair)
-        // Mutate the observable draft so the section's onChange runs — do not call applier.
         host.draft = next
-        for _ in 0..<40 {
-            if store.dock.shortcutModifiers == next, host.message == "已套用" { break }
+        for _ in 0..<80 {
+            if state.settings.dock.shortcutModifiers == next,
+               sink.tokens.contains("dock-modifier-status:已套用")
+            {
+                break
+            }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
             hosting.layoutSubtreeIfNeeded()
         }
 
-        #expect(store.dock.shortcutModifiers == next)
-        #expect(coordinator.settings.shortcutModifiers == next)
+        #expect(state.settings.dock.shortcutModifiers == next)
+        #expect(state.dockCoordinator.settings.shortcutModifiers == next)
+        #expect(sink.tokens.contains("dock-modifier-section-present"))
         #expect(host.message == "已套用")
+        #expect(sink.tokens.contains("dock-modifier-status:已套用"))
         let expectedNext = DockShortcutController.carbonModifiers(next)
         #expect(registeredModifiers.contains(expectedNext))
         #expect(registeredModifiers.last == expectedNext)
         #expect(registeredModifiers.count > registeredBefore)
-        #expect(coordinator.shortcutStatusLine.contains("⌥⌘") || coordinator.shortcutStatusLine.contains("已註冊"))
-        let dockSource = try String(
-            contentsOf: URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appendingPathComponent("Chorus/UI/DockSettingsView.swift"),
-            encoding: .utf8
+        #expect(
+            state.dockCoordinator.shortcutStatusLine.contains("⌥⌘")
+                || state.dockCoordinator.shortcutStatusLine.contains("已註冊")
         )
-        #expect(dockSource.contains("DockModifierPairSettingsSection("))
-        #expect(dockSource.contains(".onChange(of: draftModifiers)"))
         center.unregisterClient(signature: DockShortcutController.signature)
     }
 
     @Test("invalidModifierCountKeepsPreviousPair")
     func invalidModifierCountKeepsPreviousPair() async throws {
-        let suite = "dock-effect-d10-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = SettingsStore(defaults: defaults)
-        var dock = store.dock
+        let state = AppState()
+        var dock = state.settings.dock
         dock.shortcutsEnabled = true
         dock.shortcutModifiers = .controlOption
-        store.dock = dock
+        state.settings.dock = dock
 
         let center = HotKeyCenter()
         var registeredModifiers: [UInt32] = []
@@ -269,54 +259,41 @@ struct DockSettingsEffectTests {
             registrar: registrar,
             onPressed: { _ in }
         )
-        let catalog = DockCatalog(initial: sampleSnapshot(pinned: 2, running: 0))
-        let coordinator = DockCoordinator(catalog: catalog)
-        coordinator.attach(shortcutController: shortcuts, touchBarController: nil)
-        coordinator.applySettings(store.dock)
+        state.dockCoordinator.attach(shortcutController: shortcuts, touchBarController: nil)
+        state.dockCoordinator.applySettings(state.settings.dock)
         let registeredBefore = registeredModifiers.count
         let unregisterBefore = unregisterCount
         #expect(registeredBefore > 0)
 
-        let host = DockModifierDraftHost(draft: store.dock.shortcutModifiers)
+        let host = DockModifierDraftHost(draft: state.settings.dock.shortcutModifiers)
+        let sink = ChorusRenderProbeSink()
         let hosting = NSHostingView(
-            rootView: DockModifierSectionHost(
-                host: host,
-                settings: store,
-                coordinator: coordinator
-            )
+            rootView: FormalDockSettingsProbeHost(host: host, sink: sink, state: state)
         )
-        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 180)
-        hosting.layoutSubtreeIfNeeded()
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 520, height: 720)
+        )
+        defer { window.close() }
 
         let invalid = DockShortcutModifiers(control: true, option: true, command: true, shift: false)
         #expect(!invalid.isValidPair)
         host.draft = invalid
-        for _ in 0..<40 {
-            if host.message.contains("恰好") { break }
+        for _ in 0..<80 {
+            if sink.tokens.contains("dock-modifier-status:需要恰好兩個") { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
             hosting.layoutSubtreeIfNeeded()
         }
 
+        // Message must appear on the formal page render — parallel host.message alone fails.
+        #expect(sink.tokens.contains("dock-modifier-section-present"))
         #expect(host.message == "需要恰好兩個")
-        #expect(store.dock.shortcutModifiers == .controlOption)
-        #expect(coordinator.settings.shortcutModifiers == .controlOption)
-        // Old registration must remain — no re-register with a new pair.
+        #expect(sink.tokens.contains("dock-modifier-status:需要恰好兩個"))
+        #expect(state.settings.dock.shortcutModifiers == .controlOption)
+        #expect(state.dockCoordinator.settings.shortcutModifiers == .controlOption)
         #expect(registeredModifiers.count == registeredBefore)
         #expect(unregisterCount == unregisterBefore)
-        #expect(host.message == "需要恰好兩個")
-        // Formal page section still renders the onChange status text.
-        let dockSource = try String(
-            contentsOf: URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .deletingLastPathComponent()
-                .appendingPathComponent("Chorus/UI/DockSettingsView.swift"),
-            encoding: .utf8
-        )
-        #expect(dockSource.contains("DockModifierPairSettingsSection("))
-        #expect(dockSource.contains("statusMessage = \"需要恰好兩個\""))
-        #expect(dockSource.contains(".onChange(of: draftModifiers)"))
         center.unregisterClient(signature: DockShortcutController.signature)
     }
 
@@ -360,18 +337,20 @@ private final class DockModifierDraftHost {
     init(draft: DockShortcutModifiers) { self.draft = draft }
 }
 
-/// Keeps a stable SwiftUI identity so mutating `host.draft` fires the section onChange.
-private struct DockModifierSectionHost: View {
+/// Hosts the formal `DockSettingsView` with observable draft bindings.
+private struct FormalDockSettingsProbeHost: View {
     @Bindable var host: DockModifierDraftHost
-    var settings: SettingsStore
-    var coordinator: DockCoordinator
+    var sink: ChorusRenderProbeSink
+    var state: AppState
 
     var body: some View {
-        DockModifierPairSettingsSection(
-            draftModifiers: $host.draft,
-            settings: settings,
-            coordinator: coordinator,
-            statusMessage: $host.message
+        ChorusRenderProbeHost(
+            sink: sink,
+            content: DockSettingsView(
+                draftModifiers: $host.draft,
+                statusMessage: $host.message
+            )
+            .environment(state)
         )
     }
 }
