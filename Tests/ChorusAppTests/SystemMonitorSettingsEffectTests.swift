@@ -222,12 +222,8 @@ struct SystemMonitorSettingsEffectTests {
         expected: String
     ) async -> String? {
         for _ in 0..<120 {
-            // Prefer AppKit stringValue — the formal drawn footer text.
-            let fields = AccessibilityRenderProbe.textFieldStrings(in: hosting)
-            if let hit = fields.first(where: { $0 == expected }) {
-                return hit
-            }
-            if let drawn = AccessibilityRenderProbe.displayedString(
+            // Only the NSTextField that itself is monitor-footer-interval.
+            if let drawn = AccessibilityRenderProbe.textFieldStringValue(
                 forIdentifier: "monitor-footer-interval",
                 in: hosting
             ), drawn == expected {
@@ -237,11 +233,7 @@ struct SystemMonitorSettingsEffectTests {
             try? await Task.sleep(for: .milliseconds(10))
             hosting.layoutSubtreeIfNeeded()
         }
-        let fields = AccessibilityRenderProbe.textFieldStrings(in: hosting)
-        if let hit = fields.first(where: { $0.contains("秒更新") }) {
-            return hit
-        }
-        return AccessibilityRenderProbe.displayedString(
+        return AccessibilityRenderProbe.textFieldStringValue(
             forIdentifier: "monitor-footer-interval",
             in: hosting
         )

@@ -55,38 +55,24 @@ enum AccessibilityRenderProbe {
         return match
     }
 
-    /// String actually drawn for the identified control.
-    /// Prefers `NSTextField.stringValue` under the element so an explicit
-    /// `accessibilityLabel` / `accessibilityValue` override cannot stand in for
-    /// SwiftUI `Text` content. Falls back to accessibility title then label
-    /// (not value) when SwiftUI has no text-field backing.
-    static func displayedString(forIdentifier id: String, in root: NSView) -> String? {
-        var textFieldMatch: String?
-        var axMatch: String?
+    /// `stringValue` of an `NSTextField` that **itself** has accessibility
+    /// identifier `id`. Does not read child fields, other text fields, AX
+    /// title/label, or any tree-wide string match.
+    static func textFieldStringValue(forIdentifier id: String, in root: NSView) -> String? {
+        var match: String?
         walk(root) { element in
-            guard identifier(of: element) == id else { return }
-            if let field = element as? NSTextField, !field.stringValue.isEmpty {
-                textFieldMatch = field.stringValue
-            }
-            if let view = element as? NSView {
-                var stack = view.subviews
-                while let current = stack.popLast() {
-                    if let field = current as? NSTextField, !field.stringValue.isEmpty {
-                        textFieldMatch = field.stringValue
-                    }
-                    stack.append(contentsOf: current.subviews)
-                }
-            }
-            // Title/label track SwiftUI `Text` when label/value are not overridden.
-            let cand = [title(of: element), label(of: element)].first { !$0.isEmpty }
-            if let cand { axMatch = cand }
+            guard let field = element as? NSTextField else { return }
+            guard identifier(of: field) == id else { return }
+            let value = field.stringValue
+            if !value.isEmpty { match = value }
         }
-        if let textFieldMatch { return textFieldMatch }
-        // Any AppKit text field in the tree that looks like the footer interval.
-        if let footer = textFieldStrings(in: root).first(where: { $0.contains("秒更新") }) {
-            return footer
-        }
-        return axMatch
+        return match
+    }
+
+    /// Drawn text for the identified control: only the matching `NSTextField`'s
+    /// own `stringValue` (same rules as `textFieldStringValue`).
+    static func displayedString(forIdentifier id: String, in root: NSView) -> String? {
+        textFieldStringValue(forIdentifier: id, in: root)
     }
 
     static func containsIdentifier(_ id: String, in root: NSView) -> Bool {
