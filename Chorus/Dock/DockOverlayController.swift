@@ -207,10 +207,13 @@ final class DockOverlayController {
             close(reason: .retrigger)
             return
         }
+        // Do not pass tapCreationFailed into the open gate — a prior tap install
+        // failure must still allow the next trigger to retry session.begin.
+        // Settings UI continues to read `tapCreationFailed` for guidance.
         let decision = DockOverlayPermissionPolicy.decide(
             route: settings.overlayKeyRoute,
             accessibilityTrusted: permissions.isAccessibilityTrusted,
-            tapCreationFailed: tapCreationFailed,
+            tapCreationFailed: false,
             triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
                 settings.overlayHotKey
             )

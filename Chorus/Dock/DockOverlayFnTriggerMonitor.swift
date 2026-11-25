@@ -67,17 +67,42 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         }
     }
 
+    /// Configure filter state without creating a real CGEvent tap (AX may be absent in tests).
+    func configureFilterForTesting(keyCode: UInt16, onTrigger: @escaping () -> Void) {
+        self.targetKeyCode = keyCode
+        self.onTrigger = onTrigger
+    }
+
+    /// Test seam: feed event type / keyCode / flags into the same path as the tap callback.
+    /// Directly invoking the install callback does not exercise this filter.
+    @discardableResult
+    func processEventForTesting(
+        type: CGEventType,
+        keyCode: Int64,
+        flags: CGEventFlags
+    ) -> Bool {
+        guard let event = CGEvent(
+            keyboardEventSource: nil,
+            virtualKey: CGKeyCode(keyCode),
+            keyDown: type == .keyDown
+        ) else {
+            return false
+        }
+        event.flags = flags
+        return processTapEvent(type: type, event: event)
+    }
+
     fileprivate func processTapEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         }
+        // Lone fn is flagsChanged — never listen or swallow it here (mask is keyDown-only).
         guard type == .keyDown else { return false }
         guard let nsEvent = NSEvent(cgEvent: event) else { return false }
         let flags = nsEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let hasFunction = flags.contains(.function)
-        let hasCarbon = !flags.intersection([.control, .option, .command, .shift]).isEmpty
-        guard hasFunction, !hasCarbon, nsEvent.keyCode == targetKeyCode else { return false }
+        // Exactly .function — Caps Lock or any Carbon modifier must pass through.
+        guard flags == .function, nsEvent.keyCode == targetKeyCode else { return false }
         onTrigger?()
         return true
     }

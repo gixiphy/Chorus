@@ -74,6 +74,10 @@ final class DockShortcutController {
 
     func apply(snapshot: DockSnapshot, settings: DockSettings, pageIndex: Int) {
         guard settings.shortcutsCanActivate else {
+            // Already stopped — toggling unrelated Dock settings must not churn refs.
+            if lastResult.disabled, hotKeys.isEmpty {
+                return
+            }
             stop()
             lastResult = DockHotKeyRegistrationResult(
                 registeredIDs: [], failedIDs: [:], rolledBack: false, restoredPrevious: false, disabled: true
@@ -81,11 +85,12 @@ final class DockShortcutController {
             return
         }
 
-        let previousSpecs = Array(specsByID.values)
-        unregisterAll()
-
         let (pages, active) = DockShortcutMapping.pages(from: snapshot, pendingPageIndex: pageIndex)
         guard pages.indices.contains(active) else {
+            if hotKeys.isEmpty, !lastResult.disabled, lastResult.registeredIDs.isEmpty {
+                return
+            }
+            unregisterAll()
             lastResult = DockHotKeyRegistrationResult(
                 registeredIDs: [], failedIDs: [:], rolledBack: false, restoredPrevious: false, disabled: false
             )
@@ -110,6 +115,17 @@ final class DockShortcutController {
                 )
             )
         }
+
+        // Same chord set already live — e.g. only status-item visibility flipped.
+        // Enabling/disabling shortcuts still goes through the paths above / below.
+        let currentSpecs = specsByID.values.sorted { $0.id < $1.id }
+        let desiredSpecs = newSpecs.sorted { $0.id < $1.id }
+        if currentSpecs == desiredSpecs, !desiredSpecs.isEmpty, !lastResult.disabled {
+            return
+        }
+
+        let previousSpecs = Array(specsByID.values)
+        unregisterAll()
 
         let (registered, failed) = register(specs: newSpecs)
         if failed.isEmpty {

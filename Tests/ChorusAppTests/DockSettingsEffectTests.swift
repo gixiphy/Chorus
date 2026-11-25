@@ -125,7 +125,12 @@ struct DockSettingsEffectTests {
     }
 
     @Test("shortcutsToggleRegistersAndUnregisters")
-    func shortcutsToggleRegistersAndUnregisters() {
+    func shortcutsToggleRegistersAndUnregisters() async throws {
+        let name = "b145-r22-shortcuts-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.dockCoordinator.isPrimaryInstance = true
         let center = HotKeyCenter()
         var registerCalls: [UInt32] = []
         var unregisterCount = 0
@@ -143,21 +148,66 @@ struct DockSettingsEffectTests {
             registrar: registrar,
             onPressed: { _ in }
         )
-        let catalog = DockCatalog(initial: sampleSnapshot(pinned: 3, running: 0))
-        let coordinator = DockCoordinator(catalog: catalog)
-        coordinator.attach(shortcutController: shortcuts, touchBarController: nil)
+        state.dockCoordinator.catalog.freezeSnapshotForTesting(sampleSnapshot(pinned: 3, running: 0))
+        state.dockCoordinator.attach(shortcutController: shortcuts, touchBarController: nil)
 
-        var settings = DockSettings.default
-        settings.shortcutsEnabled = true
-        coordinator.applySettings(settings)
-        #expect(!(coordinator.lastShortcutResult?.disabled ?? true))
-        #expect(!(coordinator.lastShortcutResult?.registeredIDs.isEmpty ?? true))
-        #expect(coordinator.shortcutStatusLine.contains("已註冊"))
+        let sink = ChorusRenderProbeSink()
+        let hosting = NSHostingView(
+            rootView: FormalDockSettingsProbeHost(sink: sink, state: state)
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 520, height: 820)
+        )
+        defer { window.close() }
 
-        settings.shortcutsEnabled = false
-        coordinator.applySettings(settings)
-        #expect(coordinator.lastShortcutResult?.disabled == true)
-        #expect(coordinator.shortcutStatusLine.contains("已停用"))
+        for _ in 0..<80 where DockShortcutsToggleTesting.set == nil {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        // Formal control labels — removing symbols fails these probes.
+        #expect(sink.tokens.contains("dock-modifier-symbol-control:⌃ Control"))
+        #expect(sink.tokens.contains("dock-modifier-symbol-option:⌥ Option"))
+        #expect(sink.tokens.contains("dock-modifier-symbol-command:⌘ Command"))
+        #expect(sink.tokens.contains("dock-modifier-symbol-shift:⇧ Shift"))
+        #expect(sink.tokens.contains("dock-shortcuts-fn-note:🌐 fn"))
+        #expect(state.settings.dock.shortcutsEnabled == false)
+
+        let setToggle = try #require(DockShortcutsToggleTesting.set)
+        setToggle(true)
+        for _ in 0..<80 {
+            if state.settings.dock.shortcutsEnabled,
+               sink.tokens.contains("dock-shortcuts-toggle:on")
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        #expect(state.settings.dock.shortcutsEnabled == true)
+        #expect(!(state.dockCoordinator.lastShortcutResult?.disabled ?? true))
+        #expect(!(state.dockCoordinator.lastShortcutResult?.registeredIDs.isEmpty ?? true))
+        #expect(state.dockCoordinator.shortcutStatusLine.contains("已註冊"))
+        #expect(sink.tokens.contains("dock-shortcuts-toggle:on"))
+
+        setToggle(false)
+        for _ in 0..<80 {
+            if !state.settings.dock.shortcutsEnabled,
+               sink.tokens.contains("dock-shortcuts-toggle:off")
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        #expect(state.settings.dock.shortcutsEnabled == false)
+        #expect(state.dockCoordinator.lastShortcutResult?.disabled == true)
+        #expect(state.dockCoordinator.shortcutStatusLine.contains("已停用"))
+        #expect(unregisterCount > 0)
+        #expect(sink.tokens.contains("dock-shortcuts-toggle:off"))
         center.unregisterClient(signature: DockShortcutController.signature)
     }
 

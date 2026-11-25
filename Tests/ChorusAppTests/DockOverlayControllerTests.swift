@@ -1,7 +1,9 @@
 import AppKit
 import Carbon.HIToolbox
 import ChorusCore
+import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import Chorus
 
@@ -163,6 +165,64 @@ struct DockOverlayControllerTests {
         #expect(layout.overflow.allSatisfy { $0.functionKeyNumber == nil })
     }
 
+    /// H4: F-key launch must use AppState's formal entriesProvider / perform closures.
+    private func makeAppStateOverlayHarness(
+        entries: [DockAppEntry]
+    ) -> (
+        state: AppState,
+        launched: Box<[URL]>,
+        activated: Box<[DockAppIdentity]>
+    ) {
+        let name = "b145-h4-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.dockCoordinator.isPrimaryInstance = true
+        let launched = Box<[URL]>([])
+        let activated = Box<[DockAppIdentity]>([])
+        let runningIDs = Set(entries.filter(\.isRunning).compactMap(\.identity.bundleIdentifier))
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { url in
+                launched.value.append(url)
+                return NSRunningApplication()
+            },
+            runningApplications: {
+                NSWorkspace.shared.runningApplications.filter { app in
+                    guard let id = app.bundleIdentifier else { return false }
+                    return runningIDs.contains(id)
+                }
+            },
+            activate: { app in
+                guard let bundle = app.bundleIdentifier,
+                      let url = app.bundleURL?.standardizedFileURL
+                else { return }
+                activated.value.append(DockAppIdentity(bundleIdentifier: bundle, appURL: url))
+            }
+        )
+        state.dockCoordinator.actionExecutor.replaceLauncherForTesting(launcher)
+        state.dockCoordinator.catalog.freezeSnapshotForTesting(
+            DockSnapshot(version: 1, pinned: entries, running: [])
+        )
+        // Carbon chord avoids AX for open; still uses AppState formal closures.
+        var dock = state.settings.dock
+        dock.overlayEnabled = true
+        dock.overlayCapturesMediaKeys = false
+        dock.overlayHotKey = KeyChord(keyCode: 2, modifiers: [.control, .option, .shift])
+        state.settings.dock = dock
+        state.dockCoordinator.applySettings(dock)
+        return (state, launched, activated)
+    }
+
+    private func dispatchAppStateSession(_ state: AppState, id: UInt32) {
+        _ = state.hotKeyCenter.dispatch(
+            HotKeyCenterID(
+                signature: HotKeyCenter.dockOverlaySessionSignature,
+                id: id,
+                eventKind: UInt32(kEventHotKeyPressed)
+            )
+        )
+    }
+
     @Test("functionKeyActivatesRunningApp")
     func functionKeyActivatesRunningApp() async throws {
         let finder = try #require(
@@ -179,41 +239,41 @@ struct DockOverlayControllerTests {
             isRunning: true,
             availability: .available
         )
-        let h = makeHarness(entries: entries)
-        defer { h.controller.shutdown() }
-        h.controller.apply(settings: .default, isPrimaryInstance: true)
-        dispatchFnTrigger(h.fnTrigger)
-        dispatchSession(h.center, id: 1)
+        let h = makeAppStateOverlayHarness(entries: entries)
+        defer { h.state.dockOverlayController.shutdown() }
+        h.state.dockOverlayController.previewOverlay()
+        #expect({
+            if case .open = h.state.dockOverlayController.state { return true }
+            return false
+        }())
+        dispatchAppStateSession(h.state, id: 1)
         await Task.yield()
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(for: .milliseconds(40))
         #expect(h.activated.value.count == 1)
         #expect(h.activated.value.first?.bundleIdentifier == "com.apple.finder")
         #expect(h.launched.value.isEmpty)
-        #expect(!h.presenter.isVisible)
     }
 
     @Test("functionKeyLaunchesNotRunningApp")
     func functionKeyLaunchesNotRunningApp() async {
-        let h = makeHarness()
-        defer { h.controller.shutdown() }
-        h.controller.apply(settings: .default, isPrimaryInstance: true)
-        dispatchFnTrigger(h.fnTrigger)
-        dispatchSession(h.center, id: 2)
+        let h = makeAppStateOverlayHarness(entries: DockOverlayFixtures.manyEntries(5))
+        defer { h.state.dockOverlayController.shutdown() }
+        h.state.dockOverlayController.previewOverlay()
+        dispatchAppStateSession(h.state, id: 2)
         await Task.yield()
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(for: .milliseconds(40))
         #expect(h.launched.value == [URL(fileURLWithPath: "/Applications/A2.app")])
         #expect(h.activated.value.isEmpty)
     }
 
     @Test("functionKeyMapsToCorrectAppInDockOrder")
     func functionKeyMapsToCorrectAppInDockOrder() async {
-        let h = makeHarness()
-        defer { h.controller.shutdown() }
-        h.controller.apply(settings: .default, isPrimaryInstance: true)
-        dispatchFnTrigger(h.fnTrigger)
-        dispatchSession(h.center, id: 3)
+        let h = makeAppStateOverlayHarness(entries: DockOverlayFixtures.manyEntries(5))
+        defer { h.state.dockOverlayController.shutdown() }
+        h.state.dockOverlayController.previewOverlay()
+        dispatchAppStateSession(h.state, id: 3)
         await Task.yield()
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(for: .milliseconds(40))
         #expect(h.launched.value.first?.lastPathComponent == "A3.app")
     }
 
@@ -432,20 +492,67 @@ struct DockOverlayControllerTests {
     }
 
     @Test("hidingDockIconKeepsOverlayHotKey")
-    func hidingDockIconKeepsOverlayHotKey() async {
+    func hidingDockIconKeepsOverlayHotKey() async throws {
+        // Drive the formal status-item Binding — do not stuff settings into the controller alone.
+        let name = "b145-h1-hotkey-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.dockCoordinator.isPrimaryInstance = true
+        state.touchBarStatusItem.attach(
+            coordinator: state.dockCoordinator,
+            isPrimaryInstance: true,
+            onOpenSettings: {},
+            onRediscover: {}
+        )
         let h = makeHarness()
-        defer { h.controller.shutdown() }
-        var settings = DockSettings.default
-        settings.statusItemEnabled = true
-        settings.overlayEnabled = true
-        h.controller.apply(settings: settings, isPrimaryInstance: true)
+        defer {
+            h.controller.shutdown()
+            state.dockOverlayController.shutdown()
+        }
+        state.dockCoordinator.attach(
+            shortcutController: nil,
+            touchBarController: nil,
+            overlayController: h.controller
+        )
+        var dock = DockSettings.default
+        dock.touchBarEnabled = true
+        dock.statusItemEnabled = true
+        dock.overlayEnabled = true
+        state.settings.dock = dock
+        state.dockCoordinator.applySettings(dock)
         #expect(h.controller.triggerStatus == .registered(DockOverlayHotKeyPolicy.defaultChord))
         let unregisterBefore = h.registrar.unregisterCount
-        settings.statusItemEnabled = false
-        h.controller.apply(settings: settings, isPrimaryInstance: true)
+        let fnInstalls = h.fnTrigger.installCount
+
+        let sink = ChorusRenderProbeSink()
+        let hosting = NSHostingView(
+            rootView: ChorusRenderProbeHost(
+                sink: sink,
+                content: DockSettingsView().environment(state)
+            )
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 560, height: 900)
+        )
+        defer { window.close() }
+        for _ in 0..<80 where DockStatusItemToggleTesting.set == nil {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        let setToggle = try #require(DockStatusItemToggleTesting.set)
+        setToggle(false)
+        for _ in 0..<40 where state.settings.dock.statusItemEnabled {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.settings.dock.statusItemEnabled == false)
         #expect(h.controller.triggerStatus == .registered(DockOverlayHotKeyPolicy.defaultChord))
         #expect(h.registrar.unregisterCount == unregisterBefore)
         #expect(h.fnTrigger.isInstalled)
+        #expect(h.fnTrigger.installCount == fnInstalls)
         dispatchFnTrigger(h.fnTrigger)
         #expect(h.presenter.shown.count == 1)
         dispatchSession(h.center, id: 1)
@@ -468,6 +575,84 @@ struct DockOverlayControllerTests {
         #expect(h.controller.missingPermissions.contains(.inputMonitoring))
         #expect(h.registrar.unregisteredRefs.count >= 13)
         #expect(h.notices.value.contains(where: { $0.contains("輸入監控") }))
+    }
+
+    @Test("mediaTapCreationRetriesAfterPriorFailure")
+    func mediaTapCreationRetriesAfterPriorFailure() {
+        let h = makeHarness(failTap: true)
+        defer { h.controller.shutdown() }
+        var settings = DockSettings.default
+        settings.overlayCapturesMediaKeys = true
+        h.controller.apply(settings: settings, isPrimaryInstance: true)
+        dispatchFnTrigger(h.fnTrigger)
+        #expect(h.presenter.shown.isEmpty)
+        #expect(h.controller.tapCreationFailed)
+        // Permission arrives — next trigger must retry install and open.
+        h.tap.failInstall = false
+        dispatchFnTrigger(h.fnTrigger)
+        #expect(h.presenter.shown.count == 1)
+        #expect(h.presenter.isVisible)
+        #expect(!h.controller.tapCreationFailed)
+        #expect(h.controller.sessionIsActive)
+    }
+
+    @Test("formalFnMonitorSwallowsOnlyFnPlusTriggerKey")
+    func formalFnMonitorSwallowsOnlyFnPlusTriggerKey() {
+        let installer = CarbonDockOverlayFnTriggerInstaller()
+        var fired = 0
+        // Avoid real CGEventTap (needs AX); still exercise the formal filter path.
+        installer.configureFilterForTesting(keyCode: 2) { fired += 1 }
+
+        // keyDown + only .function + trigger key → swallow.
+        #expect(
+            installer.processEventForTesting(
+                type: .keyDown,
+                keyCode: 2,
+                flags: .maskSecondaryFn
+            )
+        )
+        #expect(fired == 1)
+
+        // Caps Lock + fn + D must pass through.
+        #expect(
+            !installer.processEventForTesting(
+                type: .keyDown,
+                keyCode: 2,
+                flags: CGEventFlags(rawValue: CGEventFlags.maskSecondaryFn.rawValue
+                    | CGEventFlags.maskAlphaShift.rawValue)
+            )
+        )
+        #expect(fired == 1)
+
+        // fn＋J must pass through.
+        #expect(
+            !installer.processEventForTesting(
+                type: .keyDown,
+                keyCode: 38,
+                flags: .maskSecondaryFn
+            )
+        )
+        #expect(fired == 1)
+
+        // keyDown without fn must pass through.
+        #expect(
+            !installer.processEventForTesting(
+                type: .keyDown,
+                keyCode: 2,
+                flags: []
+            )
+        )
+        #expect(fired == 1)
+
+        // Lone fn is flagsChanged — must not swallow.
+        #expect(
+            !installer.processEventForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: .maskSecondaryFn
+            )
+        )
+        #expect(fired == 1)
     }
 
     @Test("workspaceScreenSleepClosesOverlayAndUnregistersSession")

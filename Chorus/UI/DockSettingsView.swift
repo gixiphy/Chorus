@@ -42,6 +42,19 @@ struct DockSettingsView: View {
         )
     }
 
+    /// Formal keyboard-fallback Toggle Binding — tests must drive this, not assign Store alone.
+    private func shortcutsEnabledBinding(settings: SettingsStore) -> Binding<Bool> {
+        Binding(
+            get: { settings.dock.shortcutsEnabled },
+            set: { enabled in
+                var dock = settings.dock
+                dock.shortcutsEnabled = enabled
+                settings.dock = dock
+                appState.dockCoordinator.applySettings(dock)
+            }
+        )
+    }
+
     var body: some View {
         @Bindable var settings = appState.settings
         Form {
@@ -67,6 +80,8 @@ struct DockSettingsView: View {
                     .chorusRenderProbe(
                         "dock-status-item-toggle:\(settings.dock.statusItemEnabled ? "on" : "off"):disabled=\(!settings.dock.touchBarEnabled)"
                     )
+                    // Force probe onChange when Binding flips the formal value.
+                    .id("dock-status-item-\(settings.dock.statusItemEnabled)-\(settings.dock.touchBarEnabled)")
                     .onAppear {
                         DockStatusItemToggleTesting.set = { enabled in
                             statusItemEnabledBinding(settings: settings).wrappedValue = enabled
@@ -133,15 +148,21 @@ struct DockSettingsView: View {
             DockOverlaySettingsSection()
 
             Section("鍵盤備援") {
-                Toggle("啟用雙修飾鍵＋F 鍵", isOn: Binding(
-                    get: { settings.dock.shortcutsEnabled },
-                    set: { enabled in
-                        var dock = settings.dock
-                        dock.shortcutsEnabled = enabled
-                        settings.dock = dock
-                        appState.dockCoordinator.applySettings(dock)
+                Toggle("啟用雙修飾鍵＋F 鍵", isOn: shortcutsEnabledBinding(settings: settings))
+                    .accessibilityIdentifier("dock-shortcuts-toggle")
+                    .accessibilityValue(settings.dock.shortcutsEnabled ? "on" : "off")
+                    .chorusRenderProbe(
+                        "dock-shortcuts-toggle:\(settings.dock.shortcutsEnabled ? "on" : "off")"
+                    )
+                    .id("dock-shortcuts-\(settings.dock.shortcutsEnabled)")
+                    .onAppear {
+                        DockShortcutsToggleTesting.set = { enabled in
+                            shortcutsEnabledBinding(settings: settings).wrappedValue = enabled
+                        }
                     }
-                ))
+                    .onDisappear {
+                        DockShortcutsToggleTesting.set = nil
+                    }
                 Text(appState.dockCoordinator.shortcutStatusLine)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -166,9 +187,10 @@ struct DockSettingsView: View {
                 }
                 .disabled(!settings.dock.showHUD)
 
-                Text("選擇恰好兩個修飾鍵（預設 ⌃⌥）。鍵盤備援預設關閉，避免 ⌃⌥F3 與「將焦點移到 Dock」衝突。")
+                Text("選擇恰好兩個修飾鍵（預設 ⌃⌥）。鍵盤備援預設關閉，避免 ⌃⌥F3 與「將焦點移到 Dock」衝突。🌐 fn 用於疊層觸發，不是備援修飾鍵。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .chorusRenderProbe("dock-shortcuts-fn-note:🌐 fn")
 
                 DockModifierPairSettingsSection(
                     draftModifiers: draftModifiersBinding,
@@ -367,6 +389,12 @@ enum DockStatusItemToggleTesting {
     static var set: ((Bool) -> Void)?
 }
 
+/// Write the formal keyboard-fallback Toggle Binding (not Store alone).
+@MainActor
+enum DockShortcutsToggleTesting {
+    static var set: ((Bool) -> Void)?
+}
+
 enum DockModifierPickerKey: String {
     case control, option, command, shift
 }
@@ -407,5 +435,7 @@ struct ModifierPairPicker: View {
             .toggleStyle(.checkbox)
             .accessibilityIdentifier("dock-modifier-toggle-\(key.rawValue)")
             .accessibilityLabel(title)
+            // Symbol tokens — removing ⌃/⌥/⌘/⇧ from the title drops the probe.
+            .chorusRenderProbe("dock-modifier-symbol-\(key.rawValue):\(title)")
     }
 }

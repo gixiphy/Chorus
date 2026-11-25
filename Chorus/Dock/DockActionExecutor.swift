@@ -22,9 +22,14 @@ struct DockWorkspaceLaunching {
 
 @MainActor
 final class DockActionExecutor {
-    private let launcher: DockWorkspaceLaunching
+    private var launcher: DockWorkspaceLaunching
 
     init(launcher: DockWorkspaceLaunching = .sharedWorkspace) {
+        self.launcher = launcher
+    }
+
+    /// Test seam so AppState's formal `perform` closure still drives launches.
+    func replaceLauncherForTesting(_ launcher: DockWorkspaceLaunching) {
         self.launcher = launcher
     }
 

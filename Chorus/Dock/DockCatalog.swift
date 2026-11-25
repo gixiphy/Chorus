@@ -11,6 +11,9 @@ final class DockCatalog {
     private var nextVersion: UInt64 = 1
     private var previousRunningOrder: [DockAppIdentity] = []
 
+    /// When set, `reload` returns this frozen list (AppState entriesProvider path).
+    private var frozenTestingSnapshot: DockSnapshot?
+
     init(
         preferences: DockPreferencesReader = DockPreferencesReader(),
         excludedBundleIDs: Set<String> = ["com.hermes.Chorus"],
@@ -27,8 +30,26 @@ final class DockCatalog {
         }
     }
 
+    /// Freeze overlay/Dock order for tests that must use AppState's formal provider.
+    func freezeSnapshotForTesting(_ snapshot: DockSnapshot) {
+        frozenTestingSnapshot = snapshot
+        self.snapshot = snapshot
+        nextVersion = max(nextVersion, snapshot.version + 1)
+        previousRunningOrder = snapshot.running.map(\.identity)
+    }
+
     @discardableResult
     func reload(runningApplications: [NSRunningApplication] = NSWorkspace.shared.runningApplications) -> DockSnapshot {
+        if let frozen = frozenTestingSnapshot {
+            let bumped = DockSnapshot(
+                version: nextVersion,
+                pinned: frozen.pinned,
+                running: frozen.running
+            )
+            nextVersion += 1
+            snapshot = bumped
+            return bumped
+        }
         let pinned: [DockAppEntry]
         do {
             pinned = try preferences.loadPinnedEntries()

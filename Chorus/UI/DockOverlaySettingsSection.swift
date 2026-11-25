@@ -63,6 +63,8 @@ struct DockOverlaySettingsSection: View {
     @State private var validationMessage: String?
     @State private var isRecording = false
     @State private var accessibilityTrusted = AXIsProcessTrusted()
+    /// Last policy decision from `refreshPermissionState` — must not be discarded.
+    @State private var permissionDecision: DockOverlayPermissionDecision?
 
     private var tapCreationFailed: Bool {
         appState.dockCoordinator.overlayTapCreationFailed
@@ -142,11 +144,20 @@ struct DockOverlaySettingsSection: View {
             ))
             .disabled(!settings.dock.overlayEnabled)
 
+            // Default fn＋D guidance must appear without opening the media-key route.
             if settings.dock.overlayEnabled,
                settings.dock.overlayCapturesMediaKeys
                 || DockOverlayHotKeyPolicy.triggerRequiresAccessibility(settings.dock.overlayHotKey)
+                || tapCreationFailed
             {
                 permissionGuidance
+                Button("重新檢查權限") {
+                    refreshPermissionState()
+                    DockOverlaySettingsTesting.recheckPermissionCount += 1
+                }
+                .controlSize(.small)
+                .accessibilityIdentifier("dock-overlay-permission-recheck")
+                .chorusRenderProbe("dock-overlay-permission-recheck")
             }
 
             Button("預覽疊層") {
@@ -155,6 +166,7 @@ struct DockOverlaySettingsSection: View {
             .disabled(!settings.dock.overlayEnabled)
         }
         .onAppear {
+            refreshPermissionState()
             DockOverlaySettingsTesting.startRecording = { startRecording() }
             DockOverlaySettingsTesting.restoreDefault = {
                 stopRecording()
@@ -164,11 +176,13 @@ struct DockOverlaySettingsSection: View {
                 appState.dockCoordinator.applySettings(dock)
                 validationMessage = nil
             }
+            DockOverlaySettingsTesting.recheckPermissions = { refreshPermissionState() }
         }
         .onDisappear {
             stopRecording()
             DockOverlaySettingsTesting.startRecording = nil
             DockOverlaySettingsTesting.restoreDefault = nil
+            DockOverlaySettingsTesting.recheckPermissions = nil
         }
         .task(id: settings.dock.overlayCapturesMediaKeys) {
             guard settings.dock.overlayCapturesMediaKeys else { return }
@@ -230,18 +244,28 @@ struct DockOverlaySettingsSection: View {
 
     @ViewBuilder
     private var permissionGuidance: some View {
-        if accessibilityTrusted && !tapCreationFailed {
+        let missing: Set<DockOverlayPermission> = {
+            if let permissionDecision { return permissionDecision.missing }
+            var set = Set<DockOverlayPermission>()
+            if !accessibilityTrusted { set.insert(.accessibility) }
+            if tapCreationFailed { set.insert(.inputMonitoring) }
+            return set
+        }()
+        if missing.isEmpty, accessibilityTrusted, !tapCreationFailed {
             Text("輔助使用權限已授予")
                 .font(.caption)
                 .foregroundStyle(.green)
                 .chorusRenderProbe("dock-overlay-permission:accessibility-granted")
-        } else if !accessibilityTrusted {
+        }
+        if missing.contains(.accessibility) || !accessibilityTrusted {
             HStack {
                 Text("需要輔助使用權限")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .accessibilityIdentifier("dock-overlay-need-accessibility-text")
                     .chorusRenderProbe("dock-overlay-permission:need-accessibility")
                 Button("打開輔助使用設定") {
+                    DockOverlaySettingsTesting.openAccessibilitySettingsCount += 1
                     if let url = URL(
                         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
                     ) {
@@ -249,19 +273,29 @@ struct DockOverlaySettingsSection: View {
                     }
                 }
                 .controlSize(.small)
+                .accessibilityIdentifier("dock-overlay-open-accessibility")
+                .chorusRenderProbe("dock-overlay-open-accessibility")
             }
         }
-        if tapCreationFailed {
+        if missing.contains(.inputMonitoring) || tapCreationFailed {
             VStack(alignment: .leading, spacing: 6) {
+                // Chinese copy probe is separate from the failure token / button token.
                 Text("輔助使用已授權，但系統拒絕建立按鍵攔截；請在『輸入監控』也允許 Chorus")
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("dock-overlay-permission-tap-failed")
-                    // Unique first-segment so ChorusRenderProbeSink does not wipe the sibling button token.
+                    .chorusRenderProbe("dock-overlay-tap-failed-zh")
+                Text("輸入監控")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("dock-overlay-input-monitoring-label")
                     .chorusRenderProbe("dock-overlay-tap-creation-failed")
                 Button("打開輸入監控設定") {
-                    if let url = URL(
+                    DockOverlaySettingsTesting.openInputMonitoringCount += 1
+                    if let opener = DockOverlaySettingsTesting.openInputMonitoring {
+                        opener()
+                    } else if let url = URL(
                         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
                     ) {
                         NSWorkspace.shared.open(url)
@@ -324,7 +358,8 @@ struct DockOverlaySettingsSection: View {
 
     private func refreshPermissionState() {
         accessibilityTrusted = AXIsProcessTrusted()
-        _ = DockOverlayPermissionPolicy.decide(
+        // Keep and apply the policy result — AX alone is not enough for media/fn guidance.
+        let decision = DockOverlayPermissionPolicy.decide(
             route: appState.settings.dock.overlayKeyRoute,
             accessibilityTrusted: accessibilityTrusted,
             tapCreationFailed: tapCreationFailed,
@@ -332,6 +367,8 @@ struct DockOverlaySettingsSection: View {
                 appState.settings.dock.overlayHotKey
             )
         )
+        permissionDecision = decision
+        DockOverlaySettingsTesting.lastPermissionDecision = decision
     }
 
     private static func message(for result: DockOverlayChordValidation) -> String {
@@ -365,4 +402,11 @@ enum DockOverlayChordRecorderTesting {
 enum DockOverlaySettingsTesting {
     static var startRecording: (() -> Void)?
     static var restoreDefault: (() -> Void)?
+    static var recheckPermissions: (() -> Void)?
+    /// Optional stand-in so tests can assert the input-monitoring button action without TCC.
+    static var openInputMonitoring: (() -> Void)?
+    static var openInputMonitoringCount = 0
+    static var openAccessibilitySettingsCount = 0
+    static var recheckPermissionCount = 0
+    static var lastPermissionDecision: DockOverlayPermissionDecision?
 }
