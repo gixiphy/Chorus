@@ -1,5 +1,7 @@
+import AppKit
 import ChorusCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import Chorus
 
@@ -151,12 +153,13 @@ struct SystemMonitorStoreTests {
     }
 
     @Test func openingDetailDoesNotBlankNetwork() async {
+        // Status-item metrics differ from panel metrics so opening detail changes the plan
+        // (no early-return). Status has network only; panel adds cpu → real reset + warmingUp.
         let (prefs, suite) = makePreferences(metrics: [.network, .cpu])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        // Status-item plan must include network so we can establish a value before detail opens.
         prefs.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
-            metrics: [.network, .cpu]
+            metrics: [.network]
         )
         let clock = MutableClock(0)
         let received = CounterBox(100)
@@ -177,7 +180,6 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: clock.value
         )
-        // Status-item plan only → warm then rate.
         store.statusItemVisibilityChanged(visible: true, occluded: false)
         for _ in 0..<500 {
             if store.snapshot != nil { break }
@@ -191,16 +193,130 @@ struct SystemMonitorStoreTests {
         }
         #expect(store.snapshot?.network != nil)
         let before = store.snapshot?.network
-        // Opening detail resets sampler; warming must keep the previous network value.
+        let beforeRate = before?.downBytesPerSecond
+        // Opening detail must change plan → reset → new warmingUp while retaining rate.
         store.statusItemDetailChanged(open: true)
+        var sawWarming = false
         for _ in 0..<500 {
             if store.snapshot?.states[.network] == SystemMonitorReadState.warmingUp {
+                sawWarming = true
                 break
             }
             try? await Task.sleep(for: .milliseconds(1))
         }
+        #expect(sawWarming)
         #expect(store.snapshot?.network == before)
         #expect(store.snapshot?.network != nil)
+        #expect(store.snapshot?.network?.downBytesPerSecond == beforeRate)
+
+        // Formal summary: retained rate is shown, not「取樣中…」.
+        let view = SystemMonitorDetailView(
+            enabled: true,
+            sectionExpanded: true,
+            metrics: [.network],
+            snapshot: store.snapshot,
+            panelExpanded: .constant([.network]),
+            smcEnabled: false,
+            smcUnavailable: false,
+            smcUnavailableReason: nil,
+            showPeerSummaries: false,
+            peers: [],
+            onOpenSettings: {},
+            showsFooter: false
+        )
+        let hosting = NSHostingView(rootView: view)
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 360, height: 200)
+        )
+        defer { window.close() }
+        let headline = AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "monitor-headline-network",
+            in: hosting
+        )
+        let expectedRate = SystemMonitorFormatting.rate(beforeRate ?? 0)
+        #expect(headline == expectedRate)
+        #expect(headline != "取樣中…")
+    }
+
+    @Test func memoryPressurePrefersDispatchEventOverSysctl() async {
+        MemoryPressureMonitor.shared.resetForTesting()
+        defer { MemoryPressureMonitor.shared.resetForTesting() }
+
+        let (prefs, suite) = makePreferences(metrics: [.memory])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.memory]
+        )
+        // Sysctl reports normal; Dispatch event reports critical — snapshot must show critical.
+        let sampler = SystemMonitorSampler(
+            now: { 0 },
+            memoryReadHook: {
+                MemoryUsage(
+                    totalBytes: 100,
+                    usedBytes: 40,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0,
+                    pressure: .normal,
+                    availablePercent: 59
+                )
+            },
+            memoryPressureReader: SystemMemoryPressureReader(readHook: {
+                SystemMemoryPressureReading(level: .normal, availablePercent: 59)
+            })
+        )
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        MemoryPressureMonitor.shared.report(.critical)
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+        for _ in 0..<500 {
+            if store.snapshot?.memory?.pressure != nil { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.memory?.pressure == .critical)
+    }
+
+    @Test func memoryPressureNilWhenSysctlFailsAndNoEvent() async {
+        MemoryPressureMonitor.shared.resetForTesting()
+        defer { MemoryPressureMonitor.shared.resetForTesting() }
+
+        let (prefs, suite) = makePreferences(metrics: [.memory])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.memory]
+        )
+        let sampler = SystemMonitorSampler(
+            now: { 0 },
+            memoryReadHook: {
+                MemoryUsage(
+                    totalBytes: 100,
+                    usedBytes: 40,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0
+                )
+            },
+            memoryPressureReader: SystemMemoryPressureReader(readHook: { nil })
+        )
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { _ in try await Task.sleep(for: .seconds(60)) },
+            now: { 0 }
+        )
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+        for _ in 0..<500 {
+            if store.snapshot?.memory != nil { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.memory != nil)
+        #expect(store.snapshot?.memory?.pressure == nil)
     }
 
     @Test func disabledDoesNotSampleWhenMenuOpens() async {

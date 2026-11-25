@@ -439,6 +439,13 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         Self.clearResolvedState(&states, for: .batteryHealth, field: partial.batteryHealth)
         Self.clearResolvedState(&states, for: .processes, field: partial.processes)
         Self.clearResolvedState(&states, for: .wifiSignal, field: partial.wifi)
+        // Sticky unavailables coexist with sentinel samples (.unsupported / no battery).
+        for (metric, state) in partial.states {
+            if case .unavailable(let reason) = state,
+               reason == .gpuNotExposed || reason == .noInternalBattery {
+                states[metric] = state
+            }
+        }
         next.states = states
         return next
     }

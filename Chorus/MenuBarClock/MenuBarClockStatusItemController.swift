@@ -33,7 +33,9 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
     private var detailOpen = false
     private var isObserving = false
     private var notificationObservers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var calendarModel = MenuBarCalendarModel()
+    private var onOpenGeneralSettings: () -> Void = {}
 
     var statusHandleForTesting: StatusItemHandle? { handle }
 
@@ -46,8 +48,13 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         super.init()
     }
 
-    func attach(preferences: MenuBarClockPreferences, clock: (any MenuBarClockClock)? = nil) {
+    func attach(
+        preferences: MenuBarClockPreferences,
+        clock: (any MenuBarClockClock)? = nil,
+        onOpenGeneralSettings: @escaping () -> Void = {}
+    ) {
         self.preferences = preferences
+        self.onOpenGeneralSettings = onOpenGeneralSettings
         if let clock {
             self.clock = clock
         }
@@ -68,6 +75,16 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
 
     func popoverContentViewForTesting() -> NSView? {
         popover?.contentViewController?.view
+    }
+
+    /// Test seam: pin the `.system` week-rule calendar (firstWeekday etc.).
+    func setSystemCalendarOverrideForTesting(_ calendar: Calendar?) {
+        calendarModel.systemCalendarOverride = calendar
+    }
+
+    /// Test seam: invoke the formal settings-link callback.
+    func openGeneralSettingsForTesting() {
+        onOpenGeneralSettings()
     }
 
     private func observePreferences() {
@@ -123,12 +140,7 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             settings: settings,
             onOpenSettings: { [weak self] in
                 self?.closePopover()
-                NSApp.activate(ignoringOtherApps: true)
-                if #available(macOS 14.0, *) {
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                } else {
-                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-                }
+                self?.onOpenGeneralSettings()
             }
         )
         let hostingView = NSHostingView(rootView: root)
@@ -190,31 +202,49 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         tickerTask = nil
     }
 
+    private func handleImmediateRefreshNotification() {
+        refreshTitleImmediately()
+        restartTicker()
+        if let preferences {
+            calendarModel.noteDayChanged(
+                settings: preferences.settings,
+                now: clock.now()
+            )
+        }
+    }
+
     private func installNotifications() {
-        guard notificationObservers.isEmpty else { return }
-        let center = NotificationCenter.default
-        let names: [Notification.Name] = [
+        guard notificationObservers.isEmpty, workspaceObservers.isEmpty else { return }
+        let defaultCenter = NotificationCenter.default
+        let defaultNames: [Notification.Name] = [
             NSNotification.Name.NSSystemClockDidChange,
             .NSSystemTimeZoneDidChange,
             .NSCalendarDayChanged,
             NSLocale.currentLocaleDidChangeNotification,
-            NSWorkspace.didWakeNotification,
         ]
-        for name in names {
-            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        for name in defaultNames {
+            let observer = defaultCenter.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
                 Task { @MainActor in
-                    self?.refreshTitleImmediately()
-                    self?.restartTicker()
-                    if let self, let preferences = self.preferences {
-                        self.calendarModel.noteDayChanged(
-                            settings: preferences.settings,
-                            now: self.clock.now()
-                        )
-                    }
+                    self?.handleImmediateRefreshNotification()
                 }
             }
             notificationObservers.append(observer)
         }
+        // Sleep/wake must use the workspace notification center (not .default).
+        let wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleImmediateRefreshNotification()
+            }
+        }
+        workspaceObservers.append(wakeObserver)
     }
 
     func popoverDidClose(_ notification: Notification) {

@@ -401,9 +401,11 @@ struct MenuBarExtrasVisibilityTests {
         var sink: ChorusRenderProbeSink
         var state: AppState
         var body: some View {
+            // Must host the formal General settings tab — removing the Section from
+            // GeneralSettingsTab must fail this suite.
             ChorusRenderProbeHost(
                 sink: sink,
-                content: Form { MenuBarClockSettingsSection() }.environment(state)
+                content: Form { GeneralSettingsTab() }.environment(state)
             )
         }
     }

@@ -170,6 +170,36 @@ enum AccessibilityRenderProbe {
         return false
     }
 
+    /// Deliver a keyDown to the formal key-catcher (or first responder) in `root`.
+    @discardableResult
+    static func sendKeyDown(keyCode: UInt16, in root: NSView) -> Bool {
+        var catcher: NSView?
+        walk(root) { element in
+            guard catcher == nil,
+                  let view = element as? NSView,
+                  identifier(of: view) == "menubar-calendar-key-catcher"
+            else { return }
+            catcher = view
+        }
+        let target = catcher ?? root
+        guard let window = target.window ?? root.window else { return false }
+        window.makeFirstResponder(target)
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "",
+            charactersIgnoringModifiers: "",
+            isARepeat: false,
+            keyCode: keyCode
+        ) else { return false }
+        target.keyDown(with: event)
+        return true
+    }
+
     /// Press the accessibility element with identifier `id` via `accessibilityPerformPress()`.
     @discardableResult
     static func press(identifier id: String, in root: NSView) -> Bool {

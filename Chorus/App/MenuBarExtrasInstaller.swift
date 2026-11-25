@@ -72,7 +72,8 @@ final class MenuBarExtrasInstaller {
         isPrimaryInstance: Bool,
         onOpenDockSettings: @escaping () -> Void,
         onRediscover: @escaping () -> Void,
-        clockPreferences: MenuBarClockPreferences
+        clockPreferences: MenuBarClockPreferences,
+        onOpenGeneralSettings: @escaping () -> Void = {}
     ) {
         monitorController.attach(store: store, preferences: preferences, peerProvider: peerProvider)
         touchBarController.attach(
@@ -81,7 +82,10 @@ final class MenuBarExtrasInstaller {
             onOpenSettings: onOpenDockSettings,
             onRediscover: onRediscover
         )
-        clockController.attach(preferences: clockPreferences)
+        clockController.attach(
+            preferences: clockPreferences,
+            onOpenGeneralSettings: onOpenGeneralSettings
+        )
     }
 
     /// Synchronous re-evaluation for settings bindings and tests.

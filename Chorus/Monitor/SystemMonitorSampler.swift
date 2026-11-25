@@ -104,6 +104,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         wifiReadHook: (@Sendable () -> WiFiSignal?)? = nil,
         smcSampleHook: (@Sendable () async -> SystemMonitorSMCStatus?)? = nil,
         taskCountsReadHook: (@Sendable () -> SystemTaskCounts?)? = nil,
+        threadCountReader: SystemThreadCountReader = SystemThreadCountReader(),
+        memoryReader: SystemMemoryReader = SystemMemoryReader(),
+        memoryPressureReader: SystemMemoryPressureReader = SystemMemoryPressureReader(),
         smcSession: SMCSensorSession = SMCSensorSession(),
         assertionsEnabled: Bool = true
     ) {
@@ -111,7 +114,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.cpuReader = SystemCPUReader()
         self.networkReader = SystemNetworkReader()
         self.gpuReader = SystemGPUReader()
-        self.memoryReader = SystemMemoryReader()
+        self.memoryReader = memoryReader
         self.diskReader = SystemDiskReader()
         self.batteryReader = BatteryDetailReader()
         self.coreLoadReader = SystemCoreLoadReader()
@@ -119,8 +122,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.batteryHealthReader = BatteryHealthReader()
         self.processReader = SystemProcessReader()
         self.wifiReader = WiFiSignalReader()
-        self.threadCountReader = SystemThreadCountReader()
-        self.memoryPressureReader = SystemMemoryPressureReader()
+        self.threadCountReader = threadCountReader
+        self.memoryPressureReader = memoryPressureReader
         self.cpuReadHook = cpuReadHook
         self.networkReadHook = networkReadHook
         self.gpuReadHook = gpuReadHook
@@ -234,12 +237,19 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                     partial.diskIO = .sampled(value)
                 }
             }
-            if request.metrics.contains(.cpu) || request.metrics.contains(.processes) {
-                let counts: SystemTaskCounts? =
-                    if let taskCountsReadHook { taskCountsReadHook() }
-                    else { threadCountReader.read() }
-                partial.taskCounts = .sampled(counts)
-            }
+        }
+
+        // Task counts come from PROCESSOR_SET_LOAD_INFO. Read on .fast (cpu/processes)
+        // or when only the processes source is due (no other fast consumer).
+        let wantsTaskCounts =
+            request.metrics.contains(.cpu) || request.metrics.contains(.processes)
+        let canReadTaskCounts =
+            request.sources.contains(.fast) || request.sources.contains(.processes)
+        if wantsTaskCounts, canReadTaskCounts {
+            let counts: SystemTaskCounts? =
+                if let taskCountsReadHook { taskCountsReadHook() }
+                else { threadCountReader.read() }
+            partial.taskCounts = .sampled(counts)
         }
 
         if request.sources.contains(.power),

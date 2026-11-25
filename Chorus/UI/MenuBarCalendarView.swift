@@ -9,6 +9,8 @@ final class MenuBarCalendarModel {
     var displayed: MenuBarCalendarMonth
     var weeks: [MenuBarCalendarWeek] = []
     var weekdaySymbols: [String] = []
+    /// When set, `.system` week rule uses this calendar instead of autoupdatingCurrent.
+    var systemCalendarOverride: Calendar?
     private var today: Date
     private var weekRule: MenuBarClockSettings.WeekRule
 
@@ -18,7 +20,7 @@ final class MenuBarCalendarModel {
     ) {
         self.today = now
         self.weekRule = weekRule
-        let calendar = MenuBarCalendarGrid.calendar(for: weekRule)
+        let calendar = Self.calendar(for: weekRule, override: nil)
         self.displayed = MenuBarCalendarMonth(
             year: calendar.component(.year, from: now),
             month: calendar.component(.month, from: now)
@@ -29,7 +31,7 @@ final class MenuBarCalendarModel {
     func resetToToday(settings: MenuBarClockSettings, now: Date) {
         today = now
         weekRule = settings.weekRule
-        let calendar = MenuBarCalendarGrid.calendar(for: weekRule)
+        let calendar = activeCalendar()
         displayed = MenuBarCalendarMonth(
             year: calendar.component(.year, from: now),
             month: calendar.component(.month, from: now)
@@ -40,23 +42,23 @@ final class MenuBarCalendarModel {
     func noteDayChanged(settings: MenuBarClockSettings, now: Date) {
         today = now
         weekRule = settings.weekRule
-        rebuild(calendar: MenuBarCalendarGrid.calendar(for: weekRule))
+        rebuild(calendar: activeCalendar())
     }
 
     func goPrev() {
-        let calendar = MenuBarCalendarGrid.calendar(for: weekRule)
+        let calendar = activeCalendar()
         displayed = displayed.shifted(by: -1, calendar: calendar)
         rebuild(calendar: calendar)
     }
 
     func goNext() {
-        let calendar = MenuBarCalendarGrid.calendar(for: weekRule)
+        let calendar = activeCalendar()
         displayed = displayed.shifted(by: 1, calendar: calendar)
         rebuild(calendar: calendar)
     }
 
     func goToday() {
-        let calendar = MenuBarCalendarGrid.calendar(for: weekRule)
+        let calendar = activeCalendar()
         displayed = MenuBarCalendarMonth(
             year: calendar.component(.year, from: today),
             month: calendar.component(.month, from: today)
@@ -69,13 +71,29 @@ final class MenuBarCalendarModel {
     }
 
     var footerText: String {
-        let calendar = MenuBarCalendarGrid.calendar(for: weekRule)
+        let calendar = activeCalendar()
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_Hant_TW")
         formatter.dateFormat = "y年M月d日 EEEE"
         let dateText = formatter.string(from: today)
         let week = calendar.component(.weekOfYear, from: today)
         return "\(dateText) · 第 \(week) 週"
+    }
+
+    private func activeCalendar() -> Calendar {
+        Self.calendar(for: weekRule, override: systemCalendarOverride)
+    }
+
+    private static func calendar(
+        for rule: MenuBarClockSettings.WeekRule,
+        override: Calendar?
+    ) -> Calendar {
+        switch rule {
+        case .system:
+            return override ?? MenuBarCalendarGrid.calendar(for: .system)
+        case .iso8601:
+            return MenuBarCalendarGrid.calendar(for: .iso8601)
+        }
     }
 
     private func rebuild(calendar: Calendar) {
@@ -101,6 +119,12 @@ struct MenuBarCalendarView: View {
         }
         .padding(12)
         .frame(width: 280, height: 300, alignment: .topLeading)
+        .background {
+            MenuBarCalendarKeyCatcher(
+                onLeft: { model.goPrev() },
+                onRight: { model.goNext() }
+            )
+        }
     }
 
     private var header: some View {
@@ -174,11 +198,69 @@ struct MenuBarCalendarView: View {
             Text(model.footerText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Button("日期與時間設定…") {
+            MenuBarCalendarButton(
+                title: "日期與時間設定…",
+                identifier: "menubar-calendar-open-settings"
+            ) {
                 onOpenSettings()
             }
-            .buttonStyle(.link)
-            .font(.caption)
+        }
+    }
+}
+
+/// Accepts ←/→ so tests can deliver key events to the formal calendar view.
+private struct MenuBarCalendarKeyCatcher: NSViewRepresentable {
+    var onLeft: () -> Void
+    var onRight: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onLeft: onLeft, onRight: onRight)
+    }
+
+    func makeNSView(context: Context) -> KeyView {
+        let view = KeyView()
+        view.coordinator = context.coordinator
+        view.setAccessibilityIdentifier("menubar-calendar-key-catcher")
+        DispatchQueue.main.async {
+            view.window?.makeFirstResponder(view)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: KeyView, context: Context) {
+        context.coordinator.onLeft = onLeft
+        context.coordinator.onRight = onRight
+        nsView.coordinator = context.coordinator
+    }
+
+    final class Coordinator {
+        var onLeft: () -> Void
+        var onRight: () -> Void
+        init(onLeft: @escaping () -> Void, onRight: @escaping () -> Void) {
+            self.onLeft = onLeft
+            self.onRight = onRight
+        }
+    }
+
+    final class KeyView: NSView {
+        var coordinator: Coordinator?
+
+        override var acceptsFirstResponder: Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+
+        override func keyDown(with event: NSEvent) {
+            switch event.keyCode {
+            case 123: // left arrow
+                coordinator?.onLeft()
+            case 124: // right arrow
+                coordinator?.onRight()
+            default:
+                super.keyDown(with: event)
+            }
         }
     }
 }
@@ -254,40 +336,81 @@ private struct MenuBarCalendarLabel: NSViewRepresentable {
     }
 }
 
+/// Day cell with a solid circular fill for today (plan §3.2), AX value「今天」.
 private struct MenuBarCalendarDayCell: NSViewRepresentable {
     var day: Int
     var identifier: String
     var isToday: Bool
     var isInDisplayedMonth: Bool
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(labelWithString: "\(day)")
-        field.alignment = .center
-        field.setAccessibilityIdentifier(identifier)
-        apply(field)
-        return field
+    func makeNSView(context: Context) -> DayCellView {
+        let view = DayCellView()
+        view.apply(day: day, identifier: identifier, isToday: isToday, isInDisplayedMonth: isInDisplayedMonth)
+        return view
     }
 
-    func updateNSView(_ nsView: NSTextField, context: Context) {
-        nsView.stringValue = "\(day)"
-        nsView.setAccessibilityIdentifier(identifier)
-        apply(nsView)
+    func updateNSView(_ nsView: DayCellView, context: Context) {
+        nsView.apply(day: day, identifier: identifier, isToday: isToday, isInDisplayedMonth: isInDisplayedMonth)
     }
 
-    private func apply(_ field: NSTextField) {
-        field.font = isToday
-            ? NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
-            : NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        if isToday {
-            field.textColor = .white
-            field.drawsBackground = true
-            field.backgroundColor = .controlAccentColor
-            field.setAccessibilityValue("今天")
-        } else {
-            field.drawsBackground = false
-            field.backgroundColor = .clear
-            field.textColor = isInDisplayedMonth ? .labelColor : .tertiaryLabelColor
-            field.setAccessibilityValue(nil)
+    final class DayCellView: NSView {
+        private let label = NSTextField(labelWithString: "")
+        private var isToday = false
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            label.alignment = .center
+            label.isBezeled = false
+            label.drawsBackground = false
+            label.isEditable = false
+            label.isSelectable = false
+            label.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: centerYAnchor),
+                widthAnchor.constraint(equalToConstant: 28),
+                heightAnchor.constraint(equalToConstant: 28),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard isToday else { return }
+            let side = min(bounds.width, bounds.height) - 2
+            let rect = NSRect(
+                x: (bounds.width - side) / 2,
+                y: (bounds.height - side) / 2,
+                width: side,
+                height: side
+            )
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
+
+        func apply(
+            day: Int,
+            identifier: String,
+            isToday: Bool,
+            isInDisplayedMonth: Bool
+        ) {
+            self.isToday = isToday
+            label.stringValue = "\(day)"
+            label.font = isToday
+                ? NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
+                : NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            label.textColor = isToday
+                ? .white
+                : (isInDisplayedMonth ? .labelColor : .tertiaryLabelColor)
+            setAccessibilityIdentifier(identifier)
+            setAccessibilityRole(.staticText)
+            setAccessibilityValue(isToday ? "今天" : nil)
+            setAccessibilityTitle("\(day)")
+            needsDisplay = true
         }
     }
 }

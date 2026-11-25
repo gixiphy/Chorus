@@ -8,7 +8,20 @@ struct SystemMemoryPressureReading: Sendable, Equatable {
 }
 
 struct SystemMemoryPressureReader: Sendable {
+    private let readHook: (@Sendable () -> SystemMemoryPressureReading?)?
+
+    init(readHook: (@Sendable () -> SystemMemoryPressureReading?)? = nil) {
+        self.readHook = readHook
+    }
+
     func read() -> SystemMemoryPressureReading? {
+        if let readHook {
+            return readHook()
+        }
+        return Self.readLive()
+    }
+
+    private static func readLive() -> SystemMemoryPressureReading? {
         var pressure: Int32 = 0
         var size = MemoryLayout<Int32>.size
         let status = sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &size, nil, 0)

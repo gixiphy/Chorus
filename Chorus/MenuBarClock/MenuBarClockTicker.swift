@@ -34,6 +34,11 @@ final class ManualMenuBarClockClock: MenuBarClockClock {
         resumeWaiters()
     }
 
+    /// Move `now` without waking sleepers — used to assert wake-notification refresh.
+    func setNowSilently(_ date: Date) {
+        current = date
+    }
+
     func sleep(until date: Date) async throws {
         if current >= date { return }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in

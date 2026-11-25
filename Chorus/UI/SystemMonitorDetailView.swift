@@ -470,7 +470,13 @@ extension SystemMonitorDetailView {
     private func headline(for module: SystemMonitorMetric) -> String {
         if let state = snapshot?.states[module] {
             switch module {
-            case .network, .gpu, .battery, .memory:
+            case .network:
+                // Retained rate wins over warmingUp; only never-sampled shows「取樣中…」.
+                if case .warmingUp = state, let network = snapshot?.network {
+                    return SystemMonitorFormatting.rate(network.downBytesPerSecond)
+                }
+                return SystemMonitorPlainText.text(for: state, metric: module)
+            case .gpu, .battery, .memory:
                 return SystemMonitorPlainText.text(for: state, metric: module)
             default:
                 break
@@ -526,8 +532,8 @@ extension SystemMonitorDetailView {
             if let tasks = snapshot?.taskCounts?.tasks {
                 return Self.integerString(tasks)
             }
-            return snapshot?.processes.map { "\($0.count)" }
-                ?? SystemMonitorPlainText.text(for: .warmingUp, metric: .processes)
+            // Never fall back to Top-list length when taskCounts is missing.
+            return SystemMonitorPlainText.text(for: .warmingUp, metric: .processes)
         default:
             return SystemMonitorPlainText.text(for: .warmingUp, metric: module)
         }

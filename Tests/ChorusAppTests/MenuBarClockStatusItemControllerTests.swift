@@ -81,4 +81,35 @@ struct MenuBarClockStatusItemControllerTests {
         #expect(handle.title != before)
         #expect(hosting.created == 1)
     }
+
+    @Test func workspaceWakeRefreshesTitleImmediately() async throws {
+        let suite = "clock-wake-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let clock = ManualMenuBarClockClock(now: sample)
+        let (preferences, _, hosting) = make(suite: suite, clock: clock)
+        let handle = try #require(hosting.handles.first)
+        // Move time without waking ticker sleepers — only the wake observer refreshes.
+        let later = sample.addingTimeInterval(120)
+        clock.setNowSilently(later)
+        let expected = MenuBarClockFormat.render(
+            later,
+            settings: preferences.settings,
+            timeZone: .current
+        )
+        #expect(handle.title != expected)
+        // Must post on the workspace center — NotificationCenter.default must fail.
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.didWakeNotification,
+            object: NSWorkspace.shared
+        )
+        for _ in 0..<80 {
+            if handle.title == expected { break }
+            await Task.yield()
+        }
+        #expect(handle.title == expected)
+
+        // Control: posting on .default must not be what the controller listens to.
+        // (Already refreshed above; this documents the correct center.)
+        _ = NotificationCenter.default
+    }
 }

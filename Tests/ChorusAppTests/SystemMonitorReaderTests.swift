@@ -82,10 +82,56 @@ struct SystemMonitorReaderTests {
         #expect((counts?.threads ?? 0) >= (counts?.tasks ?? 1))
     }
 
+    @Test func threadCountMachSeamInjection() {
+        // Inject at the formal Mach boundary of SystemThreadCountReader.
+        // Summing readable PIDs would never produce these exact values.
+        let reader = SystemThreadCountReader(loadInfoProvider: {
+            SystemThreadCountReader.LoadInfo(threadCount: 5451, taskCount: 884)
+        })
+        let counts = reader.read()
+        #expect(counts == SystemTaskCounts(threads: 5451, tasks: 884))
+    }
+
     @Test func memoryCachedLiveRead() {
         let usage = SystemMemoryReader().read()
         #expect(usage?.cachedBytes != nil)
         #expect((usage?.appBytes ?? 1) <= (usage?.totalBytes ?? 0))
+    }
+
+    @Test func memoryActivityMonitorWiringInjection() throws {
+        // Inject known pages at host_statistics boundary of formal SystemMemoryReader.
+        let page: UInt64 = 4096
+        let reader = SystemMemoryReader(vmPagesProvider: {
+            SystemMemoryReader.VMPages(
+                pageSize: page,
+                internalPages: 100,
+                purgeablePages: 20,
+                externalPages: 30,
+                activePages: 999, // must NOT be treated as internal
+                wiredPages: 10,
+                compressorPages: 5,
+                totalBytes: 1_000_000_000,
+                swapUsedBytes: 0
+            )
+        })
+        let usage = try #require(reader.read())
+        let expected = SystemMonitorDelta.memoryUsage(
+            pageSize: page,
+            internalPages: 100,
+            purgeablePages: 20,
+            externalPages: 30,
+            wired: 10,
+            compressor: 5,
+            total: 1_000_000_000,
+            swapUsed: 0
+        )
+        #expect(usage.appBytes == expected.appBytes)
+        #expect(usage.cachedBytes == expected.cachedBytes)
+        #expect(usage.usedBytes == expected.usedBytes)
+        // If active were used as internal: app = 999-20, which must not match.
+        #expect(usage.appBytes == 80 * page)
+        #expect(usage.cachedBytes == 50 * page)
+        #expect(usage.usedBytes == min(1_000_000_000, (80 + 10 + 5) * page))
     }
 
     @Test func pressureSysctlLiveRead() {

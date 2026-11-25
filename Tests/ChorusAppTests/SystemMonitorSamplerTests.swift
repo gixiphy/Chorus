@@ -416,6 +416,81 @@ struct SystemMonitorSamplerTests {
         }
     }
 
+    @Test func machSeamThreadCountsReachFormalSampler() async {
+        // Inject at SystemThreadCountReader Mach boundary; formal sampler keeps that reader.
+        let reader = SystemThreadCountReader(loadInfoProvider: {
+            SystemThreadCountReader.LoadInfo(threadCount: 4242, taskCount: 777)
+        })
+        let sampler = SystemMonitorSampler(
+            now: { 0 },
+            threadCountReader: reader
+        )
+        let partial = await sampler.sample(request(
+            sources: [.fast],
+            metrics: [.cpu],
+            periods: [.fast: 2]
+        ))
+        #expect(partial.taskCounts == .sampled(SystemTaskCounts(threads: 4242, tasks: 777)))
+    }
+
+    @Test func machSeamMemoryWiringReachFormalSampler() async {
+        let page: UInt64 = 4096
+        let memoryReader = SystemMemoryReader(vmPagesProvider: {
+            SystemMemoryReader.VMPages(
+                pageSize: page,
+                internalPages: 100,
+                purgeablePages: 20,
+                externalPages: 30,
+                activePages: 999,
+                wiredPages: 10,
+                compressorPages: 5,
+                totalBytes: 1_000_000_000,
+                swapUsedBytes: 0
+            )
+        })
+        let sampler = SystemMonitorSampler(
+            now: { 0 },
+            memoryReader: memoryReader,
+            memoryPressureReader: SystemMemoryPressureReader(readHook: { nil })
+        )
+        let partial = await sampler.sample(request(
+            sources: [.fast],
+            metrics: [.memory],
+            periods: [.fast: 2]
+        ))
+        guard case .sampled(let memory?) = partial.memory else {
+            Issue.record("expected memory sample")
+            return
+        }
+        #expect(memory.appBytes == 80 * page)
+        #expect(memory.cachedBytes == 50 * page)
+        #expect(memory.usedBytes == (80 + 10 + 5) * page)
+    }
+
+    @Test func processesOnlyRequestReadsTaskCount() async {
+        let reader = SystemThreadCountReader(loadInfoProvider: {
+            SystemThreadCountReader.LoadInfo(threadCount: 3000, taskCount: 512)
+        })
+        let sampler = SystemMonitorSampler(
+            now: { 0 },
+            processReadHook: {
+                [
+                    1: (cpuNanos: 1_000, name: "a"),
+                    2: (cpuNanos: 2_000, name: "b"),
+                ]
+            },
+            threadCountReader: reader
+        )
+        // Request only .processes — no .fast / .cpu consumer.
+        let partial = await sampler.sample(request(
+            sources: [.processes],
+            metrics: [.processes],
+            interval: .one,
+            periods: [.processes: 3]
+        ))
+        #expect(partial.taskCounts == .sampled(SystemTaskCounts(threads: 3000, tasks: 512)))
+    }
+
     @Test func warmingUpReportsStateNotNil() async {
         let clock = SteadyClock(values: [1])
         let sampler = SystemMonitorSampler(

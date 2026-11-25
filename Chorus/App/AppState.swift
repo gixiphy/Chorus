@@ -70,6 +70,9 @@ final class AppState {
     let dockOverlayController: DockOverlayController
     /// Settings sheet request from menu.
     var openDockSettingsRequested = false
+    var openGeneralSettingsRequested = false
+    /// Formal settings TabView selection — deep links (calendar footer, Dock) write here.
+    var settingsSelectedTab: SettingsTab = .general
 
     init(instance: InstanceConfig = .current) {
         // 最先開：啟動本身（列舉、iCloud Drive 探測）的停頓也要量得到
@@ -543,7 +546,17 @@ final class AppState {
             onRediscover: { [weak self] in
                 self?.refreshDockCapabilityProbe()
             },
-            clockPreferences: menuBarClockPreferences
+            clockPreferences: menuBarClockPreferences,
+            onOpenGeneralSettings: { [weak self] in
+                self?.settingsSelectedTab = .general
+                self?.openGeneralSettingsRequested = true
+                NSApp.activate(ignoringOtherApps: true)
+                if #available(macOS 14.0, *) {
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                } else {
+                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+                }
+            }
         )
         // Desktop widget (default off) — view-only NSPanel, no WidgetKit.
         if !underTestHost {

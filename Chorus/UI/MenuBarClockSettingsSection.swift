@@ -10,17 +10,13 @@ struct MenuBarClockSettingsSection: View {
         Section("選單列日期與時間") {
             Toggle(
                 "在選單列顯示日期與時間",
-                isOn: Binding(
-                    get: { preferences.settings.enabled },
-                    set: { enabled in
-                        preferences.settings.enabled = enabled
-                    }
-                )
+                isOn: enabledBinding(preferences: preferences)
             )
             .accessibilityIdentifier("menubar-clock-toggle")
             .task {
-                MenuBarClockToggleTesting.set = { enabled in
-                    preferences.settings.enabled = enabled
+                // Same Binding factory as the Toggle — emptying that setter fails the test.
+                MenuBarClockToggleTesting.set = { value in
+                    enabledBinding(preferences: preferences).wrappedValue = value
                 }
             }
             .onDisappear {
@@ -87,6 +83,15 @@ struct MenuBarClockSettingsSection: View {
                 Text("ISO 8601").tag(MenuBarClockSettings.WeekRule.iso8601)
             }
         }
+    }
+
+    private func enabledBinding(preferences: MenuBarClockPreferences) -> Binding<Bool> {
+        Binding(
+            get: { preferences.settings.enabled },
+            set: { enabled in
+                preferences.settings.enabled = enabled
+            }
+        )
     }
 
     private func boolBinding(

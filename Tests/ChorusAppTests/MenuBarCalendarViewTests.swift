@@ -11,7 +11,9 @@ struct MenuBarCalendarViewTests {
     private let sample = Date(timeIntervalSince1970: 1_795_586_709)
 
     private func openCalendar(
-        weekRule: MenuBarClockSettings.WeekRule = .iso8601
+        weekRule: MenuBarClockSettings.WeekRule = .iso8601,
+        systemCalendar: Calendar? = nil,
+        onOpenGeneralSettings: @escaping () -> Void = {}
     ) throws -> (
         controller: MenuBarClockStatusItemController,
         hosting: RecordingStatusHosting,
@@ -26,11 +28,17 @@ struct MenuBarCalendarViewTests {
         let clock = ManualMenuBarClockClock(now: sample)
         let hosting = RecordingStatusHosting(label: "clock") { _ in }
         let controller = MenuBarClockStatusItemController(hosting: hosting, clock: clock)
-        controller.attach(preferences: preferences, clock: clock)
+        if let systemCalendar {
+            controller.setSystemCalendarOverrideForTesting(systemCalendar)
+        }
+        controller.attach(
+            preferences: preferences,
+            clock: clock,
+            onOpenGeneralSettings: onOpenGeneralSettings
+        )
         let handle = try #require(hosting.handles.first)
         handle.performClick()
         let content = try #require(controller.popoverContentViewForTesting())
-        // Materialise AX tree the same way other formal UI tests do.
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 300, height: 360),
             styleMask: [.borderless],
@@ -46,6 +54,14 @@ struct MenuBarCalendarViewTests {
         return (controller, hosting, content, window, preferences)
     }
 
+    private func sundayFirstCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Taipei")!
+        calendar.firstWeekday = 1
+        calendar.minimumDaysInFirstWeek = 1
+        return calendar
+    }
+
     @Test func clickOpensCalendarForTodayMonth() throws {
         let opened = try openCalendar()
         defer { opened.window.close() }
@@ -58,6 +74,12 @@ struct MenuBarCalendarViewTests {
             "menubar-calendar-day-2026-11-25-today",
             in: opened.content
         ))
+        // Today must have solid circle + AX value「今天」, not just the id suffix.
+        let todayValue = AccessibilityRenderProbe.value(
+            forIdentifier: "menubar-calendar-day-2026-11-25-today",
+            in: opened.content
+        )
+        #expect(todayValue == "今天")
     }
 
     @Test func nextPrevButtonsChangeMonth() async throws {
@@ -110,7 +132,43 @@ struct MenuBarCalendarViewTests {
         ) == "2026年11月")
     }
 
+    @Test func arrowKeysChangeMonth() async throws {
+        let opened = try openCalendar()
+        defer { opened.window.close() }
+        #expect(AccessibilityRenderProbe.sendKeyDown(keyCode: 124, in: opened.content)) // →
+        opened.content.layoutSubtreeIfNeeded()
+        for _ in 0..<40 {
+            if AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "menubar-calendar-title",
+                in: opened.content
+            ) == "2026年12月" { break }
+            await Task.yield()
+            opened.content.layoutSubtreeIfNeeded()
+        }
+        #expect(AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "menubar-calendar-title",
+            in: opened.content
+        ) == "2026年12月")
+
+        #expect(AccessibilityRenderProbe.sendKeyDown(keyCode: 123, in: opened.content)) // ←
+        #expect(AccessibilityRenderProbe.sendKeyDown(keyCode: 123, in: opened.content))
+        opened.content.layoutSubtreeIfNeeded()
+        for _ in 0..<40 {
+            if AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "menubar-calendar-title",
+                in: opened.content
+            ) == "2026年10月" { break }
+            await Task.yield()
+            opened.content.layoutSubtreeIfNeeded()
+        }
+        #expect(AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "menubar-calendar-title",
+            in: opened.content
+        ) == "2026年10月")
+    }
+
     @Test func weekNumbersVisible() throws {
+        let isoExpected = ["44", "45", "46", "47", "48", "49"]
         let iso = try openCalendar(weekRule: .iso8601)
         defer { iso.window.close() }
         for row in 0..<6 {
@@ -118,17 +176,73 @@ struct MenuBarCalendarViewTests {
                 forIdentifier: "menubar-calendar-week-\(row)",
                 in: iso.content
             )
-            #expect(text != nil)
+            #expect(text == isoExpected[row], "ISO week row \(row) want \(isoExpected[row]) got \(String(describing: text))")
         }
-        #expect(AccessibilityRenderProbe.value(forIdentifier: "menubar-calendar-week-0", in: iso.content) == "44")
-        #expect(AccessibilityRenderProbe.value(forIdentifier: "menubar-calendar-week-5", in: iso.content) == "49")
 
-        let system = try openCalendar(weekRule: .system)
+        let systemExpected = ["45", "46", "47", "48", "49", "50"]
+        let system = try openCalendar(
+            weekRule: .system,
+            systemCalendar: sundayFirstCalendar()
+        )
         defer { system.window.close() }
-        #expect(AccessibilityRenderProbe.value(
-            forIdentifier: "menubar-calendar-week-0",
-            in: system.content
-        ) != nil)
+        for row in 0..<6 {
+            let text = AccessibilityRenderProbe.value(
+                forIdentifier: "menubar-calendar-week-\(row)",
+                in: system.content
+            )
+            #expect(
+                text == systemExpected[row],
+                "system week row \(row) want \(systemExpected[row]) got \(String(describing: text))"
+            )
+        }
+    }
+
+    @Test func settingsLinkSelectsGeneralTab() async throws {
+        // Formal AppState wiring: calendar footer must select the General tab.
+        let name = "cal-settings-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.settingsSelectedTab = .dock
+        let settingsHost = NSHostingView(rootView: SettingsView().environment(state))
+        let settingsWindow = AccessibilityRenderProbe.attachToWindow(
+            settingsHost,
+            size: CGSize(width: 720, height: 480)
+        )
+        defer { settingsWindow.close() }
+        #expect(state.settingsSelectedTab == .dock)
+
+        // Open calendar through the formal status-item controller already attached by AppState.
+        let controller = state.menuBarClockStatusItem
+        let clockHost = try #require(state.menuBarExtrasInstaller.recordingClockHosting)
+        #expect(clockHost.handles.count == 1)
+        // Pin sample "now" so the month title is stable; reopen via formal click.
+        controller.performClickForTesting()
+        let content = try #require(controller.popoverContentViewForTesting())
+        let calWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 360),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        calWindow.isReleasedWhenClosed = false
+        calWindow.alphaValue = 0
+        calWindow.contentView = content
+        calWindow.orderFrontRegardless()
+        content.layoutSubtreeIfNeeded()
+        defer { calWindow.close() }
+
+        #expect(AccessibilityRenderProbe.press(
+            identifier: "menubar-calendar-open-settings",
+            in: content
+        ))
+        for _ in 0..<80 {
+            if state.settingsSelectedTab == .general { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            settingsHost.layoutSubtreeIfNeeded()
+        }
+        #expect(state.settingsSelectedTab == .general)
     }
 
     @Test func reopenResetsToCurrentMonth() throws {

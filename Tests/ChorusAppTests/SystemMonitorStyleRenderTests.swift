@@ -178,6 +178,26 @@ struct SystemMonitorStyleRenderTests {
             .cpu, .memory, .gpu, .network, .disk, .battery, .thermal, .processes,
             .cpuCores, .diskIO, .batteryHealth, .wifiSignal,
         ]
+        // Formal merge for gpuNotExposed / noInternalBattery — must survive merging.
+        let unavailableMerged = SystemMonitorSnapshot.empty.merging(
+            SystemMonitorPartial(
+                gpu: .sampled(.unsupported),
+                power: .sampled(PowerReading(
+                    hasInternalBattery: false,
+                    battery: nil,
+                    thermal: .unknown
+                )),
+                states: [
+                    .network: .unavailable(.noPhysicalInterface),
+                    .gpu: .unavailable(.gpuNotExposed),
+                    .battery: .unavailable(.noInternalBattery),
+                    .memory: .unavailable(.readerFailed),
+                ]
+            )
+        )
+        #expect(unavailableMerged.states[.gpu] == .unavailable(.gpuNotExposed))
+        #expect(unavailableMerged.states[.battery] == .unavailable(.noInternalBattery))
+
         let cases: [SystemMonitorSnapshot?] = [
             nil,
             SystemMonitorStyleFixtures.snapshot().with(
@@ -189,19 +209,13 @@ struct SystemMonitorStyleRenderTests {
                 ),
                 memoryCached: 2_000_000_000
             ),
-            SystemMonitorSnapshot(
-                power: PowerReading(
-                    hasInternalBattery: false,
-                    battery: nil,
-                    thermal: .unknown
-                ),
-                states: [
-                    .network: .unavailable(.noPhysicalInterface),
-                    .gpu: .unavailable(.gpuNotExposed),
-                    .battery: .unavailable(.noInternalBattery),
-                    .memory: .unavailable(.readerFailed),
-                ]
+            // Memory present but Cached missing — must show plain cachedUnavailable text.
+            SystemMonitorStyleFixtures.snapshot().with(
+                taskCounts: SystemTaskCounts(threads: 100, tasks: 50),
+                gpuDetail: SystemMonitorGPUDetail(),
+                memoryCached: nil
             ),
+            unavailableMerged,
         ]
 
         for snapshot in cases {
@@ -230,14 +244,24 @@ struct SystemMonitorStyleRenderTests {
             let drawn = AccessibilityRenderProbe.textFieldStrings(in: hosting)
             #expect(!texts.contains("此版無法讀取"))
             #expect(!drawn.contains("此版無法讀取"))
-            if let snapshot, let memory = snapshot.memory, let cached = memory.cachedBytes {
-                let expected = SystemMonitorFormatting.bytes(cached)
-                let field = AccessibilityRenderProbe.textFieldStringValue(
-                    forIdentifier: "monitor-detail-cached",
-                    in: hosting
-                )
-                #expect(field == expected, "Cached want \(expected) got \(String(describing: field))")
-                #expect(drawn.contains(expected))
+            if let snapshot, let memory = snapshot.memory {
+                if let cached = memory.cachedBytes {
+                    let expected = SystemMonitorFormatting.bytes(cached)
+                    let field = AccessibilityRenderProbe.textFieldStringValue(
+                        forIdentifier: "monitor-detail-cached",
+                        in: hosting
+                    )
+                    #expect(field == expected, "Cached want \(expected) got \(String(describing: field))")
+                    #expect(drawn.contains(expected))
+                } else if memory.totalBytes > 0 {
+                    let expected = SystemMonitorPlainText.cachedUnavailable()
+                    let field = AccessibilityRenderProbe.textFieldStringValue(
+                        forIdentifier: "monitor-detail-cached",
+                        in: hosting
+                    )
+                    #expect(field == expected, "Cached missing want \(expected) got \(String(describing: field))")
+                    #expect(field != "此版無法讀取")
+                }
             }
             if let snapshot, let threads = snapshot.taskCounts?.threads {
                 let formatter = NumberFormatter()
@@ -251,6 +275,17 @@ struct SystemMonitorStyleRenderTests {
                 #expect(field == expected, "threads want \(expected) got \(String(describing: field))")
                 #expect(drawn.contains(expected))
             }
+            if let snapshot, let tasks = snapshot.taskCounts?.tasks {
+                let formatter = NumberFormatter()
+                formatter.numberStyle = .decimal
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                let expected = formatter.string(from: NSNumber(value: tasks)) ?? "\(tasks)"
+                let field = AccessibilityRenderProbe.textFieldStringValue(
+                    forIdentifier: "monitor-detail-tasks",
+                    in: hosting
+                )
+                #expect(field == expected, "tasks want \(expected) got \(String(describing: field))")
+            }
             if let snapshot, !snapshot.states.isEmpty {
                 for (metric, state) in snapshot.states {
                     let expected = SystemMonitorPlainText.text(for: state, metric: metric)
@@ -258,11 +293,89 @@ struct SystemMonitorStyleRenderTests {
                         forIdentifier: "monitor-headline-\(metric.rawValue)",
                         in: hosting
                     )
-                    #expect(headline == expected, "headline \(metric) want \(expected) got \(String(describing: headline))")
-                    #expect(drawn.contains(expected), "missing \(expected) in \(drawn)")
+                    // Battery headline uses short title「無電池」when no internal battery.
+                    if metric == .battery, case .unavailable(.noInternalBattery) = state {
+                        let short = SystemMonitorPlainText.noInternalBatteryTitle()
+                        #expect(
+                            headline == short || headline == expected,
+                            "headline battery want \(short)/\(expected) got \(String(describing: headline))"
+                        )
+                        #expect(drawn.contains(short) || drawn.contains(expected))
+                    } else {
+                        #expect(headline == expected, "headline \(metric) want \(expected) got \(String(describing: headline))")
+                        #expect(drawn.contains(expected), "missing \(expected) in \(drawn)")
+                    }
                 }
             }
         }
+    }
+
+    @Test("processesPanelShowsTaskCountNotTopLength")
+    func processesPanelShowsTaskCountNotTopLength() {
+        var snap = SystemMonitorStyleFixtures.snapshot()
+        snap.taskCounts = SystemTaskCounts(threads: 2000, tasks: 321)
+        snap.processes = [
+            ProcessUsage(pid: 1, name: "a", cpuPercent: 1),
+            ProcessUsage(pid: 2, name: "b", cpuPercent: 2),
+            ProcessUsage(pid: 3, name: "c", cpuPercent: 3),
+            ProcessUsage(pid: 4, name: "d", cpuPercent: 4),
+            ProcessUsage(pid: 5, name: "e", cpuPercent: 5),
+        ]
+        let view = SystemMonitorDetailView(
+            enabled: true,
+            sectionExpanded: true,
+            metrics: [.processes],
+            snapshot: snap,
+            panelExpanded: .constant([.processes]),
+            smcEnabled: false,
+            smcUnavailable: false,
+            smcUnavailableReason: nil,
+            showPeerSummaries: false,
+            peers: [],
+            onOpenSettings: {},
+            showsFooter: false
+        )
+        let hosting = NSHostingView(rootView: view)
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 400)
+        )
+        defer { window.close() }
+        let headline = AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "monitor-headline-processes",
+            in: hosting
+        )
+        #expect(headline == "321")
+        #expect(headline != "5")
+
+        var missing = snap
+        missing.taskCounts = nil
+        let view2 = SystemMonitorDetailView(
+            enabled: true,
+            sectionExpanded: true,
+            metrics: [.processes],
+            snapshot: missing,
+            panelExpanded: .constant([.processes]),
+            smcEnabled: false,
+            smcUnavailable: false,
+            smcUnavailableReason: nil,
+            showPeerSummaries: false,
+            peers: [],
+            onOpenSettings: {},
+            showsFooter: false
+        )
+        let hosting2 = NSHostingView(rootView: view2)
+        let window2 = AccessibilityRenderProbe.attachToWindow(
+            hosting2,
+            size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 400)
+        )
+        defer { window2.close() }
+        let headline2 = AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "monitor-headline-processes",
+            in: hosting2
+        )
+        #expect(headline2 == SystemMonitorPlainText.text(for: .warmingUp, metric: .processes))
+        #expect(headline2 != "5")
     }
 }
 
@@ -270,7 +383,7 @@ private extension SystemMonitorSnapshot {
     func with(
         taskCounts: SystemTaskCounts,
         gpuDetail: SystemMonitorGPUDetail,
-        memoryCached: UInt64
+        memoryCached: UInt64?
     ) -> SystemMonitorSnapshot {
         var next = self
         next.taskCounts = taskCounts

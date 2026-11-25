@@ -4,11 +4,10 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
-    /// Selected settings tab. Dock/Touch Bar uses a stable tag so menu/status-item can deep-link.
-    @State private var selectedTab: SettingsTab = .general
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        @Bindable var state = appState
+        TabView(selection: $state.settingsSelectedTab) {
             Tab("一般", systemImage: "gearshape", value: .general) {
                 GeneralSettingsTab()
             }
@@ -43,25 +42,37 @@ struct SettingsView: View {
         // 九個分頁；過窄會把後段擠進 » 溢出選單
         .frame(width: 720, height: 480)
         .environment(appState)
-        .onAppear { consumeDockSettingsRequest() }
+        .onAppear {
+            consumeDockSettingsRequest()
+            consumeGeneralSettingsRequest()
+        }
         .onChange(of: appState.openDockSettingsRequested) { _, requested in
             if requested { consumeDockSettingsRequest() }
+        }
+        .onChange(of: appState.openGeneralSettingsRequested) { _, requested in
+            if requested { consumeGeneralSettingsRequest() }
         }
     }
 
     private func consumeDockSettingsRequest() {
         guard appState.openDockSettingsRequested else { return }
-        selectedTab = .dock
+        appState.settingsSelectedTab = .dock
         appState.openDockSettingsRequested = false
+    }
+
+    private func consumeGeneralSettingsRequest() {
+        guard appState.openGeneralSettingsRequested else { return }
+        appState.settingsSelectedTab = .general
+        appState.openGeneralSettingsRequested = false
     }
 }
 
-private enum SettingsTab: Hashable {
+enum SettingsTab: Hashable {
     case general, display, audio, systemMonitor, dock
     case windowArrangement, sync, advisor, backup, diagnostics
 }
 
-private struct GeneralSettingsTab: View {
+struct GeneralSettingsTab: View {
     @Environment(AppState.self) private var appState
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 

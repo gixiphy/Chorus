@@ -20,4 +20,23 @@ struct SystemMonitorSnapshotWarmupTests {
         #expect(cleared.network?.downBytesPerSecond == 10)
         #expect(cleared.states[.network] == nil)
     }
+
+    @Test func stickyUnavailablesSurviveSentinelSamples() {
+        let merged = SystemMonitorSnapshot.empty.merging(SystemMonitorPartial(
+            gpu: .sampled(.unsupported),
+            power: .sampled(PowerReading(
+                hasInternalBattery: false,
+                battery: nil,
+                thermal: .unknown
+            )),
+            states: [
+                .gpu: .unavailable(.gpuNotExposed),
+                .battery: .unavailable(.noInternalBattery),
+            ]
+        ))
+        #expect(merged.states[.gpu] == .unavailable(.gpuNotExposed))
+        #expect(merged.states[.battery] == .unavailable(.noInternalBattery))
+        #expect(merged.gpu == .unsupported)
+        #expect(merged.power?.hasInternalBattery == false)
+    }
 }

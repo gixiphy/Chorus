@@ -189,17 +189,15 @@ final class SystemMonitorStore {
                         )
                         guard !Task.isCancelled, self.generation == token else { return }
                         var merged = (self.snapshot ?? .empty).merging(partial)
-                        // Prefer Dispatch memory-pressure events, then sysctl (already on
-                        // partial.memory), else leave nil.
+                        // Plan §1.3: Dispatch event → sysctl → nil.
+                        // Never fill governor's initial .normal when no event was received.
                         if var memory = merged.memory {
-                            let dispatchLevel = MemoryPressureMonitor.shared.level
-                            // Dispatch source may still be at default .normal before any event;
-                            // only override when the monitor has observed a real event OR
-                            // pressure is still nil (fill from Dispatch effective level).
-                            if memory.pressure == nil {
-                                memory.pressure = Self.mapPressure(dispatchLevel)
+                            if MemoryPressureMonitor.shared.hasReceivedEvent {
+                                memory.pressure = Self.mapPressure(
+                                    MemoryPressureMonitor.shared.level
+                                )
                             }
-                            // availablePercent stays from sysctl when sampler set it.
+                            // Else keep sampler/sysctl pressure, or leave nil.
                             merged.memory = memory
                         }
                         self.snapshot = merged

@@ -20,6 +20,8 @@ final class MemoryPressureMonitor: Sendable {
         var governor: MemoryPressureGovernor
         var source: DispatchSourceMemoryPressure?
         var ticker: DispatchSourceTimer?
+        /// True only after at least one Dispatch memory-pressure event (or test report).
+        var hasReceivedEvent = false
     }
 
     private let state: Mutex<State>
@@ -41,8 +43,22 @@ final class MemoryPressureMonitor: Sendable {
     /// 呼叫端依據的等級（含恢復期）。
     var level: Level { state.withLock { $0.governor.effective } }
 
+    /// Whether a real Dispatch event (or test `report`) has been observed.
+    /// Governor's initial `.normal` must not count as an event.
+    var hasReceivedEvent: Bool { state.withLock { $0.hasReceivedEvent } }
+
     /// critical：暫停自動背景工作、不啟動大型子行程。
     var blocksHeavyWork: Bool { level == .critical }
+
+    /// Test seam: restore a clean governor (no event, effective `.normal`).
+    func resetForTesting() {
+        state.withLock { state in
+            state.hasReceivedEvent = false
+            state.governor = MemoryPressureGovernor(recovery: state.governor.recovery)
+            state.ticker?.cancel()
+            state.ticker = nil
+        }
+    }
 
     /// 開始接收系統事件。重複呼叫無副作用。
     func start() {
@@ -63,7 +79,8 @@ final class MemoryPressureMonitor: Sendable {
     func report(_ level: Level) {
         let now = origin.duration(to: .now)
         let (changed, needsTicks) = state.withLock { state in
-            (state.governor.report(level, now: now), state.governor.needsTicks)
+            state.hasReceivedEvent = true
+            return (state.governor.report(level, now: now), state.governor.needsTicks)
         }
         if let changed { logTransition(to: changed) }
         if needsTicks { ensureTicker() }
