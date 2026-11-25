@@ -56,17 +56,19 @@ enum AccessibilityRenderProbe {
     }
 
     /// `stringValue` of an `NSTextField` that **itself** has accessibility
-    /// identifier `id`. Does not read child fields, other text fields, AX
-    /// title/label, or any tree-wide string match.
+    /// identifier `id`. Returns a value only when exactly one such field
+    /// exists; zero or duplicate identifiers yield `nil` so a later impostor
+    /// cannot overwrite the formal footer's text. Does not read child fields,
+    /// other text fields, AX title/label, or any tree-wide string match.
     static func textFieldStringValue(forIdentifier id: String, in root: NSView) -> String? {
-        var match: String?
+        var matches: [String] = []
         walk(root) { element in
             guard let field = element as? NSTextField else { return }
             guard identifier(of: field) == id else { return }
-            let value = field.stringValue
-            if !value.isEmpty { match = value }
+            matches.append(field.stringValue)
         }
-        return match
+        guard matches.count == 1 else { return nil }
+        return matches[0]
     }
 
     /// Drawn text for the identified control: only the matching `NSTextField`'s
