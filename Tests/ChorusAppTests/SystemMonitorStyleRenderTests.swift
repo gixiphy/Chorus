@@ -453,61 +453,94 @@ struct SystemMonitorStyleRenderTests {
         #expect(statusItem.popoverBoundSnapshotForTesting()?.states[.gpu]
             == .unavailable(.gpuNotExposed))
 
-        // Formal popover geometry — changing contentSize / removing sizingOptions fails.
+        // Formal popover width is a hard 320 — not compared only to panelWidth constant.
         let contentSize = try #require(statusItem.popoverContentSizeForTesting())
-        #expect(abs(contentSize.width - SystemMonitorPanelDesign.panelWidth) < 0.5)
-        #expect(hosting.sizingOptions.contains(.intrinsicContentSize))
+        #expect(abs(contentSize.width - 320) < 0.5)
+        #expect(contentSize.width == 320 || abs(contentSize.width - 320) < 0.5)
 
-        // Materialize the formal detail body at the popover width (not a 480pt bypass window).
-        let probe = NSHostingView(rootView: hosting.rootView.detailView)
+        // Explicit sizingOptions assignment must remain in product source (default
+        // .standardBounds already contains .intrinsicContentSize, so contains() alone
+        // is not enough). Geometry below is the acceptance criterion.
+        let controllerSource = try SourceText.load(
+            repoRelative: "Chorus/Monitor/SystemMonitorStatusItemController.swift"
+        )
+        let activeController = SourceText.withoutComments(controllerSource)
+        #expect(activeController.contains("hostingView.sizingOptions = [.intrinsicContentSize]"))
+        #expect(activeController.contains("width: SystemMonitorPanelDesign.panelWidth")
+            || activeController.contains("width: 320"))
+
+        // Measure formal SystemMonitorPopoverRoot (same root the popover hosts) —
+        // not `.detailView` alone, which misses root-level horizontal offset.
+        store.replaceSnapshotForTesting(
+            SystemMonitorSnapshot(
+                cpu: 12,
+                gpu: .unsupported,
+                memory: MemoryUsage(
+                    totalBytes: 16_000_000_000,
+                    usedBytes: 8_000_000_000,
+                    compressedBytes: 1_000_000_000,
+                    swapUsedBytes: 500_000_000,
+                    cachedBytes: 2_000_000_000
+                ),
+                network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
+                cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
+                states: [.gpu: .unavailable(.gpuNotExposed)]
+            )
+        )
+        let probe = NSHostingView(rootView: hosting.rootView)
         let window = AccessibilityRenderProbe.attachToWindow(
             probe,
-            size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 720)
+            size: CGSize(width: 320, height: 720)
         )
         defer { window.close() }
-        for _ in 0..<40 {
+        for _ in 0..<60 {
             probe.layoutSubtreeIfNeeded()
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
         }
 
-        let width = SystemMonitorPanelDesign.panelWidth
-        // Long GPU copy must appear in the measured formal tree (not formatter-only).
-        var sawLongGPU = false
-        var lastFields: [String] = []
-        var lastIds: [String] = []
-        for _ in 0..<60 {
+        let width: CGFloat = 320
+        // Long GPU copy must appear as the wrapping-note field and stay inside 320.
+        // Substring / headline-only fallbacks are not enough.
+        var gpuNote: String?
+        for _ in 0..<80 {
             probe.layoutSubtreeIfNeeded()
-            lastFields = AccessibilityRenderProbe.textFieldStrings(in: probe)
-            lastIds = AccessibilityRenderProbe.identifiers(in: probe).sorted()
-            if AccessibilityRenderProbe.textFieldStringValue(
+            gpuNote = AccessibilityRenderProbe.textFieldStringValue(
                 forIdentifier: "monitor-detail-wrapping-note",
                 in: probe
-            ) == longGPU {
-                sawLongGPU = true
-                break
-            }
-            let headline = AccessibilityRenderProbe.textFieldStringValue(
-                forIdentifier: "monitor-headline-gpu",
-                in: probe
             )
-            if headline == longGPU || (headline?.contains("顯示卡") == true) {
-                sawLongGPU = true
-                break
-            }
-            if lastFields.contains(where: { $0.contains("顯示卡") || $0 == longGPU }) {
-                sawLongGPU = true
-                break
-            }
+            if gpuNote == longGPU { break }
+            // Re-assert fixture — live sampler must not wipe unsupported GPU copy.
+            store.replaceSnapshotForTesting(
+                SystemMonitorSnapshot(
+                    cpu: 12,
+                    gpu: .unsupported,
+                    memory: MemoryUsage(
+                        totalBytes: 16_000_000_000,
+                        usedBytes: 8_000_000_000,
+                        compressedBytes: 1_000_000_000,
+                        swapUsedBytes: 500_000_000,
+                        cachedBytes: 2_000_000_000
+                    ),
+                    network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
+                    cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
+                    states: [.gpu: .unavailable(.gpuNotExposed)]
+                )
+            )
+            probe.rootView = hosting.rootView
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        if !sawLongGPU {
-            Issue.record(
-                "missing long GPU copy; fields=\(lastFields.prefix(30)) ids=\(lastIds.prefix(40))"
+        #expect(gpuNote == longGPU)
+        let gpuFrame = try #require(
+            AccessibilityRenderProbe.frame(
+                forIdentifier: "monitor-detail-wrapping-note",
+                in: probe
             )
-        }
-        #expect(sawLongGPU)
+        )
+        #expect(gpuFrame.minX >= -0.5, "GPU note minX \(gpuFrame.minX)")
+        #expect(gpuFrame.maxX <= width + 0.5, "GPU note maxX \(gpuFrame.maxX)")
+        #expect(gpuFrame.width > 0.5)
 
         let requiredLabels: [(title: String, id: String)] = [
             ("CPU", "monitor-label-cpu"),
@@ -535,7 +568,7 @@ struct SystemMonitorStyleRenderTests {
             #expect(headline.maxX <= width + 0.5)
         }
 
-        // Settings button must be found and measured — missing it fails (no soft fallback).
+        // Settings button frame inside the formal popover's 320pt box.
         #expect(AccessibilityRenderProbe.containsIdentifier("monitor-open-settings", in: probe))
         let settingsFrame = try #require(
             AccessibilityRenderProbe.frame(
@@ -547,6 +580,14 @@ struct SystemMonitorStyleRenderTests {
         #expect(settingsFrame.maxX <= width + 0.5)
         #expect(settingsFrame.width > 0.5)
         #expect(settingsFrame.height > 0.5)
+
+        // Catch formal root horizontal offset that pushes content past 320.
+        let farthest = [
+            gpuFrame.maxX,
+            settingsFrame.maxX,
+        ].max() ?? 0
+        #expect(farthest <= width + 0.5)
+        _ = hosting
     }
 }
 

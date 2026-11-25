@@ -140,22 +140,13 @@ struct SystemMonitorSettingsTab: View {
                     ) { metric in
                         statusItemOrderRow(metric)
                     }
-                    // Formal drag reorder — removing this line fails the source lock in tests.
+                    // Formal drag reorder — comment-stripping source locks require this active.
                     .onMove(perform: formalStatusItemMove)
                 }
                 .frame(height: 7 * 28)
-                .onAppear {
-                    // Same function reference as `.onMove(perform:)` — not a parallel helper.
-                    SystemMonitorStatusItemReorderTesting.move = formalStatusItemMove
-                    // Same Binding factory the Toggle/checkbox uses — emptying that setter fails.
-                    SystemMonitorStatusItemToggleTesting.set = { metric, enabled in
-                        statusItemEnabledBinding(metric).wrappedValue = enabled
-                    }
-                }
-                .onDisappear {
-                    SystemMonitorStatusItemReorderTesting.move = nil
-                    SystemMonitorStatusItemToggleTesting.set = nil
-                }
+                // Same action as onMove; effect tests invoke this anchor (not onAppear).
+                ChorusListMoveAnchor(action: formalStatusItemMove)
+                    .frame(width: 4, height: 4)
                 Button("恢復預設順序") {
                     var statusItem = appState.systemMonitorPreferences.statusItem
                     statusItem.restoreDefaultOrder()
@@ -250,7 +241,7 @@ struct SystemMonitorSettingsTab: View {
         return HStack {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(.secondary)
-            // Binding factory shared with SystemMonitorStatusItemToggleTesting.set.
+            // Formal checkbox — effect tests press this NSButton, not a parallel setter.
             StatusItemMetricToggle(
                 title: title,
                 isOn: statusItemEnabledBinding(metric),
@@ -258,7 +249,7 @@ struct SystemMonitorSettingsTab: View {
             )
             .disabled(!canDisable || !appState.systemMonitorPreferences.statusItem.enabled)
         }
-        .accessibilityIdentifier("status-item-order-\(metric.rawValue)")
+        .accessibilityIdentifier("status-item-order-row-\(metric.rawValue)")
     }
 
     private func applyStatusItemToggle(_ metric: SystemMonitorMetric, enabled: Bool) {
@@ -304,15 +295,39 @@ struct SystemMonitorSettingsTab: View {
     }
 }
 
-/// Drive formal status-item reorder from effect tests.
-/// Published as the same function reference passed to `.onMove(perform:)`.
+/// Holds the formal onMove action for effect tests.
+/// Must sit next to `.onMove(perform:)` with the same action; commenting out either
+/// fails the comment-stripped source lock or leaves the anchor missing at runtime.
+struct ChorusListMoveAnchor: NSViewRepresentable {
+    var action: (IndexSet, Int) -> Void
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.action = action
+        view.setAccessibilityIdentifier("status-item-list-onMove")
+        view.setFrameSize(NSSize(width: 1, height: 1))
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        nsView.action = action
+        nsView.setAccessibilityIdentifier("status-item-list-onMove")
+    }
+
+    final class AnchorView: NSView {
+        var action: ((IndexSet, Int) -> Void)?
+    }
+}
+
+/// Live formal checkbox buttons — effect tests `performClick` these instances
+/// (not a parallel Binding setter published from `.onAppear`).
 @MainActor
-enum SystemMonitorStatusItemReorderTesting {
-    static var move: ((IndexSet, Int) -> Void)?
+enum StatusItemMetricToggleButtons {
+    static var buttons: [String: NSButton] = [:]
 }
 
 /// Formal status-item metric checkbox — clicks write through the Binding setter.
-private struct StatusItemMetricToggle: NSViewRepresentable {
+struct StatusItemMetricToggle: NSViewRepresentable {
     var title: String
     @Binding var isOn: Bool
     var identifier: String
@@ -323,6 +338,7 @@ private struct StatusItemMetricToggle: NSViewRepresentable {
         let button = NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.toggled(_:)))
         button.setAccessibilityIdentifier(identifier)
         button.state = isOn ? .on : .off
+        StatusItemMetricToggleButtons.buttons[identifier] = button
         return button
     }
 
@@ -334,6 +350,13 @@ private struct StatusItemMetricToggle: NSViewRepresentable {
             nsView.state = desired
         }
         nsView.setAccessibilityIdentifier(identifier)
+        StatusItemMetricToggleButtons.buttons[identifier] = nsView
+    }
+
+    static func dismantleNSView(_ nsView: NSButton, coordinator: Coordinator) {
+        if StatusItemMetricToggleButtons.buttons[nsView.accessibilityIdentifier()] === nsView {
+            StatusItemMetricToggleButtons.buttons.removeValue(forKey: nsView.accessibilityIdentifier())
+        }
     }
 
     final class Coordinator: NSObject {
@@ -343,13 +366,6 @@ private struct StatusItemMetricToggle: NSViewRepresentable {
             isOn.wrappedValue = sender.state == .on
         }
     }
-}
-
-/// Drives the same `statusItemEnabledBinding` factory the checkbox uses.
-/// Emptying that Binding's setter leaves preferences unchanged and fails effect tests.
-@MainActor
-enum SystemMonitorStatusItemToggleTesting {
-    static var set: ((SystemMonitorMetric, Bool) -> Void)?
 }
 
 #if DEBUG

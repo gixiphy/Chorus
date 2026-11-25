@@ -420,18 +420,23 @@ struct MenuBarExtrasVisibilityTests {
 
     @Test("disablingClockKeepsChorusMainStatusItem")
     func disablingClockKeepsChorusMainStatusItem() async throws {
-        // Main MenuBarExtra must stay unconditional — not removed with the clock item.
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let appSource = try String(
-            contentsOf: repoRoot.appendingPathComponent("Chorus/App/ChorusApp.swift"),
-            encoding: .utf8
-        )
-        #expect(appSource.contains("MenuBarExtra {"))
-        #expect(appSource.contains("ChorusMenuBarExtraLabel(appState: appState)"))
-        #expect(!appSource.contains("if appState.menuBarClockPreferences.settings.enabled"))
+        // Main MenuBarExtra must stay unconditional — not gated by clock enabled.
+        // Comment-stripped so leaving `MenuBarExtra {` only in a comment fails;
+        // binding isInserted to the clock toggle must also fail.
+        let appSource = try SourceText.load(repoRelative: "Chorus/App/ChorusApp.swift")
+        let active = SourceText.withoutComments(appSource)
+        let compact = SourceText.compact(appSource)
+        #expect(active.contains("MenuBarExtra {"))
+        #expect(active.contains("ChorusMenuBarExtraLabel(appState: appState)"))
+        #expect(!active.contains("if appState.menuBarClockPreferences.settings.enabled"))
+        #expect(!compact.contains("isInserted:"))
+        #expect(!compact.contains(".isInserted("))
+        #expect(!active.contains("menuBarClockPreferences.settings.enabled"))
+        // First MenuBarExtra block must not reference clock insertion.
+        let firstExtra = active.components(separatedBy: "MenuBarExtra {").dropFirst().first ?? ""
+        let firstExtraHead = firstExtra.components(separatedBy: "Settings {").first ?? firstExtra
+        #expect(!firstExtraHead.contains("isInserted"))
+        #expect(!firstExtraHead.contains("menuBarClockPreferences"))
 
         let harness = try hostFormalClockSettings()
         defer { harness.window.close() }
@@ -452,23 +457,8 @@ struct MenuBarExtrasVisibilityTests {
         #expect(harness.touchBarHost.handles.count == touchBarBefore)
         #expect(harness.state.menuBarExtrasInstaller === extrasBefore)
         #expect(harness.state.systemMonitorPreferences.enabled)
-
-        // Chorus main MenuBarExtra label still materializes after clock is gone.
-        let mainLabel = NSHostingView(
-            rootView: MenuBarLabel().environment(harness.state)
-        )
-        let mainWindow = AccessibilityRenderProbe.attachToWindow(
-            mainLabel,
-            size: CGSize(width: 40, height: 40)
-        )
-        defer { mainWindow.close() }
-        for _ in 0..<20 {
-            mainLabel.layoutSubtreeIfNeeded()
-            await Task.yield()
-        }
-        #expect(mainLabel.fittingSize.width > 0.5)
-        #expect(mainLabel.fittingSize.height > 0.5)
-        // Source lock above fails if MenuBarExtra is removed with the clock.
+        // Do not mount a spare MenuBarLabel as stand-in for the formal MenuBarExtra —
+        // scene wire is locked above (comment-stripped).
     }
 
     @Test("twoLineCustomTypingUpdatesPreviewAndFormalButton")

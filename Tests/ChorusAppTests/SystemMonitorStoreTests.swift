@@ -374,6 +374,17 @@ struct SystemMonitorStoreTests {
         let coreTicks = CounterBox(0)
         let cpuTicks = CounterBox(10)
         let coreCount = 4
+        final class CoreSampleTimes: @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [Double] = []
+            func append(_ value: Double) {
+                lock.lock(); values.append(value); lock.unlock()
+            }
+            func snapshot() -> [Double] {
+                lock.lock(); defer { lock.unlock() }; return values
+            }
+        }
+        let coreSampleTimes = CoreSampleTimes()
         let sampler = SystemMonitorSampler(
             now: clock.value,
             cpuReadHook: {
@@ -381,13 +392,14 @@ struct SystemMonitorStoreTests {
                 return CPUTicks(user: base, system: base, nice: 0, idle: base)
             },
             coreLoadReadHook: {
+                coreSampleTimes.append(clock.now)
                 let base = coreTicks.bump(by: 5)
                 return (0..<coreCount).map { _ in
                     CPUTicks(user: base, system: base, nice: 0, idle: base)
                 }
             }
         )
-        // Duration-honoring ticker: swapping warmupFollowUp sleep for a full tick fails.
+        // Duration-honoring ticker: swapping warmupFollowUp sleep for 0.5s or 5s fails.
         let ticker = ClockBoundTicker(clock: clock)
         let store = SystemMonitorStore(
             preferences: prefs,
@@ -402,7 +414,7 @@ struct SystemMonitorStoreTests {
             statusItem.preferencesChanged()
         }
         store.statusItemVisibilityChanged(visible: true, occluded: false)
-        // Warm CPU across the 1s follow-up (not a full 5s period).
+        // Warm status-item CPU first (cores are panel-only until detail opens).
         for step in 0..<800 {
             if store.snapshot?.cpu != nil { break }
             clock.now = Double(step) * 0.25
@@ -412,7 +424,7 @@ struct SystemMonitorStoreTests {
         #expect(store.snapshot?.cpu != nil)
         let timeAtCPU = clock.now
 
-        // Formal button opens the popover — do not call store.statusItemDetailChanged alone.
+        // Formal button opens the popover — adds cpuCores and arms 1s warmup follow-up.
         statusItem.performClickForTesting()
         let content = try #require(statusItem.popoverContentViewForTesting())
         #expect(content is NSHostingView<SystemMonitorPopoverRoot>)
@@ -429,8 +441,15 @@ struct SystemMonitorStoreTests {
         }
         #expect(store.snapshot?.cpuCores?.values.count == coreCount)
         #expect(store.snapshot?.states[.cpuCores] != .warmingUp)
-        // Must finish within the 1s follow-up window, not after a full 5s period.
-        #expect(clock.now - timeAtCPU < 3.0)
+
+        let times = coreSampleTimes.snapshot()
+        #expect(times.count >= 2)
+        // First core sample → next fast sample must be the 1s warmup follow-up
+        // (0.5s or a full 5s tick must fail).
+        let interval = times[1] - times[0]
+        #expect(abs(interval - 1.0) < 0.3)
+        #expect(interval > 0.7)
+        #expect(interval < 1.5)
 
         // Core count must appear on the formal panel row — not store-only.
         let warming = SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores)

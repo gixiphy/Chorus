@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+@testable import Chorus
 
 /// Walks the AppKit / SwiftUI accessibility tree of a hosted view.
 /// Effect tests use this so removing a rendered control fails — reading View
@@ -307,6 +308,79 @@ enum AccessibilityRenderProbe {
         }
         guard let target = fallback else { return false }
         return press(element: target)
+    }
+
+    /// Scroll every `NSTableView` row into view so List cells (checkboxes) materialize.
+    static func scrollAllTableRows(in root: NSView) {
+        var tables: [NSTableView] = []
+        walk(root) { element in
+            if let table = element as? NSTableView {
+                tables.append(table)
+            }
+        }
+        for table in tables {
+            let rows = table.numberOfRows
+            guard rows > 0 else { continue }
+            for row in 0..<rows {
+                table.scrollRowToVisible(row)
+            }
+            table.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// Invoke the formal List `.onMove` action held by `ChorusListMoveAnchor`.
+    /// Returns false when the anchor is missing (onMove modifier removed).
+    @discardableResult
+    static func invokeStatusItemListOnMove(
+        fromOffsets: IndexSet,
+        toOffset: Int,
+        in root: NSView
+    ) -> Bool {
+        var anchor: ChorusListMoveAnchor.AnchorView?
+        walk(root) { element in
+            guard anchor == nil,
+                  let view = element as? ChorusListMoveAnchor.AnchorView,
+                  identifier(of: view) == "status-item-list-onMove"
+            else { return }
+            anchor = view
+        }
+        guard let anchor, let action = anchor.action else { return false }
+        action(fromOffsets, toOffset)
+        return true
+    }
+
+    /// Press the formal status-item metric checkbox (`NSButton`) by identifier.
+    @discardableResult
+    static func pressStatusItemCheckbox(identifier id: String, in root: NSView) -> Bool {
+        var button: NSButton?
+        walk(root) { element in
+            guard button == nil,
+                  let match = element as? NSButton,
+                  identifier(of: match) == id,
+                  match.allowsMixedState || match.state == .on || match.state == .off
+            else { return }
+            // Prefer checkbox-style buttons (title cell type).
+            if match.imagePosition == .imageLeft || match.bezelStyle == .regularSquare
+                || String(describing: type(of: match.cell as Any)).contains("Button")
+            {
+                button = match
+            } else if button == nil {
+                button = match
+            }
+        }
+        // Fallback: any NSButton with the identifier.
+        if button == nil {
+            walk(root) { element in
+                guard button == nil,
+                      let match = element as? NSButton,
+                      identifier(of: match) == id
+                else { return }
+                button = match
+            }
+        }
+        guard let button else { return false }
+        button.performClick(nil)
+        return true
     }
 
     /// Click the first `NSButton` whose title/label contains `needle`.

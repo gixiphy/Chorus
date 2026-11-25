@@ -464,42 +464,43 @@ struct SystemMonitorSettingsEffectTests {
             hosting,
             size: CGSize(width: 520, height: 640)
         )
-        for _ in 0..<80 {
-            if SystemMonitorStatusItemReorderTesting.move != nil,
-               SystemMonitorStatusItemToggleTesting.set != nil
+        StatusItemMetricToggleButtons.buttons.removeAll()
+        for _ in 0..<120 {
+            hosting.layoutSubtreeIfNeeded()
+            AccessibilityRenderProbe.scrollAllTableRows(in: hosting)
+            hosting.layoutSubtreeIfNeeded()
+            if AccessibilityRenderProbe.containsIdentifier("status-item-list-onMove", in: hosting),
+               StatusItemMetricToggleButtons.buttons["status-item-order-gpu"] != nil
             {
                 break
             }
             await Task.yield()
-            try? await Task.sleep(for: .milliseconds(5))
-            hosting.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
         }
         return (window, hosting)
     }
 
     private func assertOnMoveWiredInSettingsSource() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let source = try String(
-            contentsOf: repoRoot.appendingPathComponent(
-                "Chorus/UI/SystemMonitorSettingsView.swift"
-            ),
-            encoding: .utf8
+        let source = try SourceText.load(
+            repoRelative: "Chorus/UI/SystemMonitorSettingsView.swift"
         )
-        #expect(source.contains(".onMove(perform: formalStatusItemMove)"))
-        #expect(source.contains("SystemMonitorStatusItemReorderTesting.move = formalStatusItemMove"))
-        #expect(source.contains("func formalStatusItemMove"))
-        #expect(source.contains("statusItemEnabledBinding(metric)"))
-        #expect(source.contains("SystemMonitorStatusItemToggleTesting.set = { metric, enabled in"))
-        #expect(source.contains("statusItemEnabledBinding(metric).wrappedValue = enabled"))
-        // Publish site must not call applyStatusItemMove directly (parallel helper bypass).
-        let publishLine = source.components(separatedBy: "\n").first {
-            $0.contains("SystemMonitorStatusItemReorderTesting.move =")
-        } ?? ""
-        #expect(publishLine.contains("formalStatusItemMove"))
-        #expect(!publishLine.contains("applyStatusItemMove"))
+        let active = SourceText.withoutComments(source)
+        #expect(active.contains(".onMove(perform: formalStatusItemMove)"))
+        #expect(active.contains("ChorusListMoveAnchor(action: formalStatusItemMove)"))
+        #expect(active.contains("func formalStatusItemMove"))
+        #expect(active.contains("statusItemEnabledBinding(metric)"))
+        #expect(active.contains("@objc func toggled(_ sender: NSButton)"))
+        #expect(active.contains("isOn.wrappedValue = sender.state == .on"))
+        #expect(active.contains("StatusItemMetricToggleButtons.buttons[identifier] = button")
+            || active.contains("StatusItemMetricToggleButtons.buttons[identifier] = nsView"))
+        // onMove and anchor must share the same formalStatusItemMove action.
+        let sectionBlock = active.components(separatedBy: "選單列以小字堆疊").dropFirst().first ?? ""
+        let sectionHead = sectionBlock.components(separatedBy: "Button(\"恢復預設順序\")").first ?? sectionBlock
+        #expect(sectionHead.contains(".onMove(perform: formalStatusItemMove)"))
+        #expect(sectionHead.contains("ChorusListMoveAnchor(action: formalStatusItemMove)"))
+        // No .onAppear parallel publish of move/set — those bypass formal List/checkbox.
+        #expect(!active.contains("SystemMonitorStatusItemReorderTesting"))
+        #expect(!active.contains("SystemMonitorStatusItemToggleTesting"))
     }
 
     @Test("statusItemReorderDrivesFormalStatusItemColumns")
@@ -526,11 +527,17 @@ struct SystemMonitorSettingsEffectTests {
         let hosted = await hostFormalMonitorSettings(state: state)
         defer { hosted.window.close() }
 
-        let move = try #require(SystemMonitorStatusItemReorderTesting.move)
         let orderBefore = state.systemMonitorPreferences.statusItem.order
         #expect(orderBefore.first == .cpu)
-        // Move CPU (index 0) after memory — action is the onMove perform target.
-        move(IndexSet(integer: 0), 2)
+        // Formal List onMove action via the anchor installed with `.onMove` —
+        // not an `.onAppear` Testing.move publish.
+        #expect(
+            AccessibilityRenderProbe.invokeStatusItemListOnMove(
+                fromOffsets: IndexSet(integer: 0),
+                toOffset: 2,
+                in: hosted.hosting
+            )
+        )
         // Allow Observation to refresh the formal button (no manual preferencesChanged).
         for _ in 0..<40 {
             await Task.yield()
@@ -562,6 +569,7 @@ struct SystemMonitorSettingsEffectTests {
 
     @Test("statusItemToggleOffRemovesColumnFromFormalButton")
     func statusItemToggleOffRemovesColumnFromFormalButton() async throws {
+        try assertOnMoveWiredInSettingsSource()
         let name = "toggle-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
@@ -582,9 +590,13 @@ struct SystemMonitorSettingsEffectTests {
         defer { hosted.window.close() }
 
         #expect(state.systemMonitorPreferences.statusItem.enabledMetrics.contains(.gpu))
-        // Same Binding factory as StatusItemMetricToggle — emptying that setter fails.
-        let set = try #require(SystemMonitorStatusItemToggleTesting.set)
-        set(.gpu, false)
+        // Click the formal checkbox NSButton instance — emptying Coordinator.toggled
+        // or the row Binding setter leaves GPU enabled.
+        let checkbox = try #require(
+            StatusItemMetricToggleButtons.buttons["status-item-order-gpu"]
+        )
+        #expect(checkbox.state == .on)
+        checkbox.performClick(nil)
         for _ in 0..<40 {
             if !state.systemMonitorPreferences.statusItem.enabledMetrics.contains(.gpu) { break }
             await Task.yield()
