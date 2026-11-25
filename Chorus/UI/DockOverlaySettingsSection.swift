@@ -151,11 +151,12 @@ struct DockOverlaySettingsSection: View {
                 || tapCreationFailed
             {
                 permissionGuidance
-                Button("重新檢查權限") {
+                // AppKit button so effect tests can performClick the formal control.
+                DockOverlayRecheckPermissionsButton {
                     refreshPermissionState()
                     DockOverlaySettingsTesting.recheckPermissionCount += 1
                 }
-                .controlSize(.small)
+                .frame(height: 24)
                 .accessibilityIdentifier("dock-overlay-permission-recheck")
                 .chorusRenderProbe("dock-overlay-permission-recheck")
             }
@@ -291,7 +292,7 @@ struct DockOverlaySettingsSection: View {
                     .foregroundStyle(.orange)
                     .accessibilityIdentifier("dock-overlay-input-monitoring-label")
                     .chorusRenderProbe("dock-overlay-tap-creation-failed")
-                Button("打開輸入監控設定") {
+                DockOverlayOpenInputMonitoringButton {
                     DockOverlaySettingsTesting.openInputMonitoringCount += 1
                     if let opener = DockOverlaySettingsTesting.openInputMonitoring {
                         opener()
@@ -301,7 +302,7 @@ struct DockOverlaySettingsSection: View {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                .controlSize(.small)
+                .frame(height: 24)
                 .accessibilityIdentifier("dock-overlay-open-input-monitoring")
                 .chorusRenderProbe("dock-overlay-open-input-monitoring")
             }
@@ -357,7 +358,9 @@ struct DockOverlaySettingsSection: View {
     }
 
     private func refreshPermissionState() {
-        accessibilityTrusted = AXIsProcessTrusted()
+        // Tests may force unauthorized without reading this Mac's real AX state.
+        accessibilityTrusted =
+            DockOverlaySettingsTesting.accessibilityTrustedOverride ?? AXIsProcessTrusted()
         // Keep and apply the policy result — AX alone is not enough for media/fn guidance.
         let decision = DockOverlayPermissionPolicy.decide(
             route: appState.settings.dock.overlayKeyRoute,
@@ -398,6 +401,62 @@ enum DockOverlayChordRecorderTesting {
 }
 
 
+/// Formal settings NSButton — effect tests performClick the real control, not a hook.
+private struct DockOverlaySettingsNSButton: NSViewRepresentable {
+    var title: String
+    var accessibilityID: String
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            title: title,
+            target: context.coordinator,
+            action: #selector(Coordinator.clicked)
+        )
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.setAccessibilityIdentifier(accessibilityID)
+        button.setAccessibilityLabel(title)
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.action = action
+        nsView.title = title
+        nsView.setAccessibilityIdentifier(accessibilityID)
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func clicked() { action() }
+    }
+}
+
+private struct DockOverlayRecheckPermissionsButton: View {
+    var action: () -> Void
+    var body: some View {
+        DockOverlaySettingsNSButton(
+            title: "重新檢查權限",
+            accessibilityID: "dock-overlay-permission-recheck",
+            action: action
+        )
+    }
+}
+
+private struct DockOverlayOpenInputMonitoringButton: View {
+    var action: () -> Void
+    var body: some View {
+        DockOverlaySettingsNSButton(
+            title: "打開輸入監控設定",
+            accessibilityID: "dock-overlay-open-input-monitoring",
+            action: action
+        )
+    }
+}
+
 @MainActor
 enum DockOverlaySettingsTesting {
     static var startRecording: (() -> Void)?
@@ -405,6 +464,8 @@ enum DockOverlaySettingsTesting {
     static var recheckPermissions: (() -> Void)?
     /// Optional stand-in so tests can assert the input-monitoring button action without TCC.
     static var openInputMonitoring: (() -> Void)?
+    /// When set, `refreshPermissionState` uses this instead of `AXIsProcessTrusted()`.
+    static var accessibilityTrustedOverride: Bool?
     static var openInputMonitoringCount = 0
     static var openAccessibilitySettingsCount = 0
     static var recheckPermissionCount = 0

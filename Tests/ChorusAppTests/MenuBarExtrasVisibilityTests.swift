@@ -386,7 +386,8 @@ struct MenuBarExtrasVisibilityTests {
             harness.hosting.layoutSubtreeIfNeeded()
         }
         #expect(DockStatusItemToggleTesting.set != nil)
-        // Disabled must be on the Toggle itself — independent hint text does not count.
+        // Probe must track Environment.isEnabled on the Toggle (after .disabled) —
+        // a settings-derived disabled= string must not satisfy this.
         #expect(
             harness.sink.tokens.contains(where: {
                 $0.hasPrefix("dock-status-item-toggle:on:disabled=true")

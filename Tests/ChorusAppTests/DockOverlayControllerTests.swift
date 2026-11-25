@@ -624,6 +624,23 @@ struct DockOverlayControllerTests {
         )
         #expect(fired == 1)
 
+        // fn＋Option／Shift／Command／Control＋D must all pass through.
+        let extras: [CGEventFlags] = [
+            .maskAlternate, .maskShift, .maskCommand, .maskControl,
+        ]
+        for extra in extras {
+            #expect(
+                !installer.processEventForTesting(
+                    type: .keyDown,
+                    keyCode: 2,
+                    flags: CGEventFlags(
+                        rawValue: CGEventFlags.maskSecondaryFn.rawValue | extra.rawValue
+                    )
+                )
+            )
+            #expect(fired == 1)
+        }
+
         // fn＋J must pass through.
         #expect(
             !installer.processEventForTesting(
@@ -644,11 +661,11 @@ struct DockOverlayControllerTests {
         )
         #expect(fired == 1)
 
-        // Lone fn is flagsChanged — must not swallow.
+        // Lone fn is flagsChanged with the trigger keyCode — do not fake the type via another key.
         #expect(
             !installer.processEventForTesting(
                 type: .flagsChanged,
-                keyCode: 63,
+                keyCode: 2,
                 flags: .maskSecondaryFn
             )
         )

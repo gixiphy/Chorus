@@ -13,6 +13,29 @@ protocol DockOverlayPresenting: AnyObject {
 @MainActor
 enum DockOverlayPanelTesting {
     static var probeSink: ChorusRenderProbeSink?
+    /// Frames reported by the formal overlay tiles/count (panel-local coordinates).
+    static var reportedFrames: [String: CGRect] = [:]
+}
+
+/// Reports a formal control's frame in the overlay root coordinate space.
+private struct DockOverlayFrameReporter: View {
+    let id: String
+
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear.preference(
+                key: DockOverlayFramePreferenceKey.self,
+                value: [id: geo.frame(in: .named("dock-overlay-root"))]
+            )
+        }
+    }
+}
+
+private struct DockOverlayFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] { [:] }
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
 }
 
 @MainActor
@@ -134,6 +157,7 @@ struct DockOverlayView: View {
                     HStack(alignment: .center, spacing: 8) {
                         ForEach(row, id: \.offset) { index, tile in
                             tileButton(tile, faded: true, badge: nil)
+                                .background(DockOverlayFrameReporter(id: "dock-overlay-overflow-tile-\(index)"))
                                 .chorusRenderProbe(
                                     "dock-overlay-overflow-tile-\(index):\(tile.entry.displayName)"
                                 )
@@ -144,6 +168,7 @@ struct DockOverlayView: View {
                 Text("另有 \(layout.overflowCount) 個 App 未標 F 鍵")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .background(DockOverlayFrameReporter(id: "dock-overlay-overflow-count"))
                     .chorusRenderProbe("dock-overlay-overflow:\(layout.overflowCount)")
                     .accessibilityIdentifier("dock-overlay-overflow-count")
             }
@@ -162,6 +187,10 @@ struct DockOverlayView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .frame(maxWidth: maxContentWidth)
         .fixedSize(horizontal: false, vertical: true)
+        .coordinateSpace(name: "dock-overlay-root")
+        .onPreferenceChange(DockOverlayFramePreferenceKey.self) { frames in
+            DockOverlayPanelTesting.reportedFrames = frames
+        }
     }
 
     @ViewBuilder
@@ -169,6 +198,7 @@ struct DockOverlayView: View {
         let number = tile.functionKeyNumber
         let badge = number.map { "F\($0)" }
         tileButton(tile, faded: false, badge: badge)
+            .background(DockOverlayFrameReporter(id: "dock-overlay-tile-F\(number ?? 0)"))
             .chorusRenderProbe(
                 "dock-overlay-tile-F\(number ?? 0):\(tile.entry.displayName)"
             )

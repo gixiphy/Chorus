@@ -49,11 +49,38 @@ private struct ChorusRenderProbeEmitter: ViewModifier {
     }
 }
 
+/// Emits a token that includes this view's own `isEnabled` (after `.disabled`).
+/// Building `disabled=` from settings alone does not count — removing `.disabled`
+/// flips Environment isEnabled and must change the token.
+private struct ChorusEnabledStateProbeEmitter: ViewModifier {
+    @Environment(\.chorusRenderProbeSink) private var sink
+    @Environment(\.isEnabled) private var isEnabled
+    var tokenPrefix: String
+
+    private var token: String {
+        "\(tokenPrefix):disabled=\(!isEnabled)"
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { sink?.emit(token) }
+            .onChange(of: token) { _, newValue in
+                sink?.emit(newValue)
+            }
+    }
+}
+
 extension View {
     /// Marks a rendered control/row. Skipping the branch or removing the view
     /// drops the token from the environment sink.
     func chorusRenderProbe(_ token: String) -> some View {
         modifier(ChorusRenderProbeEmitter(token: token))
+    }
+
+    /// Probe that reads this control's own disabled state via `Environment.isEnabled`.
+    /// Apply after `.disabled(...)` so the token tracks the formal control, not settings.
+    func chorusEnabledStateProbe(_ tokenPrefix: String) -> some View {
+        modifier(ChorusEnabledStateProbeEmitter(tokenPrefix: tokenPrefix))
     }
 }
 

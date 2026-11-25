@@ -85,6 +85,39 @@ enum AccessibilityRenderProbe {
         texts(in: root).contains { $0.contains(needle) }
     }
 
+    /// `NSControl.isEnabled` of the first control with accessibility identifier `id`.
+    /// Returns `nil` when no such control exists. SwiftUI `.disabled` must flip this.
+    static func isControlEnabled(forIdentifier id: String, in root: NSView) -> Bool? {
+        var match: Bool?
+        walk(root) { element in
+            guard match == nil, identifier(of: element) == id else { return }
+            if let control = element as? NSControl {
+                match = control.isEnabled
+                return
+            }
+            let object = element as AnyObject
+            let sel = NSSelectorFromString("isAccessibilityEnabled")
+            if object.responds(to: sel),
+               let unmanaged = object.perform(sel),
+               let number = unmanaged.takeUnretainedValue() as? NSNumber
+            {
+                match = number.boolValue
+            }
+        }
+        return match
+    }
+
+    /// Frame of the first `NSView` with accessibility identifier `id`, in `root` coordinates.
+    static func frame(forIdentifier id: String, in root: NSView) -> CGRect? {
+        var match: CGRect?
+        walk(root) { element in
+            guard match == nil, identifier(of: element) == id else { return }
+            guard let view = element as? NSView else { return }
+            match = view.convert(view.bounds, to: root)
+        }
+        return match
+    }
+
     static func textFieldStrings(in root: NSView) -> [String] {
         var found: [String] = []
         walk(root) { element in
@@ -99,12 +132,24 @@ enum AccessibilityRenderProbe {
     /// Press the first control with the given accessibility identifier.
     @discardableResult
     static func pressControl(identifier id: String, in root: NSView) -> Bool {
-        var target: Any?
+        var button: NSButton?
+        var control: NSControl?
+        var fallback: Any?
         walk(root) { element in
-            guard target == nil, identifier(of: element) == id else { return }
-            target = element
+            guard identifier(of: element) == id else { return }
+            if button == nil, let match = element as? NSButton { button = match }
+            if control == nil, let match = element as? NSControl { control = match }
+            if fallback == nil { fallback = element }
         }
-        guard let target else { return false }
+        if let button {
+            button.performClick(nil)
+            return true
+        }
+        if let control {
+            control.performClick(nil)
+            return true
+        }
+        guard let target = fallback else { return false }
         if press(element: target) { return true }
         if let view = target as? NSView {
             for sub in view.subviews where press(element: sub) { return true }
@@ -118,15 +163,44 @@ enum AccessibilityRenderProbe {
     /// Press the first accessibility control whose label/title equals `name`.
     @discardableResult
     static func pressControl(labeled name: String, in root: NSView) -> Bool {
-        var target: Any?
+        var button: NSButton?
+        var fallback: Any?
         walk(root) { element in
-            guard target == nil else { return }
             let names = [label(of: element), title(of: element)]
             guard names.contains(where: { $0 == name }) else { return }
-            target = element
+            if button == nil, let match = element as? NSButton { button = match }
+            if fallback == nil { fallback = element }
         }
-        guard let target else { return false }
+        if let button {
+            button.performClick(nil)
+            return true
+        }
+        guard let target = fallback else { return false }
         return press(element: target)
+    }
+
+    /// Click the first `NSButton` whose title/label contains `needle`.
+    @discardableResult
+    static func pressButton(titleContaining needle: String, in root: NSView) -> Bool {
+        var clicked = false
+        walk(root) { element in
+            guard !clicked else { return }
+            let titles: [String]
+            if let button = element as? NSButton {
+                titles = [button.title, button.alternateTitle, label(of: button), title(of: button)]
+            } else {
+                let names = [label(of: element), title(of: element)]
+                guard names.contains(where: { $0.contains(needle) }) else { return }
+                if press(element: element) { clicked = true }
+                return
+            }
+            guard titles.contains(where: { $0.contains(needle) }) else { return }
+            if let button = element as? NSButton {
+                button.performClick(nil)
+                clicked = true
+            }
+        }
+        return clicked
     }
 
     @discardableResult
@@ -139,19 +213,17 @@ enum AccessibilityRenderProbe {
             control.performClick(nil)
             return true
         }
-        if let view = element as? NSView {
-            return view.accessibilityPerformPress()
+        if let view = element as? NSView, view.accessibilityPerformPress() {
+            return true
         }
         // SwiftUI AX nodes are not always NSView; invoke the AppKit action via NSObject.
         let object = element as AnyObject
         let pressSel = NSSelectorFromString("accessibilityPerformPress")
         if object.responds(to: pressSel),
-           let result = object.perform(pressSel)
+           let result = object.perform(pressSel),
+           let number = result.takeUnretainedValue() as? NSNumber
         {
-            if let number = result.takeUnretainedValue() as? NSNumber {
-                return number.boolValue
-            }
-            return true
+            return number.boolValue
         }
         let actionSel = NSSelectorFromString("accessibilityPerformAction:")
         if object.responds(to: actionSel) {

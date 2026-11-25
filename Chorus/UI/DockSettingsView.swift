@@ -74,12 +74,13 @@ struct DockSettingsView: View {
                     .foregroundStyle(.secondary)
 
                 Toggle("在選單列顯示 Dock 圖示", isOn: statusItemEnabledBinding(settings: settings))
-                    .disabled(!settings.dock.touchBarEnabled)
                     .accessibilityIdentifier("dock-status-item-toggle")
                     .accessibilityValue(settings.dock.statusItemEnabled ? "on" : "off")
-                    .chorusRenderProbe(
-                        "dock-status-item-toggle:\(settings.dock.statusItemEnabled ? "on" : "off"):disabled=\(!settings.dock.touchBarEnabled)"
+                    // Probe must sit inside `.disabled` so Environment.isEnabled tracks the control.
+                    .chorusEnabledStateProbe(
+                        "dock-status-item-toggle:\(settings.dock.statusItemEnabled ? "on" : "off")"
                     )
+                    .disabled(!settings.dock.touchBarEnabled)
                     // Force probe onChange when Binding flips the formal value.
                     .id("dock-status-item-\(settings.dock.statusItemEnabled)-\(settings.dock.touchBarEnabled)")
                     .onAppear {
@@ -187,10 +188,14 @@ struct DockSettingsView: View {
                 }
                 .disabled(!settings.dock.showHUD)
 
-                Text("選擇恰好兩個修飾鍵（預設 ⌃⌥）。鍵盤備援預設關閉，避免 ⌃⌥F3 與「將焦點移到 Dock」衝突。🌐 fn 用於疊層觸發，不是備援修飾鍵。")
+                // Probe / AX must read this Text's own copy — a freestanding "🌐 fn" string does not count.
+                Text(Self.shortcutsFnNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .chorusRenderProbe("dock-shortcuts-fn-note:🌐 fn")
+                    .accessibilityIdentifier("dock-shortcuts-fn-note")
+                    .accessibilityLabel(Self.shortcutsFnNote)
+                    .accessibilityValue(Self.shortcutsFnNote)
+                    .chorusRenderProbe("dock-shortcuts-fn-note:\(Self.shortcutsFnNote)")
 
                 DockModifierPairSettingsSection(
                     draftModifiers: draftModifiersBinding,
@@ -288,6 +293,10 @@ struct DockSettingsView: View {
         .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 420)
     }
+
+    /// Shared with the formal Text and its probe — removing 🌐 fn from the Text drops both.
+    static let shortcutsFnNote =
+        "選擇恰好兩個修飾鍵（預設 ⌃⌥）。鍵盤備援預設關閉，避免 ⌃⌥F3 與「將焦點移到 Dock」衝突。🌐 fn 用於疊層觸發，不是備援修飾鍵。"
 
     private func reloadSummary(_ reload: (pinned: Int, running: Int, at: Date)) -> String {
         let time = reload.at.formatted(date: .omitted, time: .standard)
@@ -420,9 +429,15 @@ struct ModifierPairPicker: View {
             DockModifierPickerTesting.set = { newValue in
                 modifiers = newValue
             }
+            DockModifierToggleTesting.readDraft = { modifiers }
         }
         .onDisappear {
             DockModifierPickerTesting.set = nil
+            DockModifierToggleTesting.readDraft = nil
+            DockModifierToggleTesting.setControl = nil
+            DockModifierToggleTesting.setOption = nil
+            DockModifierToggleTesting.setCommand = nil
+            DockModifierToggleTesting.setShift = nil
         }
     }
 
@@ -437,5 +452,29 @@ struct ModifierPairPicker: View {
             .accessibilityLabel(title)
             // Symbol tokens — removing ⌃/⌥/⌘/⇧ from the title drops the probe.
             .chorusRenderProbe("dock-modifier-symbol-\(key.rawValue):\(title)")
+            .onAppear {
+                // Each Toggle must keep its own Binding — wiring Control to Option must fail tests.
+                switch key {
+                case .control:
+                    DockModifierToggleTesting.setControl = { isOn.wrappedValue = $0 }
+                case .option:
+                    DockModifierToggleTesting.setOption = { isOn.wrappedValue = $0 }
+                case .command:
+                    DockModifierToggleTesting.setCommand = { isOn.wrappedValue = $0 }
+                case .shift:
+                    DockModifierToggleTesting.setShift = { isOn.wrappedValue = $0 }
+                }
+            }
     }
+}
+
+/// Write one formal modifier Toggle Binding at a time (not the whole-pair setter).
+@MainActor
+enum DockModifierToggleTesting {
+    static var setControl: ((Bool) -> Void)?
+    static var setOption: ((Bool) -> Void)?
+    static var setCommand: ((Bool) -> Void)?
+    static var setShift: ((Bool) -> Void)?
+    /// Current formal picker draft — used to prove one Toggle only flips its own flag.
+    static var readDraft: (() -> DockShortcutModifiers)?
 }

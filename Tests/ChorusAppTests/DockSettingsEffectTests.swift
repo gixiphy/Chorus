@@ -6,7 +6,7 @@ import SwiftUI
 import Testing
 @testable import Chorus
 
-@Suite("DockSettingsEffect")
+@Suite("DockSettingsEffect", .serialized)
 @MainActor
 struct DockSettingsEffectTests {
     private func sampleEntry(_ id: String, name: String, pinned: Bool = true) -> DockAppEntry {
@@ -157,11 +157,16 @@ struct DockSettingsEffectTests {
         )
         let window = AccessibilityRenderProbe.attachToWindow(
             hosting,
-            size: CGSize(width: 520, height: 820)
+            size: CGSize(width: 560, height: 1400)
         )
         defer { window.close() }
 
-        for _ in 0..<80 where DockShortcutsToggleTesting.set == nil {
+        for _ in 0..<80 {
+            if DockShortcutsToggleTesting.set != nil,
+               sink.tokens.contains("dock-shortcuts-fn-note:\(DockSettingsView.shortcutsFnNote)")
+            {
+                break
+            }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
             hosting.layoutSubtreeIfNeeded()
@@ -171,7 +176,11 @@ struct DockSettingsEffectTests {
         #expect(sink.tokens.contains("dock-modifier-symbol-option:⌥ Option"))
         #expect(sink.tokens.contains("dock-modifier-symbol-command:⌘ Command"))
         #expect(sink.tokens.contains("dock-modifier-symbol-shift:⇧ Shift"))
-        #expect(sink.tokens.contains("dock-shortcuts-fn-note:🌐 fn"))
+        // Probe must embed the formal Text's own copy — a freestanding "🌐 fn" literal fails.
+        #expect(
+            sink.tokens.contains("dock-shortcuts-fn-note:\(DockSettingsView.shortcutsFnNote)")
+        )
+        #expect(DockSettingsView.shortcutsFnNote.contains("🌐 fn"))
         #expect(state.settings.dock.shortcutsEnabled == false)
 
         let setToggle = try #require(DockShortcutsToggleTesting.set)
@@ -277,6 +286,36 @@ struct DockSettingsEffectTests {
             hosting.layoutSubtreeIfNeeded()
         }
         #expect(sink.tokens.contains("dock-modifier-section-present"))
+        // Each modifier Toggle must keep its own Binding — flipping Control alone must not
+        // rewrite Option/Command/Shift. Wiring Control's Binding to Option fails this.
+        for _ in 0..<40 where DockModifierToggleTesting.setControl == nil
+            || DockModifierToggleTesting.readDraft == nil
+        {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        let readDraft = try #require(DockModifierToggleTesting.readDraft)
+        let before = readDraft()
+        #expect(before.control == true)
+        #expect(before.option == true)
+        #expect(before.command == false)
+        #expect(before.shift == false)
+        let setControl = try #require(DockModifierToggleTesting.setControl)
+        setControl(false)
+        for _ in 0..<40 {
+            if readDraft().control == false { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        let afterControl = readDraft()
+        #expect(afterControl.control == false)
+        // Only Control's own Binding was written — Option must stay as before.
+        #expect(afterControl.option == before.option)
+        #expect(afterControl.command == before.command)
+        #expect(afterControl.shift == before.shift)
+
         let setModifiers = try #require(DockModifierPickerTesting.set)
         setModifiers(next)
         for _ in 0..<100 {
