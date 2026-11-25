@@ -95,53 +95,82 @@ struct AuthProbeTests {
         #expect(state == .unknown)
     }
 
-    @Test("commandJSONStatus：stdout 有 status SUCCESS＝已登入（Orca／agy）")
-    func commandJSONStatusSuccess() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("chorus-agy-auth-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let stub = directory.appendingPathComponent("agy")
-        // Mimic Orca usage probe: JSON line with status SUCCESS. No token body.
+    /// Stub that only emits `wantStatus` when argv/env match the formal agy probe.
+    /// Wrong argv or missing `AGY_CLI_DISABLE_AUTO_UPDATE` → opposite status so a
+    /// registry that stops forwarding catalog args/env cannot satisfy the assertion.
+    private func writeAgyArgvGuardedStub(
+        at stub: URL,
+        argvLog: URL,
+        wantStatus: String
+    ) throws {
+        let opposite = wantStatus == "SUCCESS" ? "ERROR" : "SUCCESS"
         try #"""
         #!/bin/sh
-        printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}'
+        printf '%s\n' "$@" > \#(argvLog.path)
+        expected='-p /usage --output-format json --print-timeout 20s'
+        actual="$*"
+        if [ "$actual" != "$expected" ] || [ "$AGY_CLI_DISABLE_AUTO_UPDATE" != "true" ]; then
+          printf '%s\n' '{"status":"\#(opposite)","error":"argv-or-env-mismatch"}'
+          exit 0
+        fi
+        printf '%s\n' '{"status":"\#(wantStatus)","command":{"name":"usage","data":{"groups":[]}}}'
         exit 0
         """#.write(to: stub, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
-
-        let probe = KnownCLIEngine.AuthProbe.commandJSONStatus(
-            arguments: ["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"],
-            status: "SUCCESS",
-            environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
-        )
-        #expect(
-            AdviceEngineRegistry.evaluateAuth(probe, executable: stub) == .loggedIn
-        )
     }
 
-    @Test("commandJSONStatus：無 SUCCESS 或 ERROR＝未登入")
-    func commandJSONStatusNotLoggedIn() throws {
+    @Test("agy 正式 registry 探測鎖住 argv、環境與頂層 SUCCESS")
+    func agyRegistryProbeLocksArgvEnvironmentAndTopLevelSuccess() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("chorus-agy-auth-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let stub = directory.appendingPathComponent("agy")
-        try #"""
-        #!/bin/sh
-        printf '%s\n' '{"status":"ERROR","error":"not logged into antigravity"}'
-        exit 0
-        """#.write(to: stub, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        let argvLog = directory.appendingPathComponent("argv.log")
+        try writeAgyArgvGuardedStub(at: stub, argvLog: argvLog, wantStatus: "SUCCESS")
 
-        let probe = KnownCLIEngine.AuthProbe.commandJSONStatus(
-            arguments: ["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"],
-            status: "SUCCESS",
-            environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
-        )
-        #expect(
-            AdviceEngineRegistry.evaluateAuth(probe, executable: stub) == .notLoggedIn
-        )
+        let agy = try #require(KnownCLIEngine.catalog.first { $0.id == "agy" })
+        guard let probe = agy.authProbe else {
+            Issue.record("agy missing authProbe")
+            return
+        }
+        switch probe {
+        case let .commandJSONStatus(arguments, status, environment):
+            #expect(arguments == ["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"])
+            #expect(status == "SUCCESS")
+            #expect(environment["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true")
+        case .credentialFile:
+            Issue.record("agy must not use credentialFile oauth path")
+            return
+        default:
+            Issue.record("agy authProbe should be commandJSONStatus, got \(probe)")
+            return
+        }
+
+        // Formal AdviceEngineRegistry path — must forward catalog argv + env to the child.
+        #expect(AdviceEngineRegistry.evaluateAuth(probe, executable: stub) == .loggedIn)
+        let recorded = try String(contentsOf: argvLog, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(recorded == "-p\n/usage\n--output-format\njson\n--print-timeout\n20s")
+    }
+
+    @Test("agy 正式 registry：頂層 ERROR＝未登入（argv／環境仍須正確）")
+    func agyRegistryProbeTopLevelErrorIsNotLoggedIn() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chorus-agy-auth-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stub = directory.appendingPathComponent("agy")
+        let argvLog = directory.appendingPathComponent("argv.log")
+        // Opposite-on-mismatch: wrong argv/env would yield SUCCESS and fail notLoggedIn.
+        try writeAgyArgvGuardedStub(at: stub, argvLog: argvLog, wantStatus: "ERROR")
+
+        let agy = try #require(KnownCLIEngine.catalog.first { $0.id == "agy" })
+        let probe = try #require(agy.authProbe)
+        #expect(AdviceEngineRegistry.evaluateAuth(probe, executable: stub) == .notLoggedIn)
+        let recorded = try String(contentsOf: argvLog, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(recorded == "-p\n/usage\n--output-format\njson\n--print-timeout\n20s")
     }
 
     @Test("agy 目錄改用 Orca 同款 /usage JSON status，不再看 oauth 檔")

@@ -142,6 +142,14 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         return hosting.rootView.presentedSnapshot
     }
 
+    /// Test seam: formal popover content view (SystemMonitorPopoverRoot hosting).
+    func popoverContentViewForTesting() -> NSView? {
+        popover?.contentViewController?.view
+    }
+
+    /// Last occlusion flag reported through the formal button-window path.
+    private(set) var lastReportedOccludedForTesting: Bool?
+
     private func reevaluate() {
         guard let preferences else { return }
         let shouldShow = preferences.enabled && preferences.statusItem.enabled
@@ -281,6 +289,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         }
         // Occlusion only slows sampling cadence in the store — keep refreshing the
         // formal stacked columns so a false "occluded" cannot freeze "—" forever.
+        lastReportedOccludedForTesting = occluded
         startRefreshLoop()
         store?.statusItemVisibilityChanged(visible: true, occluded: occluded)
     }

@@ -580,15 +580,15 @@ final class AppState {
             }
         )
         // Desktop widget (default off) — view-only NSPanel, no WidgetKit.
-        if !underTestHost {
-            systemMonitorDesktopWidget.attach(
-                store: systemMonitor,
-                preferences: systemMonitorPreferences,
-                onOpenSettings: { [weak self] in
-                    self?.openSystemMonitorSettings()
-                }
-            )
-        }
+        // Always attach (including the test host) so deep-link tests exercise the
+        // formal callback; the panel stays hidden until desktopWidget.enabled.
+        systemMonitorDesktopWidget.attach(
+            store: systemMonitor,
+            preferences: systemMonitorPreferences,
+            onOpenSettings: { [weak self] in
+                self?.openSystemMonitorSettings()
+            }
+        )
 
         timeline.finish()
         let info = Bundle.main.infoDictionary

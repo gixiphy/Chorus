@@ -8,100 +8,83 @@ import Testing
 @Suite("SettingsDeepLink")
 @MainActor
 struct SettingsDeepLinkTests {
-    @Test("openDockSettingsSelectsDockTab")
-    func openDockSettingsSelectsDockTab() async {
+    @Test("openDockSettingsWritesTabBeforePresenting")
+    func openDockSettingsWritesTabBeforePresenting() {
         let name = "dock-settings-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         state.settingsSelectedTab = .general
-        let host = NSHostingView(rootView: SettingsView().environment(state))
-        let window = AccessibilityRenderProbe.attachToWindow(host, size: CGSize(width: 720, height: 480))
-        defer { window.close() }
-
-        // Formal AppState API used by Touch Bar "Dock 設定…" / extras installer.
+        // No SettingsView mounted — onChange cannot rescue a missing pre-write.
         state.openDockSettings()
-        for _ in 0..<40 {
-            if state.settingsSelectedTab == .dock, !state.openDockSettingsRequested { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            host.layoutSubtreeIfNeeded()
-        }
         #expect(state.settingsSelectedTab == .dock)
-        #expect(state.openDockSettingsRequested == false)
+        #expect(state.openDockSettingsRequested == true)
     }
 
-    @Test("openSystemMonitorSettingsSelectsMonitorTab")
-    func openSystemMonitorSettingsSelectsMonitorTab() async {
+    @Test("openSystemMonitorSettingsWritesTabBeforePresenting")
+    func openSystemMonitorSettingsWritesTabBeforePresenting() {
         let name = "mon-settings-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         state.settingsSelectedTab = .dock
-        let host = NSHostingView(rootView: SettingsView().environment(state))
-        let window = AccessibilityRenderProbe.attachToWindow(host, size: CGSize(width: 720, height: 480))
-        defer { window.close() }
-
         state.openSystemMonitorSettings()
-        for _ in 0..<40 {
-            if state.settingsSelectedTab == .systemMonitor,
-               !state.openSystemMonitorSettingsRequested { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            host.layoutSubtreeIfNeeded()
-        }
         #expect(state.settingsSelectedTab == .systemMonitor)
-        #expect(state.openSystemMonitorSettingsRequested == false)
+        #expect(state.openSystemMonitorSettingsRequested == true)
     }
 
-    @Test("monitorStatusItemSettingsUsesFormalDeepLink")
-    func monitorStatusItemSettingsUsesFormalDeepLink() {
+    @Test("monitorStatusItemSettingsUsesFormalInstallerCallback")
+    func monitorStatusItemSettingsUsesFormalInstallerCallback() {
         let name = "mon-item-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         state.settingsSelectedTab = .audio
-        // Re-bind status item to formal AppState deep link (same path as MenuBarExtrasInstaller).
-        state.systemMonitorStatusItem.attach(
-            store: state.systemMonitor,
-            preferences: state.systemMonitorPreferences,
-            onOpenSettings: { state.openSystemMonitorSettings() }
-        )
+        // Formal MenuBarExtrasInstaller.install already wired onOpenSystemMonitorSettings.
+        // Re-attach with a handmade callback must not be required for this to pass.
         state.systemMonitorStatusItem.openSettingsForTesting()
         #expect(state.settingsSelectedTab == .systemMonitor)
         #expect(state.openSystemMonitorSettingsRequested == true)
     }
 
-    @Test("touchBarDockSettingsMenuUsesFormalDeepLink")
-    func touchBarDockSettingsMenuUsesFormalDeepLink() throws {
+    @Test("touchBarDockSettingsMenuUsesFormalInstallerCallback")
+    func touchBarDockSettingsMenuUsesFormalInstallerCallback() throws {
         let name = "tb-settings-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         state.settingsSelectedTab = .general
+        // --instance makes AppState pass isPrimaryInstance:false; re-install through
+        // the formal MenuBarExtrasInstaller as primary. Callbacks are AppState deep
+        // links — if install() drops onOpenDockSettings, the menu action is a no-op.
+        state.menuBarExtrasInstaller.install(
+            store: state.systemMonitor,
+            preferences: state.systemMonitorPreferences,
+            peerProvider: nil,
+            dockCoordinator: state.dockCoordinator,
+            isPrimaryInstance: true,
+            onOpenDockSettings: { state.openDockSettings() },
+            onOpenSystemMonitorSettings: { state.openSystemMonitorSettings() },
+            onRediscover: {},
+            clockPreferences: state.menuBarClockPreferences,
+            onOpenGeneralSettings: { state.openGeneralSettings() }
+        )
         var settings = state.dockCoordinator.settings
         settings.touchBarEnabled = true
         state.dockCoordinator.applySettings(settings)
+        state.touchBarStatusItem.preferencesChanged()
 
-        let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
-        let controller = TouchBarStatusItemController(hosting: hosting)
-        controller.attach(
-            coordinator: state.dockCoordinator,
-            isPrimaryInstance: true,
-            onOpenSettings: { state.openDockSettings() },
-            onRediscover: {}
-        )
-        controller.refreshMenu()
+        let hosting = try #require(state.menuBarExtrasInstaller.recordingTouchBarHosting)
+        state.touchBarStatusItem.refreshMenu()
         let menu = try #require(hosting.handles.first?.menu)
         let item = try #require(menu.items.first { $0.title == "Dock 設定…" })
-        // Invoke the same selector the menu wires — must not be a no-op.
-        controller.perform(item.action!, with: item)
+        state.touchBarStatusItem.perform(item.action!, with: item)
         #expect(state.settingsSelectedTab == .dock)
         #expect(state.openDockSettingsRequested == true)
     }
 
-    @Test("desktopWidgetSettingsButtonSelectsMonitorTab")
-    func desktopWidgetSettingsButtonSelectsMonitorTab() async {
+    @Test("desktopWidgetSettingsUsesFormalAppStateAttach")
+    func desktopWidgetSettingsUsesFormalAppStateAttach() async {
         let name = "widget-settings-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
@@ -111,13 +94,9 @@ struct SettingsDeepLinkTests {
         widget.enabled = true
         widget.metrics = [.cpu]
         state.systemMonitorPreferences.desktopWidget = widget
+        state.systemMonitorDesktopWidget.preferencesChanged()
 
-        let controller = SystemMonitorDesktopWidgetController()
-        controller.attach(
-            store: state.systemMonitor,
-            preferences: state.systemMonitorPreferences,
-            onOpenSettings: { state.openSystemMonitorSettings() }
-        )
+        let controller = state.systemMonitorDesktopWidget
         #expect(controller.isPanelVisibleForTesting)
         #expect(controller.hostedOpenSettingsForTesting != nil)
 
@@ -125,7 +104,7 @@ struct SettingsDeepLinkTests {
         guard let panel = controller.panel,
               let hosting = panel.contentView as? NSHostingView<SystemMonitorDesktopWidgetView>
         else {
-            Issue.record("widget panel missing hosted view")
+            Issue.record("formal widget panel missing hosted view")
             return
         }
         let probed = NSHostingView(
@@ -146,32 +125,33 @@ struct SettingsDeepLinkTests {
         #expect(state.settingsSelectedTab == .systemMonitor)
     }
 
-    @Test("monitorPanelFooterSettingsSelectsMonitorTab")
-    func monitorPanelFooterSettingsSelectsMonitorTab() async {
+    @Test("monitorPanelFooterSettingsUsesFormalPopoverRoot")
+    func monitorPanelFooterSettingsUsesFormalPopoverRoot() async throws {
         let name = "panel-settings-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         state.settingsSelectedTab = .dock
+        var status = state.systemMonitorPreferences.statusItem
+        status.enabled = true
+        status.metrics = [.cpu]
+        state.systemMonitorPreferences.statusItem = status
+        state.systemMonitorPreferences.enabled = true
+        state.systemMonitorStatusItem.preferencesChanged()
+
+        // Formal popover root from the status-item controller — not a handmade detail view.
+        state.systemMonitorStatusItem.performClickForTesting()
+        let content = try #require(state.systemMonitorStatusItem.popoverContentViewForTesting())
         let sink = ChorusRenderProbeSink()
-        let root = SystemMonitorDetailView(
-            enabled: true,
-            sectionExpanded: true,
-            metrics: [.cpu, .memory],
-            snapshot: nil,
-            smcEnabled: false,
-            smcUnavailable: false,
-            smcUnavailableReason: nil,
-            showPeerSummaries: false,
-            peers: [],
-            onOpenSettings: { state.openSystemMonitorSettings() },
-            showsFooter: true
-        )
-        let host = NSHostingView(
-            rootView: ChorusRenderProbeHost(sink: sink, content: root)
+        guard let hosting = content as? NSHostingView<SystemMonitorPopoverRoot> else {
+            Issue.record("popover must host SystemMonitorPopoverRoot")
+            return
+        }
+        let probed = NSHostingView(
+            rootView: ChorusRenderProbeHost(sink: sink, content: hosting.rootView)
         )
         let window = AccessibilityRenderProbe.attachToWindow(
-            host,
+            probed,
             size: CGSize(width: 360, height: 480)
         )
         defer { window.close() }
@@ -179,11 +159,11 @@ struct SettingsDeepLinkTests {
             if sink.tokens.contains("monitor-open-settings") { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
-            host.layoutSubtreeIfNeeded()
+            probed.layoutSubtreeIfNeeded()
         }
         #expect(sink.tokens.contains("monitor-open-settings"))
         #expect(
-            AccessibilityRenderProbe.pressControl(identifier: "monitor-open-settings", in: host)
+            AccessibilityRenderProbe.pressControl(identifier: "monitor-open-settings", in: probed)
         )
         #expect(state.settingsSelectedTab == .systemMonitor)
     }
