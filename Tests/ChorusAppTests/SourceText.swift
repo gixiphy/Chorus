@@ -83,8 +83,9 @@ enum SourceText {
             .joined()
     }
 
-    /// Comment-stripped source as compiled for macOS: drop `#if os(iOS)` (and other
-    /// non-macOS) regions so a modifier wrapped only for iOS cannot satisfy wiring asserts.
+    /// Comment-stripped source as compiled for macOS: drop regions that are inactive
+    /// on macOS (`os(iOS)`, `os(Linux)`, `os(iOS) || os(tvOS)`, any unrecognized
+    /// `os(...)`, etc.) so a modifier that would not compile in cannot satisfy wiring.
     static func activeOnMacOS(_ source: String) -> String {
         stripInactivePlatformConditionals(withoutComments(source), assumeMacOS: true)
     }
@@ -101,8 +102,9 @@ enum SourceText {
     }
 
     /// Keeps only branches that are active when the compilation target is macOS.
-    /// Unknown/`#if` shapes keep every branch's body (directives removed) so real
-    /// macOS code is never dropped by accident.
+    /// Non-`os(...)` `#if` shapes (e.g. `DEBUG`) keep every branch's body so real
+    /// macOS code is never dropped by accident. Every `os(...)` form — including
+    /// unrecognized platforms and `||` / `&&` combinations — is evaluated for macOS.
     static func stripInactivePlatformConditionals(
         _ source: String,
         assumeMacOS: Bool
@@ -291,12 +293,13 @@ enum SourceText {
         _ branches: [(condition: String?, body: String)],
         assumeMacOS: Bool
     ) -> String {
-        // If any condition is not a simple os()/!os() platform check, keep all bodies.
-        let allSimple = branches.allSatisfy { branch in
+        // Non-os shapes (DEBUG, canImport, …) → keep all bodies.
+        // Evaluable os(...) trees (including unknown platforms / || / &&) → pick.
+        let allEvaluable = branches.allSatisfy { branch in
             guard let condition = branch.condition else { return true }
             return platformConditionValue(condition, assumeMacOS: assumeMacOS) != nil
         }
-        if !allSimple {
+        if !allEvaluable {
             return branches.map(\.body).joined()
         }
 
@@ -313,36 +316,117 @@ enum SourceText {
         return ""
     }
 
-    /// `true`/`false` for simple `os(…)` / `!os(…)` forms; `nil` if unknown.
+    /// `true`/`false` for `os(…)` / `!os(…)` / `||` / `&&` trees; `nil` if the
+    /// condition is not an os()-only shape (e.g. `DEBUG`). Unrecognized platforms
+    /// evaluate as inactive on macOS — they must not leave the branch body behind.
     private static func platformConditionValue(
         _ raw: String,
         assumeMacOS: Bool
     ) -> Bool? {
-        let condition = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if condition.hasPrefix("!"),
-           let inner = platformConditionValue(
-            String(condition.dropFirst()).trimmingCharacters(in: .whitespaces),
-            assumeMacOS: assumeMacOS
-           )
+        var condition = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while condition.hasPrefix("("),
+              condition.hasSuffix(")"),
+              isBalancedParentheses(String(condition.dropFirst().dropLast()))
         {
+            condition = String(condition.dropFirst().dropLast())
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if let orParts = splitTopLevel(condition, separator: "||"), orParts.count > 1 {
+            var values: [Bool] = []
+            for part in orParts {
+                guard let value = platformConditionValue(part, assumeMacOS: assumeMacOS) else {
+                    return nil
+                }
+                values.append(value)
+            }
+            return values.contains(true)
+        }
+
+        if let andParts = splitTopLevel(condition, separator: "&&"), andParts.count > 1 {
+            var values: [Bool] = []
+            for part in andParts {
+                guard let value = platformConditionValue(part, assumeMacOS: assumeMacOS) else {
+                    return nil
+                }
+                values.append(value)
+            }
+            return values.allSatisfy(\.self)
+        }
+
+        if condition.hasPrefix("!") {
+            guard let inner = platformConditionValue(
+                String(condition.dropFirst()).trimmingCharacters(in: .whitespaces),
+                assumeMacOS: assumeMacOS
+            ) else { return nil }
             return !inner
         }
-        // Single os(Platform) token only — no || / && (those stay unknown).
-        guard condition.hasPrefix("os("),
-              condition.hasSuffix(")"),
-              !condition.contains("||"),
-              !condition.contains("&&")
-        else { return nil }
+
+        guard condition.hasPrefix("os("), condition.hasSuffix(")") else { return nil }
         let platform = String(
             condition.dropFirst(3).dropLast()
         ).trimmingCharacters(in: .whitespaces)
-        switch platform {
-        case "macOS":
+        guard !platform.isEmpty,
+              !platform.contains("("),
+              !platform.contains(")"),
+              platform.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" })
+        else { return nil }
+
+        // Only os(macOS) is active when compiling for macOS. Every other os(...) —
+        // iOS/tvOS/watchOS/visionOS/Linux and any unrecognized name — is inactive.
+        if platform == "macOS" {
             return assumeMacOS
-        case "iOS", "tvOS", "watchOS", "visionOS":
-            return !assumeMacOS
-        default:
-            return nil
         }
+        return !assumeMacOS
+    }
+
+    /// Split `text` on `separator` only at parenthesis depth 0.
+    private static func splitTopLevel(
+        _ text: String,
+        separator: String
+    ) -> [String]? {
+        guard text.contains(separator) else { return [text] }
+        var parts: [String] = []
+        var depth = 0
+        var current = ""
+        var i = text.startIndex
+        while i < text.endIndex {
+            if text[i] == "(" {
+                depth += 1
+                current.append(text[i])
+                i = text.index(after: i)
+                continue
+            }
+            if text[i] == ")" {
+                depth = max(0, depth - 1)
+                current.append(text[i])
+                i = text.index(after: i)
+                continue
+            }
+            if depth == 0,
+               text[i...].hasPrefix(separator)
+            {
+                parts.append(current)
+                current = ""
+                i = text.index(i, offsetBy: separator.count)
+                continue
+            }
+            current.append(text[i])
+            i = text.index(after: i)
+        }
+        parts.append(current)
+        return parts.count > 1 ? parts : [text]
+    }
+
+    private static func isBalancedParentheses(_ text: String) -> Bool {
+        var depth = 0
+        for ch in text {
+            if ch == "(" { depth += 1 }
+            if ch == ")" {
+                depth -= 1
+                if depth < 0 { return false }
+            }
+        }
+        return depth == 0
     }
 }

@@ -485,7 +485,8 @@ struct SystemMonitorSettingsEffectTests {
         let source = try SourceText.load(
             repoRelative: "Chorus/UI/SystemMonitorSettingsView.swift"
         )
-        // macOS-active source — `#if os(iOS) … .onMove … #endif` must not count.
+        // macOS-active source — `#if os(iOS)`, `#if os(Linux)`, `#if os(iOS) || os(tvOS)`
+        // (and any unrecognized os(...)) around `.onMove` must not count.
         let active = SourceText.activeOnMacOS(source)
         #expect(active.contains(".onMove(perform: formalStatusItemMove)"))
         #expect(active.contains("ChorusListMoveAnchor(action: formalStatusItemMove)"))
