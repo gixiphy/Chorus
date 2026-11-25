@@ -156,14 +156,17 @@ struct DockOverlayControllerTests {
 
     @Test("overflowAppsShownWithoutFunctionKeyAndCount")
     func overflowAppsShownWithoutFunctionKeyAndCount() {
-        let h = makeHarness(entries: DockOverlayFixtures.manyEntries(20))
+        // maxLabeled = 22 (F1–F12 then 1–9,0); beyond that stays unlabeled.
+        let h = makeHarness(entries: DockOverlayFixtures.manyEntries(25))
         defer { h.controller.shutdown() }
         h.controller.apply(settings: .default, isPrimaryInstance: true)
         dispatchFnTrigger(h.fnTrigger)
         let layout = h.presenter.shown[0]
-        #expect(layout.labeled.count == 12)
-        #expect(layout.overflowCount == 8)
-        #expect(layout.overflow.allSatisfy { $0.functionKeyNumber == nil })
+        #expect(layout.labeled.count == 22)
+        #expect(layout.overflowCount == 3)
+        #expect(layout.overflow.allSatisfy { $0.shortcut == nil })
+        #expect(layout.labeled[12].shortcut == .digit(1))
+        #expect(layout.labeled[21].shortcut == .digit(0))
     }
 
     /// H4: F-key launch must use AppState's formal entriesProvider / perform closures.
@@ -512,7 +515,6 @@ struct DockOverlayControllerTests {
             state.dockOverlayController.shutdown()
         }
         state.dockCoordinator.attach(
-            shortcutController: nil,
             touchBarController: nil,
             overlayController: h.controller
         )

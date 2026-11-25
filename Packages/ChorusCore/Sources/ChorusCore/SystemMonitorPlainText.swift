@@ -18,7 +18,7 @@ public enum SystemMonitorPlainText {
     ) -> String {
         switch (reason, metric) {
         case (.readerFailed, .network):
-            return "無法讀取網路計數"
+            return "系統回傳的網路計數格式無法解析"
         case (.readerFailed, .memory):
             return "無法讀取記憶體統計"
         case (.readerFailed, .cpu), (.readerFailed, .processes):

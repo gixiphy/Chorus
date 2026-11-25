@@ -331,8 +331,7 @@ struct DockOverlaySettingsSection: View {
             DockOverlayChordRecorderTesting.active = nil
             let result = DockOverlayHotKeyPolicy.validate(
                 chord,
-                functionFlag: functionFlag,
-                dockShortcutModifiers: appState.settings.dock.shortcutModifiers
+                functionFlag: functionFlag
             )
             switch result {
             case .ok:

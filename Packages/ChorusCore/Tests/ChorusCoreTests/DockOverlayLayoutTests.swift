@@ -38,10 +38,25 @@ struct DockOverlayLayoutTests {
     func overflowBeyondTwelveKeptUnlabeledWithCount() {
         let entries = (1...20).map { entry("A\($0)") }
         let layout = DockOverlayLayout(entries: entries, snapshotVersion: 1)
-        #expect(layout.labeled.count == 12)
-        #expect(layout.overflowCount == 8)
-        #expect(layout.overflow.allSatisfy { $0.functionKeyNumber == nil })
-        #expect(layout.overflow.map(\.entry.displayName) == (13...20).map { "A\($0)" })
+        #expect(layout.labeled.count == 20)
+        #expect(layout.overflowCount == 0)
+        #expect(layout.labeled[12].shortcut == .digit(1))
+        #expect(layout.entry(for: .digit(1))?.displayName == "A13")
+    }
+
+    @Test("assignsF1toF12ThenDigitsThenNone")
+    func assignsF1toF12ThenDigitsThenNone() {
+        let entries = (1...25).map { entry("A\($0)") }
+        let layout = DockOverlayLayout(entries: entries, snapshotVersion: 1)
+        #expect(layout.labeled.count == 22)
+        #expect(layout.overflowCount == 3)
+        #expect(layout.labeled.prefix(12).map(\.shortcut) == (1...12).map { .function($0) })
+        #expect(
+            Array(layout.labeled.dropFirst(12)).map(\.shortcut)
+                == DockOverlayLayout.digitSequence.map { .digit($0) }
+        )
+        #expect(layout.overflow.allSatisfy { $0.shortcut == nil })
+        #expect(layout.entry(for: .digit(0))?.displayName == "A22")
         #expect(layout.entry(functionKeyNumber: 13) == nil)
     }
 

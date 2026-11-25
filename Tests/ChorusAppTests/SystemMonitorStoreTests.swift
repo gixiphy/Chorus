@@ -82,10 +82,25 @@ final class ControllableTicker: @unchecked Sendable {
     private var waiters: [CheckedContinuation<Void, Error>] = []
 
     func sleep(_: Duration) async throws {
-        try await withCheckedThrowingContinuation { continuation in
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                waiters.append(continuation)
+                lock.unlock()
+            }
+        } onCancel: {
             lock.lock()
-            waiters.append(continuation)
+            let pending = waiters
+            waiters.removeAll()
             lock.unlock()
+            for waiter in pending {
+                waiter.resume(throwing: CancellationError())
+            }
         }
     }
 
@@ -153,8 +168,8 @@ struct SystemMonitorStoreTests {
     }
 
     @Test func openingDetailDoesNotBlankNetwork() async {
-        // Status-item metrics differ from panel metrics so opening detail changes the plan
-        // (no early-return). Status has network only; panel adds cpu → real reset + warmingUp.
+        // Status has network only; opening detail adds cpu. Metric-only plan change
+        // must keep network baselines (no sampler reset) so the rate stays visible.
         let (prefs, suite) = makePreferences(metrics: [.network, .cpu])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         prefs.statusItem = SystemMonitorStatusItemConfiguration(
@@ -186,30 +201,35 @@ struct SystemMonitorStoreTests {
             try? await Task.sleep(for: .milliseconds(1))
         }
         clock.now = 2
-        ticker.releaseOne()
+        // Release until the rate lands — a single releaseOne can race the sleep.
         for _ in 0..<500 {
             if store.snapshot?.network != nil { break }
+            ticker.releaseOne()
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(store.snapshot?.network != nil)
-        let before = store.snapshot?.network
-        let beforeRate = before?.downBytesPerSecond
-        // Opening detail must change plan → reset → new warmingUp while retaining rate.
+        let beforeRate = store.snapshot?.network?.downBytesPerSecond
         store.statusItemDetailChanged(open: true)
-        var sawWarming = false
-        for _ in 0..<500 {
-            if store.snapshot?.states[.network] == SystemMonitorReadState.warmingUp {
-                sawWarming = true
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(sawWarming)
-        #expect(store.snapshot?.network == before)
+        // Retaining on metric-only expand must keep the prior rate immediately.
         #expect(store.snapshot?.network != nil)
         #expect(store.snapshot?.network?.downBytesPerSecond == beforeRate)
+        clock.now = 3
+        for _ in 0..<500 {
+            let hasCPU = store.snapshot?.cpu != nil
+                || store.snapshot?.states[.cpu] == SystemMonitorReadState.warmingUp
+            let networkReady = store.snapshot?.network != nil
+                && store.snapshot?.states[.network] != SystemMonitorReadState.warmingUp
+            if hasCPU && networkReady { break }
+            ticker.releaseOne()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.network != nil)
+        #expect(store.snapshot?.states[.network] != SystemMonitorReadState.warmingUp)
+        guard let network = store.snapshot?.network else { return }
+        let expectedHeadline =
+            "↓\(SystemMonitorFormatting.rate(network.downBytesPerSecond))"
+            + " ↑\(SystemMonitorFormatting.rate(network.upBytesPerSecond))"
 
-        // Formal summary: retained rate is shown, not「取樣中…」.
         let view = SystemMonitorDetailView(
             enabled: true,
             sectionExpanded: true,
@@ -227,16 +247,65 @@ struct SystemMonitorStoreTests {
         let hosting = NSHostingView(rootView: view)
         let window = AccessibilityRenderProbe.attachToWindow(
             hosting,
-            size: CGSize(width: 360, height: 200)
+            size: CGSize(width: 320, height: 240)
         )
         defer { window.close() }
-        let headline = AccessibilityRenderProbe.textFieldStringValue(
-            forIdentifier: "monitor-headline-network",
-            in: hosting
+        var headline: String?
+        for _ in 0..<20 {
+            hosting.layoutSubtreeIfNeeded()
+            headline = AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-headline-network",
+                in: hosting
+            )
+            if headline == expectedHeadline { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(headline == expectedHeadline)
+    }
+
+    @Test func panelOpenDoesNotResetCPUBaseline() async {
+        let (prefs, suite) = makePreferences(metrics: [.cpu, .cpuCores])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
         )
-        let expectedRate = SystemMonitorFormatting.rate(beforeRate ?? 0)
-        #expect(headline == expectedRate)
-        #expect(headline != "取樣中…")
+        let clock = MutableClock(0)
+        let ticks = CounterBox(10)
+        let sampler = SystemMonitorSampler(
+            now: clock.value,
+            cpuReadHook: {
+                let base = ticks.bump(by: 5)
+                return CPUTicks(user: base, system: base, nice: 0, idle: base)
+            }
+        )
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: clock.value
+        )
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+        for _ in 0..<500 {
+            if store.snapshot != nil { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        clock.now = 2
+        ticker.releaseOne()
+        for _ in 0..<500 {
+            if store.snapshot?.cpu != nil { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        let beforeCPU = store.snapshot?.cpu
+        #expect(beforeCPU != nil)
+        store.statusItemDetailChanged(open: true)
+        for _ in 0..<500 {
+            if store.snapshot?.cpu != nil { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.cpu != nil)
+        #expect(store.snapshot?.states[.cpu] != SystemMonitorReadState.warmingUp)
     }
 
     @Test func memoryPressurePrefersDispatchEventOverSysctl() async {
@@ -482,9 +551,11 @@ struct SystemMonitorStoreTests {
             interval: .one
         )
         store.preferencesChanged()
-        await waitFor(sampler, callCount: 4)
+        // Interval change restarts the loop and re-samples immediately, but does
+        // not wipe sampler baselines (only idle→active / SMC stop does).
+        await waitFor(sampler, callCount: 3)
         let calls = await sampler.callNames()
-        #expect(calls.filter { $0 == "reset" }.count >= 2)
+        #expect(calls.filter { $0 == "reset" }.count == 1)
         #expect(calls.contains(where: { $0.contains("interval:1") }))
     }
 
@@ -510,10 +581,9 @@ struct SystemMonitorStoreTests {
             interval: prefs.configuration.interval
         )
         store.preferencesChanged()
+        // Metric-only plan change retains baselines and clears via retaining().
         #expect(store.snapshot?.gpu == nil)
-        await waitFor(sampler, callCount: 4)
-        let later = await sampler.callNames().last ?? ""
-        #expect(later.contains("metrics:6"))
+        #expect(await sampler.callNames().filter { $0 == "reset" }.count == 1)
     }
 
     @Test func emptyDueDoesNotCallSample() async {
@@ -735,9 +805,10 @@ struct SystemMonitorStoreTests {
         store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 2)
         #expect(store.smcUnavailable == true)
+        let afterUnavailable = await sampler.callNames().count
         ticker.releaseOne()
         try? await Task.sleep(for: .milliseconds(40))
-        let later = await sampler.callNames().suffix(2)
+        let later = Array(await sampler.callNames().dropFirst(afterUnavailable))
         #expect(later.contains(where: { $0.contains("smc") }) != true)
     }
 }

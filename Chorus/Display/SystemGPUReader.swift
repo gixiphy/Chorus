@@ -59,8 +59,9 @@ struct SystemGPUReader: Sendable {
         if !sawDevice {
             return SystemGPUReadResult(reading: .unsupported, partialSupport: false, detail: nil)
         }
+        // Device present but stats briefly unreadable — transient, not permanent.
         if readableValues.isEmpty {
-            return SystemGPUReadResult(reading: .unsupported, partialSupport: false, detail: nil)
+            return SystemGPUReadResult(reading: .unavailable, partialSupport: false, detail: nil)
         }
 
         let bestIndex = readableValues.indices.max(by: { readableValues[$0] < readableValues[$1] }) ?? 0

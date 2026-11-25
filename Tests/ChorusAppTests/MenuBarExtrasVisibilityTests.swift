@@ -175,18 +175,6 @@ struct MenuBarExtrasVisibilityTests {
         #expect(hosting.handles.isEmpty)
     }
 
-    @Test("shortcutsAloneDoNotShowItem3")
-    func shortcutsAloneDoNotShowItem3() {
-        let (coordinator, controller, hosting) = makeDock()
-        var settings = coordinator.settings
-        settings.shortcutsEnabled = true
-        settings.touchBarEnabled = false
-        coordinator.applySettings(settings)
-        controller.preferencesChanged()
-        #expect(hosting.created == 0)
-        #expect(hosting.handles.isEmpty)
-    }
-
     @Test("dockIconToggleOffRemovesOnlyDockItem")
     func dockIconToggleOffRemovesOnlyDockItem() async throws {
         let harness = try hostFormalDockSettings()
@@ -252,95 +240,6 @@ struct MenuBarExtrasVisibilityTests {
         #expect(harness.state.settings.dock.statusItemEnabled == true)
         let name = harness.dockHost.handles.first?.autosaveName
         #expect(name == TouchBarStatusItemController.autosaveName)
-    }
-
-    @Test("dockIconToggleDoesNotReregisterFallbackHotKeys")
-    func dockIconToggleDoesNotReregisterFallbackHotKeys() async throws {
-        let harness = try hostFormalDockSettings()
-        defer { harness.window.close() }
-
-        var unregisterCount = 0
-        var registerCount = 0
-        var nextRef: UInt = 0x9100
-        let registrar = DockHotKeyRegistering(
-            register: { _, _, _ in
-                registerCount += 1
-                nextRef += 1
-                return (noErr, OpaquePointer(bitPattern: nextRef))
-            },
-            unregister: { _ in unregisterCount += 1 }
-        )
-        let shortcuts = DockShortcutController(
-            center: HotKeyCenter(),
-            registrar: registrar,
-            onPressed: { _ in }
-        )
-        harness.state.dockCoordinator.catalog.freezeSnapshotForTesting(
-            DockSnapshot(
-                version: 1,
-                pinned: DockOverlayFixtures.manyEntries(3),
-                running: []
-            )
-        )
-        harness.state.dockCoordinator.attach(
-            shortcutController: shortcuts,
-            touchBarController: nil,
-            overlayController: harness.state.dockOverlayController
-        )
-
-        var dock = harness.state.settings.dock
-        dock.touchBarEnabled = true
-        dock.statusItemEnabled = true
-        dock.shortcutsEnabled = true
-        dock.shortcutModifiers = .controlOption
-        harness.state.settings.dock = dock
-        harness.state.dockCoordinator.applySettings(dock)
-        harness.state.touchBarStatusItem.preferencesChanged()
-        #expect(registerCount > 0)
-        let registersAfterEnable = registerCount
-        let unregistersAfterEnable = unregisterCount
-
-        await waitForStatusItemToggle(sink: harness.sink, hosting: harness.hosting)
-        for _ in 0..<40 where DockShortcutsToggleTesting.set == nil {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            harness.hosting.layoutSubtreeIfNeeded()
-        }
-        let setToggle = try #require(DockStatusItemToggleTesting.set)
-        setToggle(false)
-        for _ in 0..<40 where harness.state.settings.dock.statusItemEnabled {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            harness.hosting.layoutSubtreeIfNeeded()
-        }
-        #expect(harness.state.settings.dock.statusItemEnabled == false)
-        #expect(registerCount == registersAfterEnable)
-        #expect(unregisterCount == unregistersAfterEnable)
-
-        setToggle(true)
-        for _ in 0..<40 where !harness.state.settings.dock.statusItemEnabled {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            harness.hosting.layoutSubtreeIfNeeded()
-        }
-        #expect(harness.state.settings.dock.statusItemEnabled == true)
-        #expect(registerCount == registersAfterEnable)
-        #expect(unregisterCount == unregistersAfterEnable)
-
-        // Turning the fallback itself off/on may re-register.
-        let setShortcuts = try #require(DockShortcutsToggleTesting.set)
-        setShortcuts(false)
-        for _ in 0..<40 where harness.state.settings.dock.shortcutsEnabled {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(unregisterCount > unregistersAfterEnable)
-        setShortcuts(true)
-        for _ in 0..<40 where !harness.state.settings.dock.shortcutsEnabled {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(registerCount > registersAfterEnable)
     }
 
     @Test("dockIconDefaultMatchesB144")

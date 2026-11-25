@@ -3,6 +3,7 @@ import Foundation
 
 protocol SystemMonitorSampling: Sendable {
     func sample(_ request: SystemMonitorRequest) async -> SystemMonitorPartial
+    /// Clear all baselines (idle→active, module restart, SMC stop).
     func reset() async
     func stopSMC() async
 }
@@ -51,6 +52,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private var diskIOBaseline: (read: UInt64, write: UInt64, at: Double)?
     private var processBaseline: (values: [Int32: UInt64], at: Double)?
     private var gpuUnsupported = false
+    private var consecutiveGPUUnsupported = 0
+    private var lastGPUUnsupportedProbeAt: Double?
     private let smcSession: SMCSensorSession
 
     init(now: @escaping @Sendable () -> Double = {
@@ -320,6 +323,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         diskIOBaseline = nil
         processBaseline = nil
         gpuUnsupported = false
+        consecutiveGPUUnsupported = 0
+        lastGPUUnsupportedProbeAt = nil
         // Intentionally leave SMC discovery keys intact for this process lifetime.
     }
 
@@ -400,11 +405,15 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         ) {
             return .warmingUp
         }
-        let rate = SystemMonitorDelta.networkRate(
+        // Zero elapsed (same-tick re-sample after plan expand) or no comparable
+        // interfaces: keep the prior rate via warmingUp instead of sampled(nil).
+        guard let rate = SystemMonitorDelta.networkRate(
             previous: baseline.counters,
             current: current,
             elapsed: sampledAt - baseline.at
-        )
+        ) else {
+            return .warmingUp
+        }
         return .value(rate)
     }
 
@@ -507,29 +516,80 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         SystemMonitorGPUDetail?,
         SystemMonitorReadState?
     ) {
+        let sampledAt = now()
         if let hook = gpuReadHook {
             if gpuUnsupported {
+                if shouldForceGPUProbe(at: sampledAt) {
+                    lastGPUUnsupportedProbeAt = sampledAt
+                    return interpretGPUReading(hook(true), detail: nil, sampledAt: sampledAt)
+                }
                 return (.unsupported, nil, .unavailable(.gpuNotExposed))
             }
-            let value = hook(gpuUnsupported)
-            if value == .unsupported {
-                gpuUnsupported = true
-                return (.unsupported, nil, .unavailable(.gpuNotExposed))
-            }
-            return (value, nil, nil)
+            return interpretGPUReading(hook(false), detail: nil, sampledAt: sampledAt)
         }
         if gpuUnsupported {
+            if shouldForceGPUProbe(at: sampledAt) {
+                lastGPUUnsupportedProbeAt = sampledAt
+                let result = gpuReader.read(forceProbe: true, previouslyUnsupported: true)
+                return interpretGPUResult(result, sampledAt: sampledAt)
+            }
             return (.unsupported, nil, .unavailable(.gpuNotExposed))
         }
         let result = gpuReader.read(forceProbe: false, previouslyUnsupported: false)
+        return interpretGPUResult(result, sampledAt: sampledAt)
+    }
+
+    private func shouldForceGPUProbe(at sampledAt: Double) -> Bool {
+        guard let last = lastGPUUnsupportedProbeAt else { return true }
+        return sampledAt - last >= 60
+    }
+
+    private func interpretGPUResult(
+        _ result: SystemGPUReadResult,
+        sampledAt: Double
+    ) -> (SystemMonitorGPU?, SystemMonitorGPUDetail?, SystemMonitorReadState?) {
         switch result.reading {
         case .value(let percent):
+            consecutiveGPUUnsupported = 0
+            gpuUnsupported = false
+            lastGPUUnsupportedProbeAt = nil
             return (.percent(percent), result.detail, nil)
         case .unsupported:
-            gpuUnsupported = true
-            return (.unsupported, nil, .unavailable(.gpuNotExposed))
+            return noteGPUUnsupported(sampledAt: sampledAt)
         case .unavailable:
+            consecutiveGPUUnsupported = 0
             return (nil, nil, .warmingUp)
         }
+    }
+
+    private func interpretGPUReading(
+        _ value: SystemMonitorGPU?,
+        detail: SystemMonitorGPUDetail?,
+        sampledAt: Double
+    ) -> (SystemMonitorGPU?, SystemMonitorGPUDetail?, SystemMonitorReadState?) {
+        switch value {
+        case .percent(let percent):
+            consecutiveGPUUnsupported = 0
+            gpuUnsupported = false
+            lastGPUUnsupportedProbeAt = nil
+            return (.percent(percent), detail, nil)
+        case .unsupported:
+            return noteGPUUnsupported(sampledAt: sampledAt)
+        case nil:
+            consecutiveGPUUnsupported = 0
+            return (nil, nil, .warmingUp)
+        }
+    }
+
+    private func noteGPUUnsupported(
+        sampledAt: Double
+    ) -> (SystemMonitorGPU?, SystemMonitorGPUDetail?, SystemMonitorReadState?) {
+        consecutiveGPUUnsupported += 1
+        if consecutiveGPUUnsupported >= 3 {
+            gpuUnsupported = true
+            lastGPUUnsupportedProbeAt = sampledAt
+            return (.unsupported, nil, .unavailable(.gpuNotExposed))
+        }
+        return (nil, nil, .warmingUp)
     }
 }

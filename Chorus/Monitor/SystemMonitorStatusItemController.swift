@@ -222,6 +222,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             width: SystemMonitorPanelDesign.panelWidth,
             height: 440
         )
+        hostingView.sizingOptions = [.intrinsicContentSize]
         popover.contentViewController = NSViewController()
         popover.contentViewController?.view = hostingView
         self.popover = popover

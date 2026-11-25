@@ -57,17 +57,22 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
     public var interval: SystemMonitorInterval
     /// Override for `.fast` period (status item occlusion / min interval).
     public var fastPeriodOverride: Double?
+    /// After the first tick that introduces a rate metric, schedule the next
+    /// fast sample this many seconds later so differential values warm quickly.
+    public var warmupFollowUp: Double
 
     public init(
         sources: Set<SystemMonitorSource>,
         metrics: Set<SystemMonitorMetric>,
         interval: SystemMonitorInterval,
-        fastPeriodOverride: Double? = nil
+        fastPeriodOverride: Double? = nil,
+        warmupFollowUp: Double = 1
     ) {
         self.sources = sources
         self.metrics = metrics
         self.interval = interval
         self.fastPeriodOverride = fastPeriodOverride
+        self.warmupFollowUp = warmupFollowUp
     }
 
     public func period(of source: SystemMonitorSource) -> Double {

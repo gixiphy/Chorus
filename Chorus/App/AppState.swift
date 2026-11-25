@@ -76,6 +76,8 @@ final class AppState {
     var settingsSelectedTab: SettingsTab = .general
     /// Tab observed at the moment `presentSettingsWindow()` starts — write-after-present fails tests.
     private(set) var settingsTabAtPresentForTesting: SettingsTab?
+    /// Registered from SwiftUI `@Environment(\.openSettings)` — preferred over showSettingsWindow:.
+    var openSettingsAction: (() -> Void)?
 
     /// Open Settings and select the Dock tab (Touch Bar menu, Dock entry points).
     func openDockSettings() {
@@ -102,11 +104,23 @@ final class AppState {
         // Capture before any showSettingsWindow side effect — tests lock write-before-present.
         settingsTabAtPresentForTesting = settingsSelectedTab
         NSApp.activate(ignoringOtherApps: true)
-        if #available(macOS 14.0, *) {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        if let openSettingsAction {
+            openSettingsAction()
         } else {
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+            DiagnosticLog.shared.write(
+                level: .info,
+                category: "settings",
+                message: "openSettingsAction nil; falling back to selector"
+            )
+            if #available(macOS 14.0, *) {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            } else {
+                NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+            }
         }
+        NSApp.windows
+            .first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }?
+            .makeKeyAndOrderFront(nil)
     }
 
     init(instance: InstanceConfig = .current) {
@@ -215,30 +229,6 @@ final class AppState {
         let dockCoordinator = DockCoordinator(settings: settings.dock)
         self.dockCoordinator = dockCoordinator
         let sharedKeyOSD = keyOSD
-        let dockShortcuts = DockShortcutController(
-            center: hotKeyCenter,
-            onPressed: { [weak dockCoordinator] slot in
-                Task { @MainActor in
-                    guard let dockCoordinator else { return }
-                    let result = await dockCoordinator.perform(slot: slot)
-                    guard dockCoordinator.settings.showHUD else { return }
-                    let entry = DockShortcutMapping.entry(in: dockCoordinator.catalog.snapshot, slot: slot)
-                    let icon = entry.map {
-                        NSWorkspace.shared.icon(forFile: $0.identity.appURL.path)
-                    }
-                    sharedKeyOSD.showDock(
-                        icon: icon,
-                        title: entry?.displayName ?? "—",
-                        functionKey: "F\(slot.slotIndex + 1)",
-                        pageLabel: "第 \(slot.pageIndex + 1) 頁",
-                        resultLabel: Self.dockResultLabel(result)
-                    )
-                }
-            },
-            onReleased: { [weak dockCoordinator] in
-                dockCoordinator?.commitPendingPage()
-            }
-        )
         // Production bridge keeps abiRoute nil — M1 physical Touch Bar presentation unproven.
         let dockTouchBar = DockTouchBarController(
             bridge: TouchBarPrivateBridge(abiRoute: nil)
@@ -272,7 +262,6 @@ final class AppState {
         )
         self.dockOverlayController = dockOverlay
         dockCoordinator.attach(
-            shortcutController: dockShortcuts,
             touchBarController: dockTouchBar,
             overlayController: dockOverlay
         )
@@ -617,20 +606,6 @@ final class AppState {
         let conflicts = TouchBarConflictDetector.detectFromWorkspace()
         dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
         touchBarStatusItem.refreshMenu()
-    }
-
-    /// Settings preview: show a sample Dock HUD when showHUD is on.
-    func previewDockHUD() {
-        guard dockCoordinator.settings.showHUD else { return }
-        let snapshot = dockCoordinator.catalog.snapshot
-        let entry = snapshot.pinned.first
-        keyOSD.showDock(
-            icon: entry.map { NSWorkspace.shared.icon(forFile: $0.identity.appURL.path) },
-            title: entry?.displayName ?? "Dock",
-            functionKey: "F1",
-            pageLabel: "第 1 頁",
-            resultLabel: "預覽"
-        )
     }
 
     private static func dockResultLabel(_ result: DockActionResult) -> String {

@@ -56,25 +56,96 @@ struct MenuBarClockSettingsSection: View {
                 }
             }
 
-            if case .custom = preferences.settings.style {
-                TextField(
-                    "ICU 格式",
-                    text: Binding(
-                        get: { preferences.settings.customPattern },
-                        set: { preferences.settings.customPattern = MenuBarClockFormat.sanitizeCustomPattern($0) }
-                    )
+            Picker(
+                "顯示",
+                selection: Binding(
+                    get: { preferences.settings.layout },
+                    set: { value in
+                        preferences.settings.layout = value
+                    }
                 )
-                .accessibilityIdentifier("menubar-clock-pattern")
+            ) {
+                Text("單層").tag(MenuBarClockSettings.Layout.singleLine)
+                Text("雙層").tag(MenuBarClockSettings.Layout.twoLine)
+            }
+            .pickerStyle(.segmented)
+
+            if preferences.settings.layout == .twoLine {
+                if case .custom = preferences.settings.style {
+                    LabeledContent("上排") {
+                        TextField(
+                            "",
+                            text: Binding(
+                                get: { preferences.settings.topPattern },
+                                set: {
+                                    preferences.settings.topPattern =
+                                        MenuBarClockFormat.sanitizeCustomPattern($0)
+                                }
+                            ),
+                            prompt: Text("例：M月d日 EEE")
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 220)
+                        .accessibilityIdentifier("menubar-clock-top-pattern")
+                    }
+                    LabeledContent("下排") {
+                        TextField(
+                            "",
+                            text: Binding(
+                                get: { preferences.settings.bottomPattern },
+                                set: {
+                                    preferences.settings.bottomPattern =
+                                        MenuBarClockFormat.sanitizeCustomPattern($0)
+                                }
+                            ),
+                            prompt: Text("例：HH:mm")
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 220)
+                        .accessibilityIdentifier("menubar-clock-bottom-pattern")
+                    }
+                }
+            } else if case .custom = preferences.settings.style {
+                LabeledContent("ICU 格式") {
+                    TextField(
+                        "",
+                        text: Binding(
+                            get: { preferences.settings.customPattern },
+                            set: {
+                                preferences.settings.customPattern =
+                                    MenuBarClockFormat.sanitizeCustomPattern($0)
+                            }
+                        ),
+                        prompt: Text("例：M月d日 EEE HH:mm")
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 220)
+                    .accessibilityIdentifier("menubar-clock-pattern")
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .stroke(
+                                MenuBarClockFormat.customPatternProducesEmptyOutput(
+                                    settings: preferences.settings
+                                ) ? Color.orange : Color.clear,
+                                lineWidth: 1.5
+                            )
+                    )
+                }
                 Text("速查：y 年、M 月、d 日、EEE 星期、HH 24 小時、h 12 小時、a 上午／下午、mm 分、ss 秒、'文字' 原樣輸出")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 if MenuBarClockFormat.customPatternProducesEmptyOutput(settings: preferences.settings) {
-                    Text("這個格式沒有產生任何文字，選單列暫時使用預設樣式")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    Text(
+                        "這個格式沒有產生任何文字，選單列暫時使用預設樣式（目前顯示：\(MenuBarClockFormat.render(Date(), settings: .default))）"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
                 }
             }
 
+            Text("選單列實際會顯示：")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             MenuBarClockPreviewField(settings: preferences.settings)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -144,10 +215,15 @@ struct MenuBarClockSettingsSection: View {
 
         func applying(to settings: MenuBarClockSettings) -> MenuBarClockSettings {
             var next = settings
+            let previous = settings
             switch self {
             case .preset(let preset): next.style = .preset(preset)
             case .components: next.style = .components
-            case .custom: next.style = .custom
+            case .custom:
+                next.style = .custom
+                if next.customPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    next.customPattern = MenuBarClockFormat.pattern(for: previous).pattern
+                }
             }
             return next
         }

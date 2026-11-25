@@ -62,19 +62,6 @@ public struct DockSnapshot: Hashable, Codable, Sendable, Equatable {
     public var allEntries: [DockAppEntry] { pinned + running }
 }
 
-/// Slot addressing a specific page/index under a snapshot version.
-public struct DockSlot: Hashable, Codable, Sendable, Equatable {
-    public var snapshotVersion: UInt64
-    public var pageIndex: Int
-    public var slotIndex: Int
-
-    public init(snapshotVersion: UInt64, pageIndex: Int, slotIndex: Int) {
-        self.snapshotVersion = snapshotVersion
-        self.pageIndex = pageIndex
-        self.slotIndex = slotIndex
-    }
-}
-
 public enum DockActionResult: String, Codable, Sendable, Equatable {
     case launched
     case activated

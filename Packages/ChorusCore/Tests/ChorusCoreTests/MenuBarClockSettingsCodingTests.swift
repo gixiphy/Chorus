@@ -33,4 +33,30 @@ struct MenuBarClockSettingsCodingTests {
         let decoded = try JSONDecoder().decode(MenuBarClockSettings.self, from: data)
         #expect(decoded == settings)
     }
+
+    @Test func legacyDecodesSingleLine() throws {
+        let json = """
+        {"enabled":true,"style":"preset","preset":"zhStandard","customPattern":""}
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(MenuBarClockSettings.self, from: json)
+        #expect(decoded.layout == .singleLine)
+        #expect(decoded.topPattern == "M月d日 EEE")
+        #expect(decoded.bottomPattern == "HH:mm")
+    }
+
+    @Test func twoLinePatternsRoundTrip() throws {
+        var settings = MenuBarClockSettings.default
+        settings.layout = .twoLine
+        settings.style = .custom
+        settings.topPattern = "M月d日"
+        settings.bottomPattern = "HH:mm:ss"
+        let data = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(MenuBarClockSettings.self, from: data)
+        #expect(decoded.layout == .twoLine)
+        #expect(decoded.topPattern == "M月d日")
+        #expect(decoded.bottomPattern == "HH:mm:ss")
+        let parts = MenuBarClockFormat.twoLinePatterns(for: decoded)
+        #expect(parts.top == "M月d日")
+        #expect(parts.bottom == "HH:mm:ss")
+    }
 }

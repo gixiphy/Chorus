@@ -14,9 +14,7 @@ struct DockSettingsPresentationTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SettingsStore(defaults: defaults)
         #expect(store.dock.touchBarEnabled == false)
-        #expect(store.dock.shortcutsEnabled == false)
-        #expect(store.dock.shortcutModifiers == .controlOption)
-        #expect(!store.dock.shortcutsCanActivate)
+        #expect(store.dock.overlayEnabled == true)
     }
 
     @Test("openDockSettingsFlagSelectsDockTab")

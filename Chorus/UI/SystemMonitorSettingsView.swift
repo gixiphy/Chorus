@@ -130,16 +130,39 @@ struct SystemMonitorSettingsTab: View {
                         }
                     )
                 )
-                Text("選單列以小字堆疊顯示已勾選欄位；點一下打開模組面板。")
+                Text("選單列以小字堆疊顯示已勾選欄位；點一下打開模組面板。拖曳可調整順序。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                statusItemMetricToggle("CPU", .cpu)
-                statusItemMetricToggle("GPU", .gpu)
-                statusItemMetricToggle("記憶體", .memory)
-                statusItemMetricToggle("磁碟", .disk)
-                statusItemMetricToggle("網路", .network)
-                statusItemMetricToggle("電池", .battery)
-                statusItemMetricToggle("熱狀態", .thermal)
+                List {
+                    ForEach(
+                        appState.systemMonitorPreferences.statusItem.order,
+                        id: \.self
+                    ) { metric in
+                        statusItemOrderRow(metric)
+                    }
+                    .onMove { indices, newOffset in
+                        applyStatusItemMove(fromOffsets: indices, toOffset: newOffset)
+                    }
+                }
+                .frame(height: 7 * 28)
+                .onAppear {
+                    SystemMonitorStatusItemReorderTesting.move = { indices, newOffset in
+                        applyStatusItemMove(fromOffsets: indices, toOffset: newOffset)
+                    }
+                }
+                .onDisappear {
+                    SystemMonitorStatusItemReorderTesting.move = nil
+                }
+                Button("恢復預設順序") {
+                    var statusItem = appState.systemMonitorPreferences.statusItem
+                    statusItem.restoreDefaultOrder()
+                    appState.systemMonitorPreferences.statusItem = statusItem
+                    appState.systemMonitor.preferencesChanged()
+                    appState.systemMonitorStatusItem.preferencesChanged()
+                }
+                Text("至少保留一項")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
@@ -169,6 +192,14 @@ struct SystemMonitorSettingsTab: View {
         .formStyle(.grouped)
     }
 
+    private func applyStatusItemMove(fromOffsets: IndexSet, toOffset: Int) {
+        var statusItem = appState.systemMonitorPreferences.statusItem
+        statusItem.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        appState.systemMonitorPreferences.statusItem = statusItem
+        appState.systemMonitor.preferencesChanged()
+        appState.systemMonitorStatusItem.preferencesChanged()
+    }
+
     private func desktopWidgetMetricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {
         Toggle(
             title,
@@ -194,34 +225,43 @@ struct SystemMonitorSettingsTab: View {
         .disabled(!appState.systemMonitorPreferences.desktopWidget.enabled)
     }
 
-    private func statusItemMetricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {
-        Toggle(
-            title,
-            isOn: Binding(
-                get: {
-                    appState.systemMonitorPreferences.statusItem.metrics.contains(metric)
-                },
-                set: { enabled in
-                    var statusItem = appState.systemMonitorPreferences.statusItem
-                    var metrics = statusItem.metrics
-                    if enabled {
-                        if !metrics.contains(metric) {
-                            metrics.append(metric)
-                        }
-                    } else {
-                        metrics.removeAll { $0 == metric }
+    private func statusItemOrderRow(_ metric: SystemMonitorMetric) -> some View {
+        let title = statusItemTitle(metric)
+        let canDisable = appState.systemMonitorPreferences.statusItem.canDisable(metric)
+        return HStack {
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.secondary)
+            Toggle(
+                title,
+                isOn: Binding(
+                    get: {
+                        appState.systemMonitorPreferences.statusItem.enabledMetrics.contains(metric)
+                    },
+                    set: { enabled in
+                        var statusItem = appState.systemMonitorPreferences.statusItem
+                        _ = statusItem.setEnabled(metric, enabled)
+                        appState.systemMonitorPreferences.statusItem = statusItem
+                        appState.systemMonitor.preferencesChanged()
+                        appState.systemMonitorStatusItem.preferencesChanged()
                     }
-                    statusItem.metrics = SystemMonitorStatusItemConfiguration.sanitize(metrics)
-                    if statusItem.metrics.isEmpty {
-                        statusItem.metrics = [.cpu]
-                    }
-                    appState.systemMonitorPreferences.statusItem = statusItem
-                    appState.systemMonitor.preferencesChanged()
-                    appState.systemMonitorStatusItem.preferencesChanged()
-                }
+                )
             )
-        )
-        .disabled(!appState.systemMonitorPreferences.statusItem.enabled)
+            .disabled(!canDisable || !appState.systemMonitorPreferences.statusItem.enabled)
+        }
+        .accessibilityIdentifier("status-item-order-\(metric.rawValue)")
+    }
+
+    private func statusItemTitle(_ metric: SystemMonitorMetric) -> String {
+        switch metric {
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .memory: return "記憶體"
+        case .disk: return "磁碟"
+        case .network: return "網路"
+        case .battery: return "電池"
+        case .thermal: return "熱狀態"
+        default: return metric.rawValue
+        }
     }
 
     private func metricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {
@@ -244,6 +284,12 @@ struct SystemMonitorSettingsTab: View {
             )
         )
     }
+}
+
+/// Drive formal status-item reorder from effect tests (same Binding factory as onMove).
+@MainActor
+enum SystemMonitorStatusItemReorderTesting {
+    static var move: ((IndexSet, Int) -> Void)?
 }
 
 #if DEBUG

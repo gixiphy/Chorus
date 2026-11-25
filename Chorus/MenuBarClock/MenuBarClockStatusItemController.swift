@@ -171,11 +171,44 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
 
     private func refreshTitleImmediately() {
         guard let preferences, let handle else { return }
-        handle.title = MenuBarClockFormat.render(
-            clock.now(),
-            settings: preferences.settings,
-            timeZone: .current
-        )
+        let settings = preferences.settings
+        guard let item = (handle as? NSStatusItemHandle)?.item,
+              let button = item.button
+        else {
+            handle.title = MenuBarClockFormat.render(
+                clock.now(),
+                settings: settings,
+                timeZone: .current
+            )
+            return
+        }
+
+        // Remove prior two-line hosting if present.
+        button.subviews
+            .filter { $0 is NSHostingView<MenuBarClockTwoLineView> }
+            .forEach { $0.removeFromSuperview() }
+
+        if settings.layout == .twoLine {
+            let lines = MenuBarClockFormat.renderTwoLine(
+                clock.now(),
+                settings: settings,
+                timeZone: .current
+            )
+            button.title = ""
+            let hosting = NSHostingView(
+                rootView: MenuBarClockTwoLineView(top: lines.top, bottom: lines.bottom)
+            )
+            let fitting = hosting.fittingSize
+            hosting.frame = CGRect(origin: .zero, size: fitting)
+            button.addSubview(hosting)
+            item.length = fitting.width + 6
+        } else {
+            handle.title = MenuBarClockFormat.render(
+                clock.now(),
+                settings: settings,
+                timeZone: .current
+            )
+        }
     }
 
     private func restartTicker() {

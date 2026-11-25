@@ -80,6 +80,10 @@ final class DockOverlayController {
     @ObservationIgnored private var sessionToken: UInt64 = 0
     @ObservationIgnored private var clientRegistered = false
     @ObservationIgnored private var resignObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var axRetryTimer: Timer?
+    @ObservationIgnored private var tapHealthTimer: Timer?
+    @ObservationIgnored private var lastOverlayLogAt: [String: Double] = [:]
+    @ObservationIgnored private var becomeActiveObserver: NSObjectProtocol?
 
     init(
         center: HotKeyCenter,
@@ -122,6 +126,7 @@ final class DockOverlayController {
 
         ensureTriggerClient()
         installResignObservers()
+        installBecomeActiveObserver()
     }
 
     func updateDependencies(
@@ -170,7 +175,10 @@ final class DockOverlayController {
     func shutdown() {
         close(reason: .shutdown)
         unregisterTrigger()
+        stopAXRetry()
+        stopTapHealthCheck()
         removeResignObservers()
+        removeBecomeActiveObserver()
         if clientRegistered {
             center.unregisterClient(signature: Self.triggerSignature)
             clientRegistered = false
@@ -223,6 +231,7 @@ final class DockOverlayController {
         )
         missingPermissions = decision.missing
         guard decision.canOpen else {
+            logOverlay("open blocked permissions=\(decision.missing)")
             if decision.missing.contains(.inputMonitoring) {
                 notice("需要輸入監控權限（見 Dock 設定）")
             } else {
@@ -236,13 +245,21 @@ final class DockOverlayController {
             notice("Dock 上沒有 App")
             return
         }
+        logOverlay("hold engaged open overlay labeled=\(layout.labeled.count)")
         open(layout: layout)
     }
 
     private func open(layout: DockOverlayLayout) {
         sessionToken &+= 1
         let token = sessionToken
-        let tapInstalled = session.begin(route: settings.overlayKeyRoute)
+        let digitCount = layout.labeled.filter {
+            if case .digit = $0.shortcut { return true }
+            return false
+        }.count
+        let tapInstalled = session.begin(
+            route: settings.overlayKeyRoute,
+            digitCount: digitCount
+        )
         sessionPartialFailures = session.sessionFailedFunctionKeys
         if settings.overlayKeyRoute == .carbonPlusMediaKeyTap, !tapInstalled {
             tapCreationFailed = true
@@ -275,7 +292,15 @@ final class DockOverlayController {
 
     private func handleFunctionKey(_ number: Int) {
         guard case .open(let layout, _, let token) = state else { return }
-        guard let entry = layout.entry(functionKeyNumber: number) else { return }
+        let entry: DockAppEntry?
+        if number > 0 {
+            entry = layout.entry(for: .function(number))
+        } else {
+            let digitSlot = -number - 1
+            guard digitSlot >= 0, digitSlot < DockOverlayLayout.digitSequence.count else { return }
+            entry = layout.entry(for: .digit(DockOverlayLayout.digitSequence[digitSlot]))
+        }
+        guard let entry else { return }
         activate(entry: entry, reason: .selected, expectedToken: token)
     }
 
@@ -344,6 +369,8 @@ final class DockOverlayController {
             missingPermissions = [.accessibility]
             triggerStatus = .failed(chord, Self.accessibilityMissingStatus)
             registeredChord = nil
+            logOverlay("trigger register failed AX chord=\(chord.keyCode)")
+            startAXRetry()
             return
         }
         let installed = fnTrigger.installHold(modifiers: chord.modifiers) { [weak self] in
@@ -357,10 +384,15 @@ final class DockOverlayController {
             registeredChord = chord
             missingPermissions = []
             triggerStatus = .registered(chord)
+            stopAXRetry()
+            startTapHealthCheck()
+            logOverlay("trigger registered chord=\(chord.keyCode) ax=true")
         } else {
             registeredChord = nil
             missingPermissions = [.accessibility]
             triggerStatus = .failed(chord, Self.accessibilityMissingStatus)
+            logOverlay("tapCreate failed chord=\(chord.keyCode)")
+            startAXRetry()
         }
     }
 
@@ -369,6 +401,77 @@ final class DockOverlayController {
         triggerRef = nil
         if fnTrigger.isInstalled { fnTrigger.remove() }
         registeredChord = nil
+        stopTapHealthCheck()
+    }
+
+    private func startAXRetry() {
+        stopAXRetry()
+        axRetryTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.retryTriggerIfAXGranted()
+            }
+        }
+    }
+
+    private func stopAXRetry() {
+        axRetryTimer?.invalidate()
+        axRetryTimer = nil
+    }
+
+    private func retryTriggerIfAXGranted() {
+        guard case .failed(let chord, _) = triggerStatus else {
+            stopAXRetry()
+            return
+        }
+        guard permissions.isAccessibilityTrusted else { return }
+        logOverlay("AX granted after launch; retrying register")
+        registerTrigger(chord)
+    }
+
+    private func startTapHealthCheck() {
+        stopTapHealthCheck()
+        guard let carbon = fnTrigger as? CarbonDockOverlayFnTriggerInstaller else { return }
+        tapHealthTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkTapHealth(carbon)
+            }
+        }
+    }
+
+    private func stopTapHealthCheck() {
+        tapHealthTimer?.invalidate()
+        tapHealthTimer = nil
+    }
+
+    private func checkTapHealth(_ installer: CarbonDockOverlayFnTriggerInstaller) {
+        guard installer.isInstalled else { return }
+        if installer.reenableIfDisabled() {
+            logOverlay("tapDisabled recovered")
+        }
+    }
+
+    private func installBecomeActiveObserver() {
+        becomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.retryTriggerIfAXGranted() }
+        }
+    }
+
+    private func removeBecomeActiveObserver() {
+        if let becomeActiveObserver {
+            NotificationCenter.default.removeObserver(becomeActiveObserver)
+        }
+        becomeActiveObserver = nil
+    }
+
+    private func logOverlay(_ message: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastOverlayLogAt[message], now - last < 30 { return }
+        lastOverlayLogAt[message] = now
+        DiagnosticLog.shared.write(level: .info, category: "dock-overlay", message: message)
     }
 
     private func carbonModifiers(_ modifiers: KeyChord.Modifiers) -> UInt32 {

@@ -55,4 +55,9 @@ enum SystemMonitorPanelDesign {
     }
 
     static let panelWidth: CGFloat = 320
+    /// Headline / value column upper bound so long plain-language copy cannot
+    /// expand the 320pt panel past its fixed width.
+    static let headlineMaxWidth: CGFloat = 120
+    static let detailValueMaxWidth: CGFloat = 160
+    static let sparklineWidth: CGFloat = 48
 }

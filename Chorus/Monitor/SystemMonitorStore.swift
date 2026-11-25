@@ -16,6 +16,7 @@ final class SystemMonitorStore {
     @ObservationIgnored private var loopTask: Task<Void, Never>?
     @ObservationIgnored private var currentPlan: SystemMonitorPlan = .idle
     @ObservationIgnored private var lastRead: [SystemMonitorSource: Double] = [:]
+    @ObservationIgnored private var lastPlanLogAt: Double = 0
 
     @ObservationIgnored private let preferences: SystemMonitorPreferences
     @ObservationIgnored private let sampler: any SystemMonitorSampling
@@ -28,6 +29,8 @@ final class SystemMonitorStore {
     @ObservationIgnored private var desktopWidgetVisible = false
     @ObservationIgnored private var lastSMCEnabled: Bool
     @ObservationIgnored private var lastModuleEnabled: Bool
+    /// After SMC (or module) stop, the next active loop must `reset()` once baselines are safe again.
+    @ObservationIgnored private var pendingFullReset = false
     @ObservationIgnored private var smcStopTask: Task<Void, Never>?
     @ObservationIgnored private var requestPeerSummaries: (() -> Void)?
     @ObservationIgnored private var peerPollTask: Task<Void, Never>?
@@ -83,6 +86,9 @@ final class SystemMonitorStore {
         }
     }
 
+    /// Test seam: inspect the cadence plan after visibility / preference changes.
+    var currentPlanForTesting: SystemMonitorPlan { currentPlan }
+
     func preferencesChanged() {
         let smcNow = preferences.smcEnabled
         let enabledNow = preferences.enabled
@@ -90,6 +96,7 @@ final class SystemMonitorStore {
             (lastSMCEnabled && !smcNow) || (lastModuleEnabled && !enabledNow)
         if shouldStopSMC {
             smcUnavailable = false
+            pendingFullReset = true
             if var snap = snapshot {
                 snap.smc = nil
                 snap.smcUnavailable = nil
@@ -148,6 +155,10 @@ final class SystemMonitorStore {
         )
     }
 
+    private static let rateMetrics: Set<SystemMonitorMetric> = [
+        .cpu, .network, .cpuCores, .diskIO,
+    ]
+
     private func reevaluate() {
         let newPlan = SystemMonitorCadence.plan(cadenceInputs())
         let retainedMetrics = retainedMetrics(for: newPlan)
@@ -157,24 +168,85 @@ final class SystemMonitorStore {
             return
         }
 
+        let previousPlan = currentPlan
+        let previousMetrics: Set<SystemMonitorMetric> = {
+            if case .active(let schedule) = previousPlan { return schedule.metrics }
+            return []
+        }()
+        let nextMetrics: Set<SystemMonitorMetric> = {
+            if case .active(let schedule) = newPlan { return schedule.metrics }
+            return []
+        }()
+        let addedRateMetrics = nextMetrics.subtracting(previousMetrics).intersection(Self.rateMetrics)
+        let previousInterval: SystemMonitorInterval? = {
+            if case .active(let schedule) = previousPlan { return schedule.interval }
+            return nil
+        }()
+        let nextInterval: SystemMonitorInterval? = {
+            if case .active(let schedule) = newPlan { return schedule.interval }
+            return nil
+        }()
+        let intervalChanged =
+            previousInterval != nil && nextInterval != nil && previousInterval != nextInterval
+        let needsFullReset: Bool = {
+            switch (previousPlan, newPlan) {
+            case (.idle, .active):
+                return true
+            case (.active, .idle):
+                return false
+            case (.active, .active):
+                // Metric add/remove keeps baselines; sample() drops unused ones.
+                // SMC/module stop arms pendingFullReset for the next active loop.
+                return pendingFullReset
+            case (.idle, .idle):
+                return false
+            }
+        }()
+
         generation &+= 1
+        let previousLoop = loopTask
         loopTask?.cancel()
         loopTask = nil
-        lastRead = [:]
+        // Keep lastRead across metric-only plan changes so steady sources don't
+        // all fire at once; clear when leaving/entering idle, on interval change,
+        // or when a rate metric was just added (needs an immediate warmup tick).
+        if case .idle = previousPlan { lastRead = [:] }
+        if case .idle = newPlan { lastRead = [:] }
+        if intervalChanged || needsFullReset { lastRead = [:] }
+        if !addedRateMetrics.isEmpty {
+            lastRead.removeValue(forKey: .fast)
+        }
         currentPlan = newPlan
+        logPlanRestart(newPlan)
 
         switch newPlan {
         case .idle:
             snapshot = nil
             isSampling = false
+            // Still drain the previous loop so a mid-flight sample cannot
+            // mutate baselines / snapshot after we cleared them.
+            if previousLoop != nil {
+                Task { _ = await previousLoop?.value }
+            }
         case .active(let schedule):
             isSampling = true
             snapshot = snapshot?.retaining(retainedMetrics)
+            // Seed survives the await below if another MainActor turn clears
+            // `snapshot` (idle) before the first sample merges.
+            let seedSnapshot = snapshot
             let token = generation
+            let warmupNeeded = needsFullReset || !addedRateMetrics.isEmpty || intervalChanged
             loopTask = Task { [weak self] in
                 guard let self else { return }
+                // Sampler baselines are not actor-isolated; wait for the
+                // cancelled loop so two sample() calls never interleave.
+                _ = await previousLoop?.value
                 await self.smcStopTask?.value
-                await self.sampler.reset()
+                if needsFullReset {
+                    await self.sampler.reset()
+                    self.pendingFullReset = false
+                }
+                var pendingWarmupFollowUp = warmupNeeded
                 while !Task.isCancelled, self.generation == token {
                     let t = self.now()
                     let due = schedule.due(now: t, lastRead: self.lastRead)
@@ -188,7 +260,7 @@ final class SystemMonitorStore {
                             )
                         )
                         guard !Task.isCancelled, self.generation == token else { return }
-                        var merged = (self.snapshot ?? .empty).merging(partial)
+                        var merged = (self.snapshot ?? seedSnapshot ?? .empty).merging(partial)
                         // Plan §1.3: Dispatch event → sysctl → nil.
                         // Never fill governor's initial .normal when no event was received.
                         if var memory = merged.memory {
@@ -212,14 +284,43 @@ final class SystemMonitorStore {
                             return
                         }
                     }
+                    let sleepSeconds: Double
+                    if pendingWarmupFollowUp, due.contains(.fast) {
+                        sleepSeconds = schedule.warmupFollowUp
+                        pendingWarmupFollowUp = false
+                    } else {
+                        sleepSeconds = schedule.tick
+                    }
                     do {
-                        try await self.sleep(.seconds(schedule.tick))
+                        try await self.sleep(.seconds(sleepSeconds))
                     } catch {
                         return
                     }
                     guard self.generation == token else { return }
                 }
             }
+        }
+    }
+
+    private func logPlanRestart(_ plan: SystemMonitorPlan) {
+        let t = now()
+        guard t - lastPlanLogAt >= 10 else { return }
+        lastPlanLogAt = t
+        switch plan {
+        case .idle:
+            DiagnosticLog.shared.write(
+                level: .info,
+                category: "monitor",
+                message: "plan restart gen=\(generation) idle"
+            )
+        case .active(let schedule):
+            let metrics = schedule.metrics.map(\.rawValue).sorted().joined(separator: ",")
+            let fast = schedule.fastPeriodOverride ?? schedule.interval.seconds
+            DiagnosticLog.shared.write(
+                level: .info,
+                category: "monitor",
+                message: "plan restart gen=\(generation) metrics=\(metrics) fast=\(fast)s"
+            )
         }
     }
 

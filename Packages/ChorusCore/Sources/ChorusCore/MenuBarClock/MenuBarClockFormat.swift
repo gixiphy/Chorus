@@ -56,6 +56,90 @@ public enum MenuBarClockFormat {
         return text
     }
 
+    /// Split date / time patterns for two-line menu-bar layout.
+    public static func twoLinePatterns(
+        for settings: MenuBarClockSettings
+    ) -> (top: String, bottom: String, locale: Locale) {
+        switch settings.style {
+        case .custom:
+            let top = sanitizeCustomPattern(settings.topPattern)
+            let bottom = sanitizeCustomPattern(settings.bottomPattern)
+            let locale = resolvedLocale(for: settings.language)
+            return (
+                top.isEmpty ? "M月d日 EEE" : top,
+                bottom.isEmpty ? "HH:mm" : bottom,
+                locale
+            )
+        case .preset, .components:
+            let (_, locale) = pattern(for: settings)
+            let top = settings.showDate || settings.showWeekday || settings.showYear
+                ? dateOnlyPattern(settings)
+                : "M月d日 EEE"
+            let bottom = timeOnlyPattern(settings)
+            return (top, bottom, locale)
+        }
+    }
+
+    public static func renderTwoLine(
+        _ date: Date,
+        settings: MenuBarClockSettings,
+        timeZone: TimeZone = .current
+    ) -> (top: String, bottom: String) {
+        let parts = twoLinePatterns(for: settings)
+        func render(_ pattern: String) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = parts.locale
+            formatter.timeZone = timeZone
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.dateFormat = pattern
+            return formatter.string(from: date)
+        }
+        return (render(parts.top), render(parts.bottom))
+    }
+
+    private static func dateOnlyPattern(_ settings: MenuBarClockSettings) -> String {
+        switch settings.style {
+        case .preset(let preset):
+            switch preset {
+            case .zhStandard, .zhFull: return "M月d日 EEE"
+            case .zhCompact: return "M/d（EEEEE）"
+            case .iso: return "yyyy-MM-dd"
+            case .enShort: return "EEE MMM d"
+            case .timeOnly24: return "M月d日 EEE"
+            }
+        case .components:
+            var parts: [String] = []
+            let chinese = settings.language == .chinese
+            if settings.showYear { parts.append(chinese ? "y年" : "y") }
+            if settings.showDate { parts.append(chinese ? "M月d日" : "MMM d") }
+            if settings.showWeekday { parts.append("EEE") }
+            return parts.isEmpty ? "M月d日 EEE" : parts.joined(separator: " ")
+        case .custom:
+            return sanitizeCustomPattern(settings.topPattern)
+        }
+    }
+
+    private static func timeOnlyPattern(_ settings: MenuBarClockSettings) -> String {
+        switch settings.style {
+        case .preset(let preset):
+            switch preset {
+            case .zhFull, .iso: return "HH:mm:ss"
+            case .enShort: return "h:mm a"
+            case .zhCompact: return "ah:mm"
+            case .zhStandard, .timeOnly24: return "HH:mm"
+            }
+        case .components:
+            if settings.use24Hour {
+                return settings.showSeconds ? "HH:mm:ss" : "HH:mm"
+            }
+            return settings.language == .chinese
+                ? (settings.showSeconds ? "ah:mm:ss" : "ah:mm")
+                : (settings.showSeconds ? "h:mm:ss a" : "h:mm a")
+        case .custom:
+            return sanitizeCustomPattern(settings.bottomPattern)
+        }
+    }
+
     /// Empty custom pattern / blank output → menu bar uses default; settings may show a hint.
     public static func customPatternProducesEmptyOutput(
         settings: MenuBarClockSettings,

@@ -110,13 +110,9 @@ struct DockOverlayHotKeyPolicyTests {
             Issue.record("expected conflictsWithChorus, got \(result)")
             return
         }
-
-        let dockBackup = KeyChord(keyCode: 122, modifiers: [.control, .option])
-        let dockResult = DockOverlayHotKeyPolicy.validate(dockBackup)
-        guard case .conflictsWithChorus = dockResult else {
-            Issue.record("expected dock backup conflict, got \(dockResult)")
-            return
-        }
+        // Keyboard backup removed in b147 — ⌃⌥F-keys no longer conflict as dock-backup.
+        let formerBackup = KeyChord(keyCode: 122, modifiers: [.control, .option])
+        #expect(DockOverlayHotKeyPolicy.validate(formerBackup) == .ok)
     }
 
     @Test("chordFromRecordingMapsFnKeyToFunctionOnly")

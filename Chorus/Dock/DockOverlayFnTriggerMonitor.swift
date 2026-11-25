@@ -179,7 +179,8 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     }
 }
 
-private func dockOverlayFnTriggerTapCallback(
+/// Internal so tests can feed a real flagsChanged CGEvent through the same callback.
+func dockOverlayFnTriggerTapCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
     event: CGEvent,
@@ -195,4 +196,20 @@ private func dockOverlayFnTriggerTapCallback(
     }
     _ = proxy
     return swallowed ? nil : Unmanaged.passUnretained(event)
+}
+
+extension CarbonDockOverlayFnTriggerInstaller {
+    /// Re-enable the tap if the system disabled it without a callback.
+    @discardableResult
+    func reenableIfDisabled() -> Bool {
+        guard let tap, isInstalled else { return false }
+        if CGEvent.tapIsEnabled(tap: tap) { return false }
+        CGEvent.tapEnable(tap: tap, enable: true)
+        return true
+    }
+
+    /// Opaque pointer for feeding synthetic events through `dockOverlayFnTriggerTapCallback`.
+    var userInfoPointerForTesting: UnsafeMutableRawPointer {
+        Unmanaged.passUnretained(self).toOpaque()
+    }
 }

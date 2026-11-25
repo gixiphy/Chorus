@@ -27,6 +27,11 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         case iso8601
     }
 
+    public enum Layout: String, Codable, Sendable, Equatable {
+        case singleLine
+        case twoLine
+    }
+
     public var enabled: Bool
     public var style: Style
     public var showYear: Bool
@@ -37,6 +42,9 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
     public var language: Language
     public var customPattern: String
     public var weekRule: WeekRule
+    public var layout: Layout
+    public var topPattern: String
+    public var bottomPattern: String
 
     public static let `default` = MenuBarClockSettings(
         enabled: true,
@@ -48,7 +56,10 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         use24Hour: true,
         language: .chinese,
         customPattern: "",
-        weekRule: .system
+        weekRule: .system,
+        layout: .singleLine,
+        topPattern: "M月d日 EEE",
+        bottomPattern: "HH:mm"
     )
 
     public init(
@@ -61,7 +72,10 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         use24Hour: Bool,
         language: Language,
         customPattern: String,
-        weekRule: WeekRule
+        weekRule: WeekRule,
+        layout: Layout = .singleLine,
+        topPattern: String = "M月d日 EEE",
+        bottomPattern: String = "HH:mm"
     ) {
         self.enabled = enabled
         self.style = style
@@ -73,11 +87,15 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         self.language = language
         self.customPattern = customPattern
         self.weekRule = weekRule
+        self.layout = layout
+        self.topPattern = topPattern
+        self.bottomPattern = bottomPattern
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, style, showYear, showDate, showWeekday, showSeconds
         case use24Hour, language, customPattern, weekRule
+        case layout, topPattern, bottomPattern
         case preset
     }
 
@@ -97,6 +115,10 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         language = try container.decodeIfPresent(Language.self, forKey: .language) ?? defaults.language
         customPattern = try container.decodeIfPresent(String.self, forKey: .customPattern) ?? defaults.customPattern
         weekRule = try container.decodeIfPresent(WeekRule.self, forKey: .weekRule) ?? defaults.weekRule
+        layout = try container.decodeIfPresent(Layout.self, forKey: .layout) ?? .singleLine
+        topPattern = try container.decodeIfPresent(String.self, forKey: .topPattern) ?? defaults.topPattern
+        bottomPattern = try container.decodeIfPresent(String.self, forKey: .bottomPattern)
+            ?? defaults.bottomPattern
 
         if let kind = try container.decodeIfPresent(StyleKind.self, forKey: .style) {
             switch kind {
@@ -131,6 +153,9 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         try container.encode(language, forKey: .language)
         try container.encode(customPattern, forKey: .customPattern)
         try container.encode(weekRule, forKey: .weekRule)
+        try container.encode(layout, forKey: .layout)
+        try container.encode(topPattern, forKey: .topPattern)
+        try container.encode(bottomPattern, forKey: .bottomPattern)
         switch style {
         case .preset(let preset):
             try container.encode(StyleKind.preset, forKey: .style)

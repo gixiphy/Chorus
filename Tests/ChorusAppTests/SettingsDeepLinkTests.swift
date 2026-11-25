@@ -128,8 +128,7 @@ struct SettingsDeepLinkTests {
         )
         state.settingsSelectedTab = .dock
         var status = state.systemMonitorPreferences.statusItem
-        status.enabled = true
-        status.metrics = [.cpu]
+        status = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.cpu])
         state.systemMonitorPreferences.statusItem = status
         state.systemMonitorPreferences.enabled = true
         state.systemMonitorStatusItem.preferencesChanged()

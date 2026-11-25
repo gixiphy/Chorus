@@ -118,6 +118,8 @@ struct SystemMonitorDetailView: View {
             }
         }
         .frame(width: SystemMonitorPanelDesign.panelWidth)
+        .fixedSize(horizontal: true, vertical: false)
+        .clipped()
     }
 
     private func separator(before index: Int) -> some View {
@@ -166,12 +168,16 @@ struct SystemMonitorDetailView: View {
                         .font(SystemMonitorPanelDesign.Text.sectionHeader)
                         .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(2)
                     sparkline(for: module)
+                        .frame(width: SystemMonitorPanelDesign.sparklineWidth)
                     Spacer(minLength: SystemMonitorPanelDesign.Space.s)
                     MonitorHeadlineTextField(
                         value: headline(for: module),
                         identifier: "monitor-headline-\(module.rawValue)"
                     )
+                    .frame(maxWidth: SystemMonitorPanelDesign.headlineMaxWidth)
                     .layoutPriority(1)
                 }
                 .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
@@ -401,9 +407,13 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
         field.alignment = .right
         field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         field.textColor = .labelColor
+        field.lineBreakMode = .byTruncatingTail
+        field.maximumNumberOfLines = 1
+        field.cell?.truncatesLastVisibleLine = true
+        field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
-        field.setContentHuggingPriority(.required, for: .horizontal)
-        field.setContentCompressionResistancePriority(.required, for: .horizontal)
+        field.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
 
@@ -411,6 +421,7 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
         if field.stringValue != value {
             field.stringValue = value
         }
+        field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
     }
 }
@@ -430,9 +441,12 @@ private struct MonitorDetailValueTextField: NSViewRepresentable {
         field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         field.textColor = .labelColor
         field.lineBreakMode = .byTruncatingTail
+        field.maximumNumberOfLines = 1
+        field.cell?.truncatesLastVisibleLine = true
+        field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
-        field.setContentHuggingPriority(.required, for: .horizontal)
-        field.setContentCompressionResistancePriority(.required, for: .horizontal)
+        field.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
 
@@ -440,6 +454,7 @@ private struct MonitorDetailValueTextField: NSViewRepresentable {
         if field.stringValue != value {
             field.stringValue = value
         }
+        field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
     }
 }
@@ -496,7 +511,9 @@ extension SystemMonitorDetailView {
             case .network:
                 // Retained rate wins over warmingUp; only never-sampled shows「取樣中…」.
                 if case .warmingUp = state, let network = snapshot?.network {
-                    return SystemMonitorFormatting.rate(network.downBytesPerSecond)
+                    let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
+                    let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
+                    return "↓\(down) ↑\(up)"
                 }
                 return SystemMonitorPlainText.text(for: state, metric: module)
             case .gpu, .battery, .memory:
@@ -512,10 +529,8 @@ extension SystemMonitorDetailView {
             switch snapshot?.gpu {
             case .percent(let value): return SystemMonitorFormatting.percent(value)
             case .unsupported:
-                return SystemMonitorPlainText.text(
-                    for: .unavailable(.gpuNotExposed),
-                    metric: .gpu
-                )
+                // Short headline; long plain-language copy lives in the detail row.
+                return "無法讀取"
             case nil:
                 return SystemMonitorPlainText.text(for: .warmingUp, metric: .gpu)
             }
@@ -533,7 +548,9 @@ extension SystemMonitorDetailView {
             guard let network = snapshot?.network else {
                 return SystemMonitorPlainText.text(for: .warmingUp, metric: .network)
             }
-            return SystemMonitorFormatting.rate(network.downBytesPerSecond)
+            let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
+            let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
+            return "↓\(down) ↑\(up)"
         case .battery:
             if let power = snapshot?.power, !power.hasInternalBattery {
                 return SystemMonitorPlainText.noInternalBatteryTitle()
@@ -601,8 +618,19 @@ extension SystemMonitorDetailView {
         case .gpu:
             if case .percent(let value) = snapshot?.gpu {
                 usageBar(fraction: value / 100)
+                detailRow("使用率", SystemMonitorFormatting.percent(value))
+            } else if case .unsupported = snapshot?.gpu {
+                detailRow(
+                    "使用率",
+                    "無法讀取",
+                    wrappingNote: SystemMonitorPlainText.text(
+                        for: .unavailable(.gpuNotExposed),
+                        metric: .gpu
+                    )
+                )
+            } else {
+                detailRow("使用率", headline(for: .gpu))
             }
-            detailRow("使用率", headline(for: .gpu))
             if let detail = snapshot?.gpuDetail {
                 if let renderer = detail.rendererPercent {
                     detailRow("Renderer", SystemMonitorFormatting.percent(renderer))
@@ -671,12 +699,20 @@ extension SystemMonitorDetailView {
             }
         case .network:
             if let network = snapshot?.network {
-                detailRow("下載", SystemMonitorFormatting.rate(network.downBytesPerSecond))
-                detailRow("上傳", SystemMonitorFormatting.rate(network.upBytesPerSecond))
+                detailRow("下行", SystemMonitorFormatting.rate(network.downBytesPerSecond))
+                detailRow("上行", SystemMonitorFormatting.rate(network.upBytesPerSecond))
             } else if let state = snapshot?.states[.network] {
-                detailRow("網路", SystemMonitorPlainText.text(for: state, metric: .network))
+                detailRow(
+                    "網路",
+                    "",
+                    wrappingNote: SystemMonitorPlainText.text(for: state, metric: .network)
+                )
             } else {
-                detailRow("網路", SystemMonitorPlainText.text(for: .warmingUp, metric: .network))
+                detailRow(
+                    "網路",
+                    "",
+                    wrappingNote: SystemMonitorPlainText.text(for: .warmingUp, metric: .network)
+                )
             }
             if let primary = snapshot?.primaryInterface, !primary.isEmpty {
                 detailRow("主要介面", primary)
@@ -768,16 +804,36 @@ extension SystemMonitorDetailView {
         .accessibilityHidden(true)
     }
 
-    private func detailRow(_ title: String, _ value: String) -> some View {
-        HStack {
-            Text(title)
-                .font(SystemMonitorPanelDesign.Text.label)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-            Spacer(minLength: SystemMonitorPanelDesign.Space.rowGap)
-            MonitorDetailValueTextField(
-                value: value,
-                identifier: "monitor-detail-\(Self.detailIdentifierSlug(title))"
-            )
+    @ViewBuilder
+    private func detailRow(
+        _ title: String,
+        _ value: String,
+        wrappingNote: String? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xxs) {
+            HStack {
+                Text(title)
+                    .font(SystemMonitorPanelDesign.Text.label)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(2)
+                Spacer(minLength: SystemMonitorPanelDesign.Space.rowGap)
+                if !value.isEmpty {
+                    MonitorDetailValueTextField(
+                        value: value,
+                        identifier: "monitor-detail-\(Self.detailIdentifierSlug(title))"
+                    )
+                    .frame(maxWidth: SystemMonitorPanelDesign.detailValueMaxWidth)
+                }
+            }
+            if let wrappingNote, !wrappingNote.isEmpty {
+                Text(wrappingNote)
+                    .font(SystemMonitorPanelDesign.Text.label)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 

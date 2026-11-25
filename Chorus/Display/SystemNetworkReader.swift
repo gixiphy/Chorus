@@ -44,7 +44,10 @@ struct SystemNetworkReader: Sendable {
     static func isExcludedVirtualName(_ name: String) -> Bool {
         let lower = name.lowercased()
         if lower == "lo0" || lower.hasPrefix("lo") { return true }
-        for prefix in ["utun", "bridge", "awdl", "llw", "ap", "gif", "stf", "p2p", "ipsec", "vmnet"] {
+        for prefix in [
+            "utun", "bridge", "awdl", "llw", "ap", "gif", "stf", "p2p", "ipsec", "vmnet",
+            "anri", "anpi", "nan",
+        ] {
             if lower.hasPrefix(prefix) { return true }
         }
         return false
@@ -92,23 +95,30 @@ struct SystemNetworkReader: Sendable {
     }
 
     /// Pure parser seam for truncated / wrong-length fixtures.
+    ///
+    /// `NET_RT_IFLIST2` mixes `RTM_IFINFO2` with shorter `RTM_NEWADDR` /
+    /// `RTM_NEWMADDR2` records. Only the common 4-byte prefix is required to
+    /// advance; non-IFINFO2 types are skipped without failing the whole dump.
     static func parseIFList2(_ data: Data) -> [NetworkInterfaceCounters]? {
-        let headerSize = MemoryLayout<if_msghdr>.size
         if data.isEmpty { return [] }
-        if data.count < headerSize { return nil }
 
+        let prefixSize = 4 // msglen: u_short, version: u_char, type: u_char
+        let ifm2Size = MemoryLayout<if_msghdr2>.size
         var result: [NetworkInterfaceCounters] = []
         var offset = 0
-        let ifm2Size = MemoryLayout<if_msghdr2>.size
 
-        while offset + headerSize <= data.count {
-            let header: if_msghdr = data.withUnsafeBytes { raw in
-                raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
+        while offset + prefixSize <= data.count {
+            let messageLength = data.withUnsafeBytes { raw -> Int in
+                Int(raw.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
             }
-            let messageLength = Int(header.ifm_msglen)
-            guard messageLength >= headerSize, offset + messageLength <= data.count else { return nil }
+            let messageType = data.withUnsafeBytes { raw -> Int in
+                Int(raw.loadUnaligned(fromByteOffset: offset + 3, as: UInt8.self))
+            }
+            guard messageLength >= prefixSize, offset + messageLength <= data.count else {
+                return nil
+            }
 
-            if Int(header.ifm_type) == RTM_IFINFO2 {
+            if messageType == RTM_IFINFO2 {
                 guard messageLength >= ifm2Size else { return nil }
                 if let row = parseIFInfo2(data, offset: offset) {
                     result.append(row)
@@ -116,7 +126,7 @@ struct SystemNetworkReader: Sendable {
             }
             offset += messageLength
         }
-        // Trailing incomplete bytes mean a truncated dump.
+        // Trailing incomplete prefix bytes mean a truncated dump.
         if offset != data.count { return nil }
         return result
     }

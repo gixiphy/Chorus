@@ -269,7 +269,6 @@ struct DockOverlaySettingsSectionTests {
         )
         defer { controller.shutdown() }
         state.dockCoordinator.attach(
-            shortcutController: nil,
             touchBarController: nil,
             overlayController: controller
         )
@@ -329,7 +328,6 @@ struct DockOverlaySettingsSectionTests {
         )
         defer { controller.shutdown() }
         state.dockCoordinator.attach(
-            shortcutController: nil,
             touchBarController: nil,
             overlayController: controller
         )

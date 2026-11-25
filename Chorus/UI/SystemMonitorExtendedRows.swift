@@ -8,7 +8,7 @@ struct SystemMonitorExtendedRows: View {
     var body: some View {
         Group {
             if metrics.contains(.cpuCores) {
-                coreLoadsRow(snapshot?.cpuCores)
+                coreLoadsRow(snapshot)
             }
             if metrics.contains(.diskIO) {
                 row("磁碟 I/O", diskIOText(snapshot?.diskIO))
@@ -39,10 +39,10 @@ struct SystemMonitorExtendedRows: View {
     }
 
     @ViewBuilder
-    private func coreLoadsRow(_ loads: CoreLoads?) -> some View {
+    private func coreLoadsRow(_ snapshot: SystemMonitorSnapshot?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("分核心 CPU")
-            if let values = loads?.values, !values.isEmpty {
+            if let values = snapshot?.cpuCores?.values, !values.isEmpty {
                 HStack(spacing: 2) {
                     ForEach(Array(values.enumerated()), id: \.offset) { _, value in
                         RoundedRectangle(cornerRadius: 1)
@@ -53,7 +53,15 @@ struct SystemMonitorExtendedRows: View {
                             .background(Color.secondary.opacity(0.15))
                     }
                 }
+                .frame(
+                    width: SystemMonitorPanelDesign.panelWidth
+                        - 2 * SystemMonitorPanelDesign.Space.panelInset
+                )
                 .frame(height: 14)
+            } else if case .unavailable(let reason) = snapshot?.states[.cpuCores] {
+                Text(SystemMonitorPlainText.text(for: .unavailable(reason), metric: .cpuCores))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores))
                     .foregroundStyle(.secondary)

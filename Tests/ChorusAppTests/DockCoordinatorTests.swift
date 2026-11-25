@@ -72,7 +72,6 @@ struct DockCoordinatorTests {
         coordinator.isPrimaryInstance = false
         var settings = DockSettings.default
         settings.touchBarEnabled = true
-        settings.shortcutsEnabled = true
         coordinator.applySettings(settings)
         #expect(coordinator.touchBarPhase == .disabled)
         #expect(coordinator.blockReasons.contains(.notPrimaryInstance))
@@ -96,15 +95,41 @@ struct DockCoordinatorTests {
         #expect(coordinator.blockReasons.contains(.abiUnverified))
     }
 
-    @Test("pendingPageCommitsOnRelease")
-    func pendingPageCommitsOnRelease() {
-        // Empty catalog → page count 0; setShortcutPage clamps to 0.
-        let coordinator = DockCoordinator()
-        coordinator.setShortcutPage(2)
-        #expect(coordinator.pendingShortcutPageIndex == 0)
-        coordinator.commitPendingPage()
-        #expect(coordinator.shortcutPageIndex == 0)
-        #expect(coordinator.pendingShortcutPageIndex == nil)
+    @Test("noCarbonFKeyHotKeysRegisteredAtRest")
+    func noCarbonFKeyHotKeysRegisteredAtRest() {
+        let registrar = RecordingRegistrar()
+        let center = HotKeyCenter()
+        let presenter = DockOverlayPanelPresenter()
+        let controller = DockOverlayController(
+            center: center,
+            registrar: registrar.asRegistering,
+            presenter: presenter,
+            tapInstaller: FakeEventTapInstalling(),
+            fnTriggerInstaller: FakeFnTriggerInstalling(),
+            entriesProvider: { ([], 0) },
+            perform: { _ in .failed },
+            notice: { _ in }
+        )
+        defer { controller.shutdown() }
+        var settings = DockSettings.default
+        settings.overlayEnabled = true
+        controller.apply(settings: settings, isPrimaryInstance: true)
+        #expect(controller.sessionIsActive == false)
+        #expect(registrar.registeredKeyCodes.filter { (96...122).contains($0) }.isEmpty)
+    }
+}
+
+@MainActor
+private final class RecordingRegistrar {
+    private(set) var registeredKeyCodes: [UInt32] = []
+    var asRegistering: DockHotKeyRegistering {
+        DockHotKeyRegistering(
+            register: { [weak self] keyCode, _, _ in
+                self?.registeredKeyCodes.append(keyCode)
+                return (OSStatus(paramErr), nil)
+            },
+            unregister: { _ in }
+        )
     }
 }
 

@@ -98,11 +98,7 @@ final class SettingsStore {
         static let windowArrangementShortcutsBuild = "chorus.windowArrangement.shortcutsBuild"
         static let volumeModes = "chorus.audio.volumeModes"
         static let dockTouchBarEnabled = DockSettingsCoding.touchBarEnabledKey
-        static let dockShortcutsEnabled = DockSettingsCoding.shortcutsEnabledKey
-        static let dockShortcutModifiers = DockSettingsCoding.shortcutModifiersKey
-        static let dockShortcutSnapshot = DockSettingsCoding.shortcutSnapshotKey
         static let dockIncludeRunningApps = DockSettingsCoding.includeRunningAppsKey
-        static let dockShowHUD = DockSettingsCoding.showHUDKey
         static let dockHardwareOverride = DockSettingsCoding.hardwareOverrideKey
         static let dockOverlayEnabled = DockSettingsCoding.overlayEnabledKey
         static let dockOverlayHotKey = DockSettingsCoding.overlayHotKeyKey
@@ -859,6 +855,7 @@ final class SettingsStore {
         remoteEndpointNames = defaults.dictionary(forKey: Key.remoteEndpointNames) as? [String: String] ?? [:]
         remoteDisplayOffsets = defaults.dictionary(forKey: Key.remoteDisplayOffsets) as? [String: Double] ?? [:]
         cloudBackupEnabled = defaults.bool(forKey: Key.cloudBackup)
+        DockSettingsCoding.clearLegacyKeyboardFallbackKeys(from: defaults)
         dock = DockSettingsCoding.load(from: defaults)
         focusLastDuration = defaults.object(forKey: Key.focusLastDuration) as? Double ?? 1_500
         focusPendingPeerRestores = (defaults.data(forKey: Key.focusPendingRestores)

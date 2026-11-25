@@ -282,15 +282,38 @@ struct SystemMonitorSamplerTests {
                 return .unsupported
             }
         )
-        let first = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
-        #expect(first.gpu == .sampled(.unsupported))
-        #expect(gpu.value == 1)
-        let second = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
-        #expect(second.gpu == .sampled(.unsupported))
-        #expect(gpu.value == 1)
+        // Three consecutive unsupported reads latch.
+        _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        let third = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(third.gpu == .sampled(.unsupported))
+        #expect(gpu.value == 3)
+        let fourth = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(fourth.gpu == .sampled(.unsupported))
+        #expect(gpu.value == 3)
         await sampler.reset()
         _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
-        #expect(gpu.value == 2)
+        #expect(gpu.value == 4)
+    }
+
+    @Test func gpuTransientUnsupportedDoesNotLatch() async {
+        let gpu = Counter()
+        let sampler = SystemMonitorSampler(
+            now: { Double(gpu.value) },
+            gpuReadHook: { _ in
+                gpu.increment()
+                switch gpu.value {
+                case 1: return .percent(20)
+                case 2: return .unsupported
+                default: return .percent(22)
+                }
+            }
+        )
+        _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        let third = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(third.gpu == .sampled(.percent(22)))
+        #expect(third.states[.gpu] == nil)
     }
 
     @Test func processesHookOnlyWhenSourceAndMetricEnabled() async {

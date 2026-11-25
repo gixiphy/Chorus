@@ -26,14 +26,50 @@ struct SystemLoadSamplerTests {
     }
 
     @Test func ifList2ParserRejectsTruncatedMessages() {
-        // Too short for if_msghdr
-        #expect(SystemNetworkReader.parseIFList2(Data([0, 1, 2, 3])) == nil)
+        // Too short for the common 4-byte prefix
+        #expect(SystemNetworkReader.parseIFList2(Data([0, 1, 2])) == nil)
 
         // Declares a message longer than the remaining buffer
-        var bytes = [UInt8](repeating: 0, count: MemoryLayout<if_msghdr>.size)
-        bytes[0] = UInt8(MemoryLayout<if_msghdr>.size + 40) // ifm_msglen (little-endian low byte)
+        var bytes = [UInt8](repeating: 0, count: 8)
+        bytes[0] = 40 // ifm_msglen claims 40 bytes but buffer is only 8
         bytes[1] = 0
+        bytes[3] = UInt8(Int(RTM_IFINFO2))
         #expect(SystemNetworkReader.parseIFList2(Data(bytes)) == nil)
+    }
+
+    @Test func parseIFList2AcceptsMixedRouteMessages() {
+        // IFINFO2 (180B minimal padded) + NEWADDR(60B) + NEWMADDR2(56B)
+        func message(length: Int, type: Int32) -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: length)
+            bytes[0] = UInt8(length & 0xff)
+            bytes[1] = UInt8((length >> 8) & 0xff)
+            bytes[2] = 5 // version
+            bytes[3] = UInt8(Int(type))
+            return bytes
+        }
+        let ifm2Size = MemoryLayout<if_msghdr2>.size
+        let ifinfo = message(length: max(ifm2Size, 180), type: Int32(RTM_IFINFO2))
+        // sdl_nlen at offset after if_msghdr2 — leave name empty so parseIFInfo2 skips
+        // (still advances). Short NEWADDR/NEWMADDR2 must not fail the dump.
+        var buffer = ifinfo
+        buffer += message(length: 60, type: Int32(RTM_NEWADDR))
+        buffer += message(length: 56, type: Int32(RTM_NEWMADDR2))
+        // Mixed dump must not return nil solely because of short NEWADDR/NEWMADDR2.
+        let parsed = SystemNetworkReader.parseIFList2(Data(buffer))
+        #expect(parsed != nil)
+    }
+
+    @Test func parseIFList2RejectsOverrunMessage() {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        bytes[0] = 32 // claims 32 bytes in a 16-byte buffer
+        bytes[3] = UInt8(Int(RTM_NEWADDR))
+        #expect(SystemNetworkReader.parseIFList2(Data(bytes)) == nil)
+    }
+
+    @Test func liveIFList2ReturnsPhysicalCounters() {
+        let rows = SystemNetworkReader().read()
+        #expect(rows != nil)
+        #expect(!(rows ?? []).isEmpty)
     }
 
     @Test func disabledSourcesDoNotInvokeReaders() async {

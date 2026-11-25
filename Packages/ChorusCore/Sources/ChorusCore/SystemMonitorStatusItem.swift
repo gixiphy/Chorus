@@ -5,18 +5,92 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
         .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
     ]
 
+    /// Default display order for allowed status-item metrics.
+    /// Leads with the b144 enabled set so `metrics` keeps [.cpu, .thermal, .gpu, .battery].
+    public static let defaultOrder: [SystemMonitorMetric] = [
+        .cpu, .thermal, .gpu, .battery, .memory, .disk, .network,
+    ]
+
     public var enabled: Bool
-    public var metrics: [SystemMonitorMetric]
+    /// Full permutation of `allowedMetrics`; unchecked metrics keep their place.
+    public var order: [SystemMonitorMetric]
+    /// Enabled subset; must never be empty while the status item itself is on.
+    public var enabledMetrics: Set<SystemMonitorMetric>
+
+    /// Ordered enabled metrics for Cadence / stack columns.
+    public var metrics: [SystemMonitorMetric] {
+        order.filter { enabledMetrics.contains($0) }
+    }
 
     /// b144 default for users who never saved `chorus.monitor.statusItem`.
     public static let `default` = SystemMonitorStatusItemConfiguration(
         enabled: true,
-        metrics: [.cpu, .thermal, .gpu, .battery]
+        order: defaultOrder,
+        enabledMetrics: [.cpu, .thermal, .gpu, .battery]
     )
 
     public init(enabled: Bool, metrics: [SystemMonitorMetric]) {
         self.enabled = enabled
-        self.metrics = Self.sanitize(metrics)
+        let sanitized = Self.sanitize(metrics)
+        let enabledSet: Set<SystemMonitorMetric> =
+            sanitized.isEmpty ? Self.default.enabledMetrics : Set(sanitized)
+        self.order = Self.order(fromLegacyMetrics: sanitized)
+        self.enabledMetrics = enabledSet
+    }
+
+    public init(
+        enabled: Bool,
+        order: [SystemMonitorMetric],
+        enabledMetrics: Set<SystemMonitorMetric>
+    ) {
+        self.enabled = enabled
+        self.order = Self.sanitizeOrder(order)
+        let intersection = enabledMetrics.intersection(Self.allowedMetrics)
+        if intersection.isEmpty {
+            self.enabledMetrics = Set(Self.default.metrics)
+        } else {
+            self.enabledMetrics = intersection
+        }
+    }
+
+    /// Move a metric within `order` (source indices from SwiftUI `onMove`).
+    public mutating func move(fromOffsets: IndexSet, toOffset: Int) {
+        var next = order
+        let moving = fromOffsets.sorted().map { next[$0] }
+        for index in fromOffsets.sorted(by: >) {
+            next.remove(at: index)
+        }
+        var insertion = toOffset
+        for index in fromOffsets where index < toOffset {
+            insertion -= 1
+        }
+        insertion = max(0, min(insertion, next.count))
+        next.insert(contentsOf: moving, at: insertion)
+        order = Self.sanitizeOrder(next)
+    }
+
+    /// Disable a metric unless it is the last remaining one.
+    @discardableResult
+    public mutating func setEnabled(_ metric: SystemMonitorMetric, _ isOn: Bool) -> Bool {
+        guard Self.allowedMetrics.contains(metric) else { return false }
+        if isOn {
+            enabledMetrics.insert(metric)
+            return true
+        }
+        guard enabledMetrics.contains(metric) else { return true }
+        if enabledMetrics.count <= 1 { return false }
+        enabledMetrics.remove(metric)
+        return true
+    }
+
+    public var canDisable: (SystemMonitorMetric) -> Bool {
+        { metric in
+            !(enabledMetrics.count == 1 && enabledMetrics.contains(metric))
+        }
+    }
+
+    public mutating func restoreDefaultOrder() {
+        order = Self.defaultOrder
     }
 
     public static func sanitize(_ metrics: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
@@ -29,28 +103,64 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
         }
         return result
     }
+
+    public static func sanitizeOrder(_ order: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
+        var seen = Set<SystemMonitorMetric>()
+        var result: [SystemMonitorMetric] = []
+        for metric in order where Self.allowedMetrics.contains(metric) {
+            guard !seen.contains(metric) else { continue }
+            seen.insert(metric)
+            result.append(metric)
+        }
+        for metric in defaultOrder where !seen.contains(metric) {
+            result.append(metric)
+        }
+        return result
+    }
+
+    public static func order(fromLegacyMetrics metrics: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
+        let head = sanitize(metrics)
+        var seen = Set(head)
+        var result = head
+        for metric in defaultOrder where !seen.contains(metric) {
+            seen.insert(metric)
+            result.append(metric)
+        }
+        return result
+    }
 }
 
 extension SystemMonitorStatusItemConfiguration: Codable {
     private enum CodingKeys: String, CodingKey {
-        case enabled, metrics
+        case enabled, metrics, order
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        let raw = try container.decodeIfPresent([String].self, forKey: .metrics)
-            ?? ["cpu", "thermal", "gpu", "battery"]
-        let parsed = raw.compactMap(SystemMonitorMetric.init(rawValue:))
-        metrics = Self.sanitize(parsed)
-        if metrics.isEmpty {
-            metrics = Self.default.metrics
+
+        if let rawOrder = try container.decodeIfPresent([String].self, forKey: .order) {
+            let parsedOrder = rawOrder.compactMap(SystemMonitorMetric.init(rawValue:))
+            order = Self.sanitizeOrder(parsedOrder)
+            let rawEnabled = try container.decodeIfPresent([String].self, forKey: .metrics)
+                ?? order.map(\.rawValue)
+            let parsedEnabled = Set(rawEnabled.compactMap(SystemMonitorMetric.init(rawValue:)))
+                .intersection(Self.allowedMetrics)
+            enabledMetrics = parsedEnabled.isEmpty ? Set(Self.default.metrics) : parsedEnabled
+        } else {
+            let raw = try container.decodeIfPresent([String].self, forKey: .metrics)
+                ?? ["cpu", "thermal", "gpu", "battery"]
+            let parsed = Self.sanitize(raw.compactMap(SystemMonitorMetric.init(rawValue:)))
+            let effective = parsed.isEmpty ? Self.default.metrics : parsed
+            order = Self.order(fromLegacyMetrics: effective)
+            enabledMetrics = Set(effective)
         }
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(enabled, forKey: .enabled)
+        try container.encode(order.map(\.rawValue), forKey: .order)
         try container.encode(metrics.map(\.rawValue), forKey: .metrics)
     }
 }
@@ -131,9 +241,12 @@ public enum SystemMonitorStatusItemFormatting {
                 return SystemMonitorStatusColumn(header: "DISK", value: "—")
             case .network:
                 if let network = snapshot?.network {
+                    let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
+                    let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
+                    // Stacked columns render this as two lines: ↓ then ↑.
                     return SystemMonitorStatusColumn(
                         header: "NET",
-                        value: SystemMonitorFormatting.rate(network.downBytesPerSecond)
+                        value: "↓\(down)\n↑\(up)"
                     )
                 }
                 return SystemMonitorStatusColumn(header: "NET", value: "—")

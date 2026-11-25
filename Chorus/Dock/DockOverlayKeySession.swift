@@ -153,17 +153,27 @@ final class DockOverlayKeySession {
         self.onMediaKey = onMediaKey
     }
 
+    /// Digits start at id 14 (escape uses 13).
+    static let digitIDBase: UInt32 = 14
+
     /// Begins the session. Returns `false` only when the media-key route was requested
     /// and tap installation failed; carbon-only route always returns `true`.
+    /// - Parameter digitCount: How many of the 1–9,0 digit hotkeys to register (0…10).
     @discardableResult
-    func begin(route: DockOverlayKeyRoute) -> Bool {
+    func begin(route: DockOverlayKeyRoute, digitCount: Int = 0) -> Bool {
         end()
         ensureClient()
         failedIDs = [:]
         registeredIDs = []
         for slot in 0..<12 {
             let id = UInt32(slot + 1)
-            let keyCode = DockShortcutController.functionKeyCode(slotIndex: slot)
+            let keyCode = DockOverlayKeyCodes.functionKeyCode(slotIndex: slot)
+            register(id: id, keyCode: keyCode, modifiers: 0)
+        }
+        let digits = min(max(digitCount, 0), DockOverlayKeyCodes.digitKeyCodes.count)
+        for slot in 0..<digits {
+            let id = Self.digitIDBase + UInt32(slot)
+            let keyCode = DockOverlayKeyCodes.digitKeyCode(slotIndex: slot)
             register(id: id, keyCode: keyCode, modifiers: 0)
         }
         register(id: Self.escapeID, keyCode: Self.escapeKeyCode, modifiers: 0)
@@ -222,7 +232,13 @@ final class DockOverlayKeySession {
             onEscape()
             return
         }
-        guard (1...12).contains(Int(id.id)) else { return }
-        onFunctionKey(Int(id.id))
+        if (1...12).contains(Int(id.id)) {
+            onFunctionKey(Int(id.id))
+            return
+        }
+        let digitSlot = Int(id.id) - Int(Self.digitIDBase)
+        guard digitSlot >= 0, digitSlot < DockOverlayLayout.digitSequence.count else { return }
+        // Encode digit as negative so the controller can distinguish from F-keys.
+        onFunctionKey(-(digitSlot + 1))
     }
 }

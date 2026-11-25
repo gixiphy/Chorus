@@ -90,8 +90,7 @@ public enum DockOverlayHotKeyPolicy {
     public static func validate(
         _ chord: KeyChord,
         functionFlag: Bool = false,
-        windowBindings: ShortcutBindings = ShortcutBindings(),
-        dockShortcutModifiers: DockShortcutModifiers = .controlOption
+        windowBindings: ShortcutBindings = ShortcutBindings()
     ) -> DockOverlayChordValidation {
         let effective: KeyChord
         if functionFlag, chord.modifiers.intersection([.control, .option, .command, .shift]).isEmpty,
@@ -143,10 +142,6 @@ public enum DockOverlayHotKeyPolicy {
             return .conflictsWithChorus(command.rawValue)
         }
 
-        if conflictsWithDockBackup(effective, modifiers: dockShortcutModifiers) {
-            return .conflictsWithChorus("dock-keyboard-backup")
-        }
-
         return .ok
     }
 
@@ -163,22 +158,5 @@ public enum DockOverlayHotKeyPolicy {
             122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 53,
         ]
         return fKeys.contains(keyCode)
-    }
-
-    private static func conflictsWithDockBackup(
-        _ chord: KeyChord,
-        modifiers: DockShortcutModifiers
-    ) -> Bool {
-        guard modifiers.isValidPair else { return false }
-        var expected: KeyChord.Modifiers = []
-        if modifiers.control { expected.insert(.control) }
-        if modifiers.option { expected.insert(.option) }
-        if modifiers.command { expected.insert(.command) }
-        if modifiers.shift { expected.insert(.shift) }
-        guard chord.modifiers == expected else { return false }
-        let fKeys: Set<UInt16> = [
-            122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111,
-        ]
-        return fKeys.contains(chord.keyCode)
     }
 }

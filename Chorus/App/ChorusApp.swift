@@ -20,6 +20,7 @@ struct ChorusApp: App {
         } label: {
             MenuBarLabel()
                 .environment(appState)
+                .background(OpenSettingsRegistrar(appState: appState))
         }
         .menuBarExtraStyle(.window)
 
@@ -61,6 +62,21 @@ struct ChorusApp: App {
             }
         }
         .windowResizability(.contentSize)
+    }
+}
+
+/// Captures SwiftUI `openSettings` from a view that always renders (MenuBarExtra label).
+private struct OpenSettingsRegistrar: View {
+    var appState: AppState
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear {
+                appState.openSettingsAction = { openSettings() }
+            }
     }
 }
 

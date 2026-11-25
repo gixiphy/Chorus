@@ -61,8 +61,6 @@ final class DockCoordinator {
     let actionExecutor: DockActionExecutor
     private(set) var settings: DockSettings
     private(set) var touchBarPhase: DockTouchBarPhase = .disabled
-    private(set) var shortcutPageIndex: Int = 0
-    private(set) var pendingShortcutPageIndex: Int?
     private(set) var lastProbe: TouchBarProbeReport?
     private(set) var lastProbeAt: Date?
     private(set) var lastReload: (pinned: Int, running: Int, at: Date)?
@@ -71,12 +69,10 @@ final class DockCoordinator {
     private(set) var blockReasons: [DockTouchBarBlockReason] = []
     var isPrimaryInstance: Bool = true
 
-    @ObservationIgnored private var shortcutController: DockShortcutController?
     @ObservationIgnored private var touchBarController: DockTouchBarController?
     @ObservationIgnored private var overlayController: DockOverlayController?
     @ObservationIgnored var onSettingsChange: ((DockSettings) -> Void)?
 
-    var lastShortcutResult: DockHotKeyRegistrationResult? { shortcutController?.lastResult }
     var overlayTriggerStatus: DockOverlayTriggerStatus? { overlayController?.triggerStatus }
     var overlayMissingPermissions: Set<DockOverlayPermission> {
         overlayController?.missingPermissions ?? []
@@ -99,10 +95,6 @@ final class DockCoordinator {
         return (pinned + running, pinned, running)
     }
 
-    var shortcutPageCount: Int {
-        DockShortcutMapping.pages(from: catalog.snapshot, pendingPageIndex: 0).0.count
-    }
-
     /// Software enablement for Dock settings / status-item copy.
     /// Independent of hardware presentation (`touchBarPhase` stays `.disabled`
     /// when ABI route is nil so production never presents Touch Bar).
@@ -110,29 +102,6 @@ final class DockCoordinator {
         guard settings.touchBarEnabled else { return "狀態：停用" }
         if manuallyPaused || conflictDetected { return "狀態：暫停" }
         return "狀態：啟用"
-    }
-
-    var shortcutStatusLine: String {
-        guard settings.shortcutsEnabled else { return "鍵盤備援：已停用" }
-        guard let result = lastShortcutResult else { return "鍵盤備援：—" }
-        if result.disabled { return "鍵盤備援：已停用" }
-        if let failed = result.failedIDs.keys.sorted().first {
-            return "鍵盤備援：F\(failed) 註冊失敗（被其他 App 佔用）"
-        }
-        if result.registeredIDs.isEmpty {
-            return "鍵盤備援：已啟用（尚無熱鍵）"
-        }
-        let symbols = modifierSymbols(settings.shortcutModifiers)
-        return "鍵盤備援：已註冊 \(symbols)F1–F8"
-    }
-
-    private func modifierSymbols(_ modifiers: DockShortcutModifiers) -> String {
-        var parts = ""
-        if modifiers.control { parts += "⌃" }
-        if modifiers.option { parts += "⌥" }
-        if modifiers.command { parts += "⌘" }
-        if modifiers.shift { parts += "⇧" }
-        return parts
     }
 
     init(
@@ -146,11 +115,9 @@ final class DockCoordinator {
     }
 
     func attach(
-        shortcutController: DockShortcutController?,
         touchBarController: DockTouchBarController?,
         overlayController: DockOverlayController? = nil
     ) {
-        self.shortcutController = shortcutController
         self.touchBarController = touchBarController
         self.overlayController = overlayController
     }
@@ -171,7 +138,6 @@ final class DockCoordinator {
             running: catalog.snapshot.running.count,
             at: Date()
         )
-        shortcutController?.apply(snapshot: catalog.snapshot, settings: settings, pageIndex: shortcutPageIndex)
         touchBarController?.update(snapshot: catalog.snapshot, settings: settings)
     }
 
@@ -185,24 +151,6 @@ final class DockCoordinator {
 
     func resumeOverlayTrigger() {
         overlayController?.resumeTrigger()
-    }
-
-    func setShortcutPage(_ page: Int) {
-        let count = shortcutPageCount
-        if count <= 0 {
-            pendingShortcutPageIndex = 0
-            return
-        }
-        pendingShortcutPageIndex = min(max(0, page), count - 1)
-    }
-
-    func commitPendingPage() {
-        if let pending = pendingShortcutPageIndex {
-            let count = shortcutPageCount
-            shortcutPageIndex = count <= 0 ? 0 : min(max(0, pending), count - 1)
-            pendingShortcutPageIndex = nil
-        }
-        shortcutController?.apply(snapshot: catalog.snapshot, settings: settings, pageIndex: shortcutPageIndex)
     }
 
     func pauseTouchBarManually() {
@@ -245,7 +193,6 @@ final class DockCoordinator {
             lastProbeAt = Date()
         }
         guard isPrimaryInstance else {
-            shortcutController?.stop()
             touchBarController?.dismiss()
             overlayController?.apply(settings: settings, isPrimaryInstance: false)
             touchBarPhase = .disabled
@@ -253,12 +200,6 @@ final class DockCoordinator {
             return
         }
 
-        // Always go through apply so lastResult reflects disabled vs registered.
-        shortcutController?.apply(
-            snapshot: catalog.snapshot,
-            settings: settings,
-            pageIndex: shortcutPageIndex
-        )
         overlayController?.apply(settings: settings, isPrimaryInstance: true)
 
         let routeAvailable = touchBarController?.isPresentationRouteAvailable ?? false
@@ -281,18 +222,10 @@ final class DockCoordinator {
     }
 
     func shutdown() {
-        shortcutController?.stop()
         touchBarController?.shutdown()
         overlayController?.shutdown()
         touchBarPhase = .disabled
         refreshBlockReasons()
-    }
-
-    func perform(slot: DockSlot) async -> DockActionResult {
-        guard let entry = DockShortcutMapping.entry(in: catalog.snapshot, slot: slot) else {
-            return .failed
-        }
-        return await actionExecutor.perform(entry.identity, availability: entry.availability)
     }
 
     private func refreshBlockReasons() {

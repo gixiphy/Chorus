@@ -138,7 +138,10 @@ struct SystemMonitorStatusItemControllerTests {
         preferences.enabled = true
         var status = preferences.statusItem
         status.enabled = true
-        status.metrics = [.cpu, .memory, .gpu, .network, .thermal, .disk]
+        status = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .memory, .gpu, .network, .thermal, .disk]
+        )
         preferences.statusItem = status
 
         let sampler = FakeSystemMonitorSampler()
@@ -249,7 +252,7 @@ struct SystemMonitorStatusItemControllerTests {
         )
         var status = preferences.statusItem
         status.enabled = true
-        status.metrics = [.cpu, .memory]
+        status = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.cpu, .memory])
         preferences.statusItem = status
 
         let sampler = RecordingPeriodsSampler()

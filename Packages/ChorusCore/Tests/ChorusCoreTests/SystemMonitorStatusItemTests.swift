@@ -129,6 +129,44 @@ struct SystemMonitorStatusItemTests {
         #expect(union.period(of: .fast) == 1)
     }
 
+    @Test func decodesLegacyMetricsIntoOrder() throws {
+        let json = """
+        {"enabled":true,"metrics":["gpu","cpu","thermal"]}
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: json)
+        #expect(decoded.metrics == [.gpu, .cpu, .thermal])
+        #expect(Array(decoded.order.prefix(3)) == [.gpu, .cpu, .thermal])
+        #expect(Set(decoded.order) == SystemMonitorStatusItemConfiguration.allowedMetrics)
+    }
+
+    @Test func moveReordersAndPersists() throws {
+        var config = SystemMonitorStatusItemConfiguration.default
+        // Move thermal (index 6 in defaultOrder) toward the front.
+        let thermalIndex = config.order.firstIndex(of: .thermal)!
+        config.move(fromOffsets: IndexSet(integer: thermalIndex), toOffset: 0)
+        #expect(config.order.first == .thermal)
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: data)
+        #expect(decoded.order.first == .thermal)
+        #expect(decoded.metrics == config.metrics)
+    }
+
+    @Test func cannotDisableLastMetric() {
+        var config = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            order: SystemMonitorStatusItemConfiguration.defaultOrder,
+            enabledMetrics: [.cpu]
+        )
+        let blocked = config.setEnabled(.cpu, false)
+        #expect(blocked == false)
+        #expect(config.enabledMetrics == [.cpu])
+        let added = config.setEnabled(.gpu, true)
+        #expect(added == true)
+        let removed = config.setEnabled(.cpu, false)
+        #expect(removed == true)
+        #expect(config.enabledMetrics == [.gpu])
+    }
+
     @Test func statusItemDetailOpenSchedulesFullSources() {
         let inputs = SystemMonitorCadenceInputs(
             enabled: true,

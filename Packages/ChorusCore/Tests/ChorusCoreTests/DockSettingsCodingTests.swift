@@ -15,16 +15,12 @@ struct DockSettingsCodingTests {
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = DockSettingsCoding.load(from: defaults)
         #expect(settings.touchBarEnabled == false)
-        #expect(settings.shortcutsEnabled == false)
-        #expect(settings.shortcutModifiers == .controlOption)
         #expect(settings.includeRunningApps == true)
-        #expect(settings.showHUD == true)
         #expect(settings.hardwareOverride == .automatic)
         #expect(settings.statusItemEnabled == true)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
         #expect(settings.overlayCapturesMediaKeys == false)
-        #expect(settings.shortcutsCanActivate == false)
     }
 
     @Test("statusItemEnabledDefaultsTrueWhenMissing")
@@ -90,45 +86,6 @@ struct DockSettingsCodingTests {
         #expect(loaded.overlayHotKey.displayString == "🌐⌃")
     }
 
-    /// H3: after changing Dock backup modifiers to ⌘⇧, a recorded ⌃⌥F9 must survive reload.
-    /// Load must validate against the *loaded* modifiers — not the Control-Option default.
-    @Test("overlayHotKeySurvivesReloadWhenBackupModifiersAreCommandShift")
-    func overlayHotKeySurvivesReloadWhenBackupModifiersAreCommandShift() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
-
-        let commandShift = DockShortcutModifiers(
-            control: false, option: false, command: true, shift: true
-        )
-        #expect(commandShift.isValidPair)
-        // ⌃⌥F9 — conflicts with default ⌃⌥ backup, but OK against ⌘⇧ backup.
-        let chord = KeyChord(keyCode: 101, modifiers: [.control, .option]) // F9
-        #expect(
-            DockOverlayHotKeyPolicy.validate(chord, dockShortcutModifiers: .controlOption)
-                == .conflictsWithChorus("dock-keyboard-backup")
-        )
-        #expect(
-            DockOverlayHotKeyPolicy.validate(chord, dockShortcutModifiers: commandShift) == .ok
-        )
-
-        var settings = DockSettings.default
-        settings.shortcutModifiers = commandShift
-        settings.overlayHotKey = chord
-        DockSettingsCoding.save(settings, to: defaults)
-
-        let loaded = DockSettingsCoding.load(from: defaults)
-        #expect(loaded.shortcutModifiers == commandShift)
-        #expect(loaded.overlayHotKey == chord)
-        #expect(loaded.overlayHotKey != DockOverlayHotKeyPolicy.defaultChord)
-
-        // A chord that truly conflicts with the loaded backup still falls back.
-        var conflicting = settings
-        conflicting.overlayHotKey = KeyChord(keyCode: 122, modifiers: [.command, .shift]) // ⌘⇧F1
-        DockSettingsCoding.save(conflicting, to: defaults)
-        let loadedConflict = DockSettingsCoding.load(from: defaults)
-        #expect(loadedConflict.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
-    }
-
     @Test("invalidStoredOverlayHotKeyFallsBackToDefault")
     func invalidStoredOverlayHotKeyFallsBackToDefault() {
         let (defaults, name) = suite()
@@ -156,43 +113,30 @@ struct DockSettingsCodingTests {
         defer { defaults.removePersistentDomain(forName: name) }
         var settings = DockSettings.default
         settings.touchBarEnabled = true
-        settings.shortcutsEnabled = true
-        settings.shortcutModifiers = DockShortcutModifiers(
-            control: true, option: false, command: true, shift: false
-        )
-        settings.shortcutSnapshot = DockShortcutSnapshot(pinnedIdentities: [
-            DockAppIdentity(
-                bundleIdentifier: "com.apple.Safari",
-                appURL: URL(fileURLWithPath: "/Applications/Safari.app")
-            )
-        ])
+        settings.includeRunningApps = false
+        settings.overlayCapturesMediaKeys = true
         DockSettingsCoding.save(settings, to: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
         #expect(loaded == settings)
-        #expect(loaded.shortcutsCanActivate)
     }
 
-    @Test("unknownSnapshotVersionDisablesActivation")
-    func unknownSnapshotVersionDisablesActivation() {
+    @Test("legacyKeyboardFallbackKeysAreIgnoredAndCleared")
+    func legacyKeyboardFallbackKeysAreIgnoredAndCleared() {
         let (defaults, name) = suite()
         defer { defaults.removePersistentDomain(forName: name) }
-        var settings = DockSettings.default
-        settings.shortcutsEnabled = true
-        settings.shortcutSnapshot = DockShortcutSnapshot(version: 99, pinnedIdentities: [])
-        DockSettingsCoding.save(settings, to: defaults)
-        let loaded = DockSettingsCoding.load(from: defaults)
-        #expect(loaded.shortcutSnapshot?.isSupported == false)
-        #expect(loaded.shortcutsCanActivate == false)
-    }
+        defaults.set(true, forKey: DockSettingsCoding.shortcutsEnabledKey)
+        defaults.set(Data([1, 2, 3]), forKey: DockSettingsCoding.shortcutModifiersKey)
+        defaults.set(Data([4, 5]), forKey: DockSettingsCoding.shortcutSnapshotKey)
+        defaults.set(true, forKey: DockSettingsCoding.showHUDKey)
 
-    @Test("invalidModifiersFallBackToControlOption")
-    func invalidModifiersFallBackToControlOption() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
-        let bad = DockShortcutModifiers(control: true, option: true, command: true, shift: false)
-        defaults.set(try? JSONEncoder().encode(bad), forKey: DockSettingsCoding.shortcutModifiersKey)
+        DockSettingsCoding.clearLegacyKeyboardFallbackKeys(from: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
-        #expect(loaded.shortcutModifiers == .controlOption)
+        #expect(loaded.touchBarEnabled == false)
+        #expect(defaults.object(forKey: DockSettingsCoding.shortcutsEnabledKey) == nil)
+        #expect(defaults.object(forKey: DockSettingsCoding.shortcutModifiersKey) == nil)
+        #expect(defaults.object(forKey: DockSettingsCoding.shortcutSnapshotKey) == nil)
+        #expect(defaults.object(forKey: DockSettingsCoding.showHUDKey) == nil)
+        #expect(defaults.bool(forKey: DockSettingsCoding.keyboardFallbackRemovedKey) == true)
     }
 
     @Test("dockKeysArePrefixed")

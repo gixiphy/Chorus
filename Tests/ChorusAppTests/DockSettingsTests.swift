@@ -19,20 +19,20 @@ struct DockSettingsTests {
 
         let storeA = SettingsStore(defaults: a)
         #expect(storeA.dock.touchBarEnabled == false)
-        #expect(storeA.dock.shortcutsEnabled == false)
+        #expect(storeA.dock.overlayEnabled == true)
 
         var dock = storeA.dock
         dock.touchBarEnabled = true
-        dock.shortcutsEnabled = true
+        dock.overlayEnabled = false
         storeA.dock = dock
 
         let storeB = SettingsStore(defaults: b)
         #expect(storeB.dock.touchBarEnabled == false)
-        #expect(storeB.dock.shortcutsEnabled == false)
+        #expect(storeB.dock.overlayEnabled == true)
 
         let reloadedA = SettingsStore(defaults: a)
         #expect(reloadedA.dock.touchBarEnabled == true)
-        #expect(reloadedA.dock.shortcutsEnabled == true)
+        #expect(reloadedA.dock.overlayEnabled == false)
     }
 
     @Test("cloudBackupSnapshotDoesNotIncludeDockKeys")
@@ -43,7 +43,6 @@ struct DockSettingsTests {
         let settings = SettingsStore(defaults: defaults)
         var dock = settings.dock
         dock.touchBarEnabled = true
-        dock.shortcutsEnabled = true
         settings.dock = dock
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
