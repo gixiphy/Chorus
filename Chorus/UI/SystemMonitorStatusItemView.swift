@@ -15,9 +15,12 @@ struct SystemMonitorStatusItemView: View {
                         Text(column.header)
                             .font(.system(size: 8, weight: .regular))
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            .accessibilityIdentifier("status-item-header-\(column.header)")
                         Text(column.value)
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundStyle(tintColor(column.tint))
+                            .accessibilityIdentifier("status-item-value-\(column.header)")
+                            .chorusRenderProbe("status-item-value-\(column.header):\(column.value)")
                     }
                     .frame(minWidth: 28)
                 }

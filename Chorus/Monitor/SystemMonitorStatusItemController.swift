@@ -90,6 +90,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         self.onOpenSettings = onOpenSettings
         reevaluate()
         observePreferences()
+        observeStoreSnapshot()
     }
 
     func preferencesChanged() {
@@ -102,11 +103,27 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         withObservationTracking {
             _ = preferences.enabled
             _ = preferences.statusItem
+            _ = preferences.smcEnabled
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.isObserving else { return }
                 self.reevaluate()
                 self.observePreferences()
+            }
+        }
+    }
+
+    /// Bind the formal status-item columns to live samples. Without this, a missed
+    /// refresh-loop start (e.g. false occlusion) leaves every column stuck on "—".
+    private func observeStoreSnapshot() {
+        guard let store else { return }
+        withObservationTracking {
+            _ = store.snapshot
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isObserving else { return }
+                self.refreshTitle()
+                self.observeStoreSnapshot()
             }
         }
     }
@@ -262,11 +279,9 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         } else {
             occluded = false
         }
-        if occluded {
-            stopRefreshLoop()
-        } else {
-            startRefreshLoop()
-        }
+        // Occlusion only slows sampling cadence in the store — keep refreshing the
+        // formal stacked columns so a false "occluded" cannot freeze "—" forever.
+        startRefreshLoop()
         store?.statusItemVisibilityChanged(visible: true, occluded: occluded)
     }
 

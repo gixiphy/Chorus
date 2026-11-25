@@ -1,6 +1,7 @@
 import AppKit
 import ChorusCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import Chorus
 
@@ -120,6 +121,136 @@ struct SystemMonitorStatusItemControllerTests {
         // Panel must follow the store while open — not the snapshot copied at open.
         #expect(controller.popoverBoundSnapshotForTesting()?.disk?.availableBytes == 400)
         #expect(controller.popoverBoundSnapshotForTesting()?.disk?.totalBytes == 1000)
+    }
+
+    @Test("formalStatusItemShowsSampledDigitsNotStaticDashes")
+    func formalStatusItemShowsSampledDigitsNotStaticDashes() async {
+        // Fi 1505: six menu-bar columns stuck on "—" — formal stacked view must
+        // redraw when the store gets a sample (observation, not only the timer).
+        let hosting = FakeStatusHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-status-digits-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        var status = preferences.statusItem
+        status.enabled = true
+        status.metrics = [.cpu, .memory, .gpu, .network, .thermal, .disk]
+        preferences.statusItem = status
+
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true) // block live samples so injected snapshot wins
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        controller.attach(store: store, preferences: preferences)
+        // False occlusion must not freeze UI (refresh loop stays on; store still samples).
+        store.statusItemVisibilityChanged(visible: true, occluded: true)
+
+        for _ in 0..<40 {
+            if controller.displayedTitleForTesting().contains("—") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.displayedTitleForTesting().contains("—"))
+
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(
+            cpu: 42,
+            gpu: .percent(11),
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 8_000_000_000,
+                compressedBytes: 0,
+                swapUsedBytes: 0
+            ),
+            network: NetworkRate(downBytesPerSecond: 1_250_000, upBytesPerSecond: 40_000),
+            power: PowerReading(
+                hasInternalBattery: false,
+                battery: nil,
+                thermal: .nominal
+            ),
+            disk: DiskCapacity(availableBytes: 200_000_000_000, totalBytes: 500_000_000_000)
+        ))
+
+        for _ in 0..<80 {
+            if controller.displayedTitleForTesting().contains("42") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        await sampler.releaseSample()
+
+        let title = controller.displayedTitleForTesting()
+        #expect(title.contains("CPU"))
+        #expect(title.contains("42"), "observation must refresh formal columns after sample; got \(title)")
+        #expect(title.contains("MEM"))
+        #expect(title.contains("GPU"))
+        #expect(title.contains("11"))
+        #expect(title.contains("NET"))
+        #expect(title.contains("DISK"))
+        #expect(title.contains("TEMP"))
+        let columns = controller.stackColumnsForTesting()
+        #expect(columns.count == 6)
+        #expect(columns.contains { $0.header == "CPU" && $0.value.contains("42") })
+        #expect(columns.contains { $0.header == "MEM" && $0.value != "—" })
+        #expect(columns.contains { $0.header == "GPU" && $0.value.contains("11") })
+        #expect(columns.contains { $0.header == "NET" && $0.value != "—" })
+        #expect(columns.contains { $0.header == "DISK" && $0.value != "—" })
+        #expect(columns.contains { $0.header == "TEMP" && $0.value == "正常" })
+    }
+
+    @Test("formalStatusItemHostingRendersSampledProbeTokens")
+    func formalStatusItemHostingRendersSampledProbeTokens() async {
+        let suite = "test-status-probe-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        var status = preferences.statusItem
+        status.enabled = true
+        status.metrics = [.cpu, .memory, .gpu, .network, .thermal, .disk]
+        preferences.statusItem = status
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: FakeSystemMonitorSampler()
+        )
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(
+            cpu: 7,
+            gpu: .percent(3),
+            memory: MemoryUsage(
+                totalBytes: 100, usedBytes: 40, compressedBytes: 0, swapUsedBytes: 0
+            ),
+            network: NetworkRate(downBytesPerSecond: 1000, upBytesPerSecond: 100),
+            power: PowerReading(hasInternalBattery: false, battery: nil, thermal: .fair),
+            disk: DiskCapacity(availableBytes: 50, totalBytes: 100)
+        ))
+        let columns = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: store.snapshot,
+            configuration: preferences.statusItem,
+            smcCelsius: nil
+        )
+        let sink = ChorusRenderProbeSink()
+        let host = NSHostingView(
+            rootView: ChorusRenderProbeHost(
+                sink: sink,
+                content: SystemMonitorStatusItemView(columns: columns)
+            )
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            host,
+            size: CGSize(width: 400, height: 40)
+        )
+        defer { window.close() }
+        for _ in 0..<40 {
+            if sink.tokens.contains(where: { $0.hasPrefix("status-item-value-CPU:") }) { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("status-item-value-CPU:") && $0.contains("7") }))
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("status-item-value-MEM:") && !$0.hasSuffix(":—") }))
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("status-item-value-GPU:") && $0.contains("3") }))
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("status-item-value-NET:") && !$0.hasSuffix(":—") }))
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("status-item-value-DISK:") && !$0.hasSuffix(":—") }))
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("status-item-value-TEMP:") && $0.contains("偏高") }))
     }
 
     @Test func statusItemVisibleKeepsSamplingWhenMenuClosed() async throws {
