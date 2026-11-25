@@ -124,7 +124,7 @@ struct DockOverlaySettingsSection: View {
                     .chorusRenderProbe("dock-overlay-validation:\(validationMessage)")
             }
 
-            Text("同時按住 🌐 fn 與 ⌃ control（預設 🌐⌃）叫出 Dock 疊層；再按 F1–F12 開啟或帶到前景。Esc 或 8 秒後關閉。單按 fn 或單按 control 不會攔截。⌃F2／⌃F3 與 fn 媒體鍵照常。若 F 鍵會調亮度或音量，請按住 fn 再按 F 鍵，或到「系統設定 › 鍵盤 › 鍵盤快速鍵 › 功能鍵」開啟標準功能鍵。")
+            Text("同時按住 🌐 fn 與 ⌃ control（預設 🌐⌃）叫出 Dock 疊層並攔截這組修飾鍵（避免系統聽寫／🌐）；再按 F1–F12 開啟或帶到前景。Esc 或 8 秒後關閉。單按 fn 或單按 control 不會攔截。⌃F2／⌃F3 與 fn 媒體鍵照常。若 F 鍵會調亮度或音量，請按住 fn 再按 F 鍵，或到「系統設定 › 鍵盤 › 鍵盤快速鍵 › 功能鍵」開啟標準功能鍵。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

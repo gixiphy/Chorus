@@ -70,6 +70,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var popover: NSPopover?
     private var detailOpen = false
     private var peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?
+    private var onOpenSettings: () -> Void = {}
     private var isObserving = false
 
     init(hosting: StatusItemHosting = NSStatusBarHosting()) {
@@ -80,11 +81,13 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     func attach(
         store: SystemMonitorStore,
         preferences: SystemMonitorPreferences,
-        peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])? = nil
+        peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])? = nil,
+        onOpenSettings: @escaping () -> Void = {}
     ) {
         self.store = store
         self.preferences = preferences
         self.peerProvider = peerProvider
+        self.onOpenSettings = onOpenSettings
         reevaluate()
         observePreferences()
     }
@@ -225,12 +228,13 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
 
     @objc private func openSettings() {
         closePopover()
-        NSApp.activate(ignoringOtherApps: true)
-        if #available(macOS 14.0, *) {
-            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        } else {
-            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-        }
+        // Formal AppState deep link — must select 系統狀態; bare showSettingsWindow is not enough.
+        onOpenSettings()
+    }
+
+    /// Test seam: invoke the same settings action as the panel footer button.
+    func openSettingsForTesting() {
+        openSettings()
     }
 
     private func observeOcclusion(_ handle: StatusItemHandle) {

@@ -7,6 +7,7 @@ struct SystemMonitorDesktopWidgetView: View {
     var snapshot: SystemMonitorSnapshot?
     var metrics: [SystemMonitorMetric]
     var history: SystemMonitorHistory
+    var onOpenSettings: (() -> Void)? = nil
 
     /// Visible row titles for the given metrics (M27 test seam).
     static func rowTitle(for metric: SystemMonitorMetric) -> String? {
@@ -24,6 +25,14 @@ struct SystemMonitorDesktopWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Spacer()
+                WidgetOpenSettingsButton {
+                    onOpenSettings?()
+                }
+                .frame(width: 22, height: 18)
+                .chorusRenderProbe("widget-open-settings")
+            }
             ForEach(metrics, id: \.self) { metric in
                 row(for: metric)
                     .accessibilityIdentifier("widget-row-\(metric.rawValue)")
@@ -123,11 +132,44 @@ struct SystemMonitorDesktopWidgetView: View {
     }
 }
 
+/// Formal widget settings gear — tests performClick this NSButton.
+private struct WidgetOpenSettingsButton: NSViewRepresentable {
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            title: "",
+            target: context.coordinator,
+            action: #selector(Coordinator.clicked)
+        )
+        button.bezelStyle = .inline
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "設定")
+        button.contentTintColor = NSColor.white.withAlphaComponent(0.7)
+        button.setAccessibilityIdentifier("widget-open-settings")
+        button.setAccessibilityLabel("設定")
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func clicked() { action() }
+    }
+}
+
 @MainActor
 final class SystemMonitorDesktopWidgetController {
     private(set) var panel: NSPanel?
     private var preferences: SystemMonitorPreferences?
     private var store: SystemMonitorStore?
+    private var onOpenSettings: () -> Void = {}
     private var isObserving = false
 
     /// Metrics actually hosted in the panel's `SystemMonitorDesktopWidgetView` (M27).
@@ -140,9 +182,19 @@ final class SystemMonitorDesktopWidgetController {
         panel?.isVisible == true
     }
 
-    func attach(store: SystemMonitorStore, preferences: SystemMonitorPreferences) {
+    /// Settings callback bound into the hosted widget (nil / empty must fail deep-link tests).
+    var hostedOpenSettingsForTesting: (() -> Void)? {
+        (panel?.contentView as? NSHostingView<SystemMonitorDesktopWidgetView>)?.rootView.onOpenSettings
+    }
+
+    func attach(
+        store: SystemMonitorStore,
+        preferences: SystemMonitorPreferences,
+        onOpenSettings: @escaping () -> Void = {}
+    ) {
         self.store = store
         self.preferences = preferences
+        self.onOpenSettings = onOpenSettings
         reevaluate()
         observe()
     }
@@ -184,7 +236,8 @@ final class SystemMonitorDesktopWidgetController {
         let root = SystemMonitorDesktopWidgetView(
             snapshot: store.snapshot,
             metrics: metrics,
-            history: store.history
+            history: store.history,
+            onOpenSettings: onOpenSettings
         )
         let hosting = NSHostingView(rootView: root)
         hosting.frame.size = hosting.fittingSize

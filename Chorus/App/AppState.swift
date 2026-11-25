@@ -68,11 +68,42 @@ final class AppState {
     let dockCoordinator: DockCoordinator
     /// Hotkey Dock overlay (⌃⌥⇧D by default).
     let dockOverlayController: DockOverlayController
-    /// Settings sheet request from menu.
+    /// Settings sheet request from menu / status items / panels.
     var openDockSettingsRequested = false
     var openGeneralSettingsRequested = false
-    /// Formal settings TabView selection — deep links (calendar footer, Dock) write here.
+    var openSystemMonitorSettingsRequested = false
+    /// Formal settings TabView selection — deep links write here before showSettingsWindow.
     var settingsSelectedTab: SettingsTab = .general
+
+    /// Open Settings and select the Dock tab (Touch Bar menu, Dock entry points).
+    func openDockSettings() {
+        settingsSelectedTab = .dock
+        openDockSettingsRequested = true
+        presentSettingsWindow()
+    }
+
+    /// Open Settings and select 系統狀態 (monitor panel / status item / desktop widget).
+    func openSystemMonitorSettings() {
+        settingsSelectedTab = .systemMonitor
+        openSystemMonitorSettingsRequested = true
+        presentSettingsWindow()
+    }
+
+    /// Open Settings and select 一般 (calendar footer, clock).
+    func openGeneralSettings() {
+        settingsSelectedTab = .general
+        openGeneralSettingsRequested = true
+        presentSettingsWindow()
+    }
+
+    private func presentSettingsWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if #available(macOS 14.0, *) {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        } else {
+            NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
+        }
+    }
 
     init(instance: InstanceConfig = .current) {
         // 最先開：啟動本身（列舉、iCloud Drive 探測）的停頓也要量得到
@@ -535,34 +566,27 @@ final class AppState {
             dockCoordinator: dockCoordinator,
             isPrimaryInstance: instance.name == nil,
             onOpenDockSettings: { [weak self] in
-                self?.openDockSettingsRequested = true
-                NSApp.activate(ignoringOtherApps: true)
-                if #available(macOS 14.0, *) {
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                } else {
-                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-                }
+                self?.openDockSettings()
+            },
+            onOpenSystemMonitorSettings: { [weak self] in
+                self?.openSystemMonitorSettings()
             },
             onRediscover: { [weak self] in
                 self?.refreshDockCapabilityProbe()
             },
             clockPreferences: menuBarClockPreferences,
             onOpenGeneralSettings: { [weak self] in
-                self?.settingsSelectedTab = .general
-                self?.openGeneralSettingsRequested = true
-                NSApp.activate(ignoringOtherApps: true)
-                if #available(macOS 14.0, *) {
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                } else {
-                    NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-                }
+                self?.openGeneralSettings()
             }
         )
         // Desktop widget (default off) — view-only NSPanel, no WidgetKit.
         if !underTestHost {
             systemMonitorDesktopWidget.attach(
                 store: systemMonitor,
-                preferences: systemMonitorPreferences
+                preferences: systemMonitorPreferences,
+                onOpenSettings: { [weak self] in
+                    self?.openSystemMonitorSettings()
+                }
             )
         }
 

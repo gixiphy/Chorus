@@ -71,11 +71,17 @@ final class MenuBarExtrasInstaller {
         dockCoordinator: DockCoordinator,
         isPrimaryInstance: Bool,
         onOpenDockSettings: @escaping () -> Void,
+        onOpenSystemMonitorSettings: @escaping () -> Void = {},
         onRediscover: @escaping () -> Void,
         clockPreferences: MenuBarClockPreferences,
         onOpenGeneralSettings: @escaping () -> Void = {}
     ) {
-        monitorController.attach(store: store, preferences: preferences, peerProvider: peerProvider)
+        monitorController.attach(
+            store: store,
+            preferences: preferences,
+            peerProvider: peerProvider,
+            onOpenSettings: onOpenSystemMonitorSettings
+        )
         touchBarController.attach(
             coordinator: dockCoordinator,
             isPrimaryInstance: isPrimaryInstance,

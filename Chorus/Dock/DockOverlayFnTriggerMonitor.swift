@@ -151,7 +151,9 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
             return true
 
         case .hold(let modifiers):
-            // flagsChanged only; never swallow — ⌃F2/F3 and fn media keys must pass.
+            // flagsChanged only. Swallow only when both modifiers are held so
+            // system dictation / 🌐 actions lose; lone fn/control and keyDown
+            // (⌃F2/F3, fn media) always pass through.
             guard type == .flagsChanged else { return false }
             let want = Self.nsFlags(from: modifiers)
             if flags == want {
@@ -159,9 +161,9 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
                     holdEngaged = true
                     onTrigger?()
                 }
-            } else {
-                holdEngaged = false
+                return true
             }
+            holdEngaged = false
             return false
         }
     }

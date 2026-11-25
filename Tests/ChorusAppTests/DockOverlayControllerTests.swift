@@ -684,18 +684,18 @@ struct DockOverlayControllerTests {
         let fnControl = CGEventFlags(
             rawValue: CGEventFlags.maskSecondaryFn.rawValue | CGEventFlags.maskControl.rawValue
         )
-        // Hold 🌐⌃ → fire, but never swallow (flagsChanged always passes through).
+        // Hold 🌐⌃ → fire and swallow (suppress system 🌐 / dictation).
         #expect(
-            !installer.processEventForTesting(
+            installer.processEventForTesting(
                 type: .flagsChanged,
                 keyCode: 63, // fn keyCode on Apple keyboards
                 flags: fnControl
             )
         )
         #expect(fired == 1)
-        // Holding still engaged — no re-fire until release.
+        // Holding still engaged — swallow again, no re-fire until release.
         #expect(
-            !installer.processEventForTesting(
+            installer.processEventForTesting(
                 type: .flagsChanged,
                 keyCode: 63,
                 flags: fnControl
@@ -703,7 +703,7 @@ struct DockOverlayControllerTests {
         )
         #expect(fired == 1)
 
-        // Release → reset engagement.
+        // Release → reset engagement; do not swallow empty flags.
         #expect(
             !installer.processEventForTesting(
                 type: .flagsChanged,
@@ -753,9 +753,9 @@ struct DockOverlayControllerTests {
         )
         #expect(fired == 1)
 
-        // Re-engage after release path above left lone-fn engaged false after control-only etc.
+        // Re-engage after release — swallow + fire again.
         #expect(
-            !installer.processEventForTesting(
+            installer.processEventForTesting(
                 type: .flagsChanged,
                 keyCode: 63,
                 flags: fnControl

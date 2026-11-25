@@ -306,22 +306,11 @@ struct SystemMonitorDetailView: View {
 
     private var footer: some View {
         HStack {
-            Button {
+            MonitorOpenSettingsButton {
                 onOpenSettings?()
-            } label: {
-                HStack(spacing: SystemMonitorPanelDesign.Space.s) {
-                    Image(systemName: "gearshape")
-                        .font(SystemMonitorPanelDesign.Text.caption)
-                        .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                    Text("設定…")
-                        .font(SystemMonitorPanelDesign.Text.label)
-                        .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
-                }
-                .padding(.horizontal, SystemMonitorPanelDesign.Space.m)
-                .padding(.vertical, SystemMonitorPanelDesign.Space.xs)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .frame(height: 22)
+            .chorusRenderProbe("monitor-open-settings")
             Spacer()
             footerIntervalLabel
         }
@@ -335,6 +324,40 @@ struct SystemMonitorDetailView: View {
     @ViewBuilder
     private var footerIntervalLabel: some View {
         FooterIntervalTextField(seconds: updateIntervalSeconds)
+    }
+}
+
+/// Formal panel footer settings control — tests performClick this NSButton.
+private struct MonitorOpenSettingsButton: NSViewRepresentable {
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            title: "設定…",
+            target: context.coordinator,
+            action: #selector(Coordinator.clicked)
+        )
+        button.bezelStyle = .inline
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.font = NSFont.systemFont(ofSize: 11)
+        button.contentTintColor = .secondaryLabelColor
+        button.setAccessibilityIdentifier("monitor-open-settings")
+        button.setAccessibilityLabel("設定…")
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func clicked() { action() }
     }
 }
 
