@@ -80,17 +80,28 @@ enum AccessibilityRenderProbe {
         }
         guard matches.count == 1, let field = matches.first else { return false }
         field.window?.makeFirstResponder(field)
+        if let editor = field.currentEditor() as? NSText {
+            let range = NSRange(location: 0, length: (editor.string as NSString).length)
+            editor.replaceCharacters(in: range, with: value)
+        }
         field.stringValue = value
-        let notification = Notification(
+        let change = Notification(
             name: NSControl.textDidChangeNotification,
             object: field
         )
-        NotificationCenter.default.post(notification)
-        field.delegate?.controlTextDidChange?(notification)
+        NotificationCenter.default.post(change)
+        field.delegate?.controlTextDidChange?(change)
+        let end = Notification(
+            name: NSControl.textDidEndEditingNotification,
+            object: field
+        )
+        NotificationCenter.default.post(end)
+        field.delegate?.controlTextDidEndEditing?(end)
         if let action = field.action, let target = field.target {
             _ = target.perform(action, with: field)
         }
         field.sendAction(field.action, to: field.target)
+        field.window?.makeFirstResponder(nil)
         return true
     }
 
@@ -147,15 +158,44 @@ enum AccessibilityRenderProbe {
         return match
     }
 
-    /// Frame of the first `NSView` with accessibility identifier `id`, in `root` coordinates.
+    /// Frame of the first element with accessibility identifier `id`, in `root` coordinates.
+    /// Prefers `NSView.convert`; falls back to `accessibilityFrame` for SwiftUI Text nodes.
     static func frame(forIdentifier id: String, in root: NSView) -> CGRect? {
         var match: CGRect?
         walk(root) { element in
             guard match == nil, identifier(of: element) == id else { return }
-            guard let view = element as? NSView else { return }
-            match = view.convert(view.bounds, to: root)
+            match = frameInRoot(element, root: root)
         }
         return match
+    }
+
+    /// Frame of the first element whose accessibility label/title equals `name`.
+    static func frame(labeled name: String, in root: NSView) -> CGRect? {
+        var match: CGRect?
+        walk(root) { element in
+            guard match == nil else { return }
+            let names = [label(of: element), title(of: element)]
+            guard names.contains(where: { $0 == name }) else { return }
+            match = frameInRoot(element, root: root)
+        }
+        return match
+    }
+
+    private static func frameInRoot(_ element: Any, root: NSView) -> CGRect? {
+        if let view = element as? NSView {
+            return view.convert(view.bounds, to: root)
+        }
+        let object = element as AnyObject
+        let sel = NSSelectorFromString("accessibilityFrame")
+        guard object.responds(to: sel),
+              let unmanaged = object.perform(sel)
+        else { return nil }
+        let value = unmanaged.takeUnretainedValue()
+        guard let rectValue = value as? NSValue else { return nil }
+        let screen = rectValue.rectValue
+        guard let window = root.window else { return screen }
+        let windowRect = window.convertFromScreen(screen)
+        return root.convert(windowRect, from: nil)
     }
 
     static func textFieldStrings(in root: NSView) -> [String] {
@@ -334,8 +374,21 @@ enum AccessibilityRenderProbe {
             if let view = current as? NSView {
                 stack.append(contentsOf: view.subviews)
             }
-            if let children = (current as AnyObject).accessibilityChildren() {
+            // NSTableColumn / similar AppKit helpers respond poorly to AX children
+            // and throw unrecognized selector — never call without responds(to:).
+            if current is NSTableColumn { continue }
+            let object = current as AnyObject
+            let childrenSel = NSSelectorFromString("accessibilityChildren")
+            guard object.responds(to: childrenSel),
+                  let unmanaged = object.perform(childrenSel)
+            else { continue }
+            let value = unmanaged.takeUnretainedValue()
+            if let children = value as? [Any] {
                 stack.append(contentsOf: children)
+            } else if let children = value as? NSArray {
+                for child in children {
+                    stack.append(child)
+                }
             }
         }
     }

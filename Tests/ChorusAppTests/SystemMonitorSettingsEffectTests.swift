@@ -455,7 +455,10 @@ struct SystemMonitorSettingsEffectTests {
         }
     }
 
-    private func hostFormalMonitorSettings(state: AppState) async -> NSWindow {
+    private func hostFormalMonitorSettings(state: AppState) async -> (
+        window: NSWindow,
+        hosting: NSHostingView<FormalMonitorSettingsHost>
+    ) {
         let hosting = NSHostingView(rootView: FormalMonitorSettingsHost(state: state))
         let window = AccessibilityRenderProbe.attachToWindow(
             hosting,
@@ -471,11 +474,37 @@ struct SystemMonitorSettingsEffectTests {
             try? await Task.sleep(for: .milliseconds(5))
             hosting.layoutSubtreeIfNeeded()
         }
-        return window
+        return (window, hosting)
+    }
+
+    private func assertOnMoveWiredInSettingsSource() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: repoRoot.appendingPathComponent(
+                "Chorus/UI/SystemMonitorSettingsView.swift"
+            ),
+            encoding: .utf8
+        )
+        #expect(source.contains(".onMove(perform: formalStatusItemMove)"))
+        #expect(source.contains("SystemMonitorStatusItemReorderTesting.move = formalStatusItemMove"))
+        #expect(source.contains("func formalStatusItemMove"))
+        #expect(source.contains("statusItemEnabledBinding(metric)"))
+        #expect(source.contains("SystemMonitorStatusItemToggleTesting.set = { metric, enabled in"))
+        #expect(source.contains("statusItemEnabledBinding(metric).wrappedValue = enabled"))
+        // Publish site must not call applyStatusItemMove directly (parallel helper bypass).
+        let publishLine = source.components(separatedBy: "\n").first {
+            $0.contains("SystemMonitorStatusItemReorderTesting.move =")
+        } ?? ""
+        #expect(publishLine.contains("formalStatusItemMove"))
+        #expect(!publishLine.contains("applyStatusItemMove"))
     }
 
     @Test("statusItemReorderDrivesFormalStatusItemColumns")
     func statusItemReorderDrivesFormalStatusItemColumns() async throws {
+        try assertOnMoveWiredInSettingsSource()
         let name = "reorder-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
@@ -485,6 +514,8 @@ struct SystemMonitorSettingsEffectTests {
             enabled: true,
             metrics: [.cpu, .memory, .gpu]
         )
+        // Same preferences the settings tab writes — observation refreshes columns
+        // without a manual preferencesChanged after the move.
         let formal = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         formal.attach(store: state.systemMonitor, preferences: state.systemMonitorPreferences)
         defer {
@@ -492,15 +523,19 @@ struct SystemMonitorSettingsEffectTests {
             formal.preferencesChanged()
         }
         formal.preferencesChanged()
-        let window = await hostFormalMonitorSettings(state: state)
-        defer { window.close() }
+        let hosted = await hostFormalMonitorSettings(state: state)
+        defer { hosted.window.close() }
 
         let move = try #require(SystemMonitorStatusItemReorderTesting.move)
         let orderBefore = state.systemMonitorPreferences.statusItem.order
         #expect(orderBefore.first == .cpu)
-        // Move CPU (index 0) after memory — formal onMove wiring must run.
+        // Move CPU (index 0) after memory — action is the onMove perform target.
         move(IndexSet(integer: 0), 2)
-        formal.preferencesChanged()
+        // Allow Observation to refresh the formal button (no manual preferencesChanged).
+        for _ in 0..<40 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         let orderAfter = state.systemMonitorPreferences.statusItem.order
         #expect(orderAfter != orderBefore)
         #expect(orderAfter.first != .cpu)
@@ -543,13 +578,18 @@ struct SystemMonitorSettingsEffectTests {
             formal.preferencesChanged()
         }
         formal.preferencesChanged()
-        let window = await hostFormalMonitorSettings(state: state)
-        defer { window.close() }
+        let hosted = await hostFormalMonitorSettings(state: state)
+        defer { hosted.window.close() }
 
-        let set = try #require(SystemMonitorStatusItemToggleTesting.set)
         #expect(state.systemMonitorPreferences.statusItem.enabledMetrics.contains(.gpu))
+        // Same Binding factory as StatusItemMetricToggle — emptying that setter fails.
+        let set = try #require(SystemMonitorStatusItemToggleTesting.set)
         set(.gpu, false)
-        formal.preferencesChanged()
+        for _ in 0..<40 {
+            if !state.systemMonitorPreferences.statusItem.enabledMetrics.contains(.gpu) { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         #expect(!state.systemMonitorPreferences.statusItem.enabledMetrics.contains(.gpu))
         #expect(!state.systemMonitorPreferences.statusItem.metrics.contains(.gpu))
 
@@ -558,7 +598,9 @@ struct SystemMonitorSettingsEffectTests {
             let title = formal.displayedTitleForTesting()
             if !title.contains("GPU") { break }
             await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
             button.layoutSubtreeIfNeeded()
+            formal.preferencesChanged()
         }
         let title = formal.displayedTitleForTesting()
         #expect(!title.contains("GPU"))

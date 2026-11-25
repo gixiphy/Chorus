@@ -147,6 +147,11 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         popover?.contentViewController?.view
     }
 
+    /// Test seam: formal `NSPopover.contentSize` (not a re-hosted probe window).
+    func popoverContentSizeForTesting() -> NSSize? {
+        popover?.contentSize
+    }
+
     /// Last occlusion flag reported through the formal button-window path.
     private(set) var lastReportedOccludedForTesting: Bool?
 

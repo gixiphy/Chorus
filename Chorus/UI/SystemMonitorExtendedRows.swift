@@ -41,7 +41,17 @@ struct SystemMonitorExtendedRows: View {
     @ViewBuilder
     private func coreLoadsRow(_ snapshot: SystemMonitorSnapshot?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("分核心 CPU")
+            HStack {
+                Text("分核心 CPU")
+                Spacer()
+                if let values = snapshot?.cpuCores?.values, !values.isEmpty {
+                    // Drawn count on the formal row — store-only assertions must not suffice.
+                    MonitorDetailValueTextField(
+                        value: "\(values.count)",
+                        identifier: "monitor-cpuCores-count"
+                    )
+                }
+            }
             if let values = snapshot?.cpuCores?.values, !values.isEmpty {
                 HStack(spacing: 2) {
                     ForEach(Array(values.enumerated()), id: \.offset) { _, value in
@@ -58,6 +68,7 @@ struct SystemMonitorExtendedRows: View {
                         - 2 * SystemMonitorPanelDesign.Space.panelInset
                 )
                 .frame(height: 14)
+                .accessibilityIdentifier("monitor-cpuCores-bars")
             } else if case .unavailable(let reason) = snapshot?.states[.cpuCores] {
                 let text = SystemMonitorPlainText.text(
                     for: .unavailable(reason),
@@ -74,6 +85,7 @@ struct SystemMonitorExtendedRows: View {
                 )
             }
         }
+        .accessibilityIdentifier("monitor-nested-cpuCores-row")
     }
 
     @ViewBuilder

@@ -189,4 +189,46 @@ struct MenuBarClockStatusItemControllerTests {
             .first?.rootView.bottom
         #expect(after != before)
     }
+
+    @Test func twoLineTopSecondsUsesOneSecondTicker() async throws {
+        let suite = "clock-top-ss-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = MenuBarClockPreferences(defaults: defaults)
+        var settings = preferences.settings
+        settings.layout = .twoLine
+        settings.style = .custom
+        // Only the top row carries seconds — ticker must still be 1s.
+        settings.topPattern = "HH:mm:ss"
+        settings.bottomPattern = "M月d日"
+        preferences.settings = settings
+        #expect(MenuBarClockFormat.displaysSeconds(preferences.settings))
+
+        let clock = ManualMenuBarClockClock(now: sample)
+        let controller = MenuBarClockStatusItemController(
+            hosting: MenuBarClockHosting(),
+            clock: clock
+        )
+        controller.attach(preferences: preferences, clock: clock)
+        defer {
+            preferences.settings.enabled = false
+            controller.preferencesChanged()
+        }
+        let button = try #require(controller.statusItemButtonForTesting())
+        let before = (button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockTwoLineView> }
+            .first?.rootView.top) ?? ""
+        let next = MenuBarClockFormat.nextRefresh(after: sample, settings: preferences.settings)
+        #expect(next.timeIntervalSince(sample) <= 1.0 + 0.01)
+        for _ in 0..<40 { await Task.yield() }
+        clock.advance(to: next)
+        for _ in 0..<80 {
+            let top = button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockTwoLineView> }
+                .first?.rootView.top
+            if let top, top != before { break }
+            await Task.yield()
+        }
+        let after = button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockTwoLineView> }
+            .first?.rootView.top
+        #expect(after != before)
+    }
 }

@@ -140,17 +140,16 @@ struct SystemMonitorSettingsTab: View {
                     ) { metric in
                         statusItemOrderRow(metric)
                     }
-                    .onMove { indices, newOffset in
-                        applyStatusItemMove(fromOffsets: indices, toOffset: newOffset)
-                    }
+                    // Formal drag reorder — removing this line fails the source lock in tests.
+                    .onMove(perform: formalStatusItemMove)
                 }
                 .frame(height: 7 * 28)
                 .onAppear {
-                    SystemMonitorStatusItemReorderTesting.move = { indices, newOffset in
-                        applyStatusItemMove(fromOffsets: indices, toOffset: newOffset)
-                    }
+                    // Same function reference as `.onMove(perform:)` — not a parallel helper.
+                    SystemMonitorStatusItemReorderTesting.move = formalStatusItemMove
+                    // Same Binding factory the Toggle/checkbox uses — emptying that setter fails.
                     SystemMonitorStatusItemToggleTesting.set = { metric, enabled in
-                        applyStatusItemToggle(metric, enabled: enabled)
+                        statusItemEnabledBinding(metric).wrappedValue = enabled
                     }
                 }
                 .onDisappear {
@@ -196,6 +195,11 @@ struct SystemMonitorSettingsTab: View {
         .formStyle(.grouped)
     }
 
+    /// Single reorder entry used by `.onMove(perform:)` and the testing publish site.
+    private func formalStatusItemMove(fromOffsets: IndexSet, toOffset: Int) {
+        applyStatusItemMove(fromOffsets: fromOffsets, toOffset: toOffset)
+    }
+
     private func applyStatusItemMove(fromOffsets: IndexSet, toOffset: Int) {
         var statusItem = appState.systemMonitorPreferences.statusItem
         statusItem.move(fromOffsets: fromOffsets, toOffset: toOffset)
@@ -229,22 +233,28 @@ struct SystemMonitorSettingsTab: View {
         .disabled(!appState.systemMonitorPreferences.desktopWidget.enabled)
     }
 
+    private func statusItemEnabledBinding(_ metric: SystemMonitorMetric) -> Binding<Bool> {
+        Binding(
+            get: {
+                appState.systemMonitorPreferences.statusItem.enabledMetrics.contains(metric)
+            },
+            set: { enabled in
+                applyStatusItemToggle(metric, enabled: enabled)
+            }
+        )
+    }
+
     private func statusItemOrderRow(_ metric: SystemMonitorMetric) -> some View {
         let title = statusItemTitle(metric)
         let canDisable = appState.systemMonitorPreferences.statusItem.canDisable(metric)
         return HStack {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(.secondary)
-            Toggle(
-                title,
-                isOn: Binding(
-                    get: {
-                        appState.systemMonitorPreferences.statusItem.enabledMetrics.contains(metric)
-                    },
-                    set: { enabled in
-                        applyStatusItemToggle(metric, enabled: enabled)
-                    }
-                )
+            // Binding factory shared with SystemMonitorStatusItemToggleTesting.set.
+            StatusItemMetricToggle(
+                title: title,
+                isOn: statusItemEnabledBinding(metric),
+                identifier: "status-item-order-\(metric.rawValue)"
             )
             .disabled(!canDisable || !appState.systemMonitorPreferences.statusItem.enabled)
         }
@@ -294,13 +304,49 @@ struct SystemMonitorSettingsTab: View {
     }
 }
 
-/// Drive formal status-item reorder from effect tests (same Binding factory as onMove).
+/// Drive formal status-item reorder from effect tests.
+/// Published as the same function reference passed to `.onMove(perform:)`.
 @MainActor
 enum SystemMonitorStatusItemReorderTesting {
     static var move: ((IndexSet, Int) -> Void)?
 }
 
-/// Drive formal status-item metric Toggle from effect tests (same setter as the settings row).
+/// Formal status-item metric checkbox — clicks write through the Binding setter.
+private struct StatusItemMetricToggle: NSViewRepresentable {
+    var title: String
+    @Binding var isOn: Bool
+    var identifier: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(isOn: $isOn) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.toggled(_:)))
+        button.setAccessibilityIdentifier(identifier)
+        button.state = isOn ? .on : .off
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.isOn = $isOn
+        nsView.title = title
+        let desired: NSControl.StateValue = isOn ? .on : .off
+        if nsView.state != desired {
+            nsView.state = desired
+        }
+        nsView.setAccessibilityIdentifier(identifier)
+    }
+
+    final class Coordinator: NSObject {
+        var isOn: Binding<Bool>
+        init(isOn: Binding<Bool>) { self.isOn = isOn }
+        @objc func toggled(_ sender: NSButton) {
+            isOn.wrappedValue = sender.state == .on
+        }
+    }
+}
+
+/// Drives the same `statusItemEnabledBinding` factory the checkbox uses.
+/// Emptying that Binding's setter leaves preferences unchanged and fails effect tests.
 @MainActor
 enum SystemMonitorStatusItemToggleTesting {
     static var set: ((SystemMonitorMetric, Bool) -> Void)?

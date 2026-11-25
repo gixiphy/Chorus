@@ -33,6 +33,12 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let cpuReadHook: (@Sendable () -> CPUTicks?)?
     private let networkReadHook: (@Sendable () -> [NetworkInterfaceCounters]?)?
     private let gpuReadHook: (@Sendable (_ previouslyUnsupported: Bool) -> SystemMonitorGPU?)?
+    /// When set (and `gpuReadHook` is nil), replaces `gpuReader.read` so tests can
+    /// exercise `interpretGPUResult` — including `.unavailable` latch clearing.
+    private let gpuResultHook: (@Sendable (
+        _ forceProbe: Bool,
+        _ previouslyUnsupported: Bool
+    ) -> SystemGPUReadResult)?
     private let memoryReadHook: (@Sendable () -> MemoryUsage?)?
     private let diskReadHook: (@Sendable () -> DiskCapacity?)?
     private let batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))?
@@ -76,6 +82,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.cpuReadHook = nil
         self.networkReadHook = nil
         self.gpuReadHook = nil
+        self.gpuResultHook = nil
         self.memoryReadHook = nil
         self.diskReadHook = nil
         self.batteryReadHook = nil
@@ -96,6 +103,10 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         cpuReadHook: (@Sendable () -> CPUTicks?)? = nil,
         networkReadHook: (@Sendable () -> [NetworkInterfaceCounters]?)? = nil,
         gpuReadHook: (@Sendable (_ previouslyUnsupported: Bool) -> SystemMonitorGPU?)? = nil,
+        gpuResultHook: (@Sendable (
+            _ forceProbe: Bool,
+            _ previouslyUnsupported: Bool
+        ) -> SystemGPUReadResult)? = nil,
         memoryReadHook: (@Sendable () -> MemoryUsage?)? = nil,
         diskReadHook: (@Sendable () -> DiskCapacity?)? = nil,
         batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))? = nil,
@@ -130,6 +141,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.cpuReadHook = cpuReadHook
         self.networkReadHook = networkReadHook
         self.gpuReadHook = gpuReadHook
+        self.gpuResultHook = gpuResultHook
         self.memoryReadHook = memoryReadHook
         self.diskReadHook = diskReadHook
         self.batteryReadHook = batteryReadHook
@@ -530,12 +542,14 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         if gpuUnsupported {
             if shouldForceGPUProbe(at: sampledAt) {
                 lastGPUUnsupportedProbeAt = sampledAt
-                let result = gpuReader.read(forceProbe: true, previouslyUnsupported: true)
+                let result = gpuResultHook?(true, true)
+                    ?? gpuReader.read(forceProbe: true, previouslyUnsupported: true)
                 return interpretGPUResult(result, sampledAt: sampledAt)
             }
             return (.unsupported, nil, .unavailable(.gpuNotExposed))
         }
-        let result = gpuReader.read(forceProbe: false, previouslyUnsupported: false)
+        let result = gpuResultHook?(false, false)
+            ?? gpuReader.read(forceProbe: false, previouslyUnsupported: false)
         return interpretGPUResult(result, sampledAt: sampledAt)
     }
 

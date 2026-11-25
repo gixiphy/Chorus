@@ -366,6 +366,65 @@ struct SystemMonitorSamplerTests {
         #expect(calls.value == 5)
     }
 
+    /// Locks `interpretGPUResult(.unavailable)` — not the hook/`interpretGPUReading(nil)` path.
+    @Test func gpuReprobeViaResultHookClearsUnsupportedLatch() async {
+        let clock = Counter()
+        let calls = Counter()
+        let sampler = SystemMonitorSampler(
+            now: { Double(clock.value) },
+            gpuResultHook: { forceProbe, previouslyUnsupported in
+                calls.increment()
+                if calls.value <= 3 {
+                    return SystemGPUReadResult(
+                        reading: .unsupported,
+                        partialSupport: false,
+                        detail: nil
+                    )
+                }
+                if forceProbe && previouslyUnsupported {
+                    // Formal reader branch: device present, stats briefly unreadable.
+                    return SystemGPUReadResult(
+                        reading: .unavailable,
+                        partialSupport: false,
+                        detail: nil
+                    )
+                }
+                return SystemGPUReadResult(
+                    reading: .value(40),
+                    partialSupport: false,
+                    detail: nil
+                )
+            }
+        )
+        let s1 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s1.states[.gpu] != .unavailable(.gpuNotExposed))
+        clock.increment()
+        let s2 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s2.states[.gpu] != .unavailable(.gpuNotExposed))
+        clock.increment()
+        let s3 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s3.states[.gpu] == .unavailable(.gpuNotExposed))
+        #expect(calls.value == 3)
+
+        clock.set(30)
+        let s4 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s4.states[.gpu] == .unavailable(.gpuNotExposed))
+        #expect(calls.value == 3)
+
+        clock.set(62)
+        let s5 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        // interpretGPUResult(.unavailable) must clear gpuUnsupported — else next is sticky.
+        #expect(s5.states[.gpu] == .unavailable(.readerFailed))
+        #expect(s5.gpu != .sampled(.unsupported))
+        #expect(calls.value == 4)
+
+        clock.set(63)
+        let s6 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s6.gpu == .sampled(.percent(40)))
+        #expect(s6.states[.gpu] == nil)
+        #expect(calls.value == 5)
+    }
+
     @Test func devicePresentUnreadableGPUIsUnavailableNotUnsupported() async {
         let sampler = SystemMonitorSampler(
             now: { 1 },

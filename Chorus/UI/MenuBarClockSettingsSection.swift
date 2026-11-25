@@ -73,45 +73,39 @@ struct MenuBarClockSettingsSection: View {
             if preferences.settings.layout == .twoLine {
                 if case .custom = preferences.settings.style {
                     LabeledContent("上排") {
-                        TextField(
-                            "",
+                        MenuBarClockPatternField(
                             text: Binding(
                                 get: { preferences.settings.topPattern },
                                 set: { applyTopPattern($0, preferences: preferences) }
                             ),
-                            prompt: Text("例：M月d日 EEE")
+                            identifier: "menubar-clock-top-pattern",
+                            placeholder: "例：M月d日 EEE"
                         )
-                        .textFieldStyle(.roundedBorder)
                         .frame(minWidth: 220)
-                        .accessibilityIdentifier("menubar-clock-top-pattern")
                     }
                     LabeledContent("下排") {
-                        TextField(
-                            "",
+                        MenuBarClockPatternField(
                             text: Binding(
                                 get: { preferences.settings.bottomPattern },
                                 set: { applyBottomPattern($0, preferences: preferences) }
                             ),
-                            prompt: Text("例：HH:mm")
+                            identifier: "menubar-clock-bottom-pattern",
+                            placeholder: "例：HH:mm"
                         )
-                        .textFieldStyle(.roundedBorder)
                         .frame(minWidth: 220)
-                        .accessibilityIdentifier("menubar-clock-bottom-pattern")
                     }
                 }
             } else if case .custom = preferences.settings.style {
                 LabeledContent("ICU 格式") {
-                    TextField(
-                        "",
+                    MenuBarClockPatternField(
                         text: Binding(
                             get: { preferences.settings.customPattern },
                             set: { applyCustomPattern($0, preferences: preferences) }
                         ),
-                        prompt: Text("例：M月d日 EEE HH:mm")
+                        identifier: "menubar-clock-pattern",
+                        placeholder: "例：M月d日 EEE HH:mm"
                     )
-                    .textFieldStyle(.roundedBorder)
                     .frame(minWidth: 220)
-                    .accessibilityIdentifier("menubar-clock-pattern")
                     .overlay(
                         RoundedRectangle(cornerRadius: 5)
                             .stroke(
@@ -145,22 +139,8 @@ struct MenuBarClockSettingsSection: View {
                 Text("ISO 8601").tag(MenuBarClockSettings.WeekRule.iso8601)
             }
         }
-        .task {
-            MenuBarClockPatternTesting.setTop = { value in
-                applyTopPattern(value, preferences: preferences)
-            }
-            MenuBarClockPatternTesting.setBottom = { value in
-                applyBottomPattern(value, preferences: preferences)
-            }
-            MenuBarClockPatternTesting.setCustom = { value in
-                applyCustomPattern(value, preferences: preferences)
-            }
-        }
-        .onDisappear {
-            MenuBarClockPatternTesting.setTop = nil
-            MenuBarClockPatternTesting.setBottom = nil
-            MenuBarClockPatternTesting.setCustom = nil
-        }
+        // Pattern fields are driven via formal TextField Bindings + typeIntoTextField.
+        // Do not publish parallel setTop/setBottom helpers that bypass those setters.
     }
 
     private func applyTopPattern(_ raw: String, preferences: MenuBarClockPreferences) {
@@ -253,11 +233,49 @@ enum MenuBarClockToggleTesting {
     @MainActor static var set: ((Bool) -> Void)?
 }
 
-/// Drive formal two-line / custom pattern TextField setters from effect tests.
-enum MenuBarClockPatternTesting {
-    @MainActor static var setTop: ((String) -> Void)?
-    @MainActor static var setBottom: ((String) -> Void)?
-    @MainActor static var setCustom: ((String) -> Void)?
+/// Editable pattern field — `typeIntoTextField` writes through the Binding setter.
+private struct MenuBarClockPatternField: NSViewRepresentable {
+    @Binding var text: String
+    var identifier: String
+    var placeholder: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: text)
+        field.placeholderString = placeholder
+        field.isEditable = true
+        field.isBordered = true
+        field.bezelStyle = .roundedBezel
+        field.delegate = context.coordinator
+        field.setAccessibilityIdentifier(identifier)
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.commit(_:))
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.text = $text
+        if nsView.stringValue != text, nsView.currentEditor() == nil {
+            nsView.stringValue = text
+        }
+        nsView.placeholderString = placeholder
+        nsView.setAccessibilityIdentifier(identifier)
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            text.wrappedValue = field.stringValue
+        }
+
+        @objc func commit(_ sender: NSTextField) {
+            text.wrappedValue = sender.stringValue
+        }
+    }
 }
 
 private struct MenuBarClockPreviewField: NSViewRepresentable {

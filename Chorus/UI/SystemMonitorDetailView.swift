@@ -164,12 +164,11 @@ struct SystemMonitorDetailView: View {
                         .font(SystemMonitorPanelDesign.Text.sectionHeader)
                         .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                         .frame(width: SystemMonitorPanelDesign.Space.xl)
-                    Text(label(for: module))
-                        .font(SystemMonitorPanelDesign.Text.sectionHeader)
-                        .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .layoutPriority(2)
+                    MonitorModuleLabelTextField(
+                        value: label(for: module),
+                        identifier: "monitor-label-\(module.rawValue)"
+                    )
+                    .layoutPriority(2)
                     sparkline(for: module)
                         .frame(width: SystemMonitorPanelDesign.sparklineWidth)
                     Spacer(minLength: SystemMonitorPanelDesign.Space.s)
@@ -390,6 +389,33 @@ private struct FooterIntervalTextField: NSViewRepresentable {
         if field.stringValue != text {
             field.stringValue = text
         }
+    }
+}
+
+/// Module row label as `NSTextField` so 320pt geometry tests can measure frames.
+private struct MonitorModuleLabelTextField: NSViewRepresentable {
+    var value: String
+    var identifier: String
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(labelWithString: value)
+        field.isEditable = false
+        field.isSelectable = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        field.textColor = .secondaryLabelColor
+        field.lineBreakMode = .byTruncatingTail
+        field.maximumNumberOfLines = 1
+        field.setAccessibilityIdentifier(identifier)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        if field.stringValue != value {
+            field.stringValue = value
+        }
+        field.setAccessibilityIdentifier(identifier)
     }
 }
 
@@ -628,6 +654,15 @@ extension SystemMonitorDetailView {
                         metric: .gpu
                     )
                 )
+            } else if case .unavailable(.gpuNotExposed) = snapshot?.states[.gpu] {
+                detailRow(
+                    "使用率",
+                    "無法讀取",
+                    wrappingNote: SystemMonitorPlainText.text(
+                        for: .unavailable(.gpuNotExposed),
+                        metric: .gpu
+                    )
+                )
             } else {
                 detailRow("使用率", headline(for: .gpu))
             }
@@ -828,11 +863,12 @@ extension SystemMonitorDetailView {
                 }
             }
             if let wrappingNote, !wrappingNote.isEmpty {
-                Text(wrappingNote)
-                    .font(SystemMonitorPanelDesign.Text.label)
-                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // NSTextField so 320pt geometry tests measure the long GPU copy in-tree.
+                MonitorDetailValueTextField(
+                    value: wrappingNote,
+                    identifier: "monitor-detail-wrapping-note"
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

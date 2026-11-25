@@ -112,6 +112,55 @@ final class ControllableTicker: @unchecked Sendable {
     }
 }
 
+/// Honors sleep Duration against a MutableClock — releasing early cannot skip a 5s tick.
+final class ClockBoundTicker: @unchecked Sendable {
+    private let clock: MutableClock
+    private let lock = NSLock()
+    private var waiters: [(deadline: Double, continuation: CheckedContinuation<Void, Error>)] = []
+
+    init(clock: MutableClock) {
+        self.clock = clock
+    }
+
+    func sleep(_ duration: Duration) async throws {
+        let seconds = Double(duration.components.seconds)
+            + Double(duration.components.attoseconds) / 1_000_000_000_000_000_000.0
+        let deadline = clock.now + seconds
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                waiters.append((deadline, continuation))
+                lock.unlock()
+            }
+        } onCancel: {
+            lock.lock()
+            let pending = waiters
+            waiters.removeAll()
+            lock.unlock()
+            for waiter in pending {
+                waiter.continuation.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    /// Resume waiters whose fake-clock deadline has been reached.
+    func releaseDue() {
+        lock.lock()
+        let now = clock.now
+        let due = waiters.filter { $0.deadline <= now + 1e-9 }
+        waiters.removeAll { $0.deadline <= now + 1e-9 }
+        lock.unlock()
+        for waiter in due {
+            waiter.continuation.resume()
+        }
+    }
+}
+
 final class MutableClock: @unchecked Sendable {
     private let lock = NSLock()
     private var _now: Double
@@ -320,6 +369,7 @@ struct SystemMonitorStoreTests {
             enabled: true,
             metrics: [.cpu]
         )
+        prefs.panelExpanded = [.cpu]
         let clock = MutableClock(0)
         let coreTicks = CounterBox(0)
         let cpuTicks = CounterBox(10)
@@ -337,7 +387,8 @@ struct SystemMonitorStoreTests {
                 }
             }
         )
-        let ticker = ControllableTicker()
+        // Duration-honoring ticker: swapping warmupFollowUp sleep for a full tick fails.
+        let ticker = ClockBoundTicker(clock: clock)
         let store = SystemMonitorStore(
             preferences: prefs,
             sampler: sampler,
@@ -355,7 +406,7 @@ struct SystemMonitorStoreTests {
         for step in 0..<800 {
             if store.snapshot?.cpu != nil { break }
             clock.now = Double(step) * 0.25
-            ticker.releaseOne()
+            ticker.releaseDue()
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(store.snapshot?.cpu != nil)
@@ -363,7 +414,8 @@ struct SystemMonitorStoreTests {
 
         // Formal button opens the popover — do not call store.statusItemDetailChanged alone.
         statusItem.performClickForTesting()
-        #expect(statusItem.popoverContentViewForTesting() != nil)
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        #expect(content is NSHostingView<SystemMonitorPopoverRoot>)
 
         for step in 0..<800 {
             if store.snapshot?.cpuCores?.values.count == coreCount,
@@ -372,13 +424,40 @@ struct SystemMonitorStoreTests {
                 break
             }
             clock.now = timeAtCPU + Double(step) * 0.25
-            ticker.releaseOne()
+            ticker.releaseDue()
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(store.snapshot?.cpuCores?.values.count == coreCount)
         #expect(store.snapshot?.states[.cpuCores] != .warmingUp)
         // Must finish within the 1s follow-up window, not after a full 5s period.
         #expect(clock.now - timeAtCPU < 3.0)
+
+        // Core count must appear on the formal panel row — not store-only.
+        let warming = SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores)
+        var countText: String?
+        for _ in 0..<60 {
+            content.layoutSubtreeIfNeeded()
+            countText = AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-cpuCores-count",
+                in: content
+            )
+            if countText == "\(coreCount)" { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(countText == "\(coreCount)")
+        #expect(
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-cpuCores-state",
+                in: content
+            ) != warming
+        )
+        // Formal nested row must be present (fixed「取樣中…」or removed row fails).
+        #expect(
+            AccessibilityRenderProbe.containsIdentifier("monitor-nested-cpuCores", in: content)
+                || AccessibilityRenderProbe.containsIdentifier("monitor-cpuCores-count", in: content)
+                || AccessibilityRenderProbe.containsIdentifier("monitor-cpuCores-bars", in: content)
+        )
     }
 
     @Test func cpuCoresRowShowsUnavailableTextWhenReaderFails() async throws {
@@ -401,7 +480,7 @@ struct SystemMonitorStoreTests {
             cpuReadHook: { CPUTicks(user: 10, system: 10, nice: 0, idle: 10) },
             coreLoadReadHook: { nil }
         )
-        let ticker = ControllableTicker()
+        let ticker = ClockBoundTicker(clock: clock)
         let store = SystemMonitorStore(
             preferences: prefs,
             sampler: sampler,
@@ -418,35 +497,23 @@ struct SystemMonitorStoreTests {
         store.statusItemVisibilityChanged(visible: true, occluded: false)
         // Formal button opens the panel; reader-nil must surface unavailable copy.
         statusItem.performClickForTesting()
-        #expect(statusItem.popoverContentViewForTesting() != nil)
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        #expect(content is NSHostingView<SystemMonitorPopoverRoot>)
         for step in 0..<800 {
             if store.snapshot?.states[.cpuCores] == .unavailable(.readerFailed) { break }
             clock.now = Double(step) * 0.25
-            ticker.releaseOne()
+            ticker.releaseDue()
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(store.snapshot?.states[.cpuCores] == .unavailable(.readerFailed))
 
-        let content = try #require(statusItem.popoverContentViewForTesting())
-        #expect(content is NSHostingView<SystemMonitorPopoverRoot>)
-        // Same ExtendedRows the formal CPU detail embeds — snapshot from the live store
-        // after the formal button opened the panel and the reader returned nil.
-        let rows = SystemMonitorExtendedRows(
-            metrics: [.cpuCores],
-            snapshot: store.snapshot
-        )
-        let probe = NSHostingView(rootView: rows.padding())
-        let window = AccessibilityRenderProbe.attachToWindow(
-            probe,
-            size: CGSize(width: 360, height: 200)
-        )
-        defer { window.close() }
+        // Read unavailable copy from the formal popover tree — not a separately mounted row.
         var stateText: String?
-        for _ in 0..<40 {
-            probe.layoutSubtreeIfNeeded()
+        for _ in 0..<60 {
+            content.layoutSubtreeIfNeeded()
             stateText = AccessibilityRenderProbe.textFieldStringValue(
                 forIdentifier: "monitor-cpuCores-state",
-                in: probe
+                in: content
             )
             if stateText == expected { break }
             await Task.yield()
