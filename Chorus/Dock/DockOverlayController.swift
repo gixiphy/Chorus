@@ -304,6 +304,10 @@ final class DockOverlayController {
             return
         }
         unregisterTrigger()
+        if chord.isFunctionControlHold {
+            registerFunctionControlHoldTrigger(chord)
+            return
+        }
         if chord.isFunctionOnly {
             registerFunctionTrigger(chord)
             return
@@ -332,6 +336,23 @@ final class DockOverlayController {
         let installed = fnTrigger.install(keyCode: chord.keyCode) { [weak self] in
             self?.handleTrigger()
         }
+        finishFunctionInstall(installed: installed, chord: chord)
+    }
+
+    private func registerFunctionControlHoldTrigger(_ chord: KeyChord) {
+        guard permissions.isAccessibilityTrusted else {
+            missingPermissions = [.accessibility]
+            triggerStatus = .failed(chord, Self.accessibilityMissingStatus)
+            registeredChord = nil
+            return
+        }
+        let installed = fnTrigger.installHold(modifiers: chord.modifiers) { [weak self] in
+            self?.handleTrigger()
+        }
+        finishFunctionInstall(installed: installed, chord: chord)
+    }
+
+    private func finishFunctionInstall(installed: Bool, chord: KeyChord) {
         if installed {
             registeredChord = chord
             missingPermissions = []

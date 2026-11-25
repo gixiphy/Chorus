@@ -4,13 +4,14 @@ import Testing
 
 @Suite("DockOverlayHotKeyPolicy")
 struct DockOverlayHotKeyPolicyTests {
-    @Test("defaultIsFnD")
-    func defaultIsFnD() {
+    @Test("defaultIsFnControlHold")
+    func defaultIsFnControlHold() {
         let chord = DockOverlayHotKeyPolicy.defaultChord
-        #expect(chord.keyCode == 2)
-        #expect(chord.modifiers == [.function])
-        #expect(chord.displayString == "🌐D")
-        #expect(chord.isFunctionOnly)
+        #expect(chord.keyCode == KeyChord.modifiersOnlyKeyCode)
+        #expect(chord.modifiers == [.function, .control])
+        #expect(chord.displayString == "🌐⌃")
+        #expect(chord.isFunctionControlHold)
+        #expect(!chord.isFunctionOnly)
     }
 
     @Test("defaultAvoidsReservedSystemChords")
@@ -34,10 +35,15 @@ struct DockOverlayHotKeyPolicyTests {
         #expect(name == "表情符號")
     }
 
-    @Test("rejectsFnMixedWithCarbonModifiers")
-    func rejectsFnMixedWithCarbonModifiers() {
+    @Test("rejectsFnMixedWithCarbonModifiersOnMainKey")
+    func rejectsFnMixedWithCarbonModifiersOnMainKey() {
         let chord = KeyChord(keyCode: 2, modifiers: [.control, .option])
         #expect(DockOverlayHotKeyPolicy.validate(chord, functionFlag: true) == .fnUnsupported)
+        #expect(
+            DockOverlayHotKeyPolicy.validate(
+                KeyChord(keyCode: 2, modifiers: [.function, .control])
+            ) == .fnUnsupported
+        )
     }
 
     @Test("rejectsChordWithoutControlOptionCommand")
@@ -122,20 +128,19 @@ struct DockOverlayHotKeyPolicyTests {
             keyLabel: "D"
         )
         #expect(chord == KeyChord(keyCode: 2, modifiers: [.function], keyLabel: "D"))
-        #expect(DockOverlayHotKeyPolicy.validate(chord) == .ok)
+        #expect(chord.isFunctionOnly)
     }
 
-    @Test("triggerRequiresAccessibilityOnlyForFunctionChords")
-    func triggerRequiresAccessibilityOnlyForFunctionChords() {
-        #expect(
-            DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
-                DockOverlayHotKeyPolicy.defaultChord
-            )
-        )
-        #expect(
-            !DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
-                KeyChord(keyCode: 2, modifiers: [.control, .option, .shift])
-            )
-        )
+    @Test("triggerRequiresAccessibilityForFnPaths")
+    func triggerRequiresAccessibilityForFnPaths() {
+        #expect(DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+            DockOverlayHotKeyPolicy.defaultChord
+        ))
+        #expect(DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+            KeyChord(keyCode: 2, modifiers: [.function])
+        ))
+        #expect(!DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+            KeyChord(keyCode: 2, modifiers: [.control, .option, .shift])
+        ))
     }
 }

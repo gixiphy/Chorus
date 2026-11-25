@@ -77,6 +77,19 @@ struct DockSettingsCodingTests {
         #expect(loaded.overlayHotKey != KeyChord(keyCode: 2, modifiers: [.control, .option, .shift]))
     }
 
+    @Test("fnControlHoldDefaultSurvivesReload")
+    func fnControlHoldDefaultSurvivesReload() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var settings = DockSettings.default
+        settings.overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
+        DockSettingsCoding.save(settings, to: defaults)
+        let loaded = DockSettingsCoding.load(from: defaults)
+        #expect(loaded.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+        #expect(loaded.overlayHotKey.isFunctionControlHold)
+        #expect(loaded.overlayHotKey.displayString == "🌐⌃")
+    }
+
     /// H3: after changing Dock backup modifiers to ⌘⇧, a recorded ⌃⌥F9 must survive reload.
     /// Load must validate against the *loaded* modifiers — not the Control-Option default.
     @Test("overlayHotKeySurvivesReloadWhenBackupModifiersAreCommandShift")

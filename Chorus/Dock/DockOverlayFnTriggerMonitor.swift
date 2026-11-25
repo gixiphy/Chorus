@@ -3,37 +3,68 @@ import ChorusCore
 import CoreGraphics
 import Foundation
 
-/// keyDown-only tap for fn/Globe + one key. Lone fn is flagsChanged and passes through.
+/// Tap for Dock overlay triggers that need Accessibility (fn/Globe involved).
+/// - fn + key: keyDown with exactly `.function`
+/// - fn + control hold: flagsChanged when flags become exactly `.function + .control`
+/// Lone fn / lone control / ⌃F-keys / fn media keys are never swallowed.
 @MainActor
 protocol DockOverlayFnTriggerInstalling: AnyObject {
     var isInstalled: Bool { get }
     var installCount: Int { get }
     var removeCount: Int { get }
     func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool
+    /// Hold chord: fire when modifier flags become exactly the requested set.
+    func installHold(modifiers: KeyChord.Modifiers, onTrigger: @escaping () -> Void) -> Bool
     func remove()
 }
 
 @MainActor
 final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling {
+    private enum Mode {
+        case keyDown(keyCode: UInt16)
+        case hold(modifiers: KeyChord.Modifiers)
+    }
+
     private(set) var isInstalled = false
     private(set) var installCount = 0
     private(set) var removeCount = 0
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var onTrigger: (() -> Void)?
-    private var targetKeyCode: UInt16 = 2
+    private var mode: Mode = .keyDown(keyCode: 2)
+    private var holdEngaged = false
 
     func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool {
+        install(
+            mode: .keyDown(keyCode: keyCode),
+            eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue),
+            onTrigger: onTrigger
+        )
+    }
+
+    func installHold(modifiers: KeyChord.Modifiers, onTrigger: @escaping () -> Void) -> Bool {
+        install(
+            mode: .hold(modifiers: modifiers),
+            eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue),
+            onTrigger: onTrigger
+        )
+    }
+
+    private func install(
+        mode: Mode,
+        eventsOfInterest: CGEventMask,
+        onTrigger: @escaping () -> Void
+    ) -> Bool {
         remove()
-        self.targetKeyCode = keyCode
+        self.mode = mode
         self.onTrigger = onTrigger
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+        self.holdEngaged = false
         let selfPointer = Unmanaged.passUnretained(self).toOpaque()
         guard let created = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: mask,
+            eventsOfInterest: eventsOfInterest,
             callback: dockOverlayFnTriggerTapCallback,
             userInfo: selfPointer
         ) else {
@@ -61,6 +92,7 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         tap = nil
         runLoopSource = nil
         onTrigger = nil
+        holdEngaged = false
         if isInstalled {
             removeCount += 1
             isInstalled = false
@@ -69,12 +101,21 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
 
     /// Configure filter state without creating a real CGEvent tap (AX may be absent in tests).
     func configureFilterForTesting(keyCode: UInt16, onTrigger: @escaping () -> Void) {
-        self.targetKeyCode = keyCode
+        self.mode = .keyDown(keyCode: keyCode)
         self.onTrigger = onTrigger
+        self.holdEngaged = false
+    }
+
+    func configureHoldFilterForTesting(
+        modifiers: KeyChord.Modifiers,
+        onTrigger: @escaping () -> Void
+    ) {
+        self.mode = .hold(modifiers: modifiers)
+        self.onTrigger = onTrigger
+        self.holdEngaged = false
     }
 
     /// Test seam: feed event type / keyCode / flags into the same path as the tap callback.
-    /// Directly invoking the install callback does not exercise this filter.
     @discardableResult
     func processEventForTesting(
         type: CGEventType,
@@ -97,14 +138,42 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         }
-        // Lone fn is flagsChanged — never listen or swallow it here (mask is keyDown-only).
-        guard type == .keyDown else { return false }
         guard let nsEvent = NSEvent(cgEvent: event) else { return false }
         let flags = nsEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // Exactly .function — Caps Lock or any Carbon modifier must pass through.
-        guard flags == .function, nsEvent.keyCode == targetKeyCode else { return false }
-        onTrigger?()
-        return true
+
+        switch mode {
+        case .keyDown(let keyCode):
+            // Lone fn is flagsChanged — never listen or swallow it here (mask is keyDown-only).
+            guard type == .keyDown else { return false }
+            // Exactly .function — Caps Lock or any Carbon modifier must pass through.
+            guard flags == .function, nsEvent.keyCode == keyCode else { return false }
+            onTrigger?()
+            return true
+
+        case .hold(let modifiers):
+            // flagsChanged only; never swallow — ⌃F2/F3 and fn media keys must pass.
+            guard type == .flagsChanged else { return false }
+            let want = Self.nsFlags(from: modifiers)
+            if flags == want {
+                if !holdEngaged {
+                    holdEngaged = true
+                    onTrigger?()
+                }
+            } else {
+                holdEngaged = false
+            }
+            return false
+        }
+    }
+
+    private static func nsFlags(from modifiers: KeyChord.Modifiers) -> NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if modifiers.contains(.function) { flags.insert(.function) }
+        if modifiers.contains(.control) { flags.insert(.control) }
+        if modifiers.contains(.option) { flags.insert(.option) }
+        if modifiers.contains(.command) { flags.insert(.command) }
+        if modifiers.contains(.shift) { flags.insert(.shift) }
+        return flags
     }
 }
 

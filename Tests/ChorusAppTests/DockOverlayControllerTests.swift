@@ -118,19 +118,20 @@ struct DockOverlayControllerTests {
         )
     }
 
-    @Test("triggerRegistersDefaultChordFnD")
-    func triggerRegistersDefaultChordFnD() {
+    @Test("triggerRegistersDefaultChordFnControlHold")
+    func triggerRegistersDefaultChordFnControlHold() {
         let h = makeHarness()
         defer { h.controller.shutdown() }
         var settings = DockSettings.default
         settings.overlayEnabled = true
         h.controller.apply(settings: settings, isPrimaryInstance: true)
         #expect(h.controller.triggerStatus == .registered(DockOverlayHotKeyPolicy.defaultChord))
-        #expect(DockOverlayHotKeyPolicy.defaultChord.keyCode == 2)
-        #expect(DockOverlayHotKeyPolicy.defaultChord.modifiers == [.function])
-        #expect(DockOverlayHotKeyPolicy.defaultChord.displayString == "🌐D")
+        #expect(DockOverlayHotKeyPolicy.defaultChord.isFunctionControlHold)
+        #expect(DockOverlayHotKeyPolicy.defaultChord.modifiers == [.function, .control])
+        #expect(DockOverlayHotKeyPolicy.defaultChord.displayString == "🌐⌃")
         #expect(h.fnTrigger.isInstalled)
-        #expect(h.fnTrigger.lastKeyCode == 2)
+        #expect(h.fnTrigger.lastHoldModifiers == [.function, .control])
+        #expect(h.fnTrigger.lastKeyCode == nil)
         #expect(h.registrar.registerCalls.filter {
             $0.signature == HotKeyCenter.dockOverlayTriggerSignature
         }.isEmpty)
@@ -670,6 +671,97 @@ struct DockOverlayControllerTests {
             )
         )
         #expect(fired == 1)
+    }
+
+    @Test("formalHoldMonitorFiresOnFnControlWithoutSwallowingLoneKeysOrControlF")
+    func formalHoldMonitorFiresOnFnControlWithoutSwallowingLoneKeysOrControlF() {
+        let installer = CarbonDockOverlayFnTriggerInstaller()
+        var fired = 0
+        installer.configureHoldFilterForTesting(modifiers: [.function, .control]) {
+            fired += 1
+        }
+
+        let fnControl = CGEventFlags(
+            rawValue: CGEventFlags.maskSecondaryFn.rawValue | CGEventFlags.maskControl.rawValue
+        )
+        // Hold 🌐⌃ → fire, but never swallow (flagsChanged always passes through).
+        #expect(
+            !installer.processEventForTesting(
+                type: .flagsChanged,
+                keyCode: 63, // fn keyCode on Apple keyboards
+                flags: fnControl
+            )
+        )
+        #expect(fired == 1)
+        // Holding still engaged — no re-fire until release.
+        #expect(
+            !installer.processEventForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: fnControl
+            )
+        )
+        #expect(fired == 1)
+
+        // Release → reset engagement.
+        #expect(
+            !installer.processEventForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: []
+            )
+        )
+        #expect(fired == 1)
+
+        // Lone fn — pass through, do not fire.
+        #expect(
+            !installer.processEventForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: .maskSecondaryFn
+            )
+        )
+        #expect(fired == 1)
+
+        // Lone control — pass through, do not fire.
+        #expect(
+            !installer.processEventForTesting(
+                type: .flagsChanged,
+                keyCode: 59,
+                flags: .maskControl
+            )
+        )
+        #expect(fired == 1)
+
+        // ⌃F3 is keyDown — hold mask is flagsChanged-only, never swallow.
+        #expect(
+            !installer.processEventForTesting(
+                type: .keyDown,
+                keyCode: 99, // F3
+                flags: .maskControl
+            )
+        )
+        #expect(fired == 1)
+
+        // fn media (brightness) keyDown — never swallow.
+        #expect(
+            !installer.processEventForTesting(
+                type: .keyDown,
+                keyCode: 145, // NX_KEYTYPE_BRIGHTNESS_UP-ish synthetic
+                flags: .maskSecondaryFn
+            )
+        )
+        #expect(fired == 1)
+
+        // Re-engage after release path above left lone-fn engaged false after control-only etc.
+        #expect(
+            !installer.processEventForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: fnControl
+            )
+        )
+        #expect(fired == 2)
     }
 
     @Test("workspaceScreenSleepClosesOverlayAndUnregistersSession")

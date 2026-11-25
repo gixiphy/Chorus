@@ -143,12 +143,24 @@ final class FakeFnTriggerInstalling: DockOverlayFnTriggerInstalling {
     private(set) var installCount = 0
     private(set) var removeCount = 0
     private(set) var lastKeyCode: UInt16?
+    private(set) var lastHoldModifiers: KeyChord.Modifiers?
     private var onTrigger: (() -> Void)?
     var failInstall = false
 
     func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool {
         if failInstall { return false }
         lastKeyCode = keyCode
+        lastHoldModifiers = nil
+        self.onTrigger = onTrigger
+        isInstalled = true
+        installCount += 1
+        return true
+    }
+
+    func installHold(modifiers: KeyChord.Modifiers, onTrigger: @escaping () -> Void) -> Bool {
+        if failInstall { return false }
+        lastHoldModifiers = modifiers
+        lastKeyCode = nil
         self.onTrigger = onTrigger
         isInstalled = true
         installCount += 1

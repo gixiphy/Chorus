@@ -111,25 +111,24 @@ struct DockOverlaySettingsSectionTests {
         }
         #expect(harness.state.settings.dock.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
         await waitForTokens(harness.sink, hosting: harness.hosting) {
-            $0 == "dock-overlay-hotkey:🌐D"
+            $0 == "dock-overlay-hotkey:🌐⌃"
         }
-        #expect(harness.sink.tokens.contains("dock-overlay-hotkey:🌐D"))
+        #expect(harness.sink.tokens.contains("dock-overlay-hotkey:🌐⌃"))
         await waitForTokens(harness.sink, hosting: harness.hosting) {
-            $0.contains("🌐D")
+            $0.contains("🌐⌃")
         }
-        // Host may lack Accessibility — fn tap then shows failed/unavailable, still 🌐D.
+        // Host may lack Accessibility — hold tap then shows failed/unavailable, still 🌐⌃.
         #expect(
-            harness.sink.tokens.contains(where: { $0.contains("🌐D") })
+            harness.sink.tokens.contains(where: { $0.contains("🌐⌃") })
         )
-        #expect(harness.state.settings.dock.overlayHotKey.displayString == "🌐D")
+        #expect(harness.state.settings.dock.overlayHotKey.displayString == "🌐⌃")
         switch harness.state.dockCoordinator.overlayTriggerStatus {
         case .registered(let chord), .failed(let chord, _):
-            #expect(chord.keyCode == 2)
-            #expect(chord.isFunctionOnly || chord.displayString.contains("D"))
+            #expect(chord.isFunctionControlHold || chord.displayString == "🌐⌃")
         case .notPrimaryInstance:
             Issue.record("overlay stayed non-primary after isolation fix")
         default:
-            // Disabled briefly during restore is acceptable if settings already 🌐D.
+            // Disabled briefly during restore is acceptable if settings already 🌐⌃.
             #expect(harness.state.settings.dock.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
         }
     }
@@ -171,15 +170,17 @@ struct DockOverlaySettingsSectionTests {
             keyCode: 2
         )!
         _ = recorder.handle(fnD)
+        let expected = KeyChord(keyCode: 2, modifiers: [.function])
         for _ in 0..<40 {
-            if harness.state.settings.dock.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord {
+            if harness.state.settings.dock.overlayHotKey == expected {
                 break
             }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(harness.state.settings.dock.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+        #expect(harness.state.settings.dock.overlayHotKey == expected)
         #expect(harness.state.settings.dock.overlayHotKey.displayString == "🌐D")
+        #expect(expected != DockOverlayHotKeyPolicy.defaultChord)
     }
 
     @Test("recorderRejectsReservedChord")

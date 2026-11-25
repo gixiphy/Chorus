@@ -13,10 +13,11 @@ public enum DockOverlayChordValidation: Equatable, Sendable {
 public enum DockOverlayHotKeyPolicy {
     public static let timeout: Duration = .seconds(8)
 
-    /// 🌐D — hold fn/Globe, then D (Carbon keyCode 2). Fi 2026-11-25.
+    /// Hold 🌐 fn + ⌃ control together (no third main key). Fi 2026-11-25.
+    /// Replaces b145 default 🌐D.
     public static let defaultChord = KeyChord(
-        keyCode: 2,
-        modifiers: [.function]
+        keyCode: KeyChord.modifiersOnlyKeyCode,
+        modifiers: [.function, .control]
     )
 
     public static let functionTriggerFallbacks: [UInt16] = [2, 38, 40] // D, J, K
@@ -102,6 +103,11 @@ public enum DockOverlayHotKeyPolicy {
             effective = chord
         }
 
+        // Hold 🌐+⌃ (no third key) — b146 default. Does not swallow ⌃F2/F3 or fn media.
+        if effective.isFunctionControlHold {
+            return .ok
+        }
+
         if effective.isFunctionOnly {
             if let match = reservedFunctionTriggerKeys.first(where: { $0.0 == effective.keyCode }) {
                 return .reservedBySystem(match.1)
@@ -149,7 +155,7 @@ public enum DockOverlayHotKeyPolicy {
     }
 
     public static func triggerRequiresAccessibility(_ chord: KeyChord) -> Bool {
-        chord.isFunctionOnly
+        chord.isFunctionOnly || chord.isFunctionControlHold
     }
 
     private static func isPlainFunctionKeyOrEscape(_ keyCode: UInt16) -> Bool {

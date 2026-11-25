@@ -165,7 +165,7 @@ public struct KeyChord: Sendable, Codable, Hashable {
         public static let control = Modifiers(rawValue: 1 << 1)
         public static let option = Modifiers(rawValue: 1 << 2)
         public static let command = Modifiers(rawValue: 1 << 3)
-        /// Globe / fn. Used by Dock overlay trigger (🌐D); not a Carbon RegisterEventHotKey bit.
+        /// Globe / fn. Used by Dock overlay trigger (🌐⌃ hold / 🌐+key); not a Carbon bit.
         public static let function = Modifiers(rawValue: 1 << 4)
 
         public init(from decoder: any Decoder) throws {
@@ -181,6 +181,9 @@ public struct KeyChord: Sendable, Codable, Hashable {
     public var keyCode: UInt16
     public var modifiers: Modifiers
     public var keyLabel: String?
+
+    /// Sentinel keyCode for hold-to-trigger chords with no third main key (🌐⌃).
+    public static let modifiersOnlyKeyCode: UInt16 = 0xFFFF
 
     public init(keyCode: UInt16, modifiers: Modifiers, keyLabel: String? = nil) {
         self.keyCode = keyCode
@@ -209,12 +212,20 @@ public struct KeyChord: Sendable, Codable, Hashable {
         if modifiers.contains(.option) { text += "⌥" }
         if modifiers.contains(.shift) { text += "⇧" }
         if modifiers.contains(.command) { text += "⌘" }
+        if keyCode == Self.modifiersOnlyKeyCode {
+            return text
+        }
         return text + (Self.keyNames[keyCode] ?? keyLabel ?? "#\(keyCode)")
     }
 
-    /// True when this chord is fn/Globe alone (no ⌃⌥⌘⇧).
+    /// True when this chord is fn/Globe + a main key (no ⌃⌥⌘⇧).
     public var isFunctionOnly: Bool {
-        modifiers == [.function]
+        keyCode != Self.modifiersOnlyKeyCode && modifiers == [.function]
+    }
+
+    /// Hold 🌐+⌃ with no third main key (b146 default Dock overlay trigger).
+    public var isFunctionControlHold: Bool {
+        keyCode == Self.modifiersOnlyKeyCode && modifiers == [.function, .control]
     }
 
     /// ANSI 配置的鍵名。非 ANSI 鍵盤上字母位置可能不同，錄製時的 `keyLabel` 作為後備。
