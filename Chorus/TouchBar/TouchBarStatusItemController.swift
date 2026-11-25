@@ -50,6 +50,7 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
         isObserving = true
         withObservationTracking {
             _ = coordinator.settings.touchBarEnabled
+            _ = coordinator.settings.statusItemEnabled
             _ = coordinator.touchBarPhase
             _ = coordinator.manuallyPaused
             _ = coordinator.blockReasons
@@ -64,8 +65,10 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
 
     private func reevaluate() {
         guard let coordinator else { return }
-        // b144: item 3 follows 「啟用 Touch Bar Dock」, not the legacy statusItemEnabled flag.
-        let shouldShow = isPrimaryInstance && coordinator.settings.touchBarEnabled
+        // b145: item 3 follows Touch Bar Dock enablement AND the Dock status-item toggle.
+        let shouldShow = isPrimaryInstance
+            && coordinator.settings.touchBarEnabled
+            && coordinator.settings.statusItemEnabled
         if shouldShow {
             if handle == nil {
                 let created = hosting.make()

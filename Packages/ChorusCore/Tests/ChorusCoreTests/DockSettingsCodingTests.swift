@@ -21,7 +21,56 @@ struct DockSettingsCodingTests {
         #expect(settings.showHUD == true)
         #expect(settings.hardwareOverride == .automatic)
         #expect(settings.statusItemEnabled == true)
+        #expect(settings.overlayEnabled == true)
+        #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+        #expect(settings.overlayCapturesMediaKeys == false)
         #expect(settings.shortcutsCanActivate == false)
+    }
+
+    @Test("statusItemEnabledDefaultsTrueWhenMissing")
+    func statusItemEnabledDefaultsTrueWhenMissing() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(defaults.object(forKey: DockSettingsCoding.statusItemEnabledKey) == nil)
+        let settings = DockSettingsCoding.load(from: defaults)
+        #expect(settings.statusItemEnabled == true)
+    }
+
+    @Test("overlayDefaultsWhenKeysMissing")
+    func overlayDefaultsWhenKeysMissing() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = DockSettingsCoding.load(from: defaults)
+        #expect(settings.overlayEnabled == true)
+        #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+        #expect(settings.overlayCapturesMediaKeys == false)
+        #expect(settings.overlayKeyRoute == .carbonHotKeys)
+    }
+
+    @Test("overlayHotKeyRoundTrips")
+    func overlayHotKeyRoundTrips() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var settings = DockSettings.default
+        settings.overlayHotKey = KeyChord(keyCode: 38, modifiers: [.control, .option, .shift]) // J
+        settings.overlayEnabled = false
+        settings.overlayCapturesMediaKeys = true
+        DockSettingsCoding.save(settings, to: defaults)
+        let loaded = DockSettingsCoding.load(from: defaults)
+        #expect(loaded.overlayHotKey == settings.overlayHotKey)
+        #expect(loaded.overlayEnabled == false)
+        #expect(loaded.overlayCapturesMediaKeys == true)
+        #expect(loaded.overlayKeyRoute == .carbonPlusMediaKeyTap)
+    }
+
+    @Test("invalidStoredOverlayHotKeyFallsBackToDefault")
+    func invalidStoredOverlayHotKeyFallsBackToDefault() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let bad = KeyChord(keyCode: 2, modifiers: [.option]) // option-only
+        defaults.set(try? JSONEncoder().encode(bad), forKey: DockSettingsCoding.overlayHotKeyKey)
+        let loaded = DockSettingsCoding.load(from: defaults)
+        #expect(loaded.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
     }
 
     @Test("statusItemEnabledRoundTrips")

@@ -56,6 +56,10 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
     public var hardwareOverride: DockHardwareOverride
     /// Menu-bar Touch Bar status item (3rd item). Default true when key missing.
     public var statusItemEnabled: Bool
+    /// Hotkey Dock overlay. Default true when key missing (no TCC on carbon path).
+    public var overlayEnabled: Bool
+    public var overlayHotKey: KeyChord
+    public var overlayCapturesMediaKeys: Bool
 
     public init(
         touchBarEnabled: Bool = false,
@@ -65,7 +69,10 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         includeRunningApps: Bool = true,
         showHUD: Bool = true,
         hardwareOverride: DockHardwareOverride = .automatic,
-        statusItemEnabled: Bool = true
+        statusItemEnabled: Bool = true,
+        overlayEnabled: Bool = true,
+        overlayHotKey: KeyChord = DockOverlayHotKeyPolicy.defaultChord,
+        overlayCapturesMediaKeys: Bool = false
     ) {
         self.touchBarEnabled = touchBarEnabled
         self.shortcutsEnabled = shortcutsEnabled
@@ -75,6 +82,9 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         self.showHUD = showHUD
         self.hardwareOverride = hardwareOverride
         self.statusItemEnabled = statusItemEnabled
+        self.overlayEnabled = overlayEnabled
+        self.overlayHotKey = overlayHotKey
+        self.overlayCapturesMediaKeys = overlayCapturesMediaKeys
     }
 
     public static let `default` = DockSettings()
@@ -84,9 +94,14 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         shortcutsEnabled && shortcutModifiers.isValidPair && (shortcutSnapshot?.isSupported ?? true)
     }
 
+    public var overlayKeyRoute: DockOverlayKeyRoute {
+        overlayCapturesMediaKeys ? .carbonPlusMediaKeyTap : .carbonHotKeys
+    }
+
     private enum CodingKeys: String, CodingKey {
         case touchBarEnabled, shortcutsEnabled, shortcutModifiers, shortcutSnapshot
         case includeRunningApps, showHUD, hardwareOverride, statusItemEnabled
+        case overlayEnabled, overlayHotKey, overlayCapturesMediaKeys
     }
 
     public init(from decoder: Decoder) throws {
@@ -105,6 +120,16 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
             DockHardwareOverride.self, forKey: .hardwareOverride
         ) ?? .automatic
         statusItemEnabled = try container.decodeIfPresent(Bool.self, forKey: .statusItemEnabled) ?? true
+        overlayEnabled = try container.decodeIfPresent(Bool.self, forKey: .overlayEnabled) ?? true
+        if let chord = try container.decodeIfPresent(KeyChord.self, forKey: .overlayHotKey),
+           DockOverlayHotKeyPolicy.validate(chord) == .ok {
+            overlayHotKey = chord
+        } else {
+            overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
+        }
+        overlayCapturesMediaKeys = try container.decodeIfPresent(
+            Bool.self, forKey: .overlayCapturesMediaKeys
+        ) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -117,6 +142,9 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         try container.encode(showHUD, forKey: .showHUD)
         try container.encode(hardwareOverride, forKey: .hardwareOverride)
         try container.encode(statusItemEnabled, forKey: .statusItemEnabled)
+        try container.encode(overlayEnabled, forKey: .overlayEnabled)
+        try container.encode(overlayHotKey, forKey: .overlayHotKey)
+        try container.encode(overlayCapturesMediaKeys, forKey: .overlayCapturesMediaKeys)
     }
 }
 
@@ -129,6 +157,9 @@ public enum DockSettingsCoding {
     public static let showHUDKey = DockSettings.keyPrefix + "showHUD"
     public static let hardwareOverrideKey = DockSettings.keyPrefix + "hardwareOverride"
     public static let statusItemEnabledKey = DockSettings.keyPrefix + "statusItemEnabled"
+    public static let overlayEnabledKey = DockSettings.keyPrefix + "overlayEnabled"
+    public static let overlayHotKeyKey = DockSettings.keyPrefix + "overlayHotKey"
+    public static let overlayCapturesMediaKeysKey = DockSettings.keyPrefix + "overlayCapturesMediaKeys"
 
     public static var allKeys: [String] {
         [
@@ -140,6 +171,9 @@ public enum DockSettingsCoding {
             showHUDKey,
             hardwareOverrideKey,
             statusItemEnabledKey,
+            overlayEnabledKey,
+            overlayHotKeyKey,
+            overlayCapturesMediaKeysKey,
         ]
     }
 
@@ -149,6 +183,9 @@ public enum DockSettingsCoding {
         let includeRunning = defaults.object(forKey: includeRunningAppsKey) as? Bool ?? true
         let showHUD = defaults.object(forKey: showHUDKey) as? Bool ?? true
         let statusItem = defaults.object(forKey: statusItemEnabledKey) as? Bool ?? true
+        let overlayEnabled = defaults.object(forKey: overlayEnabledKey) as? Bool ?? true
+        let overlayCapturesMediaKeys =
+            defaults.object(forKey: overlayCapturesMediaKeysKey) as? Bool ?? false
 
         let modifiers: DockShortcutModifiers
         if let data = defaults.data(forKey: shortcutModifiersKey),
@@ -175,6 +212,15 @@ public enum DockSettingsCoding {
             override = .automatic
         }
 
+        let overlayHotKey: KeyChord
+        if let data = defaults.data(forKey: overlayHotKeyKey),
+           let decoded = try? JSONDecoder().decode(KeyChord.self, from: data),
+           DockOverlayHotKeyPolicy.validate(decoded) == .ok {
+            overlayHotKey = decoded
+        } else {
+            overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
+        }
+
         return DockSettings(
             touchBarEnabled: touchBar,
             shortcutsEnabled: shortcuts,
@@ -183,7 +229,10 @@ public enum DockSettingsCoding {
             includeRunningApps: includeRunning,
             showHUD: showHUD,
             hardwareOverride: override,
-            statusItemEnabled: statusItem
+            statusItemEnabled: statusItem,
+            overlayEnabled: overlayEnabled,
+            overlayHotKey: overlayHotKey,
+            overlayCapturesMediaKeys: overlayCapturesMediaKeys
         )
     }
 
@@ -194,6 +243,8 @@ public enum DockSettingsCoding {
         defaults.set(settings.showHUD, forKey: showHUDKey)
         defaults.set(settings.hardwareOverride.rawValue, forKey: hardwareOverrideKey)
         defaults.set(settings.statusItemEnabled, forKey: statusItemEnabledKey)
+        defaults.set(settings.overlayEnabled, forKey: overlayEnabledKey)
+        defaults.set(settings.overlayCapturesMediaKeys, forKey: overlayCapturesMediaKeysKey)
         if let data = try? JSONEncoder().encode(settings.shortcutModifiers) {
             defaults.set(data, forKey: shortcutModifiersKey)
         }
@@ -202,6 +253,9 @@ public enum DockSettingsCoding {
             defaults.set(data, forKey: shortcutSnapshotKey)
         } else {
             defaults.removeObject(forKey: shortcutSnapshotKey)
+        }
+        if let data = try? JSONEncoder().encode(settings.overlayHotKey) {
+            defaults.set(data, forKey: overlayHotKeyKey)
         }
     }
 }

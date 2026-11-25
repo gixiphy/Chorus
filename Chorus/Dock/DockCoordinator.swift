@@ -73,9 +73,22 @@ final class DockCoordinator {
 
     @ObservationIgnored private var shortcutController: DockShortcutController?
     @ObservationIgnored private var touchBarController: DockTouchBarController?
+    @ObservationIgnored private var overlayController: DockOverlayController?
     @ObservationIgnored var onSettingsChange: ((DockSettings) -> Void)?
 
     var lastShortcutResult: DockHotKeyRegistrationResult? { shortcutController?.lastResult }
+    var overlayTriggerStatus: DockOverlayTriggerStatus? { overlayController?.triggerStatus }
+    var overlayMissingPermissions: Set<DockOverlayPermission> {
+        overlayController?.missingPermissions ?? []
+    }
+    var overlaySessionPartialFailures: [UInt32] {
+        overlayController?.sessionPartialFailures ?? []
+    }
+
+    /// Pinned apps followed by running (unpinned) apps — overlay source order.
+    var overlayEntries: [DockAppEntry] {
+        catalog.snapshot.pinned + catalog.snapshot.running
+    }
 
     var touchBarEntrySummary: (total: Int, pinned: Int, running: Int) {
         let pinned = catalog.snapshot.pinned.count
@@ -131,10 +144,12 @@ final class DockCoordinator {
 
     func attach(
         shortcutController: DockShortcutController?,
-        touchBarController: DockTouchBarController?
+        touchBarController: DockTouchBarController?,
+        overlayController: DockOverlayController? = nil
     ) {
         self.shortcutController = shortcutController
         self.touchBarController = touchBarController
+        self.overlayController = overlayController
     }
 
     func applySettings(_ newSettings: DockSettings) {
@@ -142,6 +157,7 @@ final class DockCoordinator {
         onSettingsChange?(newSettings)
         // Always recompute Touch Bar entries (even when ABI route is nil / not presented).
         touchBarController?.update(snapshot: catalog.snapshot, settings: settings)
+        overlayController?.apply(settings: settings, isPrimaryInstance: isPrimaryInstance)
         reconcile()
     }
 
@@ -154,6 +170,18 @@ final class DockCoordinator {
         )
         shortcutController?.apply(snapshot: catalog.snapshot, settings: settings, pageIndex: shortcutPageIndex)
         touchBarController?.update(snapshot: catalog.snapshot, settings: settings)
+    }
+
+    func previewOverlay() {
+        overlayController?.previewOverlay()
+    }
+
+    func suspendOverlayTrigger() {
+        overlayController?.suspendTrigger()
+    }
+
+    func resumeOverlayTrigger() {
+        overlayController?.resumeTrigger()
     }
 
     func setShortcutPage(_ page: Int) {
@@ -216,6 +244,7 @@ final class DockCoordinator {
         guard isPrimaryInstance else {
             shortcutController?.stop()
             touchBarController?.dismiss()
+            overlayController?.apply(settings: settings, isPrimaryInstance: false)
             touchBarPhase = .disabled
             refreshBlockReasons()
             return
@@ -227,6 +256,7 @@ final class DockCoordinator {
             settings: settings,
             pageIndex: shortcutPageIndex
         )
+        overlayController?.apply(settings: settings, isPrimaryInstance: true)
 
         let routeAvailable = touchBarController?.isPresentationRouteAvailable ?? false
         let presentationAllowed = (lastProbe?.presentationAllowed ?? false)
@@ -250,6 +280,7 @@ final class DockCoordinator {
     func shutdown() {
         shortcutController?.stop()
         touchBarController?.shutdown()
+        overlayController?.shutdown()
         touchBarPhase = .disabled
         refreshBlockReasons()
     }

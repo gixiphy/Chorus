@@ -17,6 +17,8 @@ struct HotKeyCenterID: Hashable, Sendable {
 final class HotKeyCenter {
     static let windowSignature: OSType = 0x4348_574D // 'CHWM'
     static let dockSignature: OSType = 0x4348_444B // 'CHDK'
+    static let dockOverlayTriggerSignature: OSType = 0x4348_4454 // 'CHDT'
+    static let dockOverlaySessionSignature: OSType = 0x4348_4453 // 'CHDS'
 
     typealias Handler = (HotKeyCenterID) -> Void
 

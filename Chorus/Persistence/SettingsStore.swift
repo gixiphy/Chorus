@@ -104,6 +104,9 @@ final class SettingsStore {
         static let dockIncludeRunningApps = DockSettingsCoding.includeRunningAppsKey
         static let dockShowHUD = DockSettingsCoding.showHUDKey
         static let dockHardwareOverride = DockSettingsCoding.hardwareOverrideKey
+        static let dockOverlayEnabled = DockSettingsCoding.overlayEnabledKey
+        static let dockOverlayHotKey = DockSettingsCoding.overlayHotKeyKey
+        static let dockOverlayCapturesMediaKeys = DockSettingsCoding.overlayCapturesMediaKeysKey
         static let remoteBrightnessEnabled = "chorus.remote.brightnessEnabled"
         static let remoteVolumeEnabled = "chorus.remote.volumeEnabled"
         static let remoteEndpointNames = "chorus.remote.endpointNames"

@@ -64,6 +64,8 @@ final class AppState {
     let keyOSD: KeyOSDController
     /// Dock catalog + Touch Bar / shortcut entries.
     let dockCoordinator: DockCoordinator
+    /// Hotkey Dock overlay (⌃⌥⇧D by default).
+    let dockOverlayController: DockOverlayController
     /// Settings sheet request from menu.
     var openDockSettingsRequested = false
 
@@ -205,13 +207,44 @@ final class AppState {
                 _ = await dockCoordinator?.actionExecutor.perform(identity, availability: .available)
             }
         }
-        dockCoordinator.attach(shortcutController: dockShortcuts, touchBarController: dockTouchBar)
+        let overlayPresenter = DockOverlayPanelPresenter()
+        let dockOverlay = DockOverlayController(
+            center: hotKeyCenter,
+            presenter: overlayPresenter,
+            tapInstaller: CarbonDockOverlayEventTapInstaller(),
+            entriesProvider: { [weak dockCoordinator] in
+                guard let dockCoordinator else { return ([], 0) }
+                dockCoordinator.reloadCatalog()
+                return (dockCoordinator.overlayEntries, dockCoordinator.catalog.snapshot.version)
+            },
+            perform: { [weak dockCoordinator] entry in
+                guard let dockCoordinator else { return .failed }
+                return await dockCoordinator.actionExecutor.perform(
+                    entry.identity,
+                    availability: entry.availability
+                )
+            },
+            notice: { title in
+                sharedKeyOSD.show(icon: "exclamationmark.triangle", level: nil, title: title)
+            },
+            resultLabel: { Self.dockResultLabel($0) }
+        )
+        self.dockOverlayController = dockOverlay
+        dockCoordinator.attach(
+            shortcutController: dockShortcuts,
+            touchBarController: dockTouchBar,
+            overlayController: dockOverlay
+        )
         dockCoordinator.onSettingsChange = { newSettings in
             settings.dock = newSettings
         }
         dockCoordinator.isPrimaryInstance = (instance.name == nil)
         AppStateRegistry.dockCoordinator = dockCoordinator
         _ = dockCoordinator.catalog.reload()
+        dockOverlay.apply(
+            settings: dockCoordinator.settings,
+            isPrimaryInstance: dockCoordinator.isPrimaryInstance
+        )
         do {
             let environment = TouchBarSystemEnvironment()
             let bridge = TouchBarPrivateBridge(abiRoute: nil)

@@ -45,6 +45,23 @@ struct DockSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle("在選單列顯示 Dock 圖示", isOn: Binding(
+                    get: { settings.dock.statusItemEnabled },
+                    set: { enabled in
+                        var dock = settings.dock
+                        dock.statusItemEnabled = enabled
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                        appState.touchBarStatusItem.preferencesChanged()
+                    }
+                ))
+                .disabled(!settings.dock.touchBarEnabled)
+                if !settings.dock.touchBarEnabled {
+                    Text("Dock 未啟用時不顯示圖示")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
                 Toggle("在 Touch Bar 顯示執行中的 App", isOn: Binding(
                     get: { settings.dock.includeRunningApps },
                     set: { enabled in
@@ -92,6 +109,8 @@ struct DockSettingsView: View {
                     }
                 }
             }
+
+            DockOverlaySettingsSection()
 
             Section("鍵盤備援") {
                 Toggle("啟用雙修飾鍵＋F 鍵", isOn: Binding(

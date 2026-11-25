@@ -58,6 +58,14 @@ struct HotKeyCenterTests {
     func signaturesAreDistinct() {
         #expect(HotKeyCenter.windowSignature == 0x4348_574D)
         #expect(HotKeyCenter.dockSignature == 0x4348_444B)
-        #expect(HotKeyCenter.windowSignature != HotKeyCenter.dockSignature)
+        #expect(HotKeyCenter.dockOverlayTriggerSignature == 0x4348_4454) // 'CHDT'
+        #expect(HotKeyCenter.dockOverlaySessionSignature == 0x4348_4453) // 'CHDS'
+        let all = [
+            HotKeyCenter.windowSignature,
+            HotKeyCenter.dockSignature,
+            HotKeyCenter.dockOverlayTriggerSignature,
+            HotKeyCenter.dockOverlaySessionSignature,
+        ]
+        #expect(Set(all).count == all.count)
     }
 }

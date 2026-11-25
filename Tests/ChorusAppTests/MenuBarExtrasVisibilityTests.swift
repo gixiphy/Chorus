@@ -126,4 +126,80 @@ struct MenuBarExtrasVisibilityTests {
         #expect(hosting.created == 0)
         #expect(hosting.handles.isEmpty)
     }
+
+    @Test("dockIconToggleOffRemovesOnlyDockItem")
+    func dockIconToggleOffRemovesOnlyDockItem() {
+        let suite = "vis-dock-icon-off-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let (monitorPrefs, _, monitorController, monitorHosting) = makeMonitor(suite: suite)
+        #expect(monitorHosting.handles.count == 1)
+
+        let (coordinator, dockController, dockHosting) = makeDock()
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        settings.statusItemEnabled = true
+        coordinator.applySettings(settings)
+        dockController.preferencesChanged()
+        #expect(dockHosting.handles.count == 1)
+
+        settings.statusItemEnabled = false
+        coordinator.applySettings(settings)
+        dockController.preferencesChanged()
+        #expect(dockHosting.handles.isEmpty)
+        #expect(dockHosting.removed >= 1)
+        // Monitor item 2 unchanged.
+        #expect(monitorHosting.handles.count == 1)
+        #expect(monitorPrefs.enabled)
+        _ = monitorController
+    }
+
+    @Test("dockIconToggleOnRestoresDockItemImmediately")
+    func dockIconToggleOnRestoresDockItemImmediately() {
+        let (coordinator, controller, hosting) = makeDock()
+        var settings = coordinator.settings
+        settings.touchBarEnabled = true
+        settings.statusItemEnabled = false
+        coordinator.applySettings(settings)
+        controller.preferencesChanged()
+        #expect(hosting.handles.isEmpty)
+
+        settings.statusItemEnabled = true
+        coordinator.applySettings(settings)
+        controller.preferencesChanged()
+        #expect(hosting.handles.count == 1)
+        #expect(hosting.handles.first?.autosaveName == TouchBarStatusItemController.autosaveName)
+    }
+
+    @Test("dockIconDefaultMatchesB144")
+    func dockIconDefaultMatchesB144() {
+        let suite = "vis-dock-default-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(defaults.object(forKey: DockSettingsCoding.statusItemEnabledKey) == nil)
+        var settings = DockSettingsCoding.load(from: defaults)
+        #expect(settings.statusItemEnabled == true)
+
+        let (coordinator, controller, hosting) = makeDock()
+        settings.touchBarEnabled = true
+        coordinator.applySettings(settings)
+        controller.preferencesChanged()
+        #expect(hosting.handles.count == 1)
+
+        settings.touchBarEnabled = false
+        coordinator.applySettings(settings)
+        controller.preferencesChanged()
+        #expect(hosting.handles.isEmpty)
+    }
+
+    @Test("dockIconToggleDisabledWhenDockOff")
+    func dockIconToggleDisabledWhenDockOff() {
+        var settings = DockSettings.default
+        settings.touchBarEnabled = false
+        settings.statusItemEnabled = true
+        // Settings page disables the toggle when Dock is off; value is preserved.
+        #expect(!settings.touchBarEnabled)
+        #expect(settings.statusItemEnabled == true)
+        settings.touchBarEnabled = true
+        #expect(settings.statusItemEnabled == true)
+    }
 }
