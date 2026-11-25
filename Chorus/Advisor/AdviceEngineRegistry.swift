@@ -19,10 +19,18 @@ struct KnownCLIEngine: Identifiable, Sendable {
         case vision
     }
 
-    /// 登入狀態的探測方式。三種都只**讀**狀態，不碰憑證內容、不寫任何檔。
+    /// 登入狀態的探測方式。都只**讀**狀態／結束碼／檔案是否存在，
+    /// 不碰憑證內容、不觸發登入 UI、不寫任何檔。
     enum AuthProbe: Sendable {
         /// 跑 `<cli> <arguments>`：退出碼 0 = 已登入。
         case command(arguments: [String])
+        /// 跑指令後在 stdout 找 JSON 行的 `status` 欄位（Orca／agy `/usage`）。
+        /// 只比對 status 字串，不讀取也不記錄其他欄位。
+        case commandJSONStatus(
+            arguments: [String],
+            status: String,
+            environment: [String: String]
+        )
         /// 憑證檔（相對家目錄）存在即已登入。
         case credentialFile(path: String)
         /// 環境變數任一存在且非空即已登入（吃 API key 的 CLI）。
@@ -250,7 +258,13 @@ struct KnownCLIEngine: Identifiable, Sendable {
             capabilities: [.vision],
             codec: .responseEnvelope, photoDelivery: .pathInPrompt,
             pendingIntegration: false, experimental: false,
-            authProbe: .credentialFile(path: ".gemini/antigravity-cli/antigravity-oauth-token"),
+            // Align with Orca: `agy -p /usage --output-format json --print-timeout 20s`
+            // + AGY_CLI_DISABLE_AUTO_UPDATE；看 JSON status==SUCCESS，不讀 oauth 檔內容。
+            authProbe: .commandJSONStatus(
+                arguments: ["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"],
+                status: "SUCCESS",
+                environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
+            ),
             readInstruction: "read the photo before analyzing",
             loginCommand: "agy"
         ),
@@ -677,6 +691,18 @@ final class AdviceEngineRegistry {
             }
             return result.status == 0 ? .loggedIn : .notLoggedIn
 
+        case let .commandJSONStatus(arguments, status, probeEnvironment):
+            var merged = extraEnvironment
+            merged.merge(probeEnvironment) { _, new in new }
+            guard let result = runProbe(
+                at: executable, arguments: arguments, extraEnvironment: merged
+            ) else {
+                return .unknown
+            }
+            return stdoutContainsJSONStatus(result.stdout, expected: status)
+                ? .loggedIn
+                : .notLoggedIn
+
         case let .credentialFile(path):
             let full = URL(fileURLWithPath: home).appendingPathComponent(path).path
             return FileManager.default.fileExists(atPath: full) ? .loggedIn : .notLoggedIn
@@ -687,6 +713,21 @@ final class AdviceEngineRegistry {
             let present = names.contains { (environment[$0]?.isEmpty == false) }
             return present ? .loggedIn : .notLoggedIn
         }
+    }
+
+    /// Scan stdout for a JSON object line whose `status` equals `expected`.
+    /// Only the status string is compared; other keys are ignored and never logged.
+    nonisolated static func stdoutContainsJSONStatus(_ stdout: String, expected: String) -> Bool {
+        for line in stdout.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.first == "{" else { continue }
+            guard let data = trimmed.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let status = object["status"] as? String
+            else { continue }
+            if status == expected { return true }
+        }
+        return false
     }
 
     /// 狀態查詢用的同步 spawn：`probeTimeout` 內沒結束就 terminate 並回 nil。

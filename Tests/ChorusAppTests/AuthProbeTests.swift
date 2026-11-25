@@ -95,6 +95,91 @@ struct AuthProbeTests {
         #expect(state == .unknown)
     }
 
+    @Test("commandJSONStatus：stdout 有 status SUCCESS＝已登入（Orca／agy）")
+    func commandJSONStatusSuccess() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chorus-agy-auth-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stub = directory.appendingPathComponent("agy")
+        // Mimic Orca usage probe: JSON line with status SUCCESS. No token body.
+        try #"""
+        #!/bin/sh
+        printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}'
+        exit 0
+        """#.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+
+        let probe = KnownCLIEngine.AuthProbe.commandJSONStatus(
+            arguments: ["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"],
+            status: "SUCCESS",
+            environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
+        )
+        #expect(
+            AdviceEngineRegistry.evaluateAuth(probe, executable: stub) == .loggedIn
+        )
+    }
+
+    @Test("commandJSONStatus：無 SUCCESS 或 ERROR＝未登入")
+    func commandJSONStatusNotLoggedIn() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chorus-agy-auth-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stub = directory.appendingPathComponent("agy")
+        try #"""
+        #!/bin/sh
+        printf '%s\n' '{"status":"ERROR","error":"not logged into antigravity"}'
+        exit 0
+        """#.write(to: stub, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+
+        let probe = KnownCLIEngine.AuthProbe.commandJSONStatus(
+            arguments: ["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"],
+            status: "SUCCESS",
+            environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
+        )
+        #expect(
+            AdviceEngineRegistry.evaluateAuth(probe, executable: stub) == .notLoggedIn
+        )
+    }
+
+    @Test("agy 目錄改用 Orca 同款 /usage JSON status，不再看 oauth 檔")
+    func agyCatalogUsesUsageJSONStatusNotOAuthFile() {
+        let agy = KnownCLIEngine.catalog.first { $0.id == "agy" }
+        #expect(agy != nil)
+        guard let probe = agy?.authProbe else {
+            Issue.record("agy missing authProbe")
+            return
+        }
+        switch probe {
+        case let .commandJSONStatus(arguments, status, environment):
+            #expect(arguments == ["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"])
+            #expect(status == "SUCCESS")
+            #expect(environment["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true")
+        case .credentialFile:
+            Issue.record("agy must not use credentialFile oauth path")
+        default:
+            Issue.record("agy authProbe should be commandJSONStatus, got \(probe)")
+        }
+    }
+
+    @Test("stdoutContainsJSONStatus 只認 status 欄位")
+    func stdoutContainsJSONStatusParsesStatusOnly() {
+        #expect(AdviceEngineRegistry.stdoutContainsJSONStatus(
+            "{\"status\":\"SUCCESS\",\"token\":\"should-not-matter\"}\n",
+            expected: "SUCCESS"
+        ))
+        #expect(!AdviceEngineRegistry.stdoutContainsJSONStatus(
+            "{\"status\":\"ERROR\"}\n",
+            expected: "SUCCESS"
+        ))
+        #expect(!AdviceEngineRegistry.stdoutContainsJSONStatus(
+            "not json\n",
+            expected: "SUCCESS"
+        ))
+    }
+
     @Test("執行探測：跑得起來＋退出碼 0 取第一行當版本")
     func probeReadsFirstLine() throws {
         let directory = FileManager.default.temporaryDirectory
