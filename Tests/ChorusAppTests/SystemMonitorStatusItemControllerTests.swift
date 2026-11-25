@@ -124,13 +124,11 @@ struct SystemMonitorStatusItemControllerTests {
     }
 
     @Test("formalStatusItemShowsSampledDigitsWhileOccluded")
-    func formalStatusItemShowsSampledDigitsWhileOccluded() async {
-        // Fi 1505: six columns stuck on "—" when occlusion is true. Must use a
-        // formal buttonWindow that reports occluded — FakeStatusHandle (nil window)
-        // never exercises stop-on-occlude, and a parallel hosting view of precomputed
-        // columns would still pass after removing observeStoreSnapshot.
-        let hosting = OccludedWindowStatusHosting()
-        defer { hosting.tearDown() }
+    func formalStatusItemShowsSampledDigitsWhileOccluded() async throws {
+        // Fi 1505: occlusion + six-column hosting must share ONE formal NSStatusItemHandle.
+        // Split tests (OccludedWindowStatusHandle title path vs separate NSStatusBarHosting
+        // without occlusion) still passed when buttonWindow was always nil.
+        let hosting = NSStatusBarHosting()
         let controller = SystemMonitorStatusItemController(hosting: hosting)
         let suite = "test-status-digits-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -147,14 +145,38 @@ struct SystemMonitorStatusItemControllerTests {
         await sampler.setHoldNextSample(true) // block live samples so injected snapshot wins
         let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
         controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
+            controller.preferencesChanged()
+        }
 
-        for _ in 0..<40 {
+        let formal = try #require(controller.statusItemHandleForTesting() as? NSStatusItemHandle)
+        let buttonWindow = try #require(formal.buttonWindow)
+        #expect(formal.buttonWindow === buttonWindow)
+
+        // Occlude this handle's own window (not a stand-in OccludedWindowStatusHandle).
+        let shield = NSWindow(
+            contentRect: buttonWindow.frame.insetBy(dx: -40, dy: -40),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        shield.isReleasedWhenClosed = false
+        shield.backgroundColor = .black
+        shield.alphaValue = 1
+        shield.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 2)
+        shield.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        shield.orderFrontRegardless()
+        defer { shield.close() }
+
+        for _ in 0..<80 {
             if controller.lastReportedOccludedForTesting == true { break }
             await Task.yield()
-            try? await Task.sleep(for: .milliseconds(5))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(controller.lastReportedOccludedForTesting == true)
-        #expect(hosting.handles.first?.buttonWindow != nil)
+        #expect(formal.buttonWindow != nil)
+        #expect(!(formal.buttonWindow?.occlusionState.contains(.visible) ?? true))
 
         for _ in 0..<40 {
             if controller.displayedTitleForTesting().contains("—") { break }
@@ -181,10 +203,12 @@ struct SystemMonitorStatusItemControllerTests {
             disk: DiskCapacity(availableBytes: 200_000_000_000, totalBytes: 500_000_000_000)
         ))
 
+        let button = try #require(controller.statusItemButtonForTesting())
         for _ in 0..<80 {
             if controller.displayedTitleForTesting().contains("42") { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
+            button.layoutSubtreeIfNeeded()
         }
         await sampler.releaseSample()
 
@@ -197,82 +221,18 @@ struct SystemMonitorStatusItemControllerTests {
         #expect(title.contains("NET"))
         #expect(title.contains("DISK"))
         #expect(title.contains("TEMP"))
-        let columns = controller.stackColumnsForTesting()
-        #expect(columns.count == 6)
-        #expect(columns.contains { $0.header == "CPU" && $0.value.contains("42") })
-        #expect(columns.contains { $0.header == "MEM" && $0.value != "—" })
-        #expect(columns.contains { $0.header == "GPU" && $0.value.contains("11") })
-        #expect(columns.contains { $0.header == "NET" && $0.value != "—" })
-        #expect(columns.contains { $0.header == "DISK" && $0.value != "—" })
-        #expect(columns.contains { $0.header == "TEMP" && $0.value == "正常" })
-    }
-
-    @Test("formalStatusItemButtonRendersSampledDigitsViaController")
-    func formalStatusItemButtonRendersSampledDigitsViaController() async {
-        // Real NSStatusItem path — digits must come from controller.refreshTitle
-        // hosting on the button, not a parallel view of precomputed columns.
-        let hosting = NSStatusBarHosting()
-        let controller = SystemMonitorStatusItemController(hosting: hosting)
-        let suite = "test-status-probe-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let preferences = SystemMonitorPreferences(defaults: defaults)
-        preferences.enabled = true
-        var status = preferences.statusItem
-        status.enabled = true
-        status.metrics = [.cpu, .memory, .gpu, .network, .thermal, .disk]
-        preferences.statusItem = status
-        let sampler = FakeSystemMonitorSampler()
-        await sampler.setHoldNextSample(true)
-        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
-        controller.attach(store: store, preferences: preferences)
-        defer {
-            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
-            controller.preferencesChanged()
-        }
-
-        store.replaceSnapshotForTesting(SystemMonitorSnapshot(
-            cpu: 7,
-            gpu: .percent(3),
-            memory: MemoryUsage(
-                totalBytes: 100, usedBytes: 40, compressedBytes: 0, swapUsedBytes: 0
-            ),
-            network: NetworkRate(downBytesPerSecond: 1000, upBytesPerSecond: 100),
-            power: PowerReading(hasInternalBattery: false, battery: nil, thermal: .fair),
-            disk: DiskCapacity(availableBytes: 50_000_000_000, totalBytes: 100_000_000_000)
-        ))
-
-        let button = controller.statusItemButtonForTesting()
-        for _ in 0..<80 {
-            if controller.displayedTitleForTesting().contains("7") { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            button?.layoutSubtreeIfNeeded()
-        }
-        await sampler.releaseSample()
-
-        let title = controller.displayedTitleForTesting()
-        #expect(title.contains("7"), "formal button hosting must show sampled CPU; got \(title)")
-        #expect(title.contains("3"))
-        #expect(title.contains("偏高"))
-        #expect(title.contains("DISK"))
-        #expect(!title.contains("DISK —"), "DISK must show sampled bytes, not dash; got \(title)")
-        #expect(button != nil)
-        #expect(button?.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> } == true)
-        let columns = controller.stackColumnsForTesting()
-        #expect(columns.contains { $0.header == "CPU" && $0.value.contains("7") })
-        #expect(columns.contains { $0.header == "GPU" && $0.value.contains("3") })
-        #expect(columns.contains { $0.header == "TEMP" && $0.value.contains("偏高") })
-        #expect(columns.contains { $0.header == "MEM" && $0.value != "—" })
-        #expect(columns.contains { $0.header == "NET" && $0.value != "—" })
-        #expect(columns.contains { $0.header == "DISK" && $0.value != "—" })
-        // Prefer values from the formal button's hosted rootView (same as displayedTitle).
-        if let button,
-           let hosted = button.subviews.compactMap({ $0 as? NSHostingView<SystemMonitorStatusItemView> }).first
-        {
-            #expect(hosted.rootView.columns.contains { $0.header == "CPU" && $0.value.contains("7") })
-            #expect(hosted.rootView.columns.contains { $0.header == "DISK" && $0.value != "—" })
-        }
+        #expect(title.contains("正常"))
+        #expect(button.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> })
+        let hosted = try #require(
+            button.subviews.compactMap { $0 as? NSHostingView<SystemMonitorStatusItemView> }.first
+        )
+        #expect(hosted.rootView.columns.count == 6)
+        #expect(hosted.rootView.columns.contains { $0.header == "CPU" && $0.value.contains("42") })
+        #expect(hosted.rootView.columns.contains { $0.header == "MEM" && $0.value != "—" })
+        #expect(hosted.rootView.columns.contains { $0.header == "GPU" && $0.value.contains("11") })
+        #expect(hosted.rootView.columns.contains { $0.header == "NET" && $0.value != "—" })
+        #expect(hosted.rootView.columns.contains { $0.header == "DISK" && $0.value != "—" })
+        #expect(hosted.rootView.columns.contains { $0.header == "TEMP" && $0.value == "正常" })
     }
 
     @Test func statusItemVisibleKeepsSamplingWhenMenuClosed() async throws {
@@ -371,67 +331,6 @@ private final class FakeStatusHosting: StatusItemHosting {
     func remove(_ handle: StatusItemHandle) {
         removed += 1
         handles.removeAll { $0 === handle }
-    }
-}
-
-/// Status-item handle whose `buttonWindow` is a real, never-ordered-front NSWindow.
-/// Formal `observeOcclusion` therefore reports occluded=true — unlike FakeStatusHandle.
-@MainActor
-private final class OccludedWindowStatusHandle: StatusItemHandle {
-    let window: NSWindow
-    var title: String = ""
-    var buttonWindow: NSWindow? { window }
-    var autosaveName: String?
-    private var target: AnyObject?
-    private var action: Selector?
-
-    init() {
-        window = NSWindow(
-            contentRect: NSRect(x: -20_000, y: -20_000, width: 8, height: 8),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        // Intentionally not ordered front — occlusionState lacks `.visible`.
-    }
-
-    func setButtonAction(target: AnyObject?, action: Selector?) {
-        self.target = target
-        self.action = action
-    }
-
-    func performClick() {
-        guard let target, let action else { return }
-        _ = target.perform(action)
-    }
-
-    func tearDown() {
-        window.close()
-    }
-}
-
-@MainActor
-private final class OccludedWindowStatusHosting: StatusItemHosting {
-    private(set) var handles: [OccludedWindowStatusHandle] = []
-
-    func make() -> StatusItemHandle {
-        let handle = OccludedWindowStatusHandle()
-        handles.append(handle)
-        return handle
-    }
-
-    func remove(_ handle: StatusItemHandle) {
-        if let occluded = handle as? OccludedWindowStatusHandle {
-            occluded.tearDown()
-        }
-        handles.removeAll { $0 === handle }
-    }
-
-    func tearDown() {
-        handles.forEach { $0.tearDown() }
-        handles.removeAll()
     }
 }
 

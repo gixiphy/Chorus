@@ -340,6 +340,9 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         (handle as? NSStatusItemHandle)?.item.button
     }
 
+    /// Formal status-item handle (NSStatusItemHandle under real hosting).
+    func statusItemHandleForTesting() -> StatusItemHandle? { handle }
+
     /// Test seam: stacked columns currently shown.
     func stackColumnsForTesting() -> [SystemMonitorStatusColumn] {
         guard let preferences else { return [] }

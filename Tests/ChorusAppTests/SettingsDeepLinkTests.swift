@@ -16,7 +16,10 @@ struct SettingsDeepLinkTests {
         )
         state.settingsSelectedTab = .general
         // No SettingsView mounted — onChange cannot rescue a missing pre-write.
+        // settingsTabAtPresentForTesting locks write-before-present; post-return
+        // reads alone would still pass if the write moved after present returns.
         state.openDockSettings()
+        #expect(state.settingsTabAtPresentForTesting == .dock)
         #expect(state.settingsSelectedTab == .dock)
         #expect(state.openDockSettingsRequested == true)
     }
@@ -29,6 +32,7 @@ struct SettingsDeepLinkTests {
         )
         state.settingsSelectedTab = .dock
         state.openSystemMonitorSettings()
+        #expect(state.settingsTabAtPresentForTesting == .systemMonitor)
         #expect(state.settingsSelectedTab == .systemMonitor)
         #expect(state.openSystemMonitorSettingsRequested == true)
     }
@@ -43,6 +47,7 @@ struct SettingsDeepLinkTests {
         // Formal MenuBarExtrasInstaller.install already wired onOpenSystemMonitorSettings.
         // Re-attach with a handmade callback must not be required for this to pass.
         state.systemMonitorStatusItem.openSettingsForTesting()
+        #expect(state.settingsTabAtPresentForTesting == .systemMonitor)
         #expect(state.settingsSelectedTab == .systemMonitor)
         #expect(state.openSystemMonitorSettingsRequested == true)
     }
@@ -54,21 +59,10 @@ struct SettingsDeepLinkTests {
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         state.settingsSelectedTab = .general
-        // --instance makes AppState pass isPrimaryInstance:false; re-install through
-        // the formal MenuBarExtrasInstaller as primary. Callbacks are AppState deep
-        // links — if install() drops onOpenDockSettings, the menu action is a no-op.
-        state.menuBarExtrasInstaller.install(
-            store: state.systemMonitor,
-            preferences: state.systemMonitorPreferences,
-            peerProvider: nil,
-            dockCoordinator: state.dockCoordinator,
-            isPrimaryInstance: true,
-            onOpenDockSettings: { state.openDockSettings() },
-            onOpenSystemMonitorSettings: { state.openSystemMonitorSettings() },
-            onRediscover: {},
-            clockPreferences: state.menuBarClockPreferences,
-            onOpenGeneralSettings: { state.openGeneralSettings() }
-        )
+        // --instance installs as non-primary; promote without re-calling installer or
+        // covering AppState's onOpenDockSettings. Empty AppState wiring → menu no-op.
+        state.dockCoordinator.isPrimaryInstance = true
+        state.touchBarStatusItem.setPrimaryInstanceForTesting(true)
         var settings = state.dockCoordinator.settings
         settings.touchBarEnabled = true
         state.dockCoordinator.applySettings(settings)
@@ -79,6 +73,7 @@ struct SettingsDeepLinkTests {
         let menu = try #require(hosting.handles.first?.menu)
         let item = try #require(menu.items.first { $0.title == "Dock 設定…" })
         state.touchBarStatusItem.perform(item.action!, with: item)
+        #expect(state.settingsTabAtPresentForTesting == .dock)
         #expect(state.settingsSelectedTab == .dock)
         #expect(state.openDockSettingsRequested == true)
     }

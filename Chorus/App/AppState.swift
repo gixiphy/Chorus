@@ -74,6 +74,8 @@ final class AppState {
     var openSystemMonitorSettingsRequested = false
     /// Formal settings TabView selection — deep links write here before showSettingsWindow.
     var settingsSelectedTab: SettingsTab = .general
+    /// Tab observed at the moment `presentSettingsWindow()` starts — write-after-present fails tests.
+    private(set) var settingsTabAtPresentForTesting: SettingsTab?
 
     /// Open Settings and select the Dock tab (Touch Bar menu, Dock entry points).
     func openDockSettings() {
@@ -97,6 +99,8 @@ final class AppState {
     }
 
     private func presentSettingsWindow() {
+        // Capture before any showSettingsWindow side effect — tests lock write-before-present.
+        settingsTabAtPresentForTesting = settingsSelectedTab
         NSApp.activate(ignoringOtherApps: true)
         if #available(macOS 14.0, *) {
             NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)

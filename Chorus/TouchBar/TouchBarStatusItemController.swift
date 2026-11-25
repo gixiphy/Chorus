@@ -40,6 +40,12 @@ final class TouchBarStatusItemController: NSObject, NSMenuDelegate {
         reevaluate()
     }
 
+    /// Test seam: promote primary without replacing AppState's installer callback.
+    func setPrimaryInstanceForTesting(_ isPrimary: Bool) {
+        isPrimaryInstance = isPrimary
+        reevaluate()
+    }
+
     func refreshMenu() {
         guard let handle else { return }
         configureMenu(handle)
