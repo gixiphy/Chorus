@@ -159,15 +159,44 @@ struct SystemMonitorSettingsEffectTests {
     func intervalShownInFooter() async {
         let (preferences, suite) = makePreferences(metrics: [.cpu])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        var configuration = preferences.configuration
-        configuration.interval = .five
-        preferences.configuration = configuration
         let store = SystemMonitorStore(
             preferences: preferences,
             sampler: FakeSystemMonitorSampler()
         )
+
+        // Read the formal footer field's stringValue — not preference,
+        // not an explicit accessibilityLabel/Value, not a probe token.
+        // Hardcoding FooterIntervalTextField(seconds: 2) must fail here.
+        let five = await footerIntervalDisplayedText(
+            store: store,
+            preferences: preferences,
+            interval: .five
+        )
+        #expect(five.present)
+        #expect(five.text == "每 5 秒更新")
+        #expect(five.text != "每 2 秒更新")
+
+        let one = await footerIntervalDisplayedText(
+            store: store,
+            preferences: preferences,
+            interval: .one
+        )
+        #expect(one.present)
+        #expect(one.text == "每 1 秒更新")
+        #expect(one.text != "每 5 秒更新")
+        #expect(one.text != "每 2 秒更新")
+    }
+
+    /// Host a popover for `interval` and read the footer NSTextField stringValue.
+    private func footerIntervalDisplayedText(
+        store: SystemMonitorStore,
+        preferences: SystemMonitorPreferences,
+        interval: SystemMonitorInterval
+    ) async -> (text: String?, present: Bool) {
+        var configuration = preferences.configuration
+        configuration.interval = interval
+        preferences.configuration = configuration
         let sink = ChorusRenderProbeSink()
-        let footerReader = FooterIntervalReader()
         let root = SystemMonitorPopoverRoot(
             store: store,
             preferences: preferences,
@@ -175,12 +204,7 @@ struct SystemMonitorSettingsEffectTests {
             onOpenSettings: {}
         )
         let hosting = NSHostingView(
-            rootView: ChorusRenderProbeHost(
-                sink: sink,
-                content: root.onPreferenceChange(
-                    SystemMonitorDetailView.FooterIntervalPreferenceKey.self
-                ) { footerReader.value = $0 }
-            )
+            rootView: ChorusRenderProbeHost(sink: sink, content: root)
         )
         let window = AccessibilityRenderProbe.attachToWindow(
             hosting,
@@ -188,78 +212,39 @@ struct SystemMonitorSettingsEffectTests {
         )
         defer { window.close() }
 
-        // Preference is published by the formal footer Text — a probe left outside a
-        // shadowed `let updateIntervalSeconds = 2` Text scope still says 5s/1s.
-        let fiveText = await waitForFooterInterval(
-            reader: footerReader,
-            sink: sink,
-            hosting: hosting,
-            expected: "每 5 秒更新"
-        )
-        #expect(sink.tokens.contains("monitor-footer-present"))
-        #expect(fiveText == "每 5 秒更新")
-        #expect(footerReader.value == "每 5 秒更新")
-
-        configuration.interval = .one
-        preferences.configuration = configuration
-        sink.reset()
-        footerReader.value = ""
-        let oneRoot = SystemMonitorPopoverRoot(
-            store: store,
-            preferences: preferences,
-            peerProvider: nil,
-            onOpenSettings: {}
-        )
-        hosting.rootView = ChorusRenderProbeHost(
-            sink: sink,
-            content: oneRoot.onPreferenceChange(
-                SystemMonitorDetailView.FooterIntervalPreferenceKey.self
-            ) { footerReader.value = $0 }
-        )
-        hosting.layoutSubtreeIfNeeded()
-        let oneText = await waitForFooterInterval(
-            reader: footerReader,
-            sink: sink,
-            hosting: hosting,
-            expected: "每 1 秒更新"
-        )
-        #expect(oneText == "每 1 秒更新")
-        #expect(footerReader.value == "每 1 秒更新")
-        #expect(oneText != "每 5 秒更新")
-        #expect(oneText != "每 2 秒更新")
-        #expect(footerReader.value != "每 2 秒更新")
+        let expected = SystemMonitorDetailView.footerIntervalText(seconds: interval.rawValue)
+        let text = await waitForDisplayedFooterInterval(hosting: hosting, expected: expected)
+        return (text, sink.tokens.contains("monitor-footer-present"))
     }
 
-    @MainActor
-    private final class FooterIntervalReader {
-        var value: String = ""
-    }
-
-    private func waitForFooterInterval(
-        reader: FooterIntervalReader,
-        sink: ChorusRenderProbeSink,
+    private func waitForDisplayedFooterInterval(
         hosting: NSView,
         expected: String
     ) async -> String? {
         for _ in 0..<120 {
-            if reader.value == expected { return reader.value }
-            let ax = AccessibilityRenderProbe.value(
+            // Prefer AppKit stringValue — the formal drawn footer text.
+            let fields = AccessibilityRenderProbe.textFieldStrings(in: hosting)
+            if let hit = fields.first(where: { $0 == expected }) {
+                return hit
+            }
+            if let drawn = AccessibilityRenderProbe.displayedString(
                 forIdentifier: "monitor-footer-interval",
                 in: hosting
-            )
-            if ax == expected { return ax }
-            if sink.tokens.contains("monitor-footer-interval:\(expected)"),
-               reader.value == expected
-            {
-                return reader.value
+            ), drawn == expected {
+                return drawn
             }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
             hosting.layoutSubtreeIfNeeded()
         }
-        if reader.value == expected { return reader.value }
-        return AccessibilityRenderProbe.value(forIdentifier: "monitor-footer-interval", in: hosting)
-            ?? (reader.value.isEmpty ? nil : reader.value)
+        let fields = AccessibilityRenderProbe.textFieldStrings(in: hosting)
+        if let hit = fields.first(where: { $0.contains("秒更新") }) {
+            return hit
+        }
+        return AccessibilityRenderProbe.displayedString(
+            forIdentifier: "monitor-footer-interval",
+            in: hosting
+        )
     }
 
     @Test("desktopWidgetToggle")

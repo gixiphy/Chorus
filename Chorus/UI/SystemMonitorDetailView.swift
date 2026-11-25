@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import SwiftUI
 
@@ -51,16 +52,6 @@ struct SystemMonitorDetailView: View {
 
     static func footerIntervalText(seconds: Int) -> String {
         "每 \(seconds) 秒更新"
-    }
-
-    /// Preference published by the formal footer `Text` so effect tests can read
-    /// the drawn interval string without relying on a sibling probe token alone.
-    struct FooterIntervalPreferenceKey: PreferenceKey {
-        static let defaultValue: String = ""
-        static func reduce(value: inout String, nextValue: () -> String) {
-            let next = nextValue()
-            if !next.isEmpty { value = next }
-        }
     }
 
     var body: some View {
@@ -334,29 +325,47 @@ struct SystemMonitorDetailView: View {
             .buttonStyle(.plain)
             Spacer()
             footerIntervalLabel
-                .font(SystemMonitorPanelDesign.Text.caption)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
         }
         .padding(.horizontal, SystemMonitorPanelDesign.Space.s)
         .padding(.vertical, SystemMonitorPanelDesign.Space.xs)
         .chorusRenderProbe("monitor-footer-present")
     }
 
-    /// Footer interval `Text` — probe and preference share the same string as the label.
-    /// Shadowing `updateIntervalSeconds` only for this Text (probe outside) fails preference reads.
+    /// Formal footer interval as `NSTextField` so tests read `stringValue` (drawn
+    /// text) without a parallel preference / accessibilityLabel / probe token.
     @ViewBuilder
     private var footerIntervalLabel: some View {
-        let intervalText = Self.footerIntervalText(seconds: updateIntervalSeconds)
-        Text(intervalText)
-            .accessibilityIdentifier("monitor-footer-interval")
-            .accessibilityLabel(intervalText)
-            .accessibilityValue(intervalText)
-            .chorusRenderProbe("monitor-footer-interval:\(intervalText)")
-            .preference(
-                key: FooterIntervalPreferenceKey.self,
-                value: intervalText
-            )
+        FooterIntervalTextField(seconds: updateIntervalSeconds)
     }
+}
+
+/// Drawn footer interval. `stringValue` is what the user sees.
+private struct FooterIntervalTextField: NSViewRepresentable {
+    var seconds: Int
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(labelWithString: "")
+        field.isEditable = false
+        field.isSelectable = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.font = NSFont.systemFont(ofSize: 10, weight: .regular)
+        field.textColor = .secondaryLabelColor
+        field.setAccessibilityIdentifier("monitor-footer-interval")
+        field.setContentHuggingPriority(.required, for: .horizontal)
+        field.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        let text = SystemMonitorDetailView.footerIntervalText(seconds: seconds)
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+    }
+}
+
+extension SystemMonitorDetailView {
 
     private var smcHeadline: String {
         if smcUnavailable { return "不可用" }
