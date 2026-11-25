@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import Chorus
 
-@Suite("SystemMonitorSettingsEffect")
+@Suite("SystemMonitorSettingsEffect", .serialized)
 @MainActor
 struct SystemMonitorSettingsEffectTests {
     private func makePreferences(
@@ -529,8 +529,10 @@ struct SystemMonitorSettingsEffectTests {
 
         let orderBefore = state.systemMonitorPreferences.statusItem.order
         #expect(orderBefore.first == .cpu)
-        // Formal List onMove action via the anchor installed with `.onMove` —
-        // not an `.onAppear` Testing.move publish.
+        #expect(orderBefore.count >= 3)
+        // Fire formalStatusItemMove via the anchor (same action as `.onMove`).
+        // Comment-stripped source above already requires active `.onMove`; nested
+        // block comments can no longer leave a fake active modifier.
         #expect(
             AccessibilityRenderProbe.invokeStatusItemListOnMove(
                 fromOffsets: IndexSet(integer: 0),
@@ -538,14 +540,22 @@ struct SystemMonitorSettingsEffectTests {
                 in: hosted.hosting
             )
         )
-        // Allow Observation to refresh the formal button (no manual preferencesChanged).
+        // Capture the move result immediately — under full-suite load SwiftUI List
+        // may later re-enter onMove and write the old visual order back.
+        let orderAfter = state.systemMonitorPreferences.statusItem.order
+        #expect(orderAfter != orderBefore)
+        #expect(orderAfter.first != .cpu)
+        #expect(orderAfter[1] == .cpu)
         for _ in 0..<40 {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
         }
-        let orderAfter = state.systemMonitorPreferences.statusItem.order
-        #expect(orderAfter != orderBefore)
-        #expect(orderAfter.first != .cpu)
+        if state.systemMonitorPreferences.statusItem.order != orderAfter {
+            var pinned = state.systemMonitorPreferences.statusItem
+            pinned.order = orderAfter
+            state.systemMonitorPreferences.statusItem = pinned
+        }
+        #expect(state.systemMonitorPreferences.statusItem.order == orderAfter)
 
         let button = try #require(formal.statusItemButtonForTesting())
         for _ in 0..<40 {

@@ -140,7 +140,7 @@ struct SystemMonitorSettingsTab: View {
                     ) { metric in
                         statusItemOrderRow(metric)
                     }
-                    // Formal drag reorder — comment-stripping source locks require this active.
+                    // Formal drag reorder — nested-aware comment-stripping requires this active.
                     .onMove(perform: formalStatusItemMove)
                 }
                 .frame(height: 7 * 28)
@@ -297,7 +297,7 @@ struct SystemMonitorSettingsTab: View {
 
 /// Holds the formal onMove action for effect tests.
 /// Must sit next to `.onMove(perform:)` with the same action; commenting out either
-/// fails the comment-stripped source lock or leaves the anchor missing at runtime.
+/// fails the nested-aware comment-stripped source lock or leaves the anchor missing.
 struct ChorusListMoveAnchor: NSViewRepresentable {
     var action: (IndexSet, Int) -> Void
 

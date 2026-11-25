@@ -113,13 +113,22 @@ final class ControllableTicker: @unchecked Sendable {
 }
 
 /// Honors sleep Duration against a MutableClock — releasing early cannot skip a 5s tick.
+/// Also records every Duration passed to `sleep` so tests can lock the warmup
+/// follow-up to 1s (clock-interval alone can be faked by advancing between hooks).
 final class ClockBoundTicker: @unchecked Sendable {
     private let clock: MutableClock
     private let lock = NSLock()
     private var waiters: [(deadline: Double, continuation: CheckedContinuation<Void, Error>)] = []
+    private var _sleepSeconds: [Double] = []
 
     init(clock: MutableClock) {
         self.clock = clock
+    }
+
+    /// Seconds actually passed to `sleep(_:)` — not fake-clock deltas between samples.
+    var recordedSleepSeconds: [Double] {
+        lock.lock(); defer { lock.unlock() }
+        return _sleepSeconds
     }
 
     func sleep(_ duration: Duration) async throws {
@@ -129,6 +138,8 @@ final class ClockBoundTicker: @unchecked Sendable {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 lock.lock()
+                // Record Duration here (sync context) — not the fake-clock gap.
+                _sleepSeconds.append(seconds)
                 if Task.isCancelled {
                     lock.unlock()
                     continuation.resume(throwing: CancellationError())
@@ -444,8 +455,15 @@ struct SystemMonitorStoreTests {
 
         let times = coreSampleTimes.snapshot()
         #expect(times.count >= 2)
-        // First core sample → next fast sample must be the 1s warmup follow-up
-        // (0.5s or a full 5s tick must fail).
+        // Lock the Duration passed to sleep — not only fake-clock gaps between
+        // reader hooks (advancing 0.25s before a 0.5s sleep can invent a 0.75
+        // interval). 0.5s or a full 5s tick must fail this.
+        let sleeps = ticker.recordedSleepSeconds
+        #expect(
+            sleeps.contains { abs($0 - 1.0) < 1e-9 },
+            "warmup follow-up must sleep exactly 1s; recorded \(sleeps)"
+        )
+        #expect(!sleeps.contains { abs($0 - 0.5) < 1e-9 })
         let interval = times[1] - times[0]
         #expect(abs(interval - 1.0) < 0.3)
         #expect(interval > 0.7)

@@ -182,6 +182,29 @@ enum AccessibilityRenderProbe {
         return match
     }
 
+    /// Like `frame(forIdentifier:in:)`, but in the host's **visible** (frame-local)
+    /// coordinates: subtracts `root.bounds.origin` so shifting the formal hosting
+    /// bounds origin by 320pt pushes content past the 320 viewport and fails.
+    static func visibleFrame(forIdentifier id: String, in root: NSView) -> CGRect? {
+        guard let boundsFrame = frame(forIdentifier: id, in: root) else { return nil }
+        return visibleFrame(boundsFrame, in: root)
+    }
+
+    /// Like `frame(labeled:in:)`, in visible/frame-local coordinates.
+    static func visibleFrame(labeled name: String, in root: NSView) -> CGRect? {
+        guard let boundsFrame = frame(labeled: name, in: root) else { return nil }
+        return visibleFrame(boundsFrame, in: root)
+    }
+
+    static func visibleFrame(_ boundsFrame: CGRect, in root: NSView) -> CGRect {
+        CGRect(
+            x: boundsFrame.minX - root.bounds.origin.x,
+            y: boundsFrame.minY - root.bounds.origin.y,
+            width: boundsFrame.width,
+            height: boundsFrame.height
+        )
+    }
+
     private static func frameInRoot(_ element: Any, root: NSView) -> CGRect? {
         if let view = element as? NSView {
             return view.convert(view.bounds, to: root)
@@ -328,8 +351,10 @@ enum AccessibilityRenderProbe {
         }
     }
 
-    /// Invoke the formal List `.onMove` action held by `ChorusListMoveAnchor`.
-    /// Returns false when the anchor is missing (onMove modifier removed).
+    /// Invoke the formal List reorder action held by `ChorusListMoveAnchor`.
+    /// Source locks (comment-stripped `.onMove(perform: formalStatusItemMove)`) require
+    /// the List modifier to stay active; nested `/* … /* … */ … */` cannot hide a
+    /// commented-out `.onMove` while leaving this anchor to paper over it.
     @discardableResult
     static func invokeStatusItemListOnMove(
         fromOffsets: IndexSet,

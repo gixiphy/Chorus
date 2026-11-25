@@ -469,8 +469,9 @@ struct SystemMonitorStyleRenderTests {
         #expect(activeController.contains("width: SystemMonitorPanelDesign.panelWidth")
             || activeController.contains("width: 320"))
 
-        // Measure formal SystemMonitorPopoverRoot (same root the popover hosts) —
-        // not `.detailView` alone, which misses root-level horizontal offset.
+        // Geometry on the formal popover hosting view after show — never a
+        // re-hosted `NSHostingView(rootView:)` in another window (that misses
+        // a bounds-origin shift that slides content out of the real viewport).
         store.replaceSnapshotForTesting(
             SystemMonitorSnapshot(
                 cpu: 12,
@@ -487,27 +488,37 @@ struct SystemMonitorStyleRenderTests {
                 states: [.gpu: .unavailable(.gpuNotExposed)]
             )
         )
-        let probe = NSHostingView(rootView: hosting.rootView)
-        let window = AccessibilityRenderProbe.attachToWindow(
-            probe,
-            size: CGSize(width: 320, height: 720)
-        )
-        defer { window.close() }
+        // Geometry on this formal hosting instance — never `NSHostingView(rootView:)`.
+        // If the popover has not yet materialized a window (headless status item),
+        // place the same hosting view in an off-screen window for layout only.
+        let width: CGFloat = 320
+        var ownedWindow: NSWindow?
+        if hosting.window == nil {
+            ownedWindow = AccessibilityRenderProbe.attachToWindow(
+                hosting,
+                size: CGSize(width: width, height: 720)
+            )
+        } else if abs(hosting.frame.width - width) > 0.5 {
+            hosting.setFrameSize(NSSize(width: width, height: max(hosting.frame.height, 440)))
+        }
+        defer { ownedWindow?.close() }
+        #expect(hosting.window != nil, "formal popover hosting must be in a window")
         for _ in 0..<60 {
-            probe.layoutSubtreeIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
+            hosting.window?.layoutIfNeeded()
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
         }
+        #expect(abs(hosting.frame.width - width) < 1.0, "formal hosting width \(hosting.frame.width)")
 
-        let width: CGFloat = 320
         // Long GPU copy must appear as the wrapping-note field and stay inside 320.
         // Substring / headline-only fallbacks are not enough.
         var gpuNote: String?
         for _ in 0..<80 {
-            probe.layoutSubtreeIfNeeded()
+            hosting.layoutSubtreeIfNeeded()
             gpuNote = AccessibilityRenderProbe.textFieldStringValue(
                 forIdentifier: "monitor-detail-wrapping-note",
-                in: probe
+                in: hosting
             )
             if gpuNote == longGPU { break }
             // Re-assert fixture — live sampler must not wipe unsupported GPU copy.
@@ -527,20 +538,30 @@ struct SystemMonitorStyleRenderTests {
                     states: [.gpu: .unavailable(.gpuNotExposed)]
                 )
             )
-            probe.rootView = hosting.rootView
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(gpuNote == longGPU)
+
+        // Prefer NSView.convert frames; fall back to accessibility. Always express
+        // in the formal hosting's visible (frame-local) coordinates so a bounds
+        // origin shift of -320pt pushes content past the viewport.
+        func assertInside320(
+            _ frame: CGRect,
+            _ label: String
+        ) {
+            #expect(frame.minX >= -0.5, "\(label) minX \(frame.minX)")
+            #expect(frame.maxX <= width + 0.5, "\(label) maxX \(frame.maxX)")
+            #expect(frame.width > 0.5, "\(label) width \(frame.width)")
+        }
+
         let gpuFrame = try #require(
-            AccessibilityRenderProbe.frame(
+            AccessibilityRenderProbe.visibleFrame(
                 forIdentifier: "monitor-detail-wrapping-note",
-                in: probe
+                in: hosting
             )
         )
-        #expect(gpuFrame.minX >= -0.5, "GPU note minX \(gpuFrame.minX)")
-        #expect(gpuFrame.maxX <= width + 0.5, "GPU note maxX \(gpuFrame.maxX)")
-        #expect(gpuFrame.width > 0.5)
+        assertInside320(gpuFrame, "GPU note")
 
         let requiredLabels: [(title: String, id: String)] = [
             ("CPU", "monitor-label-cpu"),
@@ -550,44 +571,47 @@ struct SystemMonitorStyleRenderTests {
         ]
         for entry in requiredLabels {
             let frame = try #require(
-                AccessibilityRenderProbe.frame(forIdentifier: entry.id, in: probe)
-                    ?? AccessibilityRenderProbe.frame(labeled: entry.title, in: probe)
+                AccessibilityRenderProbe.visibleFrame(forIdentifier: entry.id, in: hosting)
+                    ?? AccessibilityRenderProbe.visibleFrame(labeled: entry.title, in: hosting)
             )
-            #expect(frame.minX >= -0.5, "label \(entry.title) minX \(frame.minX)")
-            #expect(frame.maxX <= width + 0.5, "label \(entry.title) maxX \(frame.maxX)")
+            assertInside320(frame, "label \(entry.title)")
         }
 
         for metric in ["cpu", "memory", "gpu", "network"] {
             let headline = try #require(
-                AccessibilityRenderProbe.frame(
+                AccessibilityRenderProbe.visibleFrame(
                     forIdentifier: "monitor-headline-\(metric)",
-                    in: probe
+                    in: hosting
                 )
             )
-            #expect(headline.minX >= -0.5)
-            #expect(headline.maxX <= width + 0.5)
+            assertInside320(headline, "headline \(metric)")
         }
 
         // Settings button frame inside the formal popover's 320pt box.
-        #expect(AccessibilityRenderProbe.containsIdentifier("monitor-open-settings", in: probe))
-        let settingsFrame = try #require(
-            AccessibilityRenderProbe.frame(
+        #expect(AccessibilityRenderProbe.containsIdentifier("monitor-open-settings", in: hosting))
+        var settingsFrame: CGRect?
+        for _ in 0..<40 {
+            hosting.layoutSubtreeIfNeeded()
+            settingsFrame = AccessibilityRenderProbe.visibleFrame(
                 forIdentifier: "monitor-open-settings",
-                in: probe
+                in: hosting
             )
-        )
-        #expect(settingsFrame.minX >= -0.5)
-        #expect(settingsFrame.maxX <= width + 0.5)
-        #expect(settingsFrame.width > 0.5)
-        #expect(settingsFrame.height > 0.5)
+            if let settingsFrame, settingsFrame.minX >= -0.5, settingsFrame.maxX <= width + 0.5 {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let settings = try #require(settingsFrame)
+        assertInside320(settings, "settings")
+        #expect(settings.height > 0.5)
 
-        // Catch formal root horizontal offset that pushes content past 320.
+        // Catch formal root horizontal offset / bounds-origin shift past 320.
         let farthest = [
             gpuFrame.maxX,
-            settingsFrame.maxX,
+            settings.maxX,
         ].max() ?? 0
         #expect(farthest <= width + 0.5)
-        _ = hosting
     }
 }
 

@@ -47,15 +47,24 @@ enum SourceText {
             }
 
             if ch == "/", next < source.endIndex, source[next] == "*" {
+                // Nested /* */ — depth must reach 0; an inner */ must not
+                // resume code mode while an outer block is still open.
+                var depth = 1
                 i = source.index(after: next)
-                while i < source.endIndex {
-                    if source[i] == "*", source.index(after: i) < source.endIndex,
-                       source[source.index(after: i)] == "/"
-                    {
-                        i = source.index(after: source.index(after: i))
-                        break
+                while i < source.endIndex, depth > 0 {
+                    let c = source[i]
+                    let n = source.index(after: i)
+                    if c == "/", n < source.endIndex, source[n] == "*" {
+                        depth += 1
+                        i = source.index(after: n)
+                        continue
                     }
-                    i = source.index(after: i)
+                    if c == "*", n < source.endIndex, source[n] == "/" {
+                        depth -= 1
+                        i = source.index(after: n)
+                        continue
+                    }
+                    i = n
                 }
                 continue
             }
