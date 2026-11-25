@@ -62,7 +62,8 @@ struct DockOverlaySettingsSection: View {
     @State private var recorder = DockOverlayChordRecorder()
     @State private var validationMessage: String?
     @State private var isRecording = false
-    @State private var accessibilityTrusted = AXIsProcessTrusted()
+    /// Initial value must honor the test override — do not call `AXIsProcessTrusted()` here.
+    @State private var accessibilityTrusted = DockOverlaySettingsTesting.resolvedAccessibilityTrusted()
     /// Last policy decision from `refreshPermissionState` — must not be discarded.
     @State private var permissionDecision: DockOverlayPermissionDecision?
 
@@ -358,9 +359,8 @@ struct DockOverlaySettingsSection: View {
     }
 
     private func refreshPermissionState() {
-        // Tests may force unauthorized without reading this Mac's real AX state.
-        accessibilityTrusted =
-            DockOverlaySettingsTesting.accessibilityTrustedOverride ?? AXIsProcessTrusted()
+        // Same resolver as `@State` init — override first; production still reads real AX.
+        accessibilityTrusted = DockOverlaySettingsTesting.resolvedAccessibilityTrusted()
         // Keep and apply the policy result — AX alone is not enough for media/fn guidance.
         let decision = DockOverlayPermissionPolicy.decide(
             route: appState.settings.dock.overlayKeyRoute,
@@ -464,10 +464,21 @@ enum DockOverlaySettingsTesting {
     static var recheckPermissions: (() -> Void)?
     /// Optional stand-in so tests can assert the input-monitoring button action without TCC.
     static var openInputMonitoring: (() -> Void)?
-    /// When set, `refreshPermissionState` uses this instead of `AXIsProcessTrusted()`.
+    /// When set, `resolvedAccessibilityTrusted()` returns this instead of calling AX.
     static var accessibilityTrustedOverride: Bool?
+    /// Counts real `AXIsProcessTrusted()` reads via the resolver (for construction tests).
+    static var realAccessibilityReadCount = 0
     static var openInputMonitoringCount = 0
     static var openAccessibilitySettingsCount = 0
     static var recheckPermissionCount = 0
     static var lastPermissionDecision: DockOverlayPermissionDecision?
+
+    /// Prefer the test override; only touch this Mac's AX when no override is set.
+    static func resolvedAccessibilityTrusted() -> Bool {
+        if let accessibilityTrustedOverride {
+            return accessibilityTrustedOverride
+        }
+        realAccessibilityReadCount += 1
+        return AXIsProcessTrusted()
+    }
 }

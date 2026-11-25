@@ -194,9 +194,13 @@ struct DockOverlaySettingsSectionTests {
 
     @Test("defaultFnTriggerShowsAccessibilityGuidanceWithoutMediaRoute")
     func defaultFnTriggerShowsAccessibilityGuidanceWithoutMediaRoute() async {
-        // Force unauthorized — must not accept this Mac's real AX grant as a pass.
+        // Force unauthorized before any view init — construction must not read this Mac's AX.
         DockOverlaySettingsTesting.accessibilityTrustedOverride = false
-        defer { DockOverlaySettingsTesting.accessibilityTrustedOverride = nil }
+        DockOverlaySettingsTesting.realAccessibilityReadCount = 0
+        defer {
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+            DockOverlaySettingsTesting.realAccessibilityReadCount = 0
+        }
         let harness = hostOverlaySection()
         defer { harness.window.close() }
         var dock = harness.state.settings.dock
@@ -215,6 +219,8 @@ struct DockOverlaySettingsSectionTests {
         #expect(harness.sink.tokens.contains("dock-overlay-permission:need-accessibility"))
         #expect(harness.sink.tokens.contains("dock-overlay-open-accessibility"))
         #expect(harness.sink.tokens.contains("dock-overlay-permission-recheck"))
+        // @State init and refresh must use the override — zero real AX reads in this test.
+        #expect(DockOverlaySettingsTesting.realAccessibilityReadCount == 0)
     }
 
     @Test("mediaRouteWithoutPermissionShowsAccessibilityGuidance")
@@ -402,28 +408,36 @@ struct DockOverlaySettingsSectionTests {
         // Formal button must write policy into the screen path — empty action leaves this nil.
         let decision = try #require(DockOverlaySettingsTesting.lastPermissionDecision)
         #expect(decision.missing.contains(.inputMonitoring))
+        // Recheck must not open input monitoring — opener stays 0 until the dedicated button.
+        #expect(DockOverlaySettingsTesting.openInputMonitoringCount == 0)
+        #expect(!openedInputMonitoring)
 
-        let inputBefore = DockOverlaySettingsTesting.openInputMonitoringCount
         for _ in 0..<40 {
             if openedInputMonitoring,
-               DockOverlaySettingsTesting.openInputMonitoringCount > inputBefore
+               DockOverlaySettingsTesting.openInputMonitoringCount == 1
             {
                 break
             }
-            _ = AccessibilityRenderProbe.pressControl(
-                identifier: "dock-overlay-open-input-monitoring",
-                in: hosting
-            )
-            _ = AccessibilityRenderProbe.pressButton(
-                titleContaining: "打開輸入監控設定",
-                in: hosting
-            )
-            await Task.yield()
+            // Press at most one control per turn — both helpers can hit the same NSButton.
+            if DockOverlaySettingsTesting.openInputMonitoringCount == 0 {
+                let pressed =
+                    AccessibilityRenderProbe.pressControl(
+                        identifier: "dock-overlay-open-input-monitoring",
+                        in: hosting
+                    )
+                    || AccessibilityRenderProbe.pressButton(
+                        titleContaining: "打開輸入監控設定",
+                        in: hosting
+                    )
+                if !pressed {
+                    await Task.yield()
+                }
+            }
             try? await Task.sleep(for: .milliseconds(15))
             hosting.layoutSubtreeIfNeeded()
         }
         try #require(openedInputMonitoring)
-        try #require(DockOverlaySettingsTesting.openInputMonitoringCount > inputBefore)
+        try #require(DockOverlaySettingsTesting.openInputMonitoringCount == 1)
         #expect(sink.tokens.contains("dock-overlay-tap-creation-failed"))
     }
 

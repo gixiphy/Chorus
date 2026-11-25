@@ -163,7 +163,11 @@ struct DockSettingsEffectTests {
 
         for _ in 0..<80 {
             if DockShortcutsToggleTesting.set != nil,
-               sink.tokens.contains("dock-shortcuts-fn-note:\(DockSettingsView.shortcutsFnNote)")
+               sink.tokens.contains("dock-shortcuts-fn-note-present"),
+               AccessibilityRenderProbe.textFieldStringValue(
+                   forIdentifier: "dock-shortcuts-fn-note",
+                   in: hosting
+               ) != nil
             {
                 break
             }
@@ -176,11 +180,15 @@ struct DockSettingsEffectTests {
         #expect(sink.tokens.contains("dock-modifier-symbol-option:⌥ Option"))
         #expect(sink.tokens.contains("dock-modifier-symbol-command:⌘ Command"))
         #expect(sink.tokens.contains("dock-modifier-symbol-shift:⇧ Shift"))
-        // Probe must embed the formal Text's own copy — a freestanding "🌐 fn" literal fails.
-        #expect(
-            sink.tokens.contains("dock-shortcuts-fn-note:\(DockSettingsView.shortcutsFnNote)")
+        // Read the formal NSTextField's stringValue — not shortcutsFnNote / AX label / shared probe.
+        let drawnFnNote = try #require(
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "dock-shortcuts-fn-note",
+                in: hosting
+            )
         )
-        #expect(DockSettingsView.shortcutsFnNote.contains("🌐 fn"))
+        #expect(drawnFnNote.contains("🌐 fn"))
+        #expect(sink.tokens.contains("dock-shortcuts-fn-note-present"))
         #expect(state.settings.dock.shortcutsEnabled == false)
 
         let setToggle = try #require(DockShortcutsToggleTesting.set)
@@ -342,6 +350,104 @@ struct DockSettingsEffectTests {
                 || state.dockCoordinator.shortcutStatusLine.contains("已註冊")
         )
         center.unregisterClient(signature: DockShortcutController.signature)
+    }
+
+    @Test(
+        "singleModifierToggleOnlyFlipsOwnBinding",
+        arguments: [
+            DockModifierPickerKey.option,
+            DockModifierPickerKey.command,
+            DockModifierPickerKey.shift,
+        ]
+    )
+    func singleModifierToggleOnlyFlipsOwnBinding(_ key: DockModifierPickerKey) async throws {
+        // Option / Command / Shift each have their own Toggle Binding — wiring Command to
+        // Option must fail the Command case. Control is covered in modifierPairAppliesImmediatelyWhenValid.
+        let state = AppState()
+        var dock = state.settings.dock
+        dock.shortcutsEnabled = true
+        dock.shortcutModifiers = .controlOption
+        state.settings.dock = dock
+
+        let sink = ChorusRenderProbeSink()
+        let hosting = NSHostingView(
+            rootView: FormalDockSettingsProbeHost(sink: sink, state: state)
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 520, height: 720)
+        )
+        defer { window.close() }
+
+        for _ in 0..<40 where DockModifierToggleTesting.readDraft == nil
+            || DockModifierToggleTesting.setOption == nil
+            || DockModifierToggleTesting.setCommand == nil
+            || DockModifierToggleTesting.setShift == nil
+        {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        let readDraft = try #require(DockModifierToggleTesting.readDraft)
+        let before = readDraft()
+        #expect(before.control == true)
+        #expect(before.option == true)
+        #expect(before.command == false)
+        #expect(before.shift == false)
+
+        let set: (Bool) -> Void
+        let target: Bool
+        switch key {
+        case .control:
+            set = try #require(DockModifierToggleTesting.setControl)
+            target = false
+        case .option:
+            set = try #require(DockModifierToggleTesting.setOption)
+            target = false
+        case .command:
+            set = try #require(DockModifierToggleTesting.setCommand)
+            target = true
+        case .shift:
+            set = try #require(DockModifierToggleTesting.setShift)
+            target = true
+        }
+        set(target)
+        for _ in 0..<40 {
+            let draft = readDraft()
+            let matched: Bool = switch key {
+            case .control: draft.control == target
+            case .option: draft.option == target
+            case .command: draft.command == target
+            case .shift: draft.shift == target
+            }
+            if matched { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        let after = readDraft()
+        switch key {
+        case .control:
+            #expect(after.control == target)
+            #expect(after.option == before.option)
+            #expect(after.command == before.command)
+            #expect(after.shift == before.shift)
+        case .option:
+            #expect(after.option == target)
+            #expect(after.control == before.control)
+            #expect(after.command == before.command)
+            #expect(after.shift == before.shift)
+        case .command:
+            #expect(after.command == target)
+            #expect(after.control == before.control)
+            #expect(after.option == before.option)
+            #expect(after.shift == before.shift)
+        case .shift:
+            #expect(after.shift == target)
+            #expect(after.control == before.control)
+            #expect(after.option == before.option)
+            #expect(after.command == before.command)
+        }
     }
 
     @Test("invalidModifierCountKeepsPreviousPair")

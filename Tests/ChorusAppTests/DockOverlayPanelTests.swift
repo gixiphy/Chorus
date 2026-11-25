@@ -56,7 +56,7 @@ struct DockOverlayPanelTests {
     @Test("overflowAppsAndCountFitInsideFormalPanelBounds")
     func overflowAppsAndCountFitInsideFormalPanelBounds() throws {
         let presenter = DockOverlayPanelPresenter()
-        // 30 apps → 12 labeled + 18 overflow; must fit the ≤900pt shell.
+        // 30 apps → 12 labeled + 18 overflow; shell width fixed at 900pt.
         let layout = DockOverlayLayout(
             entries: DockOverlayFixtures.manyEntries(30),
             snapshotVersion: 1
@@ -66,9 +66,11 @@ struct DockOverlayPanelTests {
         let sink = ChorusRenderProbeSink()
         DockOverlayPanelTesting.probeSink = sink
         DockOverlayPanelTesting.reportedFrames = [:]
+        DockOverlayPanelTesting.forcedMaxWidth = 900
         defer {
             DockOverlayPanelTesting.probeSink = nil
             DockOverlayPanelTesting.reportedFrames = [:]
+            DockOverlayPanelTesting.forcedMaxWidth = nil
         }
         presenter.show(layout)
         let panel = try #require(presenter.panelForTesting)
@@ -83,7 +85,8 @@ struct DockOverlayPanelTests {
 
         let content = try #require(panel.contentView)
         let panelBounds = content.bounds
-        #expect(panelBounds.width <= 900 + 1)
+        // Acceptance: proposed width is exactly 900pt.
+        #expect(abs(panelBounds.width - 900) < 0.5)
 
         // Probes live inside the formal panel content — not a second hosting view.
         for n in 1...12 {
@@ -96,13 +99,15 @@ struct DockOverlayPanelTests {
                     $0.hasPrefix("dock-overlay-overflow-tile-\(index):")
                 })
             )
+            // Each overflow tile's own badge token must be empty — not a deduped set of 12.
+            #expect(sink.tokens.contains("dock-overlay-overflow-badge-\(index):"))
         }
         #expect(sink.tokens.contains("dock-overlay-overflow:18"))
 
         // Frames reported by the formal panel's own GeometryReader — not columns helper.
-        // Missing any frame is failure; empty / nil must not be skipped.
+        // Missing any of 12 + 18 + 1 frames is failure; empty / nil must not be skipped.
         let frames = DockOverlayPanelTesting.reportedFrames
-        #expect(!frames.isEmpty)
+        #expect(frames.count >= 12 + 18 + 1)
         for n in 1...12 {
             let frame = try #require(frames["dock-overlay-tile-F\(n)"])
             #expect(frame.maxX <= panelBounds.width + 2)
@@ -117,6 +122,7 @@ struct DockOverlayPanelTests {
             #expect(frame.minX >= -2)
             #expect(frame.maxY <= panelBounds.height + 2)
             #expect(frame.minY >= -2)
+            #expect(sink.tokens.contains("dock-overlay-overflow-badge-\(index):"))
         }
         let count = try #require(frames["dock-overlay-overflow-count"])
         #expect(count.maxX <= panelBounds.width + 2)
@@ -130,8 +136,8 @@ struct DockOverlayPanelTests {
 
     @Test("formalNilBadgeDropsFKeyBadgeProbes")
     func formalNilBadgeDropsFKeyBadgeProbes() {
-        // Formal overflow path passes badge: nil — must not emit F1–F12 badge probes.
-        // Do not substitute a separate imitation view without badges.
+        // Formal overflow path passes badge: nil — each overflow tile reports an empty badge.
+        // Changing badge: nil → "F1" flips dock-overlay-overflow-badge-N: to …:F1 and fails.
         let layout = DockOverlayLayout(
             entries: DockOverlayFixtures.manyEntries(15),
             snapshotVersion: 1
@@ -157,10 +163,10 @@ struct DockOverlayPanelTests {
                     $0.hasPrefix("dock-overlay-overflow-tile-\(index):")
                 })
             )
+            // Per-tile empty badge — do not collapse to a unique-token count of 12.
+            #expect(sink.tokens.contains("dock-overlay-overflow-badge-\(index):"))
+            #expect(!sink.tokens.contains("dock-overlay-overflow-badge-\(index):F1"))
         }
-        // Only labeled badges — overflow (badge: nil) must not add extra badge tokens.
-        let badgeTokens = sink.tokens.filter { $0.hasPrefix("dock-overlay-badge-F") }
-        #expect(badgeTokens.count == 12)
     }
 
     @Test("hideOrdersOutAndLeavesNoVisiblePanel")

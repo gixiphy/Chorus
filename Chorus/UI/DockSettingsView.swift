@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import SwiftUI
 
@@ -188,14 +189,10 @@ struct DockSettingsView: View {
                 }
                 .disabled(!settings.dock.showHUD)
 
-                // Probe / AX must read this Text's own copy — a freestanding "🌐 fn" string does not count.
-                Text(Self.shortcutsFnNote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("dock-shortcuts-fn-note")
-                    .accessibilityLabel(Self.shortcutsFnNote)
-                    .accessibilityValue(Self.shortcutsFnNote)
-                    .chorusRenderProbe("dock-shortcuts-fn-note:\(Self.shortcutsFnNote)")
+                // NSTextField draws the note — tests read this field's stringValue, not the constant.
+                DockShortcutsFnNoteField(text: Self.shortcutsFnNote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .chorusRenderProbe("dock-shortcuts-fn-note-present")
 
                 DockModifierPairSettingsSection(
                     draftModifiers: draftModifiersBinding,
@@ -294,13 +291,41 @@ struct DockSettingsView: View {
         .frame(minWidth: 480, minHeight: 420)
     }
 
-    /// Shared with the formal Text and its probe — removing 🌐 fn from the Text drops both.
+    /// Formal settings copy for the fn note field. Tests must not assert against this constant.
     static let shortcutsFnNote =
         "選擇恰好兩個修飾鍵（預設 ⌃⌥）。鍵盤備援預設關閉，避免 ⌃⌥F3 與「將焦點移到 Dock」衝突。🌐 fn 用於疊層觸發，不是備援修飾鍵。"
 
     private func reloadSummary(_ reload: (pinned: Int, running: Int, at: Date)) -> String {
         let time = reload.at.formatted(date: .omitted, time: .standard)
         return "已讀取 固定 \(reload.pinned)、執行中 \(reload.running)（\(time)）"
+    }
+}
+
+/// Draws the 🌐 fn guidance as a real `NSTextField` so tests can read `stringValue`.
+private struct DockShortcutsFnNoteField: NSViewRepresentable {
+    var text: String
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = NSFont.preferredFont(forTextStyle: .caption1)
+        field.textColor = .secondaryLabelColor
+        field.backgroundColor = .clear
+        field.isBezeled = false
+        field.isEditable = false
+        field.isSelectable = false
+        field.drawsBackground = false
+        field.maximumNumberOfLines = 0
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
+        field.setAccessibilityIdentifier("dock-shortcuts-fn-note")
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        nsView.setAccessibilityIdentifier("dock-shortcuts-fn-note")
     }
 }
 

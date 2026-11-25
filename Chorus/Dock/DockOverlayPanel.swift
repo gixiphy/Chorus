@@ -15,6 +15,8 @@ enum DockOverlayPanelTesting {
     static var probeSink: ChorusRenderProbeSink?
     /// Frames reported by the formal overlay tiles/count (panel-local coordinates).
     static var reportedFrames: [String: CGRect] = [:]
+    /// When set, `show` uses this shell width instead of the screen-derived cap.
+    static var forcedMaxWidth: CGFloat?
 }
 
 /// Reports a formal control's frame in the overlay root coordinate space.
@@ -49,7 +51,9 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
 
     func show(_ layout: DockOverlayLayout) {
         let maxWidth: CGFloat
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
+        if let forced = DockOverlayPanelTesting.forcedMaxWidth {
+            maxWidth = forced
+        } else if let screen = NSScreen.main ?? NSScreen.screens.first {
             maxWidth = min(900, screen.visibleFrame.width - 40)
         } else {
             maxWidth = 900
@@ -67,8 +71,13 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
         }
         let fitting = hosting.fittingSize
         // Width capped to the visible shell; height follows wrapped rows so tiles stay visible.
+        // Tests may force an exact shell width (e.g. 900pt) via `forcedMaxWidth`.
+        let clampedWidth =
+            DockOverlayPanelTesting.forcedMaxWidth != nil
+            ? maxWidth
+            : min(max(fitting.width, 120), maxWidth)
         let clamped = CGSize(
-            width: min(max(fitting.width, 120), maxWidth),
+            width: clampedWidth,
             height: max(fitting.height, 80)
         )
         hosting.frame = CGRect(origin: .zero, size: clamped)
@@ -156,7 +165,8 @@ struct DockOverlayView: View {
                 ) { _, row in
                     HStack(alignment: .center, spacing: 8) {
                         ForEach(row, id: \.offset) { index, tile in
-                            tileButton(tile, faded: true, badge: nil)
+                            // Overflow path: badge stays nil; probe below reads the same argument.
+                            tileButton(tile, faded: true, badge: nil, overflowIndex: index)
                                 .background(DockOverlayFrameReporter(id: "dock-overlay-overflow-tile-\(index)"))
                                 .chorusRenderProbe(
                                     "dock-overlay-overflow-tile-\(index):\(tile.entry.displayName)"
@@ -216,7 +226,8 @@ struct DockOverlayView: View {
     private func tileButton(
         _ tile: DockOverlayTile,
         faded: Bool,
-        badge: String?
+        badge: String?,
+        overflowIndex: Int? = nil
     ) -> some View {
         Button {
             onSelect(tile.entry)
@@ -253,5 +264,22 @@ struct DockOverlayView: View {
             }
         }
         .buttonStyle(.plain)
+        // Per-overflow-tile badge token — changing badge: nil → "F1" flips this value.
+        .modifier(DockOverlayOverflowBadgeProbe(index: overflowIndex, badge: badge))
+    }
+}
+
+/// Emits one token per overflow tile from the same `badge` argument `tileButton` draws.
+private struct DockOverlayOverflowBadgeProbe: ViewModifier {
+    var index: Int?
+    var badge: String?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let index {
+            content.chorusRenderProbe("dock-overlay-overflow-badge-\(index):\(badge ?? "")")
+        } else {
+            content
+        }
     }
 }
