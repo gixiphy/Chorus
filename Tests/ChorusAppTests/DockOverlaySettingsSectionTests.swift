@@ -194,7 +194,7 @@ struct DockOverlaySettingsSectionTests {
 
     @Test("defaultFnTriggerShowsAccessibilityGuidanceWithoutMediaRoute")
     func defaultFnTriggerShowsAccessibilityGuidanceWithoutMediaRoute() async {
-        // Force unauthorized before any view init — construction must not read this Mac's AX.
+        // Override before AppState / settings construction — fn registration must use the same resolver.
         DockOverlaySettingsTesting.accessibilityTrustedOverride = false
         DockOverlaySettingsTesting.realAccessibilityReadCount = 0
         defer {
@@ -215,11 +215,12 @@ struct DockOverlaySettingsSectionTests {
         }
         // Must not depend on opening the media-key route.
         #expect(harness.state.settings.dock.overlayCapturesMediaKeys == false)
+        // First paint comes from `@State` init (override), not onAppear rewriting AX→false.
         // Guidance row + settings button probes live on the formal controls — remove either and fail.
         #expect(harness.sink.tokens.contains("dock-overlay-permission:need-accessibility"))
         #expect(harness.sink.tokens.contains("dock-overlay-open-accessibility"))
         #expect(harness.sink.tokens.contains("dock-overlay-permission-recheck"))
-        // @State init and refresh must use the override — zero real AX reads in this test.
+        // Override path: AppState/fn + settings must not touch real AX (count stays 0).
         #expect(DockOverlaySettingsTesting.realAccessibilityReadCount == 0)
     }
 
@@ -347,13 +348,13 @@ struct DockOverlaySettingsSectionTests {
         #expect(!controller.sessionIsActive)
         #expect(notices.value.contains(where: { $0.contains("輸入監控") }))
 
-        DockOverlaySettingsTesting.openInputMonitoringCount = 0
         DockOverlaySettingsTesting.recheckPermissionCount = 0
         DockOverlaySettingsTesting.lastPermissionDecision = nil
         // Keep AX out of this Mac's real state — media tap failure is the guidance under test.
         DockOverlaySettingsTesting.accessibilityTrustedOverride = true
-        var openedInputMonitoring = false
-        DockOverlaySettingsTesting.openInputMonitoring = { openedInputMonitoring = true }
+        // Count the injected opener's own invocations — not a button-side side counter / bool.
+        var openerCallCount = 0
+        DockOverlaySettingsTesting.openInputMonitoring = { openerCallCount += 1 }
 
         let sink = ChorusRenderProbeSink()
         let hosting = NSHostingView(rootView: OverlaySettingsHost(sink: sink, state: state))
@@ -376,8 +377,7 @@ struct DockOverlaySettingsSectionTests {
         #expect(sink.tokens.contains("dock-overlay-permission-recheck"))
 
         // Must press the formal buttons — calling the opener / recheck hook yourself does not count.
-        #expect(DockOverlaySettingsTesting.openInputMonitoringCount == 0)
-        #expect(!openedInputMonitoring)
+        #expect(openerCallCount == 0)
         #expect(state.dockCoordinator.overlayTapCreationFailed)
         #expect(state.settings.dock.overlayKeyRoute == .carbonPlusMediaKeyTap)
 
@@ -409,17 +409,14 @@ struct DockOverlaySettingsSectionTests {
         let decision = try #require(DockOverlaySettingsTesting.lastPermissionDecision)
         #expect(decision.missing.contains(.inputMonitoring))
         // Recheck must not open input monitoring — opener stays 0 until the dedicated button.
-        #expect(DockOverlaySettingsTesting.openInputMonitoringCount == 0)
-        #expect(!openedInputMonitoring)
+        #expect(openerCallCount == 0)
 
         for _ in 0..<40 {
-            if openedInputMonitoring,
-               DockOverlaySettingsTesting.openInputMonitoringCount == 1
-            {
+            if openerCallCount == 1 {
                 break
             }
             // Press at most one control per turn — both helpers can hit the same NSButton.
-            if DockOverlaySettingsTesting.openInputMonitoringCount == 0 {
+            if openerCallCount == 0 {
                 let pressed =
                     AccessibilityRenderProbe.pressControl(
                         identifier: "dock-overlay-open-input-monitoring",
@@ -436,8 +433,8 @@ struct DockOverlaySettingsSectionTests {
             try? await Task.sleep(for: .milliseconds(15))
             hosting.layoutSubtreeIfNeeded()
         }
-        try #require(openedInputMonitoring)
-        try #require(DockOverlaySettingsTesting.openInputMonitoringCount == 1)
+        // Formal open branch once → 1; running it twice would leave 2 and fail.
+        try #require(openerCallCount == 1)
         #expect(sink.tokens.contains("dock-overlay-tap-creation-failed"))
     }
 

@@ -180,14 +180,17 @@ struct DockSettingsEffectTests {
         #expect(sink.tokens.contains("dock-modifier-symbol-option:⌥ Option"))
         #expect(sink.tokens.contains("dock-modifier-symbol-command:⌘ Command"))
         #expect(sink.tokens.contains("dock-modifier-symbol-shift:⇧ Shift"))
-        // Read the formal NSTextField's stringValue — not shortcutsFnNote / AX label / shared probe.
+        // Formal NSTextField must be visible — clear textColor / isHidden must fail.
         let drawnFnNote = try #require(
-            AccessibilityRenderProbe.textFieldStringValue(
+            AccessibilityRenderProbe.textField(
                 forIdentifier: "dock-shortcuts-fn-note",
                 in: hosting
             )
         )
-        #expect(drawnFnNote.contains("🌐 fn"))
+        #expect(drawnFnNote.stringValue.contains("🌐 fn"))
+        let fnNoteColor = try #require(drawnFnNote.textColor)
+        #expect(fnNoteColor != NSColor.clear)
+        #expect(drawnFnNote.isHidden == false)
         #expect(sink.tokens.contains("dock-shortcuts-fn-note-present"))
         #expect(state.settings.dock.shortcutsEnabled == false)
 

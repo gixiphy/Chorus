@@ -168,7 +168,8 @@ struct DockOverlaySettingsSection: View {
             .disabled(!settings.dock.overlayEnabled)
         }
         .onAppear {
-            refreshPermissionState()
+            // Do not refresh here — first paint must reflect `@State` init (override-aware).
+            // Recheck button and the media-key `.task` still call `refreshPermissionState()`.
             DockOverlaySettingsTesting.startRecording = { startRecording() }
             DockOverlaySettingsTesting.restoreDefault = {
                 stopRecording()
@@ -294,7 +295,7 @@ struct DockOverlaySettingsSection: View {
                     .accessibilityIdentifier("dock-overlay-input-monitoring-label")
                     .chorusRenderProbe("dock-overlay-tap-creation-failed")
                 DockOverlayOpenInputMonitoringButton {
-                    DockOverlaySettingsTesting.openInputMonitoringCount += 1
+                    // Opener itself must count invocations — tests must not rely on a side counter.
                     if let opener = DockOverlaySettingsTesting.openInputMonitoring {
                         opener()
                     } else if let url = URL(

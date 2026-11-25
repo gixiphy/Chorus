@@ -40,7 +40,10 @@ protocol DockOverlayPermissionChecking {
 
 @MainActor
 struct SystemDockOverlayPermissionChecking: DockOverlayPermissionChecking {
-    var isAccessibilityTrusted: Bool { AXIsProcessTrusted() }
+    /// Same override-aware path as settings `@State` — tests must not bypass via raw AX.
+    var isAccessibilityTrusted: Bool {
+        DockOverlaySettingsTesting.resolvedAccessibilityTrusted()
+    }
 }
 
 @MainActor

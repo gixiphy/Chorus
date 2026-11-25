@@ -61,14 +61,24 @@ enum AccessibilityRenderProbe {
     /// cannot overwrite the formal footer's text. Does not read child fields,
     /// other text fields, AX title/label, or any tree-wide string match.
     static func textFieldStringValue(forIdentifier id: String, in root: NSView) -> String? {
-        var matches: [String] = []
+        textField(forIdentifier: id, in: root)?.stringValue
+    }
+
+    /// The unique formal `NSTextField` with accessibility identifier `id`, or
+    /// `nil` when zero / duplicate matches. Exposes drawn visibility fields so
+    /// a clear / hidden impostor cannot satisfy string-only checks.
+    static func textField(
+        forIdentifier id: String,
+        in root: NSView
+    ) -> (stringValue: String, textColor: NSColor?, isHidden: Bool)? {
+        var matches: [NSTextField] = []
         walk(root) { element in
             guard let field = element as? NSTextField else { return }
             guard identifier(of: field) == id else { return }
-            matches.append(field.stringValue)
+            matches.append(field)
         }
-        guard matches.count == 1 else { return nil }
-        return matches[0]
+        guard matches.count == 1, let field = matches.first else { return nil }
+        return (field.stringValue, field.textColor, field.isHidden)
     }
 
     /// Drawn text for the identified control: only the matching `NSTextField`'s

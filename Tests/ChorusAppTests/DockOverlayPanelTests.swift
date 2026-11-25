@@ -106,29 +106,30 @@ struct DockOverlayPanelTests {
 
         // Frames reported by the formal panel's own GeometryReader — not columns helper.
         // Missing any of 12 + 18 + 1 frames is failure; empty / nil must not be skipped.
+        // Any edge past panel bounds by > 0 must fail — no 2pt slack.
         let frames = DockOverlayPanelTesting.reportedFrames
         #expect(frames.count >= 12 + 18 + 1)
         for n in 1...12 {
             let frame = try #require(frames["dock-overlay-tile-F\(n)"])
-            #expect(frame.maxX <= panelBounds.width + 2)
-            #expect(frame.minX >= -2)
-            #expect(frame.maxY <= panelBounds.height + 2)
-            #expect(frame.minY >= -2)
+            #expect(frame.maxX <= panelBounds.width)
+            #expect(frame.minX >= 0)
+            #expect(frame.maxY <= panelBounds.height)
+            #expect(frame.minY >= 0)
             #expect(sink.tokens.contains("dock-overlay-badge-F\(n)"))
         }
         for index in 0..<18 {
             let frame = try #require(frames["dock-overlay-overflow-tile-\(index)"])
-            #expect(frame.maxX <= panelBounds.width + 2)
-            #expect(frame.minX >= -2)
-            #expect(frame.maxY <= panelBounds.height + 2)
-            #expect(frame.minY >= -2)
+            #expect(frame.maxX <= panelBounds.width)
+            #expect(frame.minX >= 0)
+            #expect(frame.maxY <= panelBounds.height)
+            #expect(frame.minY >= 0)
             #expect(sink.tokens.contains("dock-overlay-overflow-badge-\(index):"))
         }
         let count = try #require(frames["dock-overlay-overflow-count"])
-        #expect(count.maxX <= panelBounds.width + 2)
-        #expect(count.minX >= -2)
-        #expect(count.maxY <= panelBounds.height + 2)
-        #expect(count.minY >= -2)
+        #expect(count.maxX <= panelBounds.width)
+        #expect(count.minX >= 0)
+        #expect(count.maxY <= panelBounds.height)
+        #expect(count.minY >= 0)
 
         presenter.hide()
         #expect(!presenter.isVisible)
