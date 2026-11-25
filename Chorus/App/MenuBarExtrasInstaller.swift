@@ -6,8 +6,10 @@ import Foundation
 final class MenuBarExtrasInstaller {
     private let monitorHosting: StatusItemHosting
     private let touchBarHosting: StatusItemHosting
+    private let clockHosting: StatusItemHosting
     private(set) var monitorController: SystemMonitorStatusItemController
     private(set) var touchBarController: TouchBarStatusItemController
+    private(set) var clockController: MenuBarClockStatusItemController
     private(set) var makeOrder: [String] = []
 
     /// Recording hosts used under the test runner — nil in production (real status bar).
@@ -17,17 +19,24 @@ final class MenuBarExtrasInstaller {
     var recordingTouchBarHosting: RecordingStatusHosting? {
         touchBarHosting as? RecordingStatusHosting
     }
+    var recordingClockHosting: RecordingStatusHosting? {
+        clockHosting as? RecordingStatusHosting
+    }
 
     init(
         monitorHosting: StatusItemHosting? = nil,
-        touchBarHosting: StatusItemHosting? = nil
+        touchBarHosting: StatusItemHosting? = nil,
+        clockHosting: StatusItemHosting? = nil
     ) {
         let monitorHost = monitorHosting ?? RecordingStatusHosting(label: "monitor") { _ in }
         let touchBarHost = touchBarHosting ?? RecordingStatusHosting(label: "touchBar") { _ in }
+        let clockHost = clockHosting ?? RecordingStatusHosting(label: "clock") { _ in }
         self.monitorHosting = monitorHost
         self.touchBarHosting = touchBarHost
+        self.clockHosting = clockHost
         self.monitorController = SystemMonitorStatusItemController(hosting: monitorHost)
         self.touchBarController = TouchBarStatusItemController(hosting: touchBarHost)
+        self.clockController = MenuBarClockStatusItemController(hosting: clockHost)
 
         if let recording = monitorHost as? RecordingStatusHosting {
             recording.onMake = { [weak self] label in
@@ -39,14 +48,20 @@ final class MenuBarExtrasInstaller {
                 self?.makeOrder.append(label)
             }
         }
+        if let recording = clockHost as? RecordingStatusHosting {
+            recording.onMake = { [weak self] label in
+                self?.makeOrder.append(label)
+            }
+        }
     }
 
-    /// Production path: shared system status bar, monitor then Touch Bar.
+    /// Production path: shared system status bar, monitor then Touch Bar then clock.
     convenience init(sharedSystemBar: Bool) {
         precondition(sharedSystemBar)
         let monitorHost = NSStatusBarHosting()
         let touchBarHost = NSStatusBarHosting()
-        self.init(monitorHosting: monitorHost, touchBarHosting: touchBarHost)
+        let clockHost = MenuBarClockHosting()
+        self.init(monitorHosting: monitorHost, touchBarHosting: touchBarHost, clockHosting: clockHost)
     }
 
     func install(
@@ -56,7 +71,8 @@ final class MenuBarExtrasInstaller {
         dockCoordinator: DockCoordinator,
         isPrimaryInstance: Bool,
         onOpenDockSettings: @escaping () -> Void,
-        onRediscover: @escaping () -> Void
+        onRediscover: @escaping () -> Void,
+        clockPreferences: MenuBarClockPreferences
     ) {
         monitorController.attach(store: store, preferences: preferences, peerProvider: peerProvider)
         touchBarController.attach(
@@ -65,12 +81,14 @@ final class MenuBarExtrasInstaller {
             onOpenSettings: onOpenDockSettings,
             onRediscover: onRediscover
         )
+        clockController.attach(preferences: clockPreferences)
     }
 
     /// Synchronous re-evaluation for settings bindings and tests.
     func reevaluateAll() {
         monitorController.preferencesChanged()
         touchBarController.preferencesChanged()
+        clockController.preferencesChanged()
     }
 }
 

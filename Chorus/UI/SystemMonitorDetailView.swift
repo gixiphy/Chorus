@@ -168,13 +168,11 @@ struct SystemMonitorDetailView: View {
                         .lineLimit(1)
                     sparkline(for: module)
                     Spacer(minLength: SystemMonitorPanelDesign.Space.s)
-                    Text(headline(for: module))
-                        .font(SystemMonitorPanelDesign.Text.headline)
-                        .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                        .contentTransition(.numericText())
+                    MonitorHeadlineTextField(
+                        value: headline(for: module),
+                        identifier: "monitor-headline-\(module.rawValue)"
+                    )
+                    .layoutPriority(1)
                 }
                 .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
                 .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
@@ -297,6 +295,7 @@ struct SystemMonitorDetailView: View {
                     .font(SystemMonitorPanelDesign.Text.headline)
                     .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
                     .monospacedDigit()
+                    .accessibilityLabel(value)
             }
             .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
             .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
@@ -365,6 +364,63 @@ private struct FooterIntervalTextField: NSViewRepresentable {
     }
 }
 
+/// Module headline as `NSTextField` so formal AX / stringValue reads lock plain text.
+private struct MonitorHeadlineTextField: NSViewRepresentable {
+    var value: String
+    var identifier: String
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(labelWithString: value)
+        field.isEditable = false
+        field.isSelectable = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.alignment = .right
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        field.textColor = .labelColor
+        field.setAccessibilityIdentifier(identifier)
+        field.setContentHuggingPriority(.required, for: .horizontal)
+        field.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        if field.stringValue != value {
+            field.stringValue = value
+        }
+        field.setAccessibilityIdentifier(identifier)
+    }
+}
+
+/// Detail-row value as `NSTextField` so probes can lock Cached / threads / plain text.
+private struct MonitorDetailValueTextField: NSViewRepresentable {
+    var value: String
+    var identifier: String
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(labelWithString: value)
+        field.isEditable = false
+        field.isSelectable = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.alignment = .right
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        field.textColor = .labelColor
+        field.lineBreakMode = .byTruncatingTail
+        field.setAccessibilityIdentifier(identifier)
+        field.setContentHuggingPriority(.required, for: .horizontal)
+        field.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        if field.stringValue != value {
+            field.stringValue = value
+        }
+        field.setAccessibilityIdentifier(identifier)
+    }
+}
+
 extension SystemMonitorDetailView {
 
     private var smcHeadline: String {
@@ -412,42 +468,88 @@ extension SystemMonitorDetailView {
     }
 
     private func headline(for module: SystemMonitorMetric) -> String {
+        if let state = snapshot?.states[module] {
+            switch module {
+            case .network, .gpu, .battery, .memory:
+                return SystemMonitorPlainText.text(for: state, metric: module)
+            default:
+                break
+            }
+        }
         switch module {
         case .cpu:
             return SystemMonitorFormatting.percent(snapshot?.cpu ?? .nan)
         case .gpu:
             switch snapshot?.gpu {
             case .percent(let value): return SystemMonitorFormatting.percent(value)
-            case .unsupported: return "不支援"
-            case nil: return "—"
+            case .unsupported:
+                return SystemMonitorPlainText.text(
+                    for: .unavailable(.gpuNotExposed),
+                    metric: .gpu
+                )
+            case nil:
+                return SystemMonitorPlainText.text(for: .warmingUp, metric: .gpu)
             }
         case .memory:
-            guard let memory = snapshot?.memory, memory.totalBytes > 0 else { return "—" }
+            guard let memory = snapshot?.memory, memory.totalBytes > 0 else {
+                return SystemMonitorPlainText.memoryUnavailable()
+            }
             return SystemMonitorFormatting.bytes(memory.usedBytes)
         case .disk:
-            guard let disk = snapshot?.disk else { return "—" }
+            guard let disk = snapshot?.disk else {
+                return SystemMonitorPlainText.text(for: .warmingUp, metric: .disk)
+            }
             return SystemMonitorFormatting.bytes(disk.availableBytes)
         case .network:
-            guard let network = snapshot?.network else { return "—" }
+            guard let network = snapshot?.network else {
+                return SystemMonitorPlainText.text(for: .warmingUp, metric: .network)
+            }
             return SystemMonitorFormatting.rate(network.downBytesPerSecond)
         case .battery:
+            if let power = snapshot?.power, !power.hasInternalBattery {
+                return SystemMonitorPlainText.noInternalBatteryTitle()
+            }
             if let percent = snapshot?.power?.battery?.percent {
                 return "\(percent)%"
             }
-            return "—"
+            return SystemMonitorPlainText.text(for: .warmingUp, metric: .battery)
         case .thermal:
             switch snapshot?.power?.thermal {
             case .nominal: return "正常"
             case .fair: return "偏高"
             case .serious: return "高"
             case .critical: return "過熱"
-            case .unknown, nil: return "—"
+            case .unknown, nil:
+                return SystemMonitorPlainText.text(for: .warmingUp, metric: .thermal)
             }
         case .processes:
-            return snapshot?.processes.map { "\($0.count)" } ?? "—"
+            if let tasks = snapshot?.taskCounts?.tasks {
+                return Self.integerString(tasks)
+            }
+            return snapshot?.processes.map { "\($0.count)" }
+                ?? SystemMonitorPlainText.text(for: .warmingUp, metric: .processes)
         default:
-            return "—"
+            return SystemMonitorPlainText.text(for: .warmingUp, metric: module)
         }
+    }
+
+    private static func integerString(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+
+    private static func batteryTimeText(minutes: Int?) -> String {
+        guard let minutes, minutes > 0 else {
+            return SystemMonitorPlainText.batteryTimeCalculating()
+        }
+        let hours = minutes / 60
+        let mins = minutes % 60
+        if hours > 0 {
+            return "約 \(hours) 小時 \(mins) 分"
+        }
+        return "約 \(mins) 分"
     }
 
     @ViewBuilder
@@ -462,12 +564,27 @@ extension SystemMonitorDetailView {
                     .accessibilityIdentifier("monitor-nested-cpuCores")
                     .chorusRenderProbe("monitor-nested-cpuCores")
             }
-            detailRow("執行緒數", "此版無法讀取")
+            if let threads = snapshot?.taskCounts?.threads {
+                detailRow("執行緒數", Self.integerString(threads))
+            } else {
+                detailRow("執行緒數", SystemMonitorPlainText.threadCountUnavailable())
+            }
         case .gpu:
             if case .percent(let value) = snapshot?.gpu {
                 usageBar(fraction: value / 100)
             }
             detailRow("使用率", headline(for: .gpu))
+            if let detail = snapshot?.gpuDetail {
+                if let renderer = detail.rendererPercent {
+                    detailRow("Renderer", SystemMonitorFormatting.percent(renderer))
+                }
+                if let tiler = detail.tilerPercent {
+                    detailRow("Tiler", SystemMonitorFormatting.percent(tiler))
+                }
+                if let inUse = detail.inUseSystemMemoryBytes {
+                    detailRow("使用中記憶體", SystemMonitorFormatting.bytes(inUse))
+                }
+            }
         case .memory:
             if let memory = snapshot?.memory, memory.totalBytes > 0 {
                 usageBar(fraction: Double(memory.usedBytes) / Double(memory.totalBytes))
@@ -481,43 +598,59 @@ extension SystemMonitorDetailView {
                 if let cached = memory.cachedBytes {
                     detailRow("Cached", SystemMonitorFormatting.bytes(cached))
                 } else {
-                    detailRow("Cached", "此版無法讀取")
+                    detailRow("Cached", SystemMonitorPlainText.cachedUnavailable())
                 }
                 if let pressure = memory.pressure {
-                    detailRow(
-                        "記憶體壓力",
-                        "\(pressureLabel(pressure))（約 \(Int(pressure.percentEstimate))%）"
-                    )
-                    usageBar(fraction: pressure.percentEstimate / 100)
+                    let available = memory.availablePercent.map { "（可用約 \($0)%）" } ?? ""
+                    detailRow("記憶體壓力", "\(pressureLabel(pressure))\(available)")
+                    let barFraction = (memory.availablePercent.map { Double(100 - $0) }
+                        ?? pressure.percentEstimate) / 100
+                    usageBar(fraction: barFraction)
                 } else {
-                    detailRow("記憶體壓力", "此版無法讀取")
+                    detailRow("記憶體壓力", SystemMonitorPlainText.pressureUnavailable())
                 }
                 detailRow("Swap", SystemMonitorFormatting.bytes(memory.swapUsedBytes))
                 detailRow("Total", SystemMonitorFormatting.bytes(memory.totalBytes))
             } else {
-                detailRow("記憶體", "—")
+                detailRow("記憶體", SystemMonitorPlainText.memoryUnavailable())
             }
         case .disk:
             if let disk = snapshot?.disk, disk.totalBytes > 0 {
                 let used = disk.totalBytes - disk.availableBytes
                 usageBar(fraction: Double(used) / Double(disk.totalBytes))
+                if let name = disk.volumeName, !name.isEmpty {
+                    detailRow("卷宗", name)
+                }
+                detailRow("已使用", SystemMonitorFormatting.bytes(used))
                 detailRow("可用", SystemMonitorFormatting.bytes(disk.availableBytes))
+                if let clearable = disk.clearableBytes, clearable > 0 {
+                    detailRow("可清除", SystemMonitorFormatting.bytes(clearable))
+                }
                 detailRow("總容量", SystemMonitorFormatting.bytes(disk.totalBytes))
             } else {
-                detailRow("磁碟", "—")
+                detailRow("磁碟", SystemMonitorPlainText.text(for: .warmingUp, metric: .disk))
             }
             if metrics.contains(.diskIO) {
                 SystemMonitorExtendedRows(metrics: [.diskIO], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
                     .accessibilityIdentifier("monitor-nested-diskIO")
                     .chorusRenderProbe("monitor-nested-diskIO")
+            } else {
+                Text(SystemMonitorPlainText.text(for: .unavailable(.metricOff), metric: .diskIO))
+                    .font(SystemMonitorPanelDesign.Text.label)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
             }
         case .network:
             if let network = snapshot?.network {
                 detailRow("下載", SystemMonitorFormatting.rate(network.downBytesPerSecond))
                 detailRow("上傳", SystemMonitorFormatting.rate(network.upBytesPerSecond))
+            } else if let state = snapshot?.states[.network] {
+                detailRow("網路", SystemMonitorPlainText.text(for: state, metric: .network))
             } else {
-                detailRow("網路", "—")
+                detailRow("網路", SystemMonitorPlainText.text(for: .warmingUp, metric: .network))
+            }
+            if let primary = snapshot?.primaryInterface, !primary.isEmpty {
+                detailRow("主要介面", primary)
             }
             if metrics.contains(.wifiSignal) {
                 SystemMonitorExtendedRows(metrics: [.wifiSignal], snapshot: snapshot)
@@ -540,7 +673,14 @@ extension SystemMonitorDetailView {
                 detailRow("熱狀態", headline(for: .thermal))
             }
         case .processes:
-            detailRow("行程數", snapshot?.processes.map { "\($0.count)" } ?? "—")
+            if let tasks = snapshot?.taskCounts?.tasks {
+                detailRow("行程數", Self.integerString(tasks))
+            } else {
+                detailRow(
+                    "行程數",
+                    SystemMonitorPlainText.text(for: .warmingUp, metric: .processes)
+                )
+            }
             SystemMonitorExtendedRows(metrics: [.processes], snapshot: snapshot)
                 .font(SystemMonitorPanelDesign.Text.label)
                 .accessibilityIdentifier("monitor-nested-processes")
@@ -560,16 +700,27 @@ extension SystemMonitorDetailView {
 
     @ViewBuilder
     private var batteryDetail: some View {
-        if let battery = snapshot?.power?.battery {
+        if let power = snapshot?.power, !power.hasInternalBattery {
+            detailRow(
+                "電池",
+                SystemMonitorPlainText.text(for: .unavailable(.noInternalBattery), metric: .battery)
+            )
+        } else if let battery = snapshot?.power?.battery {
             if let percent = battery.percent {
                 usageBar(fraction: Double(percent) / 100)
             }
-            detailRow("電量", battery.percent.map { "\($0)%" } ?? "—")
+            detailRow("電量", battery.percent.map { "\($0)%" } ?? SystemMonitorPlainText.batteryTimeCalculating())
             if battery.isCharging == true {
                 detailRow("狀態", "充電中")
+                detailRow("剩餘時間", Self.batteryTimeText(minutes: battery.minutesToFull))
+            } else if battery.onAC == true {
+                detailRow("狀態", "已接上電源，未充電")
+            } else {
+                detailRow("狀態", "使用電池")
+                detailRow("剩餘時間", Self.batteryTimeText(minutes: battery.minutesToEmpty))
             }
         } else {
-            detailRow("電池", "—")
+            detailRow("電池", SystemMonitorPlainText.text(for: .warmingUp, metric: .battery))
         }
     }
 
@@ -594,9 +745,24 @@ extension SystemMonitorDetailView {
                 .font(SystemMonitorPanelDesign.Text.label)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
             Spacer(minLength: SystemMonitorPanelDesign.Space.rowGap)
-            Text(value)
-                .font(SystemMonitorPanelDesign.Text.value)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
+            MonitorDetailValueTextField(
+                value: value,
+                identifier: "monitor-detail-\(Self.detailIdentifierSlug(title))"
+            )
+        }
+    }
+
+    private static func detailIdentifierSlug(_ title: String) -> String {
+        switch title {
+        case "執行緒數": return "threads"
+        case "行程數": return "tasks"
+        case "Cached": return "cached"
+        case "App": return "app"
+        case "壓力": return "pressure"
+        default:
+            return title
+                .replacingOccurrences(of: " ", with: "-")
+                .replacingOccurrences(of: "/", with: "-")
         }
     }
 }

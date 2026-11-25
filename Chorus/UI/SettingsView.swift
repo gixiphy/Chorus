@@ -87,6 +87,8 @@ private struct GeneralSettingsTab: View {
                 }
             ))
 
+            MenuBarClockSettingsSection()
+
             LabeledContent("版本") {
                 let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
                 let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"

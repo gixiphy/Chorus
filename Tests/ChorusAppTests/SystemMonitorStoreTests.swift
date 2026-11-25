@@ -106,6 +106,18 @@ final class MutableClock: @unchecked Sendable {
     func value() -> Double { now }
 }
 
+final class CounterBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: UInt64
+    init(_ value: UInt64) { self.value = value }
+    func bump(by delta: UInt64) -> UInt64 {
+        lock.lock(); defer { lock.unlock() }
+        let current = value
+        value += delta
+        return current
+    }
+}
+
 @MainActor
 @Suite("SystemMonitorStore")
 struct SystemMonitorStoreTests {
@@ -136,6 +148,59 @@ struct SystemMonitorStoreTests {
             if await sampler.callNames().count >= callCount { return }
             try? await Task.sleep(for: .milliseconds(1))
         }
+    }
+
+    @Test func openingDetailDoesNotBlankNetwork() async {
+        let (prefs, suite) = makePreferences(metrics: [.network, .cpu])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        // Status-item plan must include network so we can establish a value before detail opens.
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.network, .cpu]
+        )
+        let clock = MutableClock(0)
+        let received = CounterBox(100)
+        let sampler = SystemMonitorSampler(
+            now: clock.value,
+            cpuReadHook: { CPUTicks(user: 1, system: 1, nice: 0, idle: 1) },
+            networkReadHook: {
+                let value = received.bump(by: 200)
+                return [
+                    NetworkInterfaceCounters(index: 1, name: "en0", received: value, sent: 50)
+                ]
+            }
+        )
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: clock.value
+        )
+        // Status-item plan only → warm then rate.
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+        for _ in 0..<500 {
+            if store.snapshot != nil { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        clock.now = 2
+        ticker.releaseOne()
+        for _ in 0..<500 {
+            if store.snapshot?.network != nil { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.network != nil)
+        let before = store.snapshot?.network
+        // Opening detail resets sampler; warming must keep the previous network value.
+        store.statusItemDetailChanged(open: true)
+        for _ in 0..<500 {
+            if store.snapshot?.states[.network] == SystemMonitorReadState.warmingUp {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.network == before)
+        #expect(store.snapshot?.network != nil)
     }
 
     @Test func disabledDoesNotSampleWhenMenuOpens() async {

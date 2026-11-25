@@ -1,0 +1,170 @@
+import AppKit
+import ChorusCore
+import SwiftUI
+
+struct MenuBarClockSettingsSection: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        @Bindable var preferences = appState.menuBarClockPreferences
+        Section("選單列日期與時間") {
+            Toggle(
+                "在選單列顯示日期與時間",
+                isOn: Binding(
+                    get: { preferences.settings.enabled },
+                    set: { enabled in
+                        preferences.settings.enabled = enabled
+                    }
+                )
+            )
+            .accessibilityIdentifier("menubar-clock-toggle")
+            .task {
+                MenuBarClockToggleTesting.set = { enabled in
+                    preferences.settings.enabled = enabled
+                }
+            }
+            .onDisappear {
+                MenuBarClockToggleTesting.set = nil
+            }
+
+            Picker(
+                "樣式",
+                selection: Binding(
+                    get: { StyleChoice(settings: preferences.settings) },
+                    set: { choice in
+                        preferences.settings = choice.applying(to: preferences.settings)
+                    }
+                )
+            ) {
+                Text("標準（中文）").tag(StyleChoice.preset(.zhStandard))
+                Text("完整（中文）").tag(StyleChoice.preset(.zhFull))
+                Text("精簡（中文）").tag(StyleChoice.preset(.zhCompact))
+                Text("ISO 8601").tag(StyleChoice.preset(.iso))
+                Text("英文短格式").tag(StyleChoice.preset(.enShort))
+                Text("僅時間（24 時）").tag(StyleChoice.preset(.timeOnly24))
+                Text("自訂元件").tag(StyleChoice.components)
+                Text("自訂格式").tag(StyleChoice.custom)
+            }
+            .accessibilityIdentifier("menubar-clock-style")
+
+            if case .components = preferences.settings.style {
+                Toggle("年", isOn: boolBinding(\.showYear))
+                Toggle("月日", isOn: boolBinding(\.showDate))
+                Toggle("星期", isOn: boolBinding(\.showWeekday))
+                Toggle("秒", isOn: boolBinding(\.showSeconds))
+                Toggle("24 小時制", isOn: boolBinding(\.use24Hour))
+                Picker("語言", selection: languageBinding) {
+                    Text("中文").tag(MenuBarClockSettings.Language.chinese)
+                    Text("English").tag(MenuBarClockSettings.Language.english)
+                    Text("跟隨系統").tag(MenuBarClockSettings.Language.system)
+                }
+            }
+
+            if case .custom = preferences.settings.style {
+                TextField(
+                    "ICU 格式",
+                    text: Binding(
+                        get: { preferences.settings.customPattern },
+                        set: { preferences.settings.customPattern = MenuBarClockFormat.sanitizeCustomPattern($0) }
+                    )
+                )
+                .accessibilityIdentifier("menubar-clock-pattern")
+                Text("速查：y 年、M 月、d 日、EEE 星期、HH 24 小時、h 12 小時、a 上午／下午、mm 分、ss 秒、'文字' 原樣輸出")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                if MenuBarClockFormat.customPatternProducesEmptyOutput(settings: preferences.settings) {
+                    Text("這個格式沒有產生任何文字，選單列暫時使用預設樣式")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            MenuBarClockPreviewField(settings: preferences.settings)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Picker("週數規則", selection: weekRuleBinding) {
+                Text("跟隨系統").tag(MenuBarClockSettings.WeekRule.system)
+                Text("ISO 8601").tag(MenuBarClockSettings.WeekRule.iso8601)
+            }
+        }
+    }
+
+    private func boolBinding(
+        _ keyPath: WritableKeyPath<MenuBarClockSettings, Bool>
+    ) -> Binding<Bool> {
+        Binding(
+            get: { appState.menuBarClockPreferences.settings[keyPath: keyPath] },
+            set: { value in
+                var settings = appState.menuBarClockPreferences.settings
+                settings[keyPath: keyPath] = value
+                appState.menuBarClockPreferences.settings = settings
+            }
+        )
+    }
+
+    private var languageBinding: Binding<MenuBarClockSettings.Language> {
+        Binding(
+            get: { appState.menuBarClockPreferences.settings.language },
+            set: { value in
+                var settings = appState.menuBarClockPreferences.settings
+                settings.language = value
+                appState.menuBarClockPreferences.settings = settings
+            }
+        )
+    }
+
+    private var weekRuleBinding: Binding<MenuBarClockSettings.WeekRule> {
+        Binding(
+            get: { appState.menuBarClockPreferences.settings.weekRule },
+            set: { value in
+                var settings = appState.menuBarClockPreferences.settings
+                settings.weekRule = value
+                appState.menuBarClockPreferences.settings = settings
+            }
+        )
+    }
+
+    private enum StyleChoice: Hashable {
+        case preset(MenuBarClockSettings.Preset)
+        case components
+        case custom
+
+        init(settings: MenuBarClockSettings) {
+            switch settings.style {
+            case .preset(let preset): self = .preset(preset)
+            case .components: self = .components
+            case .custom: self = .custom
+            }
+        }
+
+        func applying(to settings: MenuBarClockSettings) -> MenuBarClockSettings {
+            var next = settings
+            switch self {
+            case .preset(let preset): next.style = .preset(preset)
+            case .components: next.style = .components
+            case .custom: next.style = .custom
+            }
+            return next
+        }
+    }
+}
+
+enum MenuBarClockToggleTesting {
+    @MainActor static var set: ((Bool) -> Void)?
+}
+
+private struct MenuBarClockPreviewField: NSViewRepresentable {
+    var settings: MenuBarClockSettings
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(labelWithString: "")
+        field.setAccessibilityIdentifier("menubar-clock-preview")
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        nsView.stringValue = MenuBarClockFormat.render(Date(), settings: settings, timeZone: .current)
+        nsView.setAccessibilityIdentifier("menubar-clock-preview")
+    }
+}

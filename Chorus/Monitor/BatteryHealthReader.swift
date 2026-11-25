@@ -19,10 +19,14 @@ struct BatteryHealthReader: Sendable {
     }
 
     static func parse(_ props: [String: Any]) -> BatteryHealth? {
-        let cycleCount = intValue(props["CycleCount"])
+        let nested = props["BatteryData"] as? [String: Any]
+        let cycleCount = intValue(props["CycleCount"]) ?? intValue(nested?["CycleCount"])
         let designCapacity = intValue(props["DesignCapacity"])
+            ?? intValue(nested?["DesignCapacity"])
         let maxCapacity = intValue(props["AppleRawMaxCapacity"])
             ?? intValue(props["NominalChargeCapacity"])
+            ?? intValue(nested?["AppleRawMaxCapacity"])
+            ?? intValue(nested?["NominalChargeCapacity"])
         let healthPercent: Int? = {
             guard let maxCapacity, let designCapacity else { return nil }
             return SystemMonitorDelta.batteryHealthPercent(max: maxCapacity, design: designCapacity)

@@ -170,6 +170,26 @@ enum AccessibilityRenderProbe {
         return false
     }
 
+    /// Press the accessibility element with identifier `id` via `accessibilityPerformPress()`.
+    @discardableResult
+    static func press(identifier id: String, in root: NSView) -> Bool {
+        var target: Any?
+        walk(root) { element in
+            guard target == nil, identifier(of: element) == id else { return }
+            target = element
+        }
+        guard let target else { return false }
+        if let button = target as? NSButton {
+            button.performClick(nil)
+            return true
+        }
+        if let control = target as? NSControl {
+            control.performClick(nil)
+            return true
+        }
+        return press(element: target)
+    }
+
     /// Press the first accessibility control whose label/title equals `name`.
     @discardableResult
     static func pressControl(labeled name: String, in root: NSView) -> Bool {

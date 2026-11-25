@@ -81,22 +81,64 @@ struct SystemMonitorDeltaTests {
     }
 
     @Test func memoryUsageClampsUsedAndHandlesZeroPageSize() {
+        // Legacy-shaped call replaced by Activity Monitor formula.
         let usage = SystemMonitorDelta.memoryUsage(
             pageSize: 4096,
-            active: 10,
+            internalPages: 20,
+            purgeablePages: 5,
+            externalPages: 3,
             wired: 5,
             compressor: 5,
             total: 40_000,
             swapUsed: 100
         )
-        #expect(usage.usedBytes == 40_000) // 20*4096=81920 clamped to total
+        // app=(20-5)*4096=61440, wired=20480, compressor=20480 → raw 102400 clamp 40000
+        #expect(usage.usedBytes == 40_000)
+        #expect(usage.appBytes == 15 * 4096)
+        #expect(usage.cachedBytes == 8 * 4096)
         #expect(usage.compressedBytes == 5 * 4096)
         #expect(usage.swapUsedBytes == 100)
 
         let zeroPage = SystemMonitorDelta.memoryUsage(
-            pageSize: 0, active: 10, wired: 10, compressor: 10, total: 1000, swapUsed: 0
+            pageSize: 0,
+            internalPages: 10,
+            purgeablePages: 0,
+            externalPages: 0,
+            wired: 10,
+            compressor: 10,
+            total: 1000,
+            swapUsed: 0
         )
         #expect(zeroPage.usedBytes == 0)
         #expect(zeroPage.totalBytes == 1000)
+    }
+
+    @Test func memoryUsageActivityMonitorFormula() {
+        let usage = SystemMonitorDelta.memoryUsage(
+            pageSize: 4096,
+            internalPages: 100,
+            purgeablePages: 20,
+            externalPages: 30,
+            wired: 10,
+            compressor: 5,
+            total: 1_000_000,
+            swapUsed: 0
+        )
+        #expect(usage.appBytes == 80 * 4096)
+        #expect(usage.cachedBytes == 50 * 4096)
+        #expect(usage.usedBytes == (80 + 10 + 5) * 4096)
+
+        let purgeableOverInternal = SystemMonitorDelta.memoryUsage(
+            pageSize: 4096,
+            internalPages: 5,
+            purgeablePages: 20,
+            externalPages: 0,
+            wired: 0,
+            compressor: 0,
+            total: 1_000_000,
+            swapUsed: 0
+        )
+        #expect(purgeableOverInternal.appBytes == 0)
+        #expect(purgeableOverInternal.cachedBytes == 20 * 4096)
     }
 }

@@ -25,7 +25,9 @@ struct SystemMemoryReader: Sendable {
 
         return SystemMonitorDelta.memoryUsage(
             pageSize: UInt64(pageSize),
-            active: UInt64(stats.active_count),
+            internalPages: UInt64(stats.internal_page_count),
+            purgeablePages: UInt64(stats.purgeable_count),
+            externalPages: UInt64(stats.external_page_count),
             wired: UInt64(stats.wire_count),
             compressor: UInt64(stats.compressor_page_count),
             total: ProcessInfo.processInfo.physicalMemory,

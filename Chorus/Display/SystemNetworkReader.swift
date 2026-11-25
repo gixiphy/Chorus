@@ -4,11 +4,39 @@ import Foundation
 import SystemConfiguration
 
 struct SystemNetworkReader: Sendable {
-    /// Classified online physical interface counters, or nil on enumeration failure.
+    /// Classified physical interface counters, or nil on enumeration failure.
+    /// Empty allowlist falls back to `en*` names that are not virtual.
     func read() -> [NetworkInterfaceCounters]? {
-        guard let allowlist = Self.physicalInterfaceAllowlist() else { return nil }
         guard let rows = Self.readIFList2() else { return nil }
-        return rows.filter { allowlist.contains($0.name) }
+        let allowlist = Self.physicalInterfaceAllowlist() ?? []
+        return Self.selectInterfaces(rows: rows, allowlist: Set(allowlist))
+    }
+
+    /// Pure classification seam for tests.
+    static func selectInterfaces(
+        rows: [NetworkInterfaceCounters],
+        allowlist: Set<String>
+    ) -> [NetworkInterfaceCounters] {
+        let matched = rows.filter { allowlist.contains($0.name) }
+        if !matched.isEmpty { return matched }
+        return rows.filter { row in
+            row.name.hasPrefix("en") && !isExcludedVirtualName(row.name)
+        }
+    }
+
+    /// Primary IPv4 interface BSD name from SCDynamicStore, if available.
+    static func primaryInterfaceName() -> String? {
+        guard let store = SCDynamicStoreCreate(nil, "ChorusNetwork" as CFString, nil, nil),
+              let value = SCDynamicStoreCopyValue(
+                store,
+                "State:/Network/Global/IPv4" as CFString
+              ) as? [String: Any],
+              let name = value["PrimaryInterface"] as? String,
+              !name.isEmpty
+        else {
+            return nil
+        }
+        return name
     }
 
     // MARK: - Classification (testable)

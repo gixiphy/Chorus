@@ -8,6 +8,12 @@ protocol SystemMonitorSampling: Sendable {
 }
 
 actor SystemMonitorSampler: SystemMonitorSampling {
+    private enum RateOutcome<Value: Sendable>: Sendable {
+        case warmingUp
+        case value(Value?)
+        case unavailable(SystemMonitorUnavailable)
+    }
+
     private let now: @Sendable () -> Double
     private let cpuReader: SystemCPUReader
     private let networkReader: SystemNetworkReader
@@ -20,6 +26,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let batteryHealthReader: BatteryHealthReader
     private let processReader: SystemProcessReader
     private let wifiReader: WiFiSignalReader
+    private let threadCountReader: SystemThreadCountReader
+    private let memoryPressureReader: SystemMemoryPressureReader
 
     private let cpuReadHook: (@Sendable () -> CPUTicks?)?
     private let networkReadHook: (@Sendable () -> [NetworkInterfaceCounters]?)?
@@ -34,6 +42,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)?
     private let wifiReadHook: (@Sendable () -> WiFiSignal?)?
     private let smcSampleHook: (@Sendable () async -> SystemMonitorSMCStatus?)?
+    private let taskCountsReadHook: (@Sendable () -> SystemTaskCounts?)?
     private let assertionsEnabled: Bool
 
     private var cpuBaseline: (ticks: CPUTicks, at: Double)?
@@ -59,6 +68,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.batteryHealthReader = BatteryHealthReader()
         self.processReader = SystemProcessReader()
         self.wifiReader = WiFiSignalReader()
+        self.threadCountReader = SystemThreadCountReader()
+        self.memoryPressureReader = SystemMemoryPressureReader()
         self.cpuReadHook = nil
         self.networkReadHook = nil
         self.gpuReadHook = nil
@@ -72,6 +83,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.processReadHook = nil
         self.wifiReadHook = nil
         self.smcSampleHook = nil
+        self.taskCountsReadHook = nil
         self.assertionsEnabled = true
         self.smcSession = SMCSensorSession()
     }
@@ -91,6 +103,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)? = nil,
         wifiReadHook: (@Sendable () -> WiFiSignal?)? = nil,
         smcSampleHook: (@Sendable () async -> SystemMonitorSMCStatus?)? = nil,
+        taskCountsReadHook: (@Sendable () -> SystemTaskCounts?)? = nil,
         smcSession: SMCSensorSession = SMCSensorSession(),
         assertionsEnabled: Bool = true
     ) {
@@ -106,6 +119,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.batteryHealthReader = BatteryHealthReader()
         self.processReader = SystemProcessReader()
         self.wifiReader = WiFiSignalReader()
+        self.threadCountReader = SystemThreadCountReader()
+        self.memoryPressureReader = SystemMemoryPressureReader()
         self.cpuReadHook = cpuReadHook
         self.networkReadHook = networkReadHook
         self.gpuReadHook = gpuReadHook
@@ -119,6 +134,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.processReadHook = processReadHook
         self.wifiReadHook = wifiReadHook
         self.smcSampleHook = smcSampleHook
+        self.taskCountsReadHook = taskCountsReadHook
         self.assertionsEnabled = assertionsEnabled
         self.smcSession = smcSession
     }
@@ -145,24 +161,84 @@ actor SystemMonitorSampler: SystemMonitorSampling {
 
         if request.sources.contains(.fast) {
             if request.metrics.contains(.cpu) {
-                partial.cpu = .sampled(readCPU(request: request, sampledAt: sampledAt))
+                switch readCPU(request: request, sampledAt: sampledAt) {
+                case .warmingUp:
+                    partial.states[.cpu] = .warmingUp
+                case .unavailable(let reason):
+                    partial.cpu = .sampled(nil)
+                    partial.states[.cpu] = .unavailable(reason)
+                case .value(let value):
+                    partial.cpu = .sampled(value)
+                }
             }
             if request.metrics.contains(.network) {
-                partial.network = .sampled(readNetwork(request: request, sampledAt: sampledAt))
+                switch readNetwork(request: request, sampledAt: sampledAt) {
+                case .warmingUp:
+                    partial.states[.network] = .warmingUp
+                case .unavailable(let reason):
+                    partial.network = .sampled(nil)
+                    partial.states[.network] = .unavailable(reason)
+                case .value(let value):
+                    partial.network = .sampled(value)
+                    partial.primaryInterface = .sampled(SystemNetworkReader.primaryInterfaceName())
+                }
             }
             if request.metrics.contains(.memory) {
-                let memory: MemoryUsage? =
+                var memory: MemoryUsage? =
                     if let memoryReadHook { memoryReadHook() } else { memoryReader.read() }
+                if var mem = memory, mem.pressure == nil {
+                    if let pressure = memoryPressureReader.read() {
+                        mem.pressure = pressure.level
+                        mem.availablePercent = pressure.availablePercent
+                        memory = mem
+                    }
+                }
                 partial.memory = .sampled(memory)
+                if memory == nil {
+                    partial.states[.memory] = .unavailable(.readerFailed)
+                }
             }
             if request.metrics.contains(.gpu) {
-                partial.gpu = .sampled(readGPU())
+                let (gpu, detail, state) = readGPU()
+                if let state {
+                    partial.states[.gpu] = state
+                    if case .unavailable = state {
+                        partial.gpu = .sampled(gpu)
+                    }
+                } else if let gpu {
+                    partial.gpu = .sampled(gpu)
+                    partial.gpuDetail = .sampled(detail)
+                } else {
+                    partial.states[.gpu] = .warmingUp
+                }
             }
             if request.metrics.contains(.cpuCores) {
-                partial.cpuCores = .sampled(readCoreLoads(request: request, sampledAt: sampledAt))
+                switch readCoreLoads(request: request, sampledAt: sampledAt) {
+                case .warmingUp:
+                    partial.states[.cpuCores] = .warmingUp
+                case .unavailable(let reason):
+                    partial.cpuCores = .sampled(nil)
+                    partial.states[.cpuCores] = .unavailable(reason)
+                case .value(let value):
+                    partial.cpuCores = .sampled(value)
+                }
             }
             if request.metrics.contains(.diskIO) {
-                partial.diskIO = .sampled(readDiskIO(request: request, sampledAt: sampledAt))
+                switch readDiskIO(request: request, sampledAt: sampledAt) {
+                case .warmingUp:
+                    partial.states[.diskIO] = .warmingUp
+                case .unavailable(let reason):
+                    partial.diskIO = .sampled(nil)
+                    partial.states[.diskIO] = .unavailable(reason)
+                case .value(let value):
+                    partial.diskIO = .sampled(value)
+                }
+            }
+            if request.metrics.contains(.cpu) || request.metrics.contains(.processes) {
+                let counts: SystemTaskCounts? =
+                    if let taskCountsReadHook { taskCountsReadHook() }
+                    else { threadCountReader.read() }
+                partial.taskCounts = .sampled(counts)
             }
         }
 
@@ -178,6 +254,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                         rawThermalState: ProcessInfo.processInfo.thermalState.rawValue
                     )
                 }
+            if !battery.hasInternalBattery, request.metrics.contains(.battery) {
+                partial.states[.battery] = .unavailable(.noInternalBattery)
+            }
             partial.power = .sampled(PowerReading(
                 hasInternalBattery: battery.hasInternalBattery,
                 battery: request.metrics.contains(.battery) ? battery.detail : nil,
@@ -199,7 +278,15 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         }
 
         if request.sources.contains(.processes), request.metrics.contains(.processes) {
-            partial.processes = .sampled(readProcesses(request: request, sampledAt: sampledAt))
+            switch readProcesses(request: request, sampledAt: sampledAt) {
+            case .warmingUp:
+                partial.states[.processes] = .warmingUp
+            case .unavailable(let reason):
+                partial.processes = .sampled(nil)
+                partial.states[.processes] = .unavailable(reason)
+            case .value(let value):
+                partial.processes = .sampled(value)
+            }
         }
 
         if request.sources.contains(.wifi), request.metrics.contains(.wifiSignal) {
@@ -256,59 +343,70 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         return nil
     }
 
-    private func readCPU(request: SystemMonitorRequest, sampledAt: Double) -> Double? {
+    private func readCPU(request: SystemMonitorRequest, sampledAt: Double) -> RateOutcome<Double> {
         let current: CPUTicks? = if let cpuReadHook { cpuReadHook() } else { cpuReader.read() }
         guard let current else {
             cpuBaseline = nil
-            return nil
+            return .unavailable(.readerFailed)
         }
         defer { cpuBaseline = (current, sampledAt) }
 
         guard let period = period(for: .fast, request: request) else {
-            return nil
+            return .warmingUp
         }
-        guard let baseline = cpuBaseline else { return nil }
+        guard let baseline = cpuBaseline else { return .warmingUp }
         if SystemMonitorCadence.shouldRebuildBaseline(
             gap: sampledAt - baseline.at,
             period: period
         ) {
-            return nil
+            return .warmingUp
         }
-        return SystemLoadDelta.cpu(previous: baseline.ticks, current: current)
+        return .value(SystemLoadDelta.cpu(previous: baseline.ticks, current: current))
     }
 
-    private func readNetwork(request: SystemMonitorRequest, sampledAt: Double) -> NetworkRate? {
+    private func readNetwork(
+        request: SystemMonitorRequest,
+        sampledAt: Double
+    ) -> RateOutcome<NetworkRate> {
         let current: [NetworkInterfaceCounters]? =
             if let networkReadHook { networkReadHook() } else { networkReader.read() }
         guard let current else {
             networkBaseline = nil
-            return nil
+            return .unavailable(.readerFailed)
+        }
+        if current.isEmpty {
+            defer { networkBaseline = (current, sampledAt) }
+            return .unavailable(.noPhysicalInterface)
         }
         defer { networkBaseline = (current, sampledAt) }
 
         guard let period = period(for: .fast, request: request) else {
-            return nil
+            return .warmingUp
         }
-        guard let baseline = networkBaseline else { return nil }
+        guard let baseline = networkBaseline else { return .warmingUp }
         if SystemMonitorCadence.shouldRebuildBaseline(
             gap: sampledAt - baseline.at,
             period: period
         ) {
-            return nil
+            return .warmingUp
         }
-        return SystemMonitorDelta.networkRate(
+        let rate = SystemMonitorDelta.networkRate(
             previous: baseline.counters,
             current: current,
             elapsed: sampledAt - baseline.at
         )
+        return .value(rate)
     }
 
-    private func readCoreLoads(request: SystemMonitorRequest, sampledAt: Double) -> CoreLoads? {
+    private func readCoreLoads(
+        request: SystemMonitorRequest,
+        sampledAt: Double
+    ) -> RateOutcome<CoreLoads> {
         let current: [CPUTicks]? =
             if let coreLoadReadHook { coreLoadReadHook() } else { coreLoadReader.read() }
         guard let current else {
             coreBaseline = nil
-            return nil
+            return .unavailable(.readerFailed)
         }
         if let baseline = coreBaseline, baseline.ticks.count != current.count {
             coreBaseline = nil
@@ -316,55 +414,58 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         defer { coreBaseline = (current, sampledAt) }
 
         guard let period = period(for: .fast, request: request) else {
-            return nil
+            return .warmingUp
         }
-        guard let baseline = coreBaseline else { return nil }
+        guard let baseline = coreBaseline else { return .warmingUp }
         if SystemMonitorCadence.shouldRebuildBaseline(
             gap: sampledAt - baseline.at,
             period: period
         ) {
-            return nil
+            return .warmingUp
         }
-        return SystemMonitorDelta.coreLoads(previous: baseline.ticks, current: current)
+        return .value(SystemMonitorDelta.coreLoads(previous: baseline.ticks, current: current))
     }
 
-    private func readDiskIO(request: SystemMonitorRequest, sampledAt: Double) -> DiskIORate? {
+    private func readDiskIO(
+        request: SystemMonitorRequest,
+        sampledAt: Double
+    ) -> RateOutcome<DiskIORate> {
         let current: (read: UInt64, write: UInt64)? =
             if let diskIOReadHook { diskIOReadHook() } else { diskIOReader.read() }
         guard let current else {
             diskIOBaseline = nil
-            return nil
+            return .unavailable(.readerFailed)
         }
         defer { diskIOBaseline = (current.read, current.write, sampledAt) }
 
         guard let period = period(for: .fast, request: request) else {
-            return nil
+            return .warmingUp
         }
-        guard let baseline = diskIOBaseline else { return nil }
+        guard let baseline = diskIOBaseline else { return .warmingUp }
         if SystemMonitorCadence.shouldRebuildBaseline(
             gap: sampledAt - baseline.at,
             period: period
         ) {
-            return nil
+            return .warmingUp
         }
-        return SystemMonitorDelta.diskIORate(
+        return .value(SystemMonitorDelta.diskIORate(
             previousRead: baseline.read,
             previousWrite: baseline.write,
             currentRead: current.read,
             currentWrite: current.write,
             elapsed: sampledAt - baseline.at
-        )
+        ))
     }
 
     private func readProcesses(
         request: SystemMonitorRequest,
         sampledAt: Double
-    ) -> [ProcessUsage]? {
+    ) -> RateOutcome<[ProcessUsage]> {
         let current: [Int32: (cpuNanos: UInt64, name: String)]? =
             if let processReadHook { processReadHook() } else { processReader.read() }
         guard let current else {
             processBaseline = nil
-            return nil
+            return .unavailable(.readerFailed)
         }
         defer {
             processBaseline = (
@@ -374,46 +475,51 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         }
 
         guard let period = period(for: .processes, request: request) else {
-            return nil
+            return .warmingUp
         }
-        guard let baseline = processBaseline else { return nil }
+        guard let baseline = processBaseline else { return .warmingUp }
         if SystemMonitorCadence.shouldRebuildBaseline(
             gap: sampledAt - baseline.at,
             period: period
         ) {
-            return nil
+            return .warmingUp
         }
-        return SystemMonitorDelta.processTop(
+        return .value(SystemMonitorDelta.processTop(
             previous: baseline.values,
             current: current,
             elapsed: sampledAt - baseline.at,
             limit: 5
-        )
+        ))
     }
 
-    private func readGPU() -> SystemMonitorGPU? {
+    private func readGPU() -> (
+        SystemMonitorGPU?,
+        SystemMonitorGPUDetail?,
+        SystemMonitorReadState?
+    ) {
         if let hook = gpuReadHook {
             if gpuUnsupported {
-                return .unsupported
+                return (.unsupported, nil, .unavailable(.gpuNotExposed))
             }
             let value = hook(gpuUnsupported)
             if value == .unsupported {
                 gpuUnsupported = true
+                return (.unsupported, nil, .unavailable(.gpuNotExposed))
             }
-            return value
+            return (value, nil, nil)
         }
         if gpuUnsupported {
-            return .unsupported
+            return (.unsupported, nil, .unavailable(.gpuNotExposed))
         }
         let result = gpuReader.read(forceProbe: false, previouslyUnsupported: false)
         switch result.reading {
         case .value(let percent):
-            return .percent(percent)
+            return (.percent(percent), result.detail, nil)
         case .unsupported:
             gpuUnsupported = true
-            return .unsupported
+            return (.unsupported, nil, .unavailable(.gpuNotExposed))
         case .unavailable:
-            return nil
+            return (nil, nil, .warmingUp)
         }
     }
 }

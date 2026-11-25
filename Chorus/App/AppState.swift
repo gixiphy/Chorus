@@ -55,6 +55,8 @@ final class AppState {
     let systemMonitorStatusItem: SystemMonitorStatusItemController
     let systemMonitorDesktopWidget: SystemMonitorDesktopWidgetController
     let touchBarStatusItem: TouchBarStatusItemController
+    let menuBarClockPreferences: MenuBarClockPreferences
+    let menuBarClockStatusItem: MenuBarClockStatusItemController
     let menuBarExtrasInstaller: MenuBarExtrasInstaller
     let systemSummaryResponder: SystemSummaryResponder
     let peerSystemSummaries: PeerSystemSummaryStore
@@ -351,6 +353,8 @@ final class AppState {
         menuBarExtrasInstaller = extras
         systemMonitorStatusItem = extras.monitorController
         touchBarStatusItem = extras.touchBarController
+        menuBarClockPreferences = MenuBarClockPreferences(defaults: instance.defaults)
+        menuBarClockStatusItem = extras.clockController
         systemMonitorDesktopWidget = SystemMonitorDesktopWidgetController()
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
@@ -507,7 +511,7 @@ final class AppState {
         }
         timeline.mark("cloudBackup.start")
 
-        // Menu-bar extras: monitor (2nd) then Touch Bar (3rd). Chorus MenuBarExtra stays 1st.
+        // Menu-bar extras: monitor (2nd), Touch Bar (3rd), clock (4th). Chorus MenuBarExtra stays 1st.
         menuBarExtrasInstaller.install(
             store: systemMonitor,
             preferences: systemMonitorPreferences,
@@ -538,7 +542,8 @@ final class AppState {
             },
             onRediscover: { [weak self] in
                 self?.refreshDockCapabilityProbe()
-            }
+            },
+            clockPreferences: menuBarClockPreferences
         )
         // Desktop widget (default off) — view-only NSPanel, no WidgetKit.
         if !underTestHost {

@@ -396,4 +396,124 @@ struct MenuBarExtrasVisibilityTests {
         #expect(harness.state.settings.dock.statusItemEnabled == true)
         #expect(harness.state.settings.dock.touchBarEnabled == false)
     }
+
+    private struct FormalClockSettingsHost: View {
+        var sink: ChorusRenderProbeSink
+        var state: AppState
+        var body: some View {
+            ChorusRenderProbeHost(
+                sink: sink,
+                content: Form { MenuBarClockSettingsSection() }.environment(state)
+            )
+        }
+    }
+
+    private func hostFormalClockSettings() throws -> (
+        state: AppState,
+        hosting: NSHostingView<FormalClockSettingsHost>,
+        window: NSWindow,
+        clockHost: RecordingStatusHosting,
+        monitorHost: RecordingStatusHosting,
+        touchBarHost: RecordingStatusHosting,
+        sink: ChorusRenderProbeSink
+    ) {
+        let name = "b146-clock-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.dockCoordinator.isPrimaryInstance = true
+        let clockHost = try #require(state.menuBarExtrasInstaller.recordingClockHosting)
+        let monitorHost = try #require(state.menuBarExtrasInstaller.recordingMonitorHosting)
+        let touchBarHost = try #require(state.menuBarExtrasInstaller.recordingTouchBarHosting)
+        state.systemMonitorPreferences.enabled = true
+        state.systemMonitorStatusItem.preferencesChanged()
+        #expect(clockHost.handles.count == 1)
+        let sink = ChorusRenderProbeSink()
+        let hosting = NSHostingView(
+            rootView: FormalClockSettingsHost(sink: sink, state: state)
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 560, height: 700)
+        )
+        return (state, hosting, window, clockHost, monitorHost, touchBarHost, sink)
+    }
+
+    private func waitForClockToggle(hosting: NSView) async {
+        for _ in 0..<80 {
+            if MenuBarClockToggleTesting.set != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            hosting.layoutSubtreeIfNeeded()
+        }
+    }
+
+    @Test("clockToggleOffRemovesOnlyClockItem")
+    func clockToggleOffRemovesOnlyClockItem() async throws {
+        let harness = try hostFormalClockSettings()
+        defer { harness.window.close() }
+        let monitorBefore = harness.monitorHost.handles.count
+        let touchBarBefore = harness.touchBarHost.handles.count
+        let monitorEnabled = harness.state.systemMonitorPreferences.enabled
+        let dockEnabled = harness.state.settings.dock.statusItemEnabled
+
+        await waitForClockToggle(hosting: harness.hosting)
+        let setToggle = try #require(MenuBarClockToggleTesting.set)
+        let removedBefore = harness.clockHost.removed
+        setToggle(false)
+        for _ in 0..<80 {
+            if harness.clockHost.handles.isEmpty { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.clockHost.handles.isEmpty)
+        #expect(harness.clockHost.removed == removedBefore + 1)
+        #expect(harness.monitorHost.handles.count == monitorBefore)
+        #expect(harness.touchBarHost.handles.count == touchBarBefore)
+        #expect(harness.state.systemMonitorPreferences.enabled == monitorEnabled)
+        #expect(harness.state.settings.dock.statusItemEnabled == dockEnabled)
+    }
+
+    @Test("clockToggleOnRestoresImmediately")
+    func clockToggleOnRestoresImmediately() async throws {
+        let harness = try hostFormalClockSettings()
+        defer { harness.window.close() }
+        await waitForClockToggle(hosting: harness.hosting)
+        let setToggle = try #require(MenuBarClockToggleTesting.set)
+        setToggle(false)
+        for _ in 0..<80 {
+            if harness.clockHost.handles.isEmpty { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.clockHost.handles.isEmpty)
+        setToggle(true)
+        for _ in 0..<80 {
+            if !harness.clockHost.handles.isEmpty { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.clockHost.handles.count == 1)
+    }
+
+    @Test("clockSettingsPreviewMatchesStatusTitle")
+    func clockSettingsPreviewMatchesStatusTitle() async throws {
+        let harness = try hostFormalClockSettings()
+        defer { harness.window.close() }
+        await waitForClockToggle(hosting: harness.hosting)
+        let handle = try #require(harness.clockHost.handles.first)
+        for _ in 0..<80 {
+            if AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "menubar-clock-preview",
+                in: harness.hosting
+            ) != nil { break }
+            await Task.yield()
+            harness.hosting.layoutSubtreeIfNeeded()
+        }
+        let preview = AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "menubar-clock-preview",
+            in: harness.hosting
+        )
+        #expect(preview == handle.title)
+    }
 }

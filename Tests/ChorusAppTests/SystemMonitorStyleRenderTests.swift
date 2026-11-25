@@ -171,4 +171,114 @@ struct SystemMonitorStyleRenderTests {
             to: dir.appendingPathComponent("after-main-menu.png")
         )
     }
+
+    @Test("noStaleUnreadableText")
+    func noStaleUnreadableText() {
+        let metrics: Set<SystemMonitorMetric> = [
+            .cpu, .memory, .gpu, .network, .disk, .battery, .thermal, .processes,
+            .cpuCores, .diskIO, .batteryHealth, .wifiSignal,
+        ]
+        let cases: [SystemMonitorSnapshot?] = [
+            nil,
+            SystemMonitorStyleFixtures.snapshot().with(
+                taskCounts: SystemTaskCounts(threads: 5451, tasks: 884),
+                gpuDetail: SystemMonitorGPUDetail(
+                    rendererPercent: 10,
+                    tilerPercent: 5,
+                    inUseSystemMemoryBytes: 1_000_000
+                ),
+                memoryCached: 2_000_000_000
+            ),
+            SystemMonitorSnapshot(
+                power: PowerReading(
+                    hasInternalBattery: false,
+                    battery: nil,
+                    thermal: .unknown
+                ),
+                states: [
+                    .network: .unavailable(.noPhysicalInterface),
+                    .gpu: .unavailable(.gpuNotExposed),
+                    .battery: .unavailable(.noInternalBattery),
+                    .memory: .unavailable(.readerFailed),
+                ]
+            ),
+        ]
+
+        for snapshot in cases {
+            let view = SystemMonitorDetailView(
+                enabled: true,
+                sectionExpanded: true,
+                metrics: metrics,
+                snapshot: snapshot,
+                panelExpanded: .constant(metrics),
+                smcEnabled: false,
+                smcUnavailable: false,
+                smcUnavailableReason: nil,
+                showPeerSummaries: false,
+                peers: [],
+                onOpenSettings: {},
+                showsFooter: true
+            )
+            let hosting = NSHostingView(rootView: view)
+            let window = AccessibilityRenderProbe.attachToWindow(
+                hosting,
+                size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 900)
+            )
+            defer { window.close() }
+            hosting.layoutSubtreeIfNeeded()
+            let texts = AccessibilityRenderProbe.texts(in: hosting)
+            let drawn = AccessibilityRenderProbe.textFieldStrings(in: hosting)
+            #expect(!texts.contains("此版無法讀取"))
+            #expect(!drawn.contains("此版無法讀取"))
+            if let snapshot, let memory = snapshot.memory, let cached = memory.cachedBytes {
+                let expected = SystemMonitorFormatting.bytes(cached)
+                let field = AccessibilityRenderProbe.textFieldStringValue(
+                    forIdentifier: "monitor-detail-cached",
+                    in: hosting
+                )
+                #expect(field == expected, "Cached want \(expected) got \(String(describing: field))")
+                #expect(drawn.contains(expected))
+            }
+            if let snapshot, let threads = snapshot.taskCounts?.threads {
+                let formatter = NumberFormatter()
+                formatter.numberStyle = .decimal
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                let expected = formatter.string(from: NSNumber(value: threads)) ?? "\(threads)"
+                let field = AccessibilityRenderProbe.textFieldStringValue(
+                    forIdentifier: "monitor-detail-threads",
+                    in: hosting
+                )
+                #expect(field == expected, "threads want \(expected) got \(String(describing: field))")
+                #expect(drawn.contains(expected))
+            }
+            if let snapshot, !snapshot.states.isEmpty {
+                for (metric, state) in snapshot.states {
+                    let expected = SystemMonitorPlainText.text(for: state, metric: metric)
+                    let headline = AccessibilityRenderProbe.textFieldStringValue(
+                        forIdentifier: "monitor-headline-\(metric.rawValue)",
+                        in: hosting
+                    )
+                    #expect(headline == expected, "headline \(metric) want \(expected) got \(String(describing: headline))")
+                    #expect(drawn.contains(expected), "missing \(expected) in \(drawn)")
+                }
+            }
+        }
+    }
+}
+
+private extension SystemMonitorSnapshot {
+    func with(
+        taskCounts: SystemTaskCounts,
+        gpuDetail: SystemMonitorGPUDetail,
+        memoryCached: UInt64
+    ) -> SystemMonitorSnapshot {
+        var next = self
+        next.taskCounts = taskCounts
+        next.gpuDetail = gpuDetail
+        if var memory = next.memory {
+            memory.cachedBytes = memoryCached
+            next.memory = memory
+        }
+        return next
+    }
 }

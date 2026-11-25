@@ -6,7 +6,9 @@ struct SystemDiskReader: Sendable {
         let url = URL(fileURLWithPath: "/")
         let keys: Set<URLResourceKey> = [
             .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
             .volumeTotalCapacityKey,
+            .volumeLocalizedNameKey,
         ]
         guard let values = try? url.resourceValues(forKeys: keys),
               let available = values.volumeAvailableCapacityForImportantUsage,
@@ -15,9 +17,12 @@ struct SystemDiskReader: Sendable {
         else {
             return nil
         }
+        let rawAvailable = values.volumeAvailableCapacity.map { UInt64(max(0, $0)) }
         return DiskCapacity(
             availableBytes: UInt64(max(0, available)),
-            totalBytes: UInt64(total)
+            totalBytes: UInt64(total),
+            volumeName: values.volumeLocalizedName,
+            rawAvailableBytes: rawAvailable
         )
     }
 }

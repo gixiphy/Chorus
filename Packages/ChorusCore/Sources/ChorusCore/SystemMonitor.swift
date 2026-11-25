@@ -90,12 +90,14 @@ public struct MemoryUsage: Sendable, Equatable {
     public var usedBytes: UInt64
     public var compressedBytes: UInt64
     public var swapUsedBytes: UInt64
-    /// App / active pages when the reader provides a breakdown.
+    /// App memory: (internal − purgeable) × page, Activity Monitor formula.
     public var appBytes: UInt64?
     public var wiredBytes: UInt64?
     public var cachedBytes: UInt64?
-    /// From Dispatch memory-pressure events (no sysctl percent in-tree).
+    /// From Dispatch events and/or kern.memorystatus_vm_pressure_level.
     public var pressure: MemoryPressureLevel?
+    /// kern.memorystatus_level — available-memory percent; UI says「可用約」.
+    public var availablePercent: Int?
 
     public var pressurePercent: Double? {
         pressure?.percentEstimate
@@ -109,7 +111,8 @@ public struct MemoryUsage: Sendable, Equatable {
         appBytes: UInt64? = nil,
         wiredBytes: UInt64? = nil,
         cachedBytes: UInt64? = nil,
-        pressure: MemoryPressureLevel? = nil
+        pressure: MemoryPressureLevel? = nil,
+        availablePercent: Int? = nil
     ) {
         self.totalBytes = totalBytes
         self.usedBytes = usedBytes
@@ -119,16 +122,77 @@ public struct MemoryUsage: Sendable, Equatable {
         self.wiredBytes = wiredBytes
         self.cachedBytes = cachedBytes
         self.pressure = pressure
+        self.availablePercent = availablePercent
     }
 }
 
 public struct DiskCapacity: Sendable, Equatable {
+    /// Important-usage available (Finder「可用」).
     public var availableBytes: UInt64
     public var totalBytes: UInt64
+    public var volumeName: String?
+    /// volumeAvailableCapacity — may be lower than important usage.
+    public var rawAvailableBytes: UInt64?
 
-    public init(availableBytes: UInt64, totalBytes: UInt64) {
+    /// Purgeable / clearable = important − raw, when positive.
+    public var clearableBytes: UInt64? {
+        guard let rawAvailableBytes else { return nil }
+        guard availableBytes > rawAvailableBytes else { return nil }
+        return availableBytes - rawAvailableBytes
+    }
+
+    public init(
+        availableBytes: UInt64,
+        totalBytes: UInt64,
+        volumeName: String? = nil,
+        rawAvailableBytes: UInt64? = nil
+    ) {
         self.availableBytes = availableBytes
         self.totalBytes = totalBytes
+        self.volumeName = volumeName
+        self.rawAvailableBytes = rawAvailableBytes
+    }
+}
+
+public struct SystemTaskCounts: Sendable, Equatable {
+    public var threads: Int
+    public var tasks: Int
+
+    public init(threads: Int, tasks: Int) {
+        self.threads = threads
+        self.tasks = tasks
+    }
+}
+
+public enum SystemMonitorUnavailable: String, Sendable, Equatable {
+    case readerFailed
+    case noPhysicalInterface
+    case noInternalBattery
+    case gpuNotExposed
+    case metricOff
+}
+
+public enum SystemMonitorReadState: Sendable, Equatable {
+    case warmingUp
+    case unavailable(SystemMonitorUnavailable)
+}
+
+public struct SystemMonitorGPUDetail: Sendable, Equatable {
+    public var rendererPercent: Double?
+    public var tilerPercent: Double?
+    public var inUseSystemMemoryBytes: UInt64?
+    public var allocSystemMemoryBytes: UInt64?
+
+    public init(
+        rendererPercent: Double? = nil,
+        tilerPercent: Double? = nil,
+        inUseSystemMemoryBytes: UInt64? = nil,
+        allocSystemMemoryBytes: UInt64? = nil
+    ) {
+        self.rendererPercent = rendererPercent
+        self.tilerPercent = tilerPercent
+        self.inUseSystemMemoryBytes = inUseSystemMemoryBytes
+        self.allocSystemMemoryBytes = allocSystemMemoryBytes
     }
 }
 
@@ -228,6 +292,10 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var processes: SystemMonitorField<[ProcessUsage]> = .notSampled
     public var wifi: SystemMonitorField<WiFiSignal> = .notSampled
     public var smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled
+    public var taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled
+    public var gpuDetail: SystemMonitorField<SystemMonitorGPUDetail> = .notSampled
+    public var primaryInterface: SystemMonitorField<String> = .notSampled
+    public var states: [SystemMonitorMetric: SystemMonitorReadState] = [:]
 
     public init(
         cpu: SystemMonitorField<Double> = .notSampled,
@@ -241,7 +309,11 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled,
         processes: SystemMonitorField<[ProcessUsage]> = .notSampled,
         wifi: SystemMonitorField<WiFiSignal> = .notSampled,
-        smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled
+        smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled,
+        taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled,
+        gpuDetail: SystemMonitorField<SystemMonitorGPUDetail> = .notSampled,
+        primaryInterface: SystemMonitorField<String> = .notSampled,
+        states: [SystemMonitorMetric: SystemMonitorReadState] = [:]
     ) {
         self.cpu = cpu
         self.gpu = gpu
@@ -255,6 +327,10 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.processes = processes
         self.wifi = wifi
         self.smc = smc
+        self.taskCounts = taskCounts
+        self.gpuDetail = gpuDetail
+        self.primaryInterface = primaryInterface
+        self.states = states
     }
 }
 
@@ -272,6 +348,10 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var wifi: WiFiSignal?
     public var smc: SMCReading?
     public var smcUnavailable: SMCUnavailableReason?
+    public var taskCounts: SystemTaskCounts?
+    public var gpuDetail: SystemMonitorGPUDetail?
+    public var primaryInterface: String?
+    public var states: [SystemMonitorMetric: SystemMonitorReadState]
 
     public static let empty = SystemMonitorSnapshot()
 
@@ -288,7 +368,11 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         processes: [ProcessUsage]? = nil,
         wifi: WiFiSignal? = nil,
         smc: SMCReading? = nil,
-        smcUnavailable: SMCUnavailableReason? = nil
+        smcUnavailable: SMCUnavailableReason? = nil,
+        taskCounts: SystemTaskCounts? = nil,
+        gpuDetail: SystemMonitorGPUDetail? = nil,
+        primaryInterface: String? = nil,
+        states: [SystemMonitorMetric: SystemMonitorReadState] = [:]
     ) {
         self.cpu = cpu
         self.gpu = gpu
@@ -303,6 +387,10 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.wifi = wifi
         self.smc = smc
         self.smcUnavailable = smcUnavailable
+        self.taskCounts = taskCounts
+        self.gpuDetail = gpuDetail
+        self.primaryInterface = primaryInterface
+        self.states = states
     }
 
     public func merging(_ partial: SystemMonitorPartial) -> SystemMonitorSnapshot {
@@ -318,6 +406,9 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.batteryHealth { next.batteryHealth = value }
         if case .sampled(let value) = partial.processes { next.processes = value }
         if case .sampled(let value) = partial.wifi { next.wifi = value }
+        if case .sampled(let value) = partial.taskCounts { next.taskCounts = value }
+        if case .sampled(let value) = partial.gpuDetail { next.gpuDetail = value }
+        if case .sampled(let value) = partial.primaryInterface { next.primaryInterface = value }
         if case .sampled(let status) = partial.smc {
             switch status {
             case .reading(let reading):
@@ -331,11 +422,45 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
                 next.smcUnavailable = nil
             }
         }
+
+        var states = next.states
+        for (metric, state) in partial.states {
+            states[metric] = state
+        }
+        // A non-nil sample clears any prior warming/unavailable for that metric.
+        Self.clearResolvedState(&states, for: .cpu, field: partial.cpu)
+        Self.clearResolvedState(&states, for: .gpu, field: partial.gpu)
+        Self.clearResolvedState(&states, for: .memory, field: partial.memory)
+        Self.clearResolvedState(&states, for: .network, field: partial.network)
+        Self.clearResolvedState(&states, for: .battery, field: partial.power)
+        Self.clearResolvedState(&states, for: .disk, field: partial.disk)
+        Self.clearResolvedState(&states, for: .cpuCores, field: partial.cpuCores)
+        Self.clearResolvedState(&states, for: .diskIO, field: partial.diskIO)
+        Self.clearResolvedState(&states, for: .batteryHealth, field: partial.batteryHealth)
+        Self.clearResolvedState(&states, for: .processes, field: partial.processes)
+        Self.clearResolvedState(&states, for: .wifiSignal, field: partial.wifi)
+        next.states = states
         return next
+    }
+
+    private static func clearResolvedState<Value>(
+        _ states: inout [SystemMonitorMetric: SystemMonitorReadState],
+        for metric: SystemMonitorMetric,
+        field: SystemMonitorField<Value>
+    ) {
+        if case .sampled(let value?) = field {
+            _ = value
+            states.removeValue(forKey: metric)
+        }
     }
 
     public func retaining(_ metrics: Set<SystemMonitorMetric>) -> SystemMonitorSnapshot {
         let keepSMC = metrics.contains(.temperatures) || metrics.contains(.fans)
+        let keepTasks = metrics.contains(.cpu) || metrics.contains(.processes)
+        var keptStates: [SystemMonitorMetric: SystemMonitorReadState] = [:]
+        for (metric, state) in states where metrics.contains(metric) {
+            keptStates[metric] = state
+        }
         return SystemMonitorSnapshot(
             cpu: metrics.contains(.cpu) ? cpu : nil,
             gpu: metrics.contains(.gpu) ? gpu : nil,
@@ -349,7 +474,11 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             processes: metrics.contains(.processes) ? processes : nil,
             wifi: metrics.contains(.wifiSignal) ? wifi : nil,
             smc: keepSMC ? smc : nil,
-            smcUnavailable: keepSMC ? smcUnavailable : nil
+            smcUnavailable: keepSMC ? smcUnavailable : nil,
+            taskCounts: keepTasks ? taskCounts : nil,
+            gpuDetail: metrics.contains(.gpu) ? gpuDetail : nil,
+            primaryInterface: metrics.contains(.network) ? primaryInterface : nil,
+            states: keptStates
         )
     }
 }

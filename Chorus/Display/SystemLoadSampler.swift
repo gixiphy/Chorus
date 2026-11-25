@@ -78,7 +78,7 @@ actor SystemLoadSampler: SystemLoadSampling {
                 gpuUnsupported = true
             }
         } else {
-            gpuResult = SystemGPUReadResult(reading: .unavailable, partialSupport: false)
+            gpuResult = SystemGPUReadResult(reading: .unavailable, partialSupport: false, detail: nil)
         }
 
         previousSampleAt = sampledAt

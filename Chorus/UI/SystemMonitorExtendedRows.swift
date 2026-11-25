@@ -21,6 +21,9 @@ struct SystemMonitorExtendedRows: View {
             }
             if metrics.contains(.wifiSignal) {
                 row("Wi-Fi", wifiText(snapshot?.wifi))
+                Text(SystemMonitorPlainText.wifiSSIDOmitted())
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
         }
     }
@@ -52,7 +55,7 @@ struct SystemMonitorExtendedRows: View {
                 }
                 .frame(height: 14)
             } else {
-                Text("—")
+                Text(SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores))
                     .foregroundStyle(.secondary)
             }
         }
@@ -74,19 +77,23 @@ struct SystemMonitorExtendedRows: View {
                     }
                 }
             } else {
-                Text("—")
+                Text(SystemMonitorPlainText.text(for: .warmingUp, metric: .processes))
                     .foregroundStyle(.secondary)
             }
         }
     }
 
     private func diskIOText(_ rate: DiskIORate?) -> String {
-        guard let rate else { return "—" }
+        guard let rate else {
+            return SystemMonitorPlainText.text(for: .warmingUp, metric: .diskIO)
+        }
         return "↓ \(SystemMonitorFormatting.rate(rate.readBytesPerSecond)) ↑ \(SystemMonitorFormatting.rate(rate.writeBytesPerSecond))"
     }
 
     private func batteryHealthText(_ health: BatteryHealth?) -> String {
-        guard let health else { return "—" }
+        guard let health else {
+            return SystemMonitorPlainText.text(for: .warmingUp, metric: .batteryHealth)
+        }
         var parts: [String] = []
         if let percent = health.healthPercent {
             parts.append("\(percent)%")
@@ -97,11 +104,15 @@ struct SystemMonitorExtendedRows: View {
         if let watts = health.watts {
             parts.append(String(format: "%.0f W", watts))
         }
-        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+        return parts.isEmpty
+            ? SystemMonitorPlainText.text(for: .warmingUp, metric: .batteryHealth)
+            : parts.joined(separator: " · ")
     }
 
     private func wifiText(_ signal: WiFiSignal?) -> String {
-        guard let signal else { return "—" }
+        guard let signal else {
+            return SystemMonitorPlainText.text(for: .warmingUp, metric: .wifiSignal)
+        }
         var parts: [String] = []
         if let rssi = signal.rssi {
             parts.append("\(rssi) dBm")
@@ -116,7 +127,9 @@ struct SystemMonitorExtendedRows: View {
         if let tx = signal.txRateMbps {
             parts.append(String(format: "%.0f Mbps", tx))
         }
-        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+        return parts.isEmpty
+            ? SystemMonitorPlainText.text(for: .warmingUp, metric: .wifiSignal)
+            : parts.joined(separator: " · ")
     }
 }
 

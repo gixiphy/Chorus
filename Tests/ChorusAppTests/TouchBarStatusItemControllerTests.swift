@@ -154,14 +154,17 @@ struct MenuBarExtrasInstallerTests {
     @Test func createsMonitorBeforeTouchBar() {
         let monitorHost = RecordingStatusHosting(label: "monitor") { _ in }
         let touchBarHost = RecordingStatusHosting(label: "touchBar") { _ in }
+        let clockHost = RecordingStatusHosting(label: "clock") { _ in }
         let installer = MenuBarExtrasInstaller(
             monitorHosting: monitorHost,
-            touchBarHosting: touchBarHost
+            touchBarHosting: touchBarHost,
+            clockHosting: clockHost
         )
         let suite = "test-extras-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = SystemMonitorPreferences(defaults: defaults)
+        let clockPreferences = MenuBarClockPreferences(defaults: defaults)
         let store = SystemMonitorStore(
             preferences: preferences,
             sampler: FakeSystemMonitorSampler()
@@ -177,9 +180,10 @@ struct MenuBarExtrasInstallerTests {
             dockCoordinator: coordinator,
             isPrimaryInstance: true,
             onOpenDockSettings: {},
-            onRediscover: {}
+            onRediscover: {},
+            clockPreferences: clockPreferences
         )
-        #expect(installer.makeOrder == ["monitor", "touchBar"])
+        #expect(installer.makeOrder == ["monitor", "touchBar", "clock"])
     }
 }
 

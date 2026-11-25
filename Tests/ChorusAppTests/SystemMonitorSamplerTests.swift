@@ -125,7 +125,8 @@ struct SystemMonitorSamplerTests {
             }
         )
         let first = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
-        #expect(first.cpu == .sampled(nil))
+        #expect(first.cpu == .notSampled)
+        #expect(first.states[.cpu] == .warmingUp)
         let second = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
         if case .sampled(let value) = second.cpu {
             #expect(value != nil)
@@ -157,7 +158,8 @@ struct SystemMonitorSamplerTests {
             let second = await sampler.sample(request(
                 metrics: [.cpu], interval: .one, periods: [.fast: 1]
             ))
-            #expect(second.cpu == .sampled(nil))
+            #expect(second.cpu == .notSampled)
+            #expect(second.states[.cpu] == .warmingUp)
         }
 
         // period=5, gap 7 ≤ 15 → value
@@ -238,12 +240,13 @@ struct SystemMonitorSamplerTests {
         _ = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
         _ = await sampler.sample(request(metrics: [.memory], periods: [.fast: 1]))
         let again = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
-        #expect(again.cpu == .sampled(nil))
+        #expect(again.cpu == .notSampled)
+        #expect(again.states[.cpu] == .warmingUp)
     }
 
     @Test func nilCPUClearsBaselineForNextSample() async {
         let clock = SteadyClock(values: [0, 1, 2])
-        // Sequence: establish baseline → reader fails (clears) → next read rebuilds as nil.
+        // Sequence: establish baseline → reader fails (clears) → next read rebuilds as warming.
         let results: [CPUTicks?] = [
             CPUTicks(user: 10, system: 0, nice: 0, idle: 90),
             nil,
@@ -260,11 +263,14 @@ struct SystemMonitorSamplerTests {
             }
         )
         let first = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
-        #expect(first.cpu == .sampled(nil))
+        #expect(first.cpu == .notSampled)
+        #expect(first.states[.cpu] == .warmingUp)
         let cleared = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
         #expect(cleared.cpu == .sampled(nil))
+        #expect(cleared.states[.cpu] == .unavailable(.readerFailed))
         let rebuilt = await sampler.sample(request(metrics: [.cpu], periods: [.fast: 1]))
-        #expect(rebuilt.cpu == .sampled(nil))
+        #expect(rebuilt.cpu == .notSampled)
+        #expect(rebuilt.states[.cpu] == .warmingUp)
     }
 
     @Test func unsupportedGPUSkipsLaterProbesUntilReset() async {
@@ -341,7 +347,8 @@ struct SystemMonitorSamplerTests {
                 interval: .one,
                 periods: [.processes: 3]
             ))
-            #expect(first.processes == .sampled(nil))
+            #expect(first.processes == .notSampled)
+            #expect(first.states[.processes] == .warmingUp)
             let second = await sampler.sample(request(
                 sources: [.processes],
                 metrics: [.processes],
@@ -356,7 +363,7 @@ struct SystemMonitorSamplerTests {
             }
         }
 
-        // gap 9.5 > 9 → nil and rebuild
+        // gap 9.5 > 9 → warming and rebuild
         do {
             let clock = SteadyClock(values: [0, 9.5])
             let samples: [[Int32: (cpuNanos: UInt64, name: String)]] = [
@@ -384,8 +391,46 @@ struct SystemMonitorSamplerTests {
                 interval: .one,
                 periods: [.processes: 3]
             ))
-            #expect(second.processes == .sampled(nil))
+            #expect(second.processes == .notSampled)
+            #expect(second.states[.processes] == .warmingUp)
         }
+    }
+
+    @Test func productionSamplerReadsThreadsAndCached() async {
+        let sampler = SystemMonitorSampler()
+        let partial = await sampler.sample(request(
+            sources: [.fast],
+            metrics: [.cpu, .memory],
+            periods: [.fast: 2]
+        ))
+        if case .sampled(let counts) = partial.taskCounts {
+            #expect(counts != nil)
+            #expect((counts?.threads ?? 0) > 0)
+        } else {
+            Issue.record("expected taskCounts sample")
+        }
+        if case .sampled(let memory) = partial.memory {
+            #expect(memory?.cachedBytes != nil)
+        } else {
+            Issue.record("expected memory sample")
+        }
+    }
+
+    @Test func warmingUpReportsStateNotNil() async {
+        let clock = SteadyClock(values: [1])
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            networkReadHook: {
+                [NetworkInterfaceCounters(index: 1, name: "en0", received: 10, sent: 10)]
+            }
+        )
+        let partial = await sampler.sample(request(
+            sources: [.fast],
+            metrics: [.network],
+            periods: [.fast: 2]
+        ))
+        #expect(partial.network == .notSampled)
+        #expect(partial.states[.network] == .warmingUp)
     }
 }
 

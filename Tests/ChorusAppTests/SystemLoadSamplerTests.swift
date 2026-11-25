@@ -52,7 +52,7 @@ struct SystemLoadSamplerTests {
             },
             gpuReadHook: { _, _ in
                 gpuCalls.increment()
-                return SystemGPUReadResult(reading: .value(10), partialSupport: false)
+                return SystemGPUReadResult(reading: .value(10), partialSupport: false, detail: nil)
             }
         )
 
