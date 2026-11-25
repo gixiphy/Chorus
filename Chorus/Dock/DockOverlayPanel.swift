@@ -12,7 +12,10 @@ protocol DockOverlayPresenting: AnyObject {
 @MainActor
 final class DockOverlayPanelPresenter: DockOverlayPresenting {
     private var panel: NSPanel?
-    private(set) var isVisible = false
+    /// Reflects the real panel; not a free-standing bool tests can set independently.
+    var isVisible: Bool { panel?.isVisible == true }
+    /// Formal panel used by show/hide — tests must inspect this, not a stand-in NSPanel.
+    var panelForTesting: NSPanel? { panel }
     var onSelect: ((DockAppEntry) -> Void)?
 
     func show(_ layout: DockOverlayLayout) {
@@ -25,22 +28,27 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
         let panel = ensurePanel()
         panel.contentView = hosting
         let size = hosting.fittingSize
+        // Cap to main screen width so overflow wrapping / scrolling stays on-screen.
+        let maxWidth: CGFloat
         if let screen = NSScreen.main ?? NSScreen.screens.first {
+            maxWidth = min(900, screen.visibleFrame.width - 40)
+            let clamped = CGSize(width: min(size.width, maxWidth), height: size.height)
             let origin = CGPoint(
-                x: screen.visibleFrame.midX - size.width / 2,
-                y: screen.visibleFrame.midY - size.height / 2
+                x: screen.visibleFrame.midX - clamped.width / 2,
+                y: screen.visibleFrame.midY - clamped.height / 2
             )
-            panel.setFrame(CGRect(origin: origin, size: size), display: true)
+            panel.setFrame(CGRect(origin: origin, size: clamped), display: true)
+            hosting.frame = CGRect(origin: .zero, size: clamped)
         } else {
-            panel.setContentSize(size)
+            let clamped = CGSize(width: min(size.width, 900), height: size.height)
+            panel.setContentSize(clamped)
+            hosting.frame = CGRect(origin: .zero, size: clamped)
         }
         panel.orderFrontRegardless()
-        isVisible = true
     }
 
     func hide() {
         panel?.orderOut(nil)
-        isVisible = false
     }
 
     private func ensurePanel() -> NSPanel {
@@ -67,27 +75,47 @@ struct DockOverlayView: View {
     let layout: DockOverlayLayout
     var onSelect: (DockAppEntry) -> Void
 
+    /// Eager rows (not LazyVGrid) so probes/frames exist for every tile inside 900pt.
+    private let labeledPerRow = 11
+    private let overflowPerRow = 14
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(Array(layout.labeled.enumerated()), id: \.offset) { _, tile in
-                    tileButton(tile, faded: false, badge: tile.functionKeyNumber.map { "F\($0)" })
-                        .chorusRenderProbe(
-                            "dock-overlay-tile:F\(tile.functionKeyNumber ?? 0):\(tile.entry.displayName)"
-                        )
+            ForEach(Array(chunked(layout.labeled, size: labeledPerRow).enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, tile in
+                        tileButton(tile, faded: false, badge: tile.functionKeyNumber.map { "F\($0)" })
+                            // Unique prefix before ':' so ChorusRenderProbeSink keeps every F-tile.
+                            .chorusRenderProbe(
+                                "dock-overlay-tile-F\(tile.functionKeyNumber ?? 0):\(tile.entry.displayName)"
+                            )
+                            .accessibilityIdentifier(
+                                "dock-overlay-tile-F\(tile.functionKeyNumber ?? 0)"
+                            )
+                    }
                 }
             }
 
             if layout.overflowCount > 0 {
-                HStack(alignment: .center, spacing: 8) {
-                    ForEach(Array(layout.overflow.enumerated()), id: \.offset) { _, tile in
-                        tileButton(tile, faded: true, badge: nil)
+                ForEach(
+                    Array(chunked(Array(layout.overflow.enumerated()), size: overflowPerRow).enumerated()),
+                    id: \.offset
+                ) { _, row in
+                    HStack(alignment: .center, spacing: 8) {
+                        ForEach(row, id: \.offset) { index, tile in
+                            tileButton(tile, faded: true, badge: nil)
+                                .chorusRenderProbe(
+                                    "dock-overlay-overflow-tile-\(index):\(tile.entry.displayName)"
+                                )
+                                .accessibilityIdentifier("dock-overlay-overflow-tile-\(index)")
+                        }
                     }
-                    Text("另有 \(layout.overflowCount) 個 App 未標 F 鍵")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .chorusRenderProbe("dock-overlay-overflow:\(layout.overflowCount)")
                 }
+                Text("另有 \(layout.overflowCount) 個 App 未標 F 鍵")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .chorusRenderProbe("dock-overlay-overflow:\(layout.overflowCount)")
+                    .accessibilityIdentifier("dock-overlay-overflow-count")
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -103,6 +131,13 @@ struct DockOverlayView: View {
         .padding(16)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .frame(maxWidth: 900)
+    }
+
+    private func chunked<T>(_ items: [T], size: Int) -> [[T]] {
+        guard size > 0, !items.isEmpty else { return items.isEmpty ? [] : [items] }
+        return stride(from: 0, to: items.count, by: size).map {
+            Array(items[$0..<min($0 + size, items.count)])
+        }
     }
 
     @ViewBuilder

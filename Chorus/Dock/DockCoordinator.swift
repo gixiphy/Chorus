@@ -84,6 +84,9 @@ final class DockCoordinator {
     var overlaySessionPartialFailures: [UInt32] {
         overlayController?.sessionPartialFailures ?? []
     }
+    var overlayTapCreationFailed: Bool {
+        overlayController?.tapCreationFailed ?? false
+    }
 
     /// Pinned apps followed by running (unpinned) apps — overlay source order.
     var overlayEntries: [DockAppEntry] {

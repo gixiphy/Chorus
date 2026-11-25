@@ -16,7 +16,8 @@ final class ChorusRenderProbeSink {
         // Keep the latest value for a given prefix (e.g. footer interval text).
         if let sep = token.firstIndex(of: ":") {
             let prefix = token[..<sep]
-            tokens.removeAll { $0.hasPrefix(prefix) && $0.contains(":") }
+            // Match "prefix:" exactly so F1 does not wipe F10/F11/F12.
+            tokens.removeAll { $0.hasPrefix(String(prefix) + ":") }
         }
         if !tokens.contains(token) {
             tokens.append(token)

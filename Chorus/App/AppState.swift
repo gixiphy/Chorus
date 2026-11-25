@@ -212,6 +212,7 @@ final class AppState {
             center: hotKeyCenter,
             presenter: overlayPresenter,
             tapInstaller: CarbonDockOverlayEventTapInstaller(),
+            fnTriggerInstaller: CarbonDockOverlayFnTriggerInstaller(),
             entriesProvider: { [weak dockCoordinator] in
                 guard let dockCoordinator else { return ([], 0) }
                 dockCoordinator.reloadCatalog()
@@ -335,7 +336,18 @@ final class AppState {
             coordinator?.requestSystemSummaries()
         }
         // Controllers exist now; install() runs after every stored property is initialized.
-        let extras = MenuBarExtrasInstaller(sharedSystemBar: true)
+        // Under the test host use RecordingStatusHosting so §7 Toggle tests can assert
+        // item 3 create/remove without touching the real menu bar.
+        let extras: MenuBarExtrasInstaller
+        #if DEBUG
+        if underTestHost {
+            extras = MenuBarExtrasInstaller()
+        } else {
+            extras = MenuBarExtrasInstaller(sharedSystemBar: true)
+        }
+        #else
+        extras = MenuBarExtrasInstaller(sharedSystemBar: true)
+        #endif
         menuBarExtrasInstaller = extras
         systemMonitorStatusItem = extras.monitorController
         touchBarStatusItem = extras.touchBarController

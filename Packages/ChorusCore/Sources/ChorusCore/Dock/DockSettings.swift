@@ -122,7 +122,10 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         statusItemEnabled = try container.decodeIfPresent(Bool.self, forKey: .statusItemEnabled) ?? true
         overlayEnabled = try container.decodeIfPresent(Bool.self, forKey: .overlayEnabled) ?? true
         if let chord = try container.decodeIfPresent(KeyChord.self, forKey: .overlayHotKey),
-           DockOverlayHotKeyPolicy.validate(chord) == .ok {
+           DockOverlayHotKeyPolicy.validate(
+               chord,
+               dockShortcutModifiers: shortcutModifiers
+           ) == .ok {
             overlayHotKey = chord
         } else {
             overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
@@ -215,7 +218,10 @@ public enum DockSettingsCoding {
         let overlayHotKey: KeyChord
         if let data = defaults.data(forKey: overlayHotKeyKey),
            let decoded = try? JSONDecoder().decode(KeyChord.self, from: data),
-           DockOverlayHotKeyPolicy.validate(decoded) == .ok {
+           DockOverlayHotKeyPolicy.validate(
+               decoded,
+               dockShortcutModifiers: modifiers
+           ) == .ok {
             overlayHotKey = decoded
         } else {
             overlayHotKey = DockOverlayHotKeyPolicy.defaultChord

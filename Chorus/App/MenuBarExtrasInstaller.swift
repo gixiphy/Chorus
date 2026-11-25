@@ -10,6 +10,14 @@ final class MenuBarExtrasInstaller {
     private(set) var touchBarController: TouchBarStatusItemController
     private(set) var makeOrder: [String] = []
 
+    /// Recording hosts used under the test runner — nil in production (real status bar).
+    var recordingMonitorHosting: RecordingStatusHosting? {
+        monitorHosting as? RecordingStatusHosting
+    }
+    var recordingTouchBarHosting: RecordingStatusHosting? {
+        touchBarHosting as? RecordingStatusHosting
+    }
+
     init(
         monitorHosting: StatusItemHosting? = nil,
         touchBarHosting: StatusItemHosting? = nil

@@ -153,7 +153,10 @@ final class DockOverlayKeySession {
         self.onMediaKey = onMediaKey
     }
 
-    func begin(route: DockOverlayKeyRoute) {
+    /// Begins the session. Returns `false` only when the media-key route was requested
+    /// and tap installation failed; carbon-only route always returns `true`.
+    @discardableResult
+    func begin(route: DockOverlayKeyRoute) -> Bool {
         end()
         ensureClient()
         failedIDs = [:]
@@ -165,17 +168,16 @@ final class DockOverlayKeySession {
         }
         register(id: Self.escapeID, keyCode: Self.escapeKeyCode, modifiers: 0)
 
+        var tapOK = true
         if route == .carbonPlusMediaKeyTap {
-            let installed = tapInstaller.install { [weak self] nxKeyType in
+            tapOK = tapInstaller.install { [weak self] nxKeyType in
                 guard let number = DockOverlayMediaKeyMap.functionKeyNumber(forNXKeyType: nxKeyType)
                 else { return }
                 self?.onMediaKey(number)
             }
-            if !installed {
-                // Defensive: leave carbon F-keys active; caller may surface input-monitoring guidance.
-            }
         }
         isActive = true
+        return tapOK
     }
 
     func end() {

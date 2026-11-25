@@ -26,14 +26,24 @@ public enum DockOverlayPermissionPolicy {
     public static func decide(
         route: DockOverlayKeyRoute,
         accessibilityTrusted: Bool,
-        tapCreationFailed: Bool = false
+        tapCreationFailed: Bool = false,
+        triggerRequiresAccessibility: Bool = false
     ) -> DockOverlayPermissionDecision {
+        var required: Set<DockOverlayPermission> = []
+        var missing: Set<DockOverlayPermission> = []
+
+        if triggerRequiresAccessibility {
+            required.insert(.accessibility)
+            if !accessibilityTrusted {
+                missing.insert(.accessibility)
+            }
+        }
+
         switch route {
         case .carbonHotKeys:
-            return DockOverlayPermissionDecision(required: [], missing: [])
+            break
         case .carbonPlusMediaKeyTap:
-            var required: Set<DockOverlayPermission> = [.accessibility]
-            var missing: Set<DockOverlayPermission> = []
+            required.insert(.accessibility)
             if !accessibilityTrusted {
                 missing.insert(.accessibility)
             }
@@ -41,7 +51,8 @@ public enum DockOverlayPermissionPolicy {
                 required.insert(.inputMonitoring)
                 missing.insert(.inputMonitoring)
             }
-            return DockOverlayPermissionDecision(required: required, missing: missing)
         }
+
+        return DockOverlayPermissionDecision(required: required, missing: missing)
     }
 }

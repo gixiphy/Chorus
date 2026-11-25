@@ -53,4 +53,23 @@ struct DockOverlayPermissionPolicyTests {
         #expect(failed.missing.contains(.inputMonitoring))
         #expect(!failed.canOpen)
     }
+
+    @Test("fnTriggerRequiresAccessibilityEvenOnCarbonRoute")
+    func fnTriggerRequiresAccessibilityEvenOnCarbonRoute() {
+        let missing = DockOverlayPermissionPolicy.decide(
+            route: .carbonHotKeys,
+            accessibilityTrusted: false,
+            triggerRequiresAccessibility: true
+        )
+        #expect(missing.required == [.accessibility])
+        #expect(missing.missing == [.accessibility])
+        #expect(!missing.canOpen)
+
+        let granted = DockOverlayPermissionPolicy.decide(
+            route: .carbonHotKeys,
+            accessibilityTrusted: true,
+            triggerRequiresAccessibility: true
+        )
+        #expect(granted.canOpen)
+    }
 }

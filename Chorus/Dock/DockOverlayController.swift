@@ -11,14 +11,7 @@ enum DockOverlayState: Equatable {
 }
 
 enum DockOverlayCloseReason: Equatable {
-    case escape
-    case timeout
-    case selected
-    case clicked
-    case retrigger
-    case disabled
-    case shutdown
-    case sessionResigned
+    case escape, timeout, selected, clicked, retrigger, disabled, shutdown, sessionResigned
 }
 
 enum DockOverlayTriggerStatus: Equatable {
@@ -55,11 +48,13 @@ struct SystemDockOverlayPermissionChecking: DockOverlayPermissionChecking {
 final class DockOverlayController {
     static let triggerSignature: OSType = HotKeyCenter.dockOverlayTriggerSignature
     static let triggerID: UInt32 = 1
+    static let accessibilityMissingStatus: OSStatus = OSStatus(paramErr)
 
     private(set) var state: DockOverlayState = .closed
     private(set) var triggerStatus: DockOverlayTriggerStatus = .disabled
     private(set) var missingPermissions: Set<DockOverlayPermission> = []
     private(set) var sessionPartialFailures: [UInt32] = []
+    private(set) var tapCreationFailed = false
 
     @ObservationIgnored private let center: HotKeyCenter
     @ObservationIgnored private let registrar: DockHotKeyRegistering
@@ -67,6 +62,7 @@ final class DockOverlayController {
     @ObservationIgnored private let clock: DockOverlayClock
     @ObservationIgnored private let permissions: DockOverlayPermissionChecking
     @ObservationIgnored private let session: DockOverlayKeySession
+    @ObservationIgnored private let fnTrigger: DockOverlayFnTriggerInstalling
     @ObservationIgnored private var entriesProvider: () -> (entries: [DockAppEntry], version: UInt64)
     @ObservationIgnored private var perform: (DockAppEntry) async -> DockActionResult
     @ObservationIgnored private var notice: (String) -> Void
@@ -89,6 +85,7 @@ final class DockOverlayController {
         clock: DockOverlayClock = ContinuousDockOverlayClock(),
         permissions: DockOverlayPermissionChecking = SystemDockOverlayPermissionChecking(),
         tapInstaller: DockOverlayEventTapInstalling,
+        fnTriggerInstaller: DockOverlayFnTriggerInstalling = CarbonDockOverlayFnTriggerInstaller(),
         entriesProvider: @escaping () -> (entries: [DockAppEntry], version: UInt64),
         perform: @escaping (DockAppEntry) async -> DockActionResult,
         notice: @escaping (String) -> Void,
@@ -99,12 +96,12 @@ final class DockOverlayController {
         self.presenter = presenter
         self.clock = clock
         self.permissions = permissions
+        self.fnTrigger = fnTriggerInstaller
         self.entriesProvider = entriesProvider
         self.perform = perform
         self.notice = notice
         self.resultLabel = resultLabel
 
-        // Session is created with callbacks that forward through an owner box filled below.
         let owner = OwnerBox()
         self.session = DockOverlayKeySession(
             center: center,
@@ -117,9 +114,7 @@ final class DockOverlayController {
         owner.controller = self
 
         if let panel = presenter as? DockOverlayPanelPresenter {
-            panel.onSelect = { [weak self] entry in
-                self?.selectEntry(entry)
-            }
+            panel.onSelect = { [weak self] entry in self?.selectEntry(entry) }
         }
 
         ensureTriggerClient()
@@ -166,10 +161,7 @@ final class DockOverlayController {
         apply(settings: settings, isPrimaryInstance: isPrimaryInstance)
     }
 
-    func previewOverlay() {
-        handleTrigger()
-    }
-
+    func previewOverlay() { handleTrigger() }
     var sessionIsActive: Bool { session.isActive }
 
     func shutdown() {
@@ -199,11 +191,7 @@ final class DockOverlayController {
         activate(entry: entry, reason: .clicked, expectedToken: token)
     }
 
-    // MARK: - Internals
-
-    private final class OwnerBox {
-        weak var controller: DockOverlayController?
-    }
+    private final class OwnerBox { weak var controller: DockOverlayController? }
 
     private func ensureTriggerClient() {
         guard !clientRegistered else { return }
@@ -221,11 +209,19 @@ final class DockOverlayController {
         }
         let decision = DockOverlayPermissionPolicy.decide(
             route: settings.overlayKeyRoute,
-            accessibilityTrusted: permissions.isAccessibilityTrusted
+            accessibilityTrusted: permissions.isAccessibilityTrusted,
+            tapCreationFailed: tapCreationFailed,
+            triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+                settings.overlayHotKey
+            )
         )
         missingPermissions = decision.missing
         guard decision.canOpen else {
-            notice("需要輔助使用權限（見 Dock 設定）")
+            if decision.missing.contains(.inputMonitoring) {
+                notice("需要輸入監控權限（見 Dock 設定）")
+            } else {
+                notice("需要輔助使用權限（見 Dock 設定）")
+            }
             return
         }
         let provided = entriesProvider()
@@ -240,18 +236,31 @@ final class DockOverlayController {
     private func open(layout: DockOverlayLayout) {
         sessionToken &+= 1
         let token = sessionToken
-        session.begin(route: settings.overlayKeyRoute)
+        let tapInstalled = session.begin(route: settings.overlayKeyRoute)
         sessionPartialFailures = session.sessionFailedFunctionKeys
+        if settings.overlayKeyRoute == .carbonPlusMediaKeyTap, !tapInstalled {
+            tapCreationFailed = true
+            let decision = DockOverlayPermissionPolicy.decide(
+                route: settings.overlayKeyRoute,
+                accessibilityTrusted: permissions.isAccessibilityTrusted,
+                tapCreationFailed: true,
+                triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+                    settings.overlayHotKey
+                )
+            )
+            missingPermissions = decision.missing
+            session.end()
+            sessionPartialFailures = []
+            notice("需要輸入監控權限（見 Dock 設定）")
+            return
+        }
+        tapCreationFailed = false
         presenter.show(layout)
         state = .open(layout: layout, openedAt: ContinuousClock.now, token: token)
         timeoutTask?.cancel()
         timeoutTask = Task { [weak self] in
             guard let self else { return }
-            do {
-                try await clock.sleep(for: DockOverlayHotKeyPolicy.timeout)
-            } catch {
-                return
-            }
+            do { try await clock.sleep(for: DockOverlayHotKeyPolicy.timeout) } catch { return }
             guard !Task.isCancelled else { return }
             guard case .open(_, _, let openToken) = self.state, openToken == token else { return }
             self.close(reason: .timeout)
@@ -274,7 +283,6 @@ final class DockOverlayController {
         let launchToken = expectedToken
         Task { @MainActor [weak self] in
             guard let self else { return }
-            // Drop stale work if a newer open/close cycle already started.
             guard self.sessionToken == launchToken else { return }
             let result = await perform(entry)
             if result != .activated && result != .launched {
@@ -285,11 +293,15 @@ final class DockOverlayController {
     }
 
     private func registerTrigger(_ chord: KeyChord) {
-        if registeredChord == chord, triggerRef != nil,
+        if registeredChord == chord, triggerRef != nil || fnTrigger.isInstalled,
            case .registered(let current) = triggerStatus, current == chord {
             return
         }
         unregisterTrigger()
+        if chord.isFunctionOnly {
+            registerFunctionTrigger(chord)
+            return
+        }
         let modifiers = carbonModifiers(chord.modifiers)
         let hotKeyID = EventHotKeyID(signature: Self.triggerSignature, id: Self.triggerID)
         let (status, ref) = registrar.register(UInt32(chord.keyCode), modifiers, hotKeyID)
@@ -304,11 +316,31 @@ final class DockOverlayController {
         }
     }
 
-    private func unregisterTrigger() {
-        if let triggerRef {
-            registrar.unregister(triggerRef)
+    private func registerFunctionTrigger(_ chord: KeyChord) {
+        guard permissions.isAccessibilityTrusted else {
+            missingPermissions = [.accessibility]
+            triggerStatus = .failed(chord, Self.accessibilityMissingStatus)
+            registeredChord = nil
+            return
         }
+        let installed = fnTrigger.install(keyCode: chord.keyCode) { [weak self] in
+            self?.handleTrigger()
+        }
+        if installed {
+            registeredChord = chord
+            missingPermissions = []
+            triggerStatus = .registered(chord)
+        } else {
+            registeredChord = nil
+            missingPermissions = [.accessibility]
+            triggerStatus = .failed(chord, Self.accessibilityMissingStatus)
+        }
+    }
+
+    private func unregisterTrigger() {
+        if let triggerRef { registrar.unregister(triggerRef) }
         triggerRef = nil
+        if fnTrigger.isInstalled { fnTrigger.remove() }
         registeredChord = nil
     }
 
@@ -322,7 +354,7 @@ final class DockOverlayController {
     }
 
     private func installResignObservers() {
-        let center = NotificationCenter.default
+        let center = NSWorkspace.shared.notificationCenter
         resignObservers = [
             center.addObserver(
                 forName: NSWorkspace.sessionDidResignActiveNotification,
@@ -342,9 +374,8 @@ final class DockOverlayController {
     }
 
     private func removeResignObservers() {
-        for observer in resignObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in resignObservers { center.removeObserver(observer) }
         resignObservers = []
     }
 }

@@ -7,6 +7,9 @@ import Testing
 @Suite("DockOverlayKeySession")
 @MainActor
 struct DockOverlayKeySessionTests {
+    /// Hardcoded Esc keyCode — must not read `DockOverlayKeySession.escapeKeyCode`.
+    private let expectedEscapeKeyCode: UInt32 = 53
+
     @Test("beginRegistersTwelveFunctionKeysAndEscapeWithoutModifiers")
     func beginRegistersTwelveFunctionKeysAndEscapeWithoutModifiers() {
         let center = HotKeyCenter()
@@ -27,7 +30,19 @@ struct DockOverlayKeySessionTests {
         #expect(sessionCalls.count == 13)
         #expect(sessionCalls.allSatisfy { $0.modifiers == 0 })
         #expect(sessionCalls.map(\.id) == Array(1...13))
-        #expect(sessionCalls.last?.keyCode == DockOverlayKeySession.escapeKeyCode)
+
+        // Hardcoded F1–F12 hardware key codes — swapping F2↔F3 must fail.
+        let expectedFKeys = DockOverlayFixtures.functionKeyCodesF1ThroughF12
+        #expect(expectedFKeys.count == 12)
+        #expect(expectedFKeys[1] == 120) // F2
+        #expect(expectedFKeys[2] == 99) // F3
+        for (index, call) in sessionCalls.prefix(12).enumerated() {
+            #expect(call.keyCode == expectedFKeys[index])
+        }
+        // F2 must not accidentally receive F3's key code.
+        #expect(sessionCalls[1].keyCode != 99)
+        #expect(sessionCalls[1].keyCode == 120)
+        #expect(sessionCalls.last?.keyCode == expectedEscapeKeyCode)
         #expect(session.isActive)
         session.end()
         center.unregisterClient(signature: DockOverlayKeySession.signature)
@@ -47,12 +62,14 @@ struct DockOverlayKeySessionTests {
             onMediaKey: { _ in }
         )
         session.begin(route: .carbonHotKeys)
-        let registered = registrar.registerCalls.count
+        let registered = registrar.registeredRefs
+        #expect(registered.count == 13)
         session.end()
-        #expect(registrar.unregisterCount == registered)
+        #expect(registrar.unregisterCount == registered.count)
+        #expect(Set(registrar.unregisteredRefs) == Set(registered))
         #expect(!session.isActive)
         session.end() // idempotent
-        #expect(registrar.unregisterCount == registered)
+        #expect(registrar.unregisterCount == registered.count)
         center.unregisterClient(signature: DockOverlayKeySession.signature)
     }
 
@@ -73,9 +90,10 @@ struct DockOverlayKeySessionTests {
         session.begin(route: .carbonHotKeys)
         #expect(session.failedIDs.keys.contains(5))
         #expect(session.sessionFailedFunctionKeys == [5])
-        let successCount = registrar.registerCalls.count - 1 // one failed still appended
+        let successRefs = registrar.registeredRefs
         session.end()
-        #expect(registrar.unregisterCount == successCount)
+        #expect(registrar.unregisterCount == successRefs.count)
+        #expect(Set(registrar.unregisteredRefs) == Set(successRefs))
         #expect(!session.isActive)
         center.unregisterClient(signature: DockOverlayKeySession.signature)
     }

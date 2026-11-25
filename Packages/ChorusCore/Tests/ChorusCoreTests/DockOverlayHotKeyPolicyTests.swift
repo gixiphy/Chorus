@@ -4,12 +4,13 @@ import Testing
 
 @Suite("DockOverlayHotKeyPolicy")
 struct DockOverlayHotKeyPolicyTests {
-    @Test("defaultIsControlOptionShiftD")
-    func defaultIsControlOptionShiftD() {
+    @Test("defaultIsFnD")
+    func defaultIsFnD() {
         let chord = DockOverlayHotKeyPolicy.defaultChord
         #expect(chord.keyCode == 2)
-        #expect(chord.modifiers == [.control, .option, .shift])
-        #expect(chord.displayString == "⌃⌥⇧D")
+        #expect(chord.modifiers == [.function])
+        #expect(chord.displayString == "🌐D")
+        #expect(chord.isFunctionOnly)
     }
 
     @Test("defaultAvoidsReservedSystemChords")
@@ -18,9 +19,24 @@ struct DockOverlayHotKeyPolicyTests {
         #expect(DockOverlayHotKeyPolicy.validate(DockOverlayHotKeyPolicy.defaultChord) == .ok)
     }
 
-    @Test("rejectsFnChord")
-    func rejectsFnChord() {
-        let chord = KeyChord(keyCode: 0, modifiers: [.control, .option]) // A
+    @Test("acceptsFnDAndRejectsReservedFnSystemKeys")
+    func acceptsFnDAndRejectsReservedFnSystemKeys() {
+        #expect(
+            DockOverlayHotKeyPolicy.validate(
+                KeyChord(keyCode: 2, modifiers: [.function])
+            ) == .ok
+        )
+        let reservedE = KeyChord(keyCode: 14, modifiers: [.function])
+        guard case .reservedBySystem(let name) = DockOverlayHotKeyPolicy.validate(reservedE) else {
+            Issue.record("expected reservedBySystem for fn＋E")
+            return
+        }
+        #expect(name == "表情符號")
+    }
+
+    @Test("rejectsFnMixedWithCarbonModifiers")
+    func rejectsFnMixedWithCarbonModifiers() {
+        let chord = KeyChord(keyCode: 2, modifiers: [.control, .option])
         #expect(DockOverlayHotKeyPolicy.validate(chord, functionFlag: true) == .fnUnsupported)
     }
 
@@ -50,6 +66,22 @@ struct DockOverlayHotKeyPolicyTests {
             Issue.record("expected reservedBySystem, got \(result)")
             return
         }
+
+        let controlF3 = KeyChord(keyCode: 99, modifiers: [.control])
+        guard case .reservedBySystem(let dockFocus) = DockOverlayHotKeyPolicy.validate(controlF3)
+        else {
+            Issue.record("expected Control-F3 reserved as 將焦點移到 Dock")
+            return
+        }
+        #expect(dockFocus == "將焦點移到 Dock")
+
+        let controlOptionF3 = KeyChord(keyCode: 99, modifiers: [.control, .option])
+        guard case .reservedBySystem(let name) = DockOverlayHotKeyPolicy.validate(controlOptionF3)
+        else {
+            Issue.record("expected ⌃⌥F3 reserved")
+            return
+        }
+        #expect(name == "將焦點移到 Dock")
     }
 
     @Test("rejectsPlainFunctionKeysAndEscape")
@@ -66,7 +98,6 @@ struct DockOverlayHotKeyPolicyTests {
 
     @Test("rejectsChorusShortcutCollision")
     func rejectsChorusShortcutCollision() {
-        // Default left-third is ⌃⌥D (keyCode 2).
         let leftThird = KeyChord(keyCode: 2, modifiers: [.control, .option])
         let result = DockOverlayHotKeyPolicy.validate(leftThird)
         guard case .conflictsWithChorus = result else {
@@ -80,5 +111,31 @@ struct DockOverlayHotKeyPolicyTests {
             Issue.record("expected dock backup conflict, got \(dockResult)")
             return
         }
+    }
+
+    @Test("chordFromRecordingMapsFnKeyToFunctionOnly")
+    func chordFromRecordingMapsFnKeyToFunctionOnly() {
+        let chord = DockOverlayHotKeyPolicy.chordFromRecording(
+            keyCode: 2,
+            carbonModifiers: [],
+            functionFlag: true,
+            keyLabel: "D"
+        )
+        #expect(chord == KeyChord(keyCode: 2, modifiers: [.function], keyLabel: "D"))
+        #expect(DockOverlayHotKeyPolicy.validate(chord) == .ok)
+    }
+
+    @Test("triggerRequiresAccessibilityOnlyForFunctionChords")
+    func triggerRequiresAccessibilityOnlyForFunctionChords() {
+        #expect(
+            DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+                DockOverlayHotKeyPolicy.defaultChord
+            )
+        )
+        #expect(
+            !DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+                KeyChord(keyCode: 2, modifiers: [.control, .option, .shift])
+            )
+        )
     }
 }

@@ -27,6 +27,21 @@ struct DockSettingsView: View {
         testStatusMessage ?? $keyTestMessage
     }
 
+    /// Formal §7 Binding: writes `statusItemEnabled`, applies Dock settings, then
+    /// syncs `TouchBarStatusItemController`. Effect tests must drive this Binding.
+    private func statusItemEnabledBinding(settings: SettingsStore) -> Binding<Bool> {
+        Binding(
+            get: { settings.dock.statusItemEnabled },
+            set: { enabled in
+                var dock = settings.dock
+                dock.statusItemEnabled = enabled
+                settings.dock = dock
+                appState.dockCoordinator.applySettings(dock)
+                appState.touchBarStatusItem.preferencesChanged()
+            }
+        )
+    }
+
     var body: some View {
         @Bindable var settings = appState.settings
         Form {
@@ -45,21 +60,26 @@ struct DockSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Toggle("在選單列顯示 Dock 圖示", isOn: Binding(
-                    get: { settings.dock.statusItemEnabled },
-                    set: { enabled in
-                        var dock = settings.dock
-                        dock.statusItemEnabled = enabled
-                        settings.dock = dock
-                        appState.dockCoordinator.applySettings(dock)
-                        appState.touchBarStatusItem.preferencesChanged()
+                Toggle("在選單列顯示 Dock 圖示", isOn: statusItemEnabledBinding(settings: settings))
+                    .disabled(!settings.dock.touchBarEnabled)
+                    .accessibilityIdentifier("dock-status-item-toggle")
+                    .accessibilityValue(settings.dock.statusItemEnabled ? "on" : "off")
+                    .chorusRenderProbe(
+                        "dock-status-item-toggle:\(settings.dock.statusItemEnabled ? "on" : "off"):disabled=\(!settings.dock.touchBarEnabled)"
+                    )
+                    .onAppear {
+                        DockStatusItemToggleTesting.set = { enabled in
+                            statusItemEnabledBinding(settings: settings).wrappedValue = enabled
+                        }
                     }
-                ))
-                .disabled(!settings.dock.touchBarEnabled)
+                    .onDisappear {
+                        DockStatusItemToggleTesting.set = nil
+                    }
                 if !settings.dock.touchBarEnabled {
                     Text("Dock 未啟用時不顯示圖示")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .chorusRenderProbe("dock-status-item-toggle-hint:disabled")
                 }
 
                 Toggle("在 Touch Bar 顯示執行中的 App", isOn: Binding(
@@ -146,7 +166,7 @@ struct DockSettingsView: View {
                 }
                 .disabled(!settings.dock.showHUD)
 
-                Text("選擇恰好兩個修飾鍵（預設 ⌃⌥）。Fn 不是產品修飾鍵。")
+                Text("選擇恰好兩個修飾鍵（預設 ⌃⌥）。鍵盤備援預設關閉，避免 ⌃⌥F3 與「將焦點移到 Dock」衝突。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -341,6 +361,12 @@ enum DockModifierPickerTesting {
     static var set: ((DockShortcutModifiers) -> Void)?
 }
 
+/// Write the formal §7 Dock status-item Toggle Binding (not coordinator alone).
+@MainActor
+enum DockStatusItemToggleTesting {
+    static var set: ((Bool) -> Void)?
+}
+
 enum DockModifierPickerKey: String {
     case control, option, command, shift
 }
@@ -350,10 +376,10 @@ struct ModifierPairPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            modifierToggle("Control", key: .control, isOn: $modifiers.control)
-            modifierToggle("Option", key: .option, isOn: $modifiers.option)
-            modifierToggle("Command", key: .command, isOn: $modifiers.command)
-            modifierToggle("Shift", key: .shift, isOn: $modifiers.shift)
+            modifierToggle("⌃ Control", key: .control, isOn: $modifiers.control)
+            modifierToggle("⌥ Option", key: .option, isOn: $modifiers.option)
+            modifierToggle("⌘ Command", key: .command, isOn: $modifiers.command)
+            modifierToggle("⇧ Shift", key: .shift, isOn: $modifiers.shift)
             Text(modifiers.isValidPair ? "組合有效" : "需要恰好兩個")
                 .font(.caption2)
                 .foregroundStyle(modifiers.isValidPair ? Color.secondary : Color.orange)

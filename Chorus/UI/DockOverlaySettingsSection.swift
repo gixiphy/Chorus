@@ -9,30 +9,43 @@ final class DockOverlayChordRecorder {
     private(set) var isRecording = false
     var onChord: ((KeyChord, Bool) -> Void)?
     var onCancel: (() -> Void)?
+    /// Rejection delivered through the same path as a failed chord validation.
+    var onRejected: ((DockOverlayChordValidation) -> Void)?
 
     func begin() {
         end()
         isRecording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
-            guard let self, self.isRecording else { return event }
-            if event.type == .flagsChanged {
-                if event.modifierFlags.contains(.function),
-                   event.modifierFlags.intersection([.control, .option, .command, .shift]).isEmpty {
-                    // Globe/fn alone — wait for keyDown or treat as cancel on next empty.
-                }
-                return nil
-            }
-            if event.keyCode == 53 { // Esc
-                self.end()
-                self.onCancel?()
-                return nil
-            }
-            let chord = KeyChord(event: event)
-            let functionFlag = event.modifierFlags.contains(.function)
-            self.end()
-            self.onChord?(chord, functionFlag)
+            guard let self else { return event }
+            return self.handle(event)
+        }
+    }
+
+    /// Formal event path used by the local monitor. Tests must send events here —
+    /// calling policy with a handmade `functionFlag` does not exercise the recorder.
+    @discardableResult
+    func handle(_ event: NSEvent) -> NSEvent? {
+        guard isRecording else { return event }
+        if event.type == .flagsChanged {
+            // Lone fn/Globe must pass through unchanged — wait for the following keyDown.
+            return event
+        }
+        if event.keyCode == 53 { // Esc
+            end()
+            onCancel?()
             return nil
         }
+        let raw = KeyChord(event: event)
+        let functionFlag = event.modifierFlags.contains(.function)
+        let chord = DockOverlayHotKeyPolicy.chordFromRecording(
+            keyCode: raw.keyCode,
+            carbonModifiers: raw.modifiers,
+            functionFlag: functionFlag,
+            keyLabel: raw.keyLabel
+        )
+        end()
+        onChord?(chord, functionFlag)
+        return nil
     }
 
     func end() {
@@ -50,7 +63,10 @@ struct DockOverlaySettingsSection: View {
     @State private var validationMessage: String?
     @State private var isRecording = false
     @State private var accessibilityTrusted = AXIsProcessTrusted()
-    @State private var tapCreationFailed = false
+
+    private var tapCreationFailed: Bool {
+        appState.dockCoordinator.overlayTapCreationFailed
+    }
 
     var body: some View {
         @Bindable var settings = appState.settings
@@ -70,6 +86,8 @@ struct DockOverlaySettingsSection: View {
                 Spacer()
                 Text(settings.dock.overlayHotKey.displayString)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("dock-overlay-hotkey-display")
+                    .chorusRenderProbe("dock-overlay-hotkey:\(settings.dock.overlayHotKey.displayString)")
                 Button(isRecording ? "取消" : "錄製…") {
                     if isRecording {
                         stopRecording()
@@ -78,6 +96,7 @@ struct DockOverlaySettingsSection: View {
                     }
                 }
                 .controlSize(.small)
+                .accessibilityIdentifier("dock-overlay-record")
                 Button("恢復預設") {
                     stopRecording()
                     var dock = settings.dock
@@ -88,6 +107,7 @@ struct DockOverlaySettingsSection: View {
                 }
                 .controlSize(.small)
                 .disabled(settings.dock.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+                .accessibilityIdentifier("dock-overlay-restore-default")
             }
             .disabled(!settings.dock.overlayEnabled)
 
@@ -97,9 +117,11 @@ struct DockOverlaySettingsSection: View {
                 Text(validationMessage)
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .accessibilityIdentifier("dock-overlay-validation")
+                    .chorusRenderProbe("dock-overlay-validation:\(validationMessage)")
             }
 
-            Text("按快捷鍵後，桌面會出現 Dock 上的 App，前 12 個標上 F1–F12；再按 F 鍵開啟或帶到前景。Esc 或 8 秒後關閉。fn／Globe 不能當快捷鍵；若 F 鍵會調亮度或音量，請按住 fn 再按 F 鍵。")
+            Text("按住 🌐 fn 再按觸發鍵（預設 🌐D）叫出 Dock 疊層；再按 F1–F12 開啟或帶到前景。Esc 或 8 秒後關閉。單按 fn 不會攔截。若 F 鍵會調亮度或音量，請按住 fn 再按 F 鍵，或到「系統設定 › 鍵盤 › 鍵盤快速鍵 › 功能鍵」開啟標準功能鍵。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -120,7 +142,10 @@ struct DockOverlaySettingsSection: View {
             ))
             .disabled(!settings.dock.overlayEnabled)
 
-            if settings.dock.overlayCapturesMediaKeys {
+            if settings.dock.overlayEnabled,
+               settings.dock.overlayCapturesMediaKeys
+                || DockOverlayHotKeyPolicy.triggerRequiresAccessibility(settings.dock.overlayHotKey)
+            {
                 permissionGuidance
             }
 
@@ -129,7 +154,22 @@ struct DockOverlaySettingsSection: View {
             }
             .disabled(!settings.dock.overlayEnabled)
         }
-        .onDisappear { stopRecording() }
+        .onAppear {
+            DockOverlaySettingsTesting.startRecording = { startRecording() }
+            DockOverlaySettingsTesting.restoreDefault = {
+                stopRecording()
+                var dock = appState.settings.dock
+                dock.overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
+                appState.settings.dock = dock
+                appState.dockCoordinator.applySettings(dock)
+                validationMessage = nil
+            }
+        }
+        .onDisappear {
+            stopRecording()
+            DockOverlaySettingsTesting.startRecording = nil
+            DockOverlaySettingsTesting.restoreDefault = nil
+        }
         .task(id: settings.dock.overlayCapturesMediaKeys) {
             guard settings.dock.overlayCapturesMediaKeys else { return }
             while !Task.isCancelled {
@@ -147,24 +187,37 @@ struct DockOverlaySettingsSection: View {
             Text("已註冊 \(chord.displayString)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-        case .failed(let chord, _):
-            Label(
-                "\(chord.displayString) 註冊失敗（可能被其他 App 佔用），請換一組",
-                systemImage: "exclamationmark.triangle"
-            )
-            .font(.caption)
-            .foregroundStyle(.orange)
-            Text("不可用")
-                .font(.caption2)
+                .accessibilityIdentifier("dock-overlay-trigger-status")
+                .chorusRenderProbe("dock-overlay-trigger-status:registered:\(chord.displayString)")
+        case .failed(let chord, let status):
+            let needsAX = chord.isFunctionOnly
+                || status == DockOverlayController.accessibilityMissingStatus
+            VStack(alignment: .leading, spacing: 2) {
+                Label(
+                    needsAX
+                        ? "\(chord.displayString) 需要輔助使用權限才能監聽 🌐 fn（見下方說明）"
+                        : "\(chord.displayString) 註冊失敗（可能被其他 App 佔用），請換一組",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption)
                 .foregroundStyle(.orange)
+                .chorusRenderProbe("dock-overlay-trigger-status:failed:\(chord.displayString)")
+                Text("不可用")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("dock-overlay-trigger-unavailable")
+                    .chorusRenderProbe("dock-overlay-trigger-status:unavailable")
+            }
         case .notPrimaryInstance:
             Text("非主要實例不註冊")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .chorusRenderProbe("dock-overlay-trigger-status:notPrimary")
         case .disabled, .none:
             Text("已停用")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .chorusRenderProbe("dock-overlay-trigger-status:disabled")
         }
 
         let failures = appState.dockCoordinator.overlaySessionPartialFailures
@@ -181,11 +234,13 @@ struct DockOverlaySettingsSection: View {
             Text("輔助使用權限已授予")
                 .font(.caption)
                 .foregroundStyle(.green)
+                .chorusRenderProbe("dock-overlay-permission:accessibility-granted")
         } else if !accessibilityTrusted {
             HStack {
                 Text("需要輔助使用權限")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .chorusRenderProbe("dock-overlay-permission:need-accessibility")
                 Button("打開輔助使用設定") {
                     if let url = URL(
                         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
@@ -197,10 +252,14 @@ struct DockOverlaySettingsSection: View {
             }
         }
         if tapCreationFailed {
-            HStack {
-                Text("需要輸入監控權限")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("輔助使用已授權，但系統拒絕建立按鍵攔截；請在『輸入監控』也允許 Chorus")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("dock-overlay-permission-tap-failed")
+                    // Unique first-segment so ChorusRenderProbeSink does not wipe the sibling button token.
+                    .chorusRenderProbe("dock-overlay-tap-creation-failed")
                 Button("打開輸入監控設定") {
                     if let url = URL(
                         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
@@ -209,6 +268,8 @@ struct DockOverlaySettingsSection: View {
                     }
                 }
                 .controlSize(.small)
+                .accessibilityIdentifier("dock-overlay-open-input-monitoring")
+                .chorusRenderProbe("dock-overlay-open-input-monitoring")
             }
         }
     }
@@ -219,10 +280,18 @@ struct DockOverlaySettingsSection: View {
         appState.dockCoordinator.suspendOverlayTrigger()
         recorder.onCancel = {
             isRecording = false
+            DockOverlayChordRecorderTesting.active = nil
+            appState.dockCoordinator.resumeOverlayTrigger()
+        }
+        recorder.onRejected = { result in
+            isRecording = false
+            DockOverlayChordRecorderTesting.active = nil
+            validationMessage = Self.message(for: result)
             appState.dockCoordinator.resumeOverlayTrigger()
         }
         recorder.onChord = { chord, functionFlag in
             isRecording = false
+            DockOverlayChordRecorderTesting.active = nil
             let result = DockOverlayHotKeyPolicy.validate(
                 chord,
                 functionFlag: functionFlag,
@@ -235,26 +304,18 @@ struct DockOverlaySettingsSection: View {
                 appState.settings.dock = dock
                 appState.dockCoordinator.applySettings(dock)
                 validationMessage = nil
-            case .fnUnsupported:
-                validationMessage = "fn／Globe 無法註冊為全域快捷鍵"
-            case .needsModifier:
-                validationMessage = "需要包含 ⌃、⌥ 或 ⌘"
-            case .optionOnlyRestricted:
-                validationMessage = "僅 ⌥ 或 ⌥⇧ 的組合無法註冊"
-            case .reservedForOverlay:
-                validationMessage = "此鍵保留給疊層開著時使用"
-            case .reservedBySystem(let name):
-                validationMessage = "與系統快捷鍵衝突：\(name)"
-            case .conflictsWithChorus(let name):
-                validationMessage = "與 Chorus 快捷鍵衝突：\(name)"
+            default:
+                validationMessage = Self.message(for: result)
             }
             appState.dockCoordinator.resumeOverlayTrigger()
         }
         recorder.begin()
+        DockOverlayChordRecorderTesting.active = recorder
     }
 
     private func stopRecording() {
         recorder.end()
+        DockOverlayChordRecorderTesting.active = nil
         if isRecording {
             isRecording = false
             appState.dockCoordinator.resumeOverlayTrigger()
@@ -263,11 +324,45 @@ struct DockOverlaySettingsSection: View {
 
     private func refreshPermissionState() {
         accessibilityTrusted = AXIsProcessTrusted()
-        let decision = DockOverlayPermissionPolicy.decide(
+        _ = DockOverlayPermissionPolicy.decide(
             route: appState.settings.dock.overlayKeyRoute,
             accessibilityTrusted: accessibilityTrusted,
-            tapCreationFailed: tapCreationFailed
+            tapCreationFailed: tapCreationFailed,
+            triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
+                appState.settings.dock.overlayHotKey
+            )
         )
-        _ = decision
     }
+
+    private static func message(for result: DockOverlayChordValidation) -> String {
+        switch result {
+        case .ok:
+            return ""
+        case .fnUnsupported:
+            return "請改用 🌐 fn＋單鍵，或 ⌃／⌥／⌘ 組合；不要混用 fn 與其他修飾鍵"
+        case .needsModifier:
+            return "需要 🌐 fn，或包含 ⌃、⌥ 或 ⌘"
+        case .optionOnlyRestricted:
+            return "僅 ⌥ 或 ⌥⇧ 的組合無法註冊"
+        case .reservedForOverlay:
+            return "此鍵保留給疊層開著時使用"
+        case .reservedBySystem(let name):
+            return "與系統快捷鍵衝突：\(name)"
+        case .conflictsWithChorus(let name):
+            return "與 Chorus 快捷鍵衝突：\(name)"
+        }
+    }
+}
+
+/// Lets effect tests feed NSEvents into the formal recorder without a real local monitor.
+@MainActor
+enum DockOverlayChordRecorderTesting {
+    static weak var active: DockOverlayChordRecorder?
+}
+
+
+@MainActor
+enum DockOverlaySettingsTesting {
+    static var startRecording: (() -> Void)?
+    static var restoreDefault: (() -> Void)?
 }

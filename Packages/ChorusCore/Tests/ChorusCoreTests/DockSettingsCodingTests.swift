@@ -63,6 +63,59 @@ struct DockSettingsCodingTests {
         #expect(loaded.overlayKeyRoute == .carbonPlusMediaKeyTap)
     }
 
+    /// H3: 🌐D must survive restart — must not fall back to ⌃⌥⇧D.
+    @Test("fnDOverlayHotKeySurvivesReload")
+    func fnDOverlayHotKeySurvivesReload() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var settings = DockSettings.default
+        settings.overlayHotKey = KeyChord(keyCode: 2, modifiers: [.function])
+        DockSettingsCoding.save(settings, to: defaults)
+        let loaded = DockSettingsCoding.load(from: defaults)
+        #expect(loaded.overlayHotKey == KeyChord(keyCode: 2, modifiers: [.function]))
+        #expect(loaded.overlayHotKey.displayString == "🌐D")
+        #expect(loaded.overlayHotKey != KeyChord(keyCode: 2, modifiers: [.control, .option, .shift]))
+    }
+
+    /// H3: after changing Dock backup modifiers to ⌘⇧, a recorded ⌃⌥F9 must survive reload.
+    /// Load must validate against the *loaded* modifiers — not the Control-Option default.
+    @Test("overlayHotKeySurvivesReloadWhenBackupModifiersAreCommandShift")
+    func overlayHotKeySurvivesReloadWhenBackupModifiersAreCommandShift() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        let commandShift = DockShortcutModifiers(
+            control: false, option: false, command: true, shift: true
+        )
+        #expect(commandShift.isValidPair)
+        // ⌃⌥F9 — conflicts with default ⌃⌥ backup, but OK against ⌘⇧ backup.
+        let chord = KeyChord(keyCode: 101, modifiers: [.control, .option]) // F9
+        #expect(
+            DockOverlayHotKeyPolicy.validate(chord, dockShortcutModifiers: .controlOption)
+                == .conflictsWithChorus("dock-keyboard-backup")
+        )
+        #expect(
+            DockOverlayHotKeyPolicy.validate(chord, dockShortcutModifiers: commandShift) == .ok
+        )
+
+        var settings = DockSettings.default
+        settings.shortcutModifiers = commandShift
+        settings.overlayHotKey = chord
+        DockSettingsCoding.save(settings, to: defaults)
+
+        let loaded = DockSettingsCoding.load(from: defaults)
+        #expect(loaded.shortcutModifiers == commandShift)
+        #expect(loaded.overlayHotKey == chord)
+        #expect(loaded.overlayHotKey != DockOverlayHotKeyPolicy.defaultChord)
+
+        // A chord that truly conflicts with the loaded backup still falls back.
+        var conflicting = settings
+        conflicting.overlayHotKey = KeyChord(keyCode: 122, modifiers: [.command, .shift]) // ⌘⇧F1
+        DockSettingsCoding.save(conflicting, to: defaults)
+        let loadedConflict = DockSettingsCoding.load(from: defaults)
+        #expect(loadedConflict.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+    }
+
     @Test("invalidStoredOverlayHotKeyFallsBackToDefault")
     func invalidStoredOverlayHotKeyFallsBackToDefault() {
         let (defaults, name) = suite()

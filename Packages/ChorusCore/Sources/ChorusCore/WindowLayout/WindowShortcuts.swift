@@ -165,6 +165,8 @@ public struct KeyChord: Sendable, Codable, Hashable {
         public static let control = Modifiers(rawValue: 1 << 1)
         public static let option = Modifiers(rawValue: 1 << 2)
         public static let command = Modifiers(rawValue: 1 << 3)
+        /// Globe / fn. Used by Dock overlay trigger (🌐D); not a Carbon RegisterEventHotKey bit.
+        public static let function = Modifiers(rawValue: 1 << 4)
 
         public init(from decoder: any Decoder) throws {
             rawValue = try decoder.singleValueContainer().decode(Int.self)
@@ -202,11 +204,17 @@ public struct KeyChord: Sendable, Codable, Hashable {
 
     public var displayString: String {
         var text = ""
+        if modifiers.contains(.function) { text += "🌐" }
         if modifiers.contains(.control) { text += "⌃" }
         if modifiers.contains(.option) { text += "⌥" }
         if modifiers.contains(.shift) { text += "⇧" }
         if modifiers.contains(.command) { text += "⌘" }
         return text + (Self.keyNames[keyCode] ?? keyLabel ?? "#\(keyCode)")
+    }
+
+    /// True when this chord is fn/Globe alone (no ⌃⌥⌘⇧).
+    public var isFunctionOnly: Bool {
+        modifiers == [.function]
     }
 
     /// ANSI 配置的鍵名。非 ANSI 鍵盤上字母位置可能不同，錄製時的 `keyLabel` 作為後備。

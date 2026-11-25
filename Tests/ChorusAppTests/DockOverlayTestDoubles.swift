@@ -15,6 +15,8 @@ final class RecordingDockHotKeyRegistrar {
 
     var registerCalls: [Call] = []
     var unregisterCount = 0
+    private(set) var registeredRefs: [OpaquePointer] = []
+    private(set) var unregisteredRefs: [OpaquePointer] = []
     var failIDs: Set<UInt32> = []
     var failSignatures: Set<OSType> = []
     private var nextRefBit: UInt = 0x9000
@@ -34,10 +36,13 @@ final class RecordingDockHotKeyRegistrar {
                     return (OSStatus(paramErr), nil)
                 }
                 nextRefBit += 1
-                return (noErr, OpaquePointer(bitPattern: nextRefBit))
+                let ref = OpaquePointer(bitPattern: nextRefBit)!
+                registeredRefs.append(ref)
+                return (noErr, ref)
             },
-            unregister: { [self] _ in
+            unregister: { [self] ref in
                 unregisterCount += 1
+                unregisteredRefs.append(ref)
             }
         )
     }
@@ -71,10 +76,12 @@ final class ManualOverlayClock: DockOverlayClock {
     private var elapsed: Duration = .zero
     private var waiters: [Waiter] = []
     private(set) var pendingSleepCount = 0
+    private(set) var lastSleepDuration: Duration?
 
     var hasWaiters: Bool { !waiters.isEmpty }
 
     func sleep(for duration: Duration) async throws {
+        lastSleepDuration = duration
         pendingSleepCount += 1
         let deadline = elapsed + duration
         if elapsed >= deadline { return }
@@ -129,6 +136,37 @@ final class FakeEventTapInstalling: DockOverlayEventTapInstalling {
     }
 }
 
+
+@MainActor
+final class FakeFnTriggerInstalling: DockOverlayFnTriggerInstalling {
+    private(set) var isInstalled = false
+    private(set) var installCount = 0
+    private(set) var removeCount = 0
+    private(set) var lastKeyCode: UInt16?
+    private var onTrigger: (() -> Void)?
+    var failInstall = false
+
+    func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool {
+        if failInstall { return false }
+        lastKeyCode = keyCode
+        self.onTrigger = onTrigger
+        isInstalled = true
+        installCount += 1
+        return true
+    }
+
+    func remove() {
+        guard isInstalled else { return }
+        onTrigger = nil
+        isInstalled = false
+        removeCount += 1
+    }
+
+    func emit() {
+        onTrigger?()
+    }
+}
+
 @MainActor
 enum DockOverlayFixtures {
     static func entry(
@@ -153,4 +191,9 @@ enum DockOverlayFixtures {
     static func manyEntries(_ count: Int) -> [DockAppEntry] {
         (1...count).map { entry("A\($0)") }
     }
+
+    /// Carbon F1–F12 key codes — hardcoded for tests; do not read product constants.
+    static let functionKeyCodesF1ThroughF12: [UInt32] = [
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111,
+    ]
 }
