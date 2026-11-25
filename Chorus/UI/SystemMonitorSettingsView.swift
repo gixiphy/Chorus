@@ -140,13 +140,16 @@ struct SystemMonitorSettingsTab: View {
                     ) { metric in
                         statusItemOrderRow(metric)
                     }
-                    // Formal drag reorder — nested-aware comment-stripping requires this active.
+                    // Formal List reorder + probe anchor on the same ForEach chain.
+                    // `#if os(iOS)` around only `.onMove` leaves no macOS-active onMove
+                    // (SourceText.activeOnMacOS) and no List row-move hook at runtime.
                     .onMove(perform: formalStatusItemMove)
+                    .background(alignment: .topLeading) {
+                        ChorusListMoveAnchor(action: formalStatusItemMove)
+                            .frame(width: 4, height: 4)
+                    }
                 }
                 .frame(height: 7 * 28)
-                // Same action as onMove; effect tests invoke this anchor (not onAppear).
-                ChorusListMoveAnchor(action: formalStatusItemMove)
-                    .frame(width: 4, height: 4)
                 Button("恢復預設順序") {
                     var statusItem = appState.systemMonitorPreferences.statusItem
                     statusItem.restoreDefaultOrder()
@@ -296,8 +299,8 @@ struct SystemMonitorSettingsTab: View {
 }
 
 /// Holds the formal onMove action for effect tests.
-/// Must sit next to `.onMove(perform:)` with the same action; commenting out either
-/// fails the nested-aware comment-stripped source lock or leaves the anchor missing.
+/// Must sit on the same ForEach chain as `.onMove(perform:)`; a free-standing
+/// sibling outside List cannot satisfy the macOS List row-move runtime lock.
 struct ChorusListMoveAnchor: NSViewRepresentable {
     var action: (IndexSet, Int) -> Void
 

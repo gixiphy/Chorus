@@ -7,7 +7,7 @@ import Testing
 
 /// §5.4 style evidence. First commit on baseline only writes *before* PNGs;
 /// product code is unchanged. After PNGs land with the style commits.
-@Suite("SystemMonitorStyleRender")
+@Suite("SystemMonitorStyleRender", .serialized)
 @MainActor
 struct SystemMonitorStyleRenderTests {
     @Test("beforeStatusItemRendersNonEmptyPNG")
@@ -427,7 +427,39 @@ struct SystemMonitorStyleRenderTests {
             statusItem.preferencesChanged()
         }
         statusItem.preferencesChanged()
+        // Wait for the real status-item button window before formal show.
+        var button: NSButton?
+        for _ in 0..<80 {
+            button = statusItem.statusItemButtonForTesting()
+            if button?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let statusButton = try #require(button)
+        #expect(statusButton.window != nil)
+        statusButton.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
         statusItem.performClickForTesting()
+        // Formal show must leave the real NSPopover shown — never measure a side window.
+        // If detailOpen was set without isShown, one toggle closes then the next opens.
+        var popoverShown = false
+        for _ in 0..<3 where !popoverShown {
+            statusButton.window?.orderFrontRegardless()
+            for _ in 0..<40 {
+                if statusItem.popoverIsShownForTesting() {
+                    popoverShown = true
+                    break
+                }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            if !popoverShown {
+                statusItem.performClickForTesting()
+            }
+        }
+        #expect(popoverShown)
+        #expect(statusItem.popoverIsShownForTesting())
+
         // Re-assert the long-GPU snapshot after open — sampling must not wipe the fixture.
         store.replaceSnapshotForTesting(
             SystemMonitorSnapshot(
@@ -468,10 +500,10 @@ struct SystemMonitorStyleRenderTests {
         #expect(activeController.contains("hostingView.sizingOptions = [.intrinsicContentSize]"))
         #expect(activeController.contains("width: SystemMonitorPanelDesign.panelWidth")
             || activeController.contains("width: 320"))
+        #expect(activeController.contains("popover.show(relativeTo:"))
 
-        // Geometry on the formal popover hosting view after show — never a
-        // re-hosted `NSHostingView(rootView:)` in another window (that misses
-        // a bounds-origin shift that slides content out of the real viewport).
+        // Geometry only after formal show + isShown, on that same hosting — never
+        // attachToWindow / setFrameSize to invent a 320pt viewport.
         store.replaceSnapshotForTesting(
             SystemMonitorSnapshot(
                 cpu: 12,
@@ -488,28 +520,18 @@ struct SystemMonitorStyleRenderTests {
                 states: [.gpu: .unavailable(.gpuNotExposed)]
             )
         )
-        // Geometry on this formal hosting instance — never `NSHostingView(rootView:)`.
-        // If the popover has not yet materialized a window (headless status item),
-        // place the same hosting view in an off-screen window for layout only.
         let width: CGFloat = 320
-        var ownedWindow: NSWindow?
-        if hosting.window == nil {
-            ownedWindow = AccessibilityRenderProbe.attachToWindow(
-                hosting,
-                size: CGSize(width: width, height: 720)
-            )
-        } else if abs(hosting.frame.width - width) > 0.5 {
-            hosting.setFrameSize(NSSize(width: width, height: max(hosting.frame.height, 440)))
-        }
-        defer { ownedWindow?.close() }
-        #expect(hosting.window != nil, "formal popover hosting must be in a window")
+        #expect(statusItem.popoverIsShownForTesting(), "measure only while formal popover is shown")
+        #expect(hosting.window != nil, "formal popover hosting must be in the shown popover window")
         for _ in 0..<60 {
             hosting.layoutSubtreeIfNeeded()
             hosting.window?.layoutIfNeeded()
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
         }
+        // Do not setFrameSize to force 320 — wrong product width must fail here.
         #expect(abs(hosting.frame.width - width) < 1.0, "formal hosting width \(hosting.frame.width)")
+        #expect(statusItem.popoverIsShownForTesting())
 
         // Long GPU copy must appear as the wrapping-note field and stay inside 320.
         // Substring / headline-only fallbacks are not enough.
@@ -555,13 +577,25 @@ struct SystemMonitorStyleRenderTests {
             #expect(frame.width > 0.5, "\(label) width \(frame.width)")
         }
 
-        let gpuFrame = try #require(
-            AccessibilityRenderProbe.visibleFrame(
+        // Wait for layout on the shown formal hosting — do not setFrameSize / re-host.
+        var gpuFrame: CGRect?
+        for _ in 0..<80 {
+            guard statusItem.popoverIsShownForTesting() else { break }
+            hosting.layoutSubtreeIfNeeded()
+            hosting.window?.layoutIfNeeded()
+            gpuFrame = AccessibilityRenderProbe.visibleFrame(
                 forIdentifier: "monitor-detail-wrapping-note",
                 in: hosting
             )
-        )
-        assertInside320(gpuFrame, "GPU note")
+            if let gpuFrame, gpuFrame.minX >= -0.5, gpuFrame.maxX <= width + 0.5 {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(statusItem.popoverIsShownForTesting(), "GPU frame must be measured on shown popover")
+        let resolvedGPUFrame = try #require(gpuFrame)
+        assertInside320(resolvedGPUFrame, "GPU note")
 
         let requiredLabels: [(title: String, id: String)] = [
             ("CPU", "monitor-label-cpu"),
@@ -608,7 +642,7 @@ struct SystemMonitorStyleRenderTests {
 
         // Catch formal root horizontal offset / bounds-origin shift past 320.
         let farthest = [
-            gpuFrame.maxX,
+            resolvedGPUFrame.maxX,
             settings.maxX,
         ].max() ?? 0
         #expect(farthest <= width + 0.5)

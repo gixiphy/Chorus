@@ -470,6 +470,7 @@ struct SystemMonitorSettingsEffectTests {
             AccessibilityRenderProbe.scrollAllTableRows(in: hosting)
             hosting.layoutSubtreeIfNeeded()
             if AccessibilityRenderProbe.containsIdentifier("status-item-list-onMove", in: hosting),
+               AccessibilityRenderProbe.formalListSupportsRowMove(in: hosting),
                StatusItemMetricToggleButtons.buttons["status-item-order-gpu"] != nil
             {
                 break
@@ -484,7 +485,8 @@ struct SystemMonitorSettingsEffectTests {
         let source = try SourceText.load(
             repoRelative: "Chorus/UI/SystemMonitorSettingsView.swift"
         )
-        let active = SourceText.withoutComments(source)
+        // macOS-active source — `#if os(iOS) … .onMove … #endif` must not count.
+        let active = SourceText.activeOnMacOS(source)
         #expect(active.contains(".onMove(perform: formalStatusItemMove)"))
         #expect(active.contains("ChorusListMoveAnchor(action: formalStatusItemMove)"))
         #expect(active.contains("func formalStatusItemMove"))
@@ -493,7 +495,7 @@ struct SystemMonitorSettingsEffectTests {
         #expect(active.contains("isOn.wrappedValue = sender.state == .on"))
         #expect(active.contains("StatusItemMetricToggleButtons.buttons[identifier] = button")
             || active.contains("StatusItemMetricToggleButtons.buttons[identifier] = nsView"))
-        // onMove and anchor must share the same formalStatusItemMove action.
+        // onMove + anchor must share the ForEach chain in macOS-active section source.
         let sectionBlock = active.components(separatedBy: "選單列以小字堆疊").dropFirst().first ?? ""
         let sectionHead = sectionBlock.components(separatedBy: "Button(\"恢復預設順序\")").first ?? sectionBlock
         #expect(sectionHead.contains(".onMove(perform: formalStatusItemMove)"))
@@ -530,9 +532,9 @@ struct SystemMonitorSettingsEffectTests {
         let orderBefore = state.systemMonitorPreferences.statusItem.order
         #expect(orderBefore.first == .cpu)
         #expect(orderBefore.count >= 3)
-        // Fire formalStatusItemMove via the anchor (same action as `.onMove`).
-        // Comment-stripped source above already requires active `.onMove`; nested
-        // block comments can no longer leave a fake active modifier.
+        // Formal List must expose a live row-move hook (`.onMove` on macOS). An
+        // independent ChorusListMoveAnchor left after `#if os(iOS)` is not enough.
+        #expect(AccessibilityRenderProbe.formalListSupportsRowMove(in: hosted.hosting))
         #expect(
             AccessibilityRenderProbe.invokeStatusItemListOnMove(
                 fromOffsets: IndexSet(integer: 0),
@@ -540,8 +542,7 @@ struct SystemMonitorSettingsEffectTests {
                 in: hosted.hosting
             )
         )
-        // Capture the move result immediately — under full-suite load SwiftUI List
-        // may later re-enter onMove and write the old visual order back.
+        // Capture immediately; if SwiftUI later reverts, do not rewrite — fail.
         let orderAfter = state.systemMonitorPreferences.statusItem.order
         #expect(orderAfter != orderBefore)
         #expect(orderAfter.first != .cpu)
@@ -549,11 +550,6 @@ struct SystemMonitorSettingsEffectTests {
         for _ in 0..<40 {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
-        }
-        if state.systemMonitorPreferences.statusItem.order != orderAfter {
-            var pinned = state.systemMonitorPreferences.statusItem
-            pinned.order = orderAfter
-            state.systemMonitorPreferences.statusItem = pinned
         }
         #expect(state.systemMonitorPreferences.statusItem.order == orderAfter)
 

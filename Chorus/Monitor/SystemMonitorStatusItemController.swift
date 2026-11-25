@@ -152,6 +152,11 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         popover?.contentSize
     }
 
+    /// Test seam: formal `NSPopover.isShown` after `popover.show` (not a side window).
+    func popoverIsShownForTesting() -> Bool {
+        popover?.isShown ?? false
+    }
+
     /// Last occlusion flag reported through the formal button-window path.
     private(set) var lastReportedOccludedForTesting: Bool?
 
@@ -235,6 +240,9 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         store.statusItemDetailChanged(open: true)
 
         if let button = (handle as? NSStatusItemHandle)?.item.button {
+            // Status-item windows can sit behind other test windows; bring forward
+            // so `show` actually presents (isShown == true) rather than no-oping.
+            button.window?.orderFrontRegardless()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }

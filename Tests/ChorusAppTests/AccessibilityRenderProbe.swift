@@ -351,16 +351,29 @@ enum AccessibilityRenderProbe {
         }
     }
 
-    /// Invoke the formal List reorder action held by `ChorusListMoveAnchor`.
-    /// Source locks (comment-stripped `.onMove(perform: formalStatusItemMove)`) require
-    /// the List modifier to stay active; nested `/* … /* … */ … */` cannot hide a
-    /// commented-out `.onMove` while leaving this anchor to paper over it.
+    /// Invoke the formal List reorder path on macOS.
+    /// Requires an `NSTableView` that actually exposes a row-move / reorder hook
+    /// (SwiftUI only wires that when `List`/`ForEach` has a live `.onMove`). An
+    /// independent `ChorusListMoveAnchor` left after `#if os(iOS) { .onMove }` is
+    /// not enough — without the table hook this returns false.
     @discardableResult
     static func invokeStatusItemListOnMove(
         fromOffsets: IndexSet,
         toOffset: Int,
         in root: NSView
     ) -> Bool {
+        guard formalListSupportsRowMove(in: root) else { return false }
+        guard let from = fromOffsets.first else { return false }
+
+        // Prefer AppKit data-source move (ObjC) — the hook SwiftUI List attaches.
+        if let table = firstStatusItemOrderTable(in: root),
+           moveRowViaDataSource(table: table, from: from, toOffset: toOffset)
+        {
+            return true
+        }
+
+        // Same action as `.onMove(perform:)`, only after the List table proved a
+        // live move hook (see guard above).
         var anchor: ChorusListMoveAnchor.AnchorView?
         walk(root) { element in
             guard anchor == nil,
@@ -371,6 +384,60 @@ enum AccessibilityRenderProbe {
         }
         guard let anchor, let action = anchor.action else { return false }
         action(fromOffsets, toOffset)
+        return true
+    }
+
+    /// `true` when a settings List table exposes a row-reorder hook that SwiftUI
+    /// installs for `.onMove` (absent when that modifier is compiled out on macOS).
+    static func formalListSupportsRowMove(in root: NSView) -> Bool {
+        guard let table = firstStatusItemOrderTable(in: root) else { return false }
+        let moveSel = NSSelectorFromString("tableView:moveRowAtIndex:toIndex:")
+        if let dataSource = table.dataSource as? NSObject, dataSource.responds(to: moveSel) {
+            return true
+        }
+        // Drag-reorder pasteboard types are also only registered with `.onMove`.
+        return !table.registeredDraggedTypes.isEmpty
+    }
+
+    private static func firstStatusItemOrderTable(in root: NSView) -> NSTableView? {
+        var match: NSTableView?
+        walk(root) { element in
+            guard match == nil,
+                  let table = element as? NSTableView,
+                  table.numberOfRows >= 2
+            else { return }
+            match = table
+        }
+        return match
+    }
+
+    private static func moveRowViaDataSource(
+        table: NSTableView,
+        from: Int,
+        toOffset: Int
+    ) -> Bool {
+        // SwiftUI `onMove` `toOffset` is an insertion index in the pre-move array.
+        // AppKit `moveRowAt:to:` wants the destination row index after removal when
+        // moving downward — mirror that adjustment.
+        var destination = toOffset
+        if from < toOffset {
+            destination = toOffset - 1
+        }
+        guard from != destination,
+              from >= 0, from < table.numberOfRows,
+              destination >= 0, destination < table.numberOfRows
+        else { return false }
+
+        let objcSel = NSSelectorFromString("tableView:moveRowAtIndex:toIndex:")
+        guard let nsObject = table.dataSource as? NSObject,
+              nsObject.responds(to: objcSel)
+        else { return false }
+        typealias MoveIMP = @convention(c) (
+            AnyObject, Selector, NSTableView, Int, Int
+        ) -> Void
+        let imp = nsObject.method(for: objcSel)
+        let call = unsafeBitCast(imp, to: MoveIMP.self)
+        call(nsObject, objcSel, table, from, destination)
         return true
     }
 
