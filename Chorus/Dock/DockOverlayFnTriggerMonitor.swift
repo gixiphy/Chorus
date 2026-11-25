@@ -115,22 +115,63 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         self.holdEngaged = false
     }
 
-    /// Test seam: feed event type / keyCode / flags into the same path as the tap callback.
+    /// Build a CGEvent whose `type` field matches `type` (no keyDown/up stand-in for flagsChanged).
+    static func makeCGEventForTesting(
+        type: CGEventType,
+        keyCode: Int64,
+        flags: CGEventFlags
+    ) -> CGEvent? {
+        switch type {
+        case .flagsChanged:
+            guard let event = CGEvent(source: nil) else { return nil }
+            event.type = .flagsChanged
+            event.flags = flags
+            event.setIntegerValueField(.keyboardEventKeycode, value: keyCode)
+            return event
+        case .keyDown, .keyUp:
+            guard let event = CGEvent(
+                keyboardEventSource: nil,
+                virtualKey: CGKeyCode(keyCode),
+                keyDown: type == .keyDown
+            ) else { return nil }
+            event.flags = flags
+            return event
+        default:
+            return nil
+        }
+    }
+
+    /// Test seam: feed a correctly-typed CGEvent into the same path as the tap callback.
     @discardableResult
     func processEventForTesting(
         type: CGEventType,
         keyCode: Int64,
         flags: CGEventFlags
     ) -> Bool {
-        guard let event = CGEvent(
-            keyboardEventSource: nil,
-            virtualKey: CGKeyCode(keyCode),
-            keyDown: type == .keyDown
-        ) else {
-            return false
-        }
-        event.flags = flags
+        guard let event = Self.makeCGEventForTesting(type: type, keyCode: keyCode, flags: flags)
+        else { return false }
+        precondition(event.type == type, "synthetic event type must match")
         return processTapEvent(type: type, event: event)
+    }
+
+    /// Formal CGEventTap callback entry — same function the real tap uses.
+    @discardableResult
+    func processThroughFormalTapCallbackForTesting(
+        type: CGEventType,
+        keyCode: Int64,
+        flags: CGEventFlags
+    ) -> Bool {
+        guard let event = Self.makeCGEventForTesting(type: type, keyCode: keyCode, flags: flags)
+        else { return false }
+        precondition(event.type == type, "synthetic event type must match")
+        let proxy = unsafeBitCast(Int(0), to: CGEventTapProxy.self)
+        let result = dockOverlayFnTriggerTapCallback(
+            proxy: proxy,
+            type: type,
+            event: event,
+            userInfo: userInfoPointerForTesting
+        )
+        return result == nil
     }
 
     fileprivate func processTapEvent(type: CGEventType, event: CGEvent) -> Bool {

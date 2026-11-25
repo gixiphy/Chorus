@@ -288,6 +288,9 @@ final class SystemMonitorStore {
                     if pendingWarmupFollowUp, due.contains(.fast) {
                         sleepSeconds = schedule.warmupFollowUp
                         pendingWarmupFollowUp = false
+                        // Drop the just-written fast stamp so the 1s wake
+                        // schedules another fast sample — not a full period nap.
+                        self.lastRead.removeValue(forKey: .fast)
                     } else {
                         sleepSeconds = schedule.tick
                     }

@@ -427,7 +427,7 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
 }
 
 /// Detail-row value as `NSTextField` so probes can lock Cached / threads / plain text.
-private struct MonitorDetailValueTextField: NSViewRepresentable {
+struct MonitorDetailValueTextField: NSViewRepresentable {
     var value: String
     var identifier: String
 

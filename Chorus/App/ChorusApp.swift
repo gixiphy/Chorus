@@ -18,9 +18,7 @@ struct ChorusApp: App {
             MenuBarView()
                 .environment(appState)
         } label: {
-            MenuBarLabel()
-                .environment(appState)
-                .background(OpenSettingsRegistrar(appState: appState))
+            ChorusMenuBarExtraLabel(appState: appState)
         }
         .menuBarExtraStyle(.window)
 
@@ -65,8 +63,19 @@ struct ChorusApp: App {
     }
 }
 
+/// MenuBarExtra label + environment `openSettings` registration (always rendered at launch).
+struct ChorusMenuBarExtraLabel: View {
+    var appState: AppState
+
+    var body: some View {
+        MenuBarLabel()
+            .environment(appState)
+            .background(OpenSettingsRegistrar(appState: appState))
+    }
+}
+
 /// Captures SwiftUI `openSettings` from a view that always renders (MenuBarExtra label).
-private struct OpenSettingsRegistrar: View {
+struct OpenSettingsRegistrar: View {
     var appState: AppState
     @Environment(\.openSettings) private var openSettings
 
@@ -75,7 +84,7 @@ private struct OpenSettingsRegistrar: View {
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .onAppear {
-                appState.openSettingsAction = { openSettings() }
+                appState.registerOpenSettingsFromEnvironment { openSettings() }
             }
     }
 }

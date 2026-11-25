@@ -77,7 +77,27 @@ final class AppState {
     /// Tab observed at the moment `presentSettingsWindow()` starts — write-after-present fails tests.
     private(set) var settingsTabAtPresentForTesting: SettingsTab?
     /// Registered from SwiftUI `@Environment(\.openSettings)` — preferred over showSettingsWindow:.
-    var openSettingsAction: (() -> Void)?
+    /// Only `OpenSettingsRegistrar` / `registerOpenSettingsFromEnvironment` may set this for
+    /// deep-link tests; direct assignment leaves `openSettingsSource` as `.none`.
+    private(set) var openSettingsAction: (() -> Void)?
+    /// Provenance of `openSettingsAction` — environment registration vs unset.
+    private(set) var openSettingsSource: OpenSettingsSource = .none
+    /// Incremented each time the registered environment action actually runs.
+    private(set) var openSettingsInvocationCount = 0
+
+    enum OpenSettingsSource: Equatable {
+        case none
+        case swiftUIEnvironment
+    }
+
+    /// Only path that marks the action as coming from SwiftUI `openSettings`.
+    func registerOpenSettingsFromEnvironment(_ action: @escaping () -> Void) {
+        openSettingsAction = { [weak self] in
+            self?.openSettingsInvocationCount += 1
+            action()
+        }
+        openSettingsSource = .swiftUIEnvironment
+    }
 
     /// Open Settings and select the Dock tab (Touch Bar menu, Dock entry points).
     func openDockSettings() {
@@ -104,7 +124,7 @@ final class AppState {
         // Capture before any showSettingsWindow side effect — tests lock write-before-present.
         settingsTabAtPresentForTesting = settingsSelectedTab
         NSApp.activate(ignoringOtherApps: true)
-        if let openSettingsAction {
+        if openSettingsSource == .swiftUIEnvironment, let openSettingsAction {
             openSettingsAction()
         } else {
             DiagnosticLog.shared.write(

@@ -274,24 +274,32 @@ struct SystemMonitorSamplerTests {
     }
 
     @Test func unsupportedGPUSkipsLaterProbesUntilReset() async {
+        let clock = Counter()
         let gpu = Counter()
         let sampler = SystemMonitorSampler(
-            now: { 1 },
+            now: { Double(clock.value) },
             gpuReadHook: { _ in
                 gpu.increment()
                 return .unsupported
             }
         )
-        // Three consecutive unsupported reads latch.
-        _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
-        _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        // Three consecutive unsupported reads latch — first two must NOT be gpuNotExposed.
+        let first = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(first.states[.gpu] != .unavailable(.gpuNotExposed))
+        clock.increment()
+        let second = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(second.states[.gpu] != .unavailable(.gpuNotExposed))
+        clock.increment()
         let third = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
         #expect(third.gpu == .sampled(.unsupported))
+        #expect(third.states[.gpu] == .unavailable(.gpuNotExposed))
         #expect(gpu.value == 3)
+        clock.increment()
         let fourth = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
         #expect(fourth.gpu == .sampled(.unsupported))
         #expect(gpu.value == 3)
         await sampler.reset()
+        clock.increment()
         _ = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
         #expect(gpu.value == 4)
     }
@@ -314,6 +322,59 @@ struct SystemMonitorSamplerTests {
         let third = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
         #expect(third.gpu == .sampled(.percent(22)))
         #expect(third.states[.gpu] == nil)
+    }
+
+    @Test func gpuReprobeClearsLatchWhenDeviceStillPresent() async {
+        let clock = Counter()
+        let calls = Counter()
+        let sampler = SystemMonitorSampler(
+            now: { Double(clock.value) },
+            gpuReadHook: { previouslyUnsupported in
+                calls.increment()
+                if calls.value <= 3 { return .unsupported }
+                // 60s force probe: device present, stats briefly unreadable.
+                if previouslyUnsupported { return nil }
+                return .percent(40)
+            }
+        )
+        let s1 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s1.states[.gpu] != .unavailable(.gpuNotExposed))
+        clock.increment()
+        let s2 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s2.states[.gpu] != .unavailable(.gpuNotExposed))
+        clock.increment()
+        let s3 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s3.states[.gpu] == .unavailable(.gpuNotExposed))
+        #expect(calls.value == 3)
+
+        clock.set(30)
+        let s4 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s4.states[.gpu] == .unavailable(.gpuNotExposed))
+        #expect(calls.value == 3)
+
+        // Cross the 60s reprobe window with device-present nil → clear latch.
+        clock.set(62)
+        let s5 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s5.states[.gpu] == .unavailable(.readerFailed))
+        #expect(s5.gpu != .sampled(.unsupported))
+        #expect(calls.value == 4)
+
+        clock.set(63)
+        let s6 = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(s6.gpu == .sampled(.percent(40)))
+        #expect(s6.states[.gpu] == nil)
+        #expect(calls.value == 5)
+    }
+
+    @Test func devicePresentUnreadableGPUIsUnavailableNotUnsupported() async {
+        let sampler = SystemMonitorSampler(
+            now: { 1 },
+            gpuReadHook: { _ in nil }
+        )
+        let partial = await sampler.sample(request(metrics: [.gpu], periods: [.fast: 2]))
+        #expect(partial.states[.gpu] == .unavailable(.readerFailed))
+        #expect(partial.gpu != .sampled(.unsupported))
+        #expect(partial.states[.gpu] != .unavailable(.gpuNotExposed))
     }
 
     @Test func processesHookOnlyWhenSourceAndMetricEnabled() async {
@@ -542,6 +603,10 @@ private final class Counter: @unchecked Sendable {
     func increment() {
         lock.lock(); defer { lock.unlock() }
         _value += 1
+    }
+    func set(_ value: Int) {
+        lock.lock(); defer { lock.unlock() }
+        _value = value
     }
 }
 

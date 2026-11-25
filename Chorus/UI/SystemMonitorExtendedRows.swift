@@ -59,12 +59,19 @@ struct SystemMonitorExtendedRows: View {
                 )
                 .frame(height: 14)
             } else if case .unavailable(let reason) = snapshot?.states[.cpuCores] {
-                Text(SystemMonitorPlainText.text(for: .unavailable(reason), metric: .cpuCores))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                let text = SystemMonitorPlainText.text(
+                    for: .unavailable(reason),
+                    metric: .cpuCores
+                )
+                MonitorDetailValueTextField(
+                    value: text,
+                    identifier: "monitor-cpuCores-state"
+                )
             } else {
-                Text(SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores))
-                    .foregroundStyle(.secondary)
+                MonitorDetailValueTextField(
+                    value: SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores),
+                    identifier: "monitor-cpuCores-state"
+                )
             }
         }
     }

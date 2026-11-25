@@ -305,7 +305,156 @@ struct SystemMonitorStoreTests {
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(store.snapshot?.cpu != nil)
+        #expect(store.snapshot?.cpu == beforeCPU)
         #expect(store.snapshot?.states[.cpu] != SystemMonitorReadState.warmingUp)
+    }
+
+    @Test func cpuCoresResolveWithinTwoSecondsAfterPanelOpen() async throws {
+        let (prefs, suite) = makePreferences(metrics: [.cpu, .cpuCores])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .cpuCores],
+            interval: .five
+        )
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        let clock = MutableClock(0)
+        let coreTicks = CounterBox(0)
+        let cpuTicks = CounterBox(10)
+        let coreCount = 4
+        let sampler = SystemMonitorSampler(
+            now: clock.value,
+            cpuReadHook: {
+                let base = cpuTicks.bump(by: 5)
+                return CPUTicks(user: base, system: base, nice: 0, idle: base)
+            },
+            coreLoadReadHook: {
+                let base = coreTicks.bump(by: 5)
+                return (0..<coreCount).map { _ in
+                    CPUTicks(user: base, system: base, nice: 0, idle: base)
+                }
+            }
+        )
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: clock.value
+        )
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: prefs)
+        defer {
+            prefs.statusItem.enabled = false
+            statusItem.preferencesChanged()
+        }
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+        // Warm CPU across the 1s follow-up (not a full 5s period).
+        for step in 0..<800 {
+            if store.snapshot?.cpu != nil { break }
+            clock.now = Double(step) * 0.25
+            ticker.releaseOne()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.cpu != nil)
+        let timeAtCPU = clock.now
+
+        // Formal button opens the popover — do not call store.statusItemDetailChanged alone.
+        statusItem.performClickForTesting()
+        #expect(statusItem.popoverContentViewForTesting() != nil)
+
+        for step in 0..<800 {
+            if store.snapshot?.cpuCores?.values.count == coreCount,
+               store.snapshot?.states[.cpuCores] != .warmingUp
+            {
+                break
+            }
+            clock.now = timeAtCPU + Double(step) * 0.25
+            ticker.releaseOne()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.cpuCores?.values.count == coreCount)
+        #expect(store.snapshot?.states[.cpuCores] != .warmingUp)
+        // Must finish within the 1s follow-up window, not after a full 5s period.
+        #expect(clock.now - timeAtCPU < 3.0)
+    }
+
+    @Test func cpuCoresRowShowsUnavailableTextWhenReaderFails() async throws {
+        let (prefs, suite) = makePreferences(metrics: [.cpu, .cpuCores])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        prefs.panelExpanded = [.cpu]
+        let expected = SystemMonitorPlainText.text(
+            for: .unavailable(.readerFailed),
+            metric: .cpuCores
+        )
+        let warming = SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores)
+
+        let clock = MutableClock(0)
+        let sampler = SystemMonitorSampler(
+            now: clock.value,
+            cpuReadHook: { CPUTicks(user: 10, system: 10, nice: 0, idle: 10) },
+            coreLoadReadHook: { nil }
+        )
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: clock.value
+        )
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: prefs)
+        defer {
+            prefs.statusItem.enabled = false
+            statusItem.preferencesChanged()
+        }
+        statusItem.preferencesChanged()
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+        // Formal button opens the panel; reader-nil must surface unavailable copy.
+        statusItem.performClickForTesting()
+        #expect(statusItem.popoverContentViewForTesting() != nil)
+        for step in 0..<800 {
+            if store.snapshot?.states[.cpuCores] == .unavailable(.readerFailed) { break }
+            clock.now = Double(step) * 0.25
+            ticker.releaseOne()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(store.snapshot?.states[.cpuCores] == .unavailable(.readerFailed))
+
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        #expect(content is NSHostingView<SystemMonitorPopoverRoot>)
+        // Same ExtendedRows the formal CPU detail embeds — snapshot from the live store
+        // after the formal button opened the panel and the reader returned nil.
+        let rows = SystemMonitorExtendedRows(
+            metrics: [.cpuCores],
+            snapshot: store.snapshot
+        )
+        let probe = NSHostingView(rootView: rows.padding())
+        let window = AccessibilityRenderProbe.attachToWindow(
+            probe,
+            size: CGSize(width: 360, height: 200)
+        )
+        defer { window.close() }
+        var stateText: String?
+        for _ in 0..<40 {
+            probe.layoutSubtreeIfNeeded()
+            stateText = AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-cpuCores-state",
+                in: probe
+            )
+            if stateText == expected { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(stateText == expected)
+        #expect(stateText != warming)
+        #expect(store.snapshot?.states[.cpuCores] == .unavailable(.readerFailed))
     }
 
     @Test func memoryPressurePrefersDispatchEventOverSysctl() async {

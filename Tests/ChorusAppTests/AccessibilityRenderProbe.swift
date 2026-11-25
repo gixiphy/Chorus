@@ -64,6 +64,36 @@ enum AccessibilityRenderProbe {
         textField(forIdentifier: id, in: root)?.stringValue
     }
 
+    /// Type into the unique editable `NSTextField` with accessibility identifier `id`
+    /// and notify its control so SwiftUI Bindings update.
+    @discardableResult
+    static func typeIntoTextField(
+        identifier id: String,
+        value: String,
+        in root: NSView
+    ) -> Bool {
+        var matches: [NSTextField] = []
+        walk(root) { element in
+            guard let field = element as? NSTextField else { return }
+            guard identifier(of: field) == id else { return }
+            matches.append(field)
+        }
+        guard matches.count == 1, let field = matches.first else { return false }
+        field.window?.makeFirstResponder(field)
+        field.stringValue = value
+        let notification = Notification(
+            name: NSControl.textDidChangeNotification,
+            object: field
+        )
+        NotificationCenter.default.post(notification)
+        field.delegate?.controlTextDidChange?(notification)
+        if let action = field.action, let target = field.target {
+            _ = target.perform(action, with: field)
+        }
+        field.sendAction(field.action, to: field.target)
+        return true
+    }
+
     /// The unique formal `NSTextField` with accessibility identifier `id`, or
     /// `nil` when zero / duplicate matches. Exposes drawn visibility fields so
     /// a clear / hidden impostor cannot satisfy string-only checks.

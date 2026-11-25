@@ -190,6 +190,12 @@ public enum MenuBarClockFormat {
         case .components:
             return settings.showSeconds
         case .custom:
+            if settings.layout == .twoLine {
+                let top = sanitizeCustomPattern(settings.topPattern)
+                let bottom = sanitizeCustomPattern(settings.bottomPattern)
+                return patternContainsUnquoted(top, needle: "s")
+                    || patternContainsUnquoted(bottom, needle: "s")
+            }
             let pattern = sanitizeCustomPattern(settings.customPattern)
             return patternContainsUnquoted(pattern, needle: "s")
         }

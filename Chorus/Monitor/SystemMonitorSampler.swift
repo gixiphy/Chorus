@@ -557,8 +557,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         case .unsupported:
             return noteGPUUnsupported(sampledAt: sampledAt)
         case .unavailable:
-            consecutiveGPUUnsupported = 0
-            return (nil, nil, .warmingUp)
+            // Device present but stats briefly unreadable — never sticky-lock.
+            clearGPUUnsupportedLatch()
+            return (nil, nil, .unavailable(.readerFailed))
         }
     }
 
@@ -576,9 +577,16 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         case .unsupported:
             return noteGPUUnsupported(sampledAt: sampledAt)
         case nil:
-            consecutiveGPUUnsupported = 0
-            return (nil, nil, .warmingUp)
+            // Hook nil == device-present unavailable (same as SystemGPUReader).
+            clearGPUUnsupportedLatch()
+            return (nil, nil, .unavailable(.readerFailed))
         }
+    }
+
+    private func clearGPUUnsupportedLatch() {
+        consecutiveGPUUnsupported = 0
+        gpuUnsupported = false
+        lastGPUUnsupportedProbeAt = nil
     }
 
     private func noteGPUUnsupported(

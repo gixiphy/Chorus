@@ -149,9 +149,13 @@ struct SystemMonitorSettingsTab: View {
                     SystemMonitorStatusItemReorderTesting.move = { indices, newOffset in
                         applyStatusItemMove(fromOffsets: indices, toOffset: newOffset)
                     }
+                    SystemMonitorStatusItemToggleTesting.set = { metric, enabled in
+                        applyStatusItemToggle(metric, enabled: enabled)
+                    }
                 }
                 .onDisappear {
                     SystemMonitorStatusItemReorderTesting.move = nil
+                    SystemMonitorStatusItemToggleTesting.set = nil
                 }
                 Button("恢復預設順序") {
                     var statusItem = appState.systemMonitorPreferences.statusItem
@@ -238,17 +242,21 @@ struct SystemMonitorSettingsTab: View {
                         appState.systemMonitorPreferences.statusItem.enabledMetrics.contains(metric)
                     },
                     set: { enabled in
-                        var statusItem = appState.systemMonitorPreferences.statusItem
-                        _ = statusItem.setEnabled(metric, enabled)
-                        appState.systemMonitorPreferences.statusItem = statusItem
-                        appState.systemMonitor.preferencesChanged()
-                        appState.systemMonitorStatusItem.preferencesChanged()
+                        applyStatusItemToggle(metric, enabled: enabled)
                     }
                 )
             )
             .disabled(!canDisable || !appState.systemMonitorPreferences.statusItem.enabled)
         }
         .accessibilityIdentifier("status-item-order-\(metric.rawValue)")
+    }
+
+    private func applyStatusItemToggle(_ metric: SystemMonitorMetric, enabled: Bool) {
+        var statusItem = appState.systemMonitorPreferences.statusItem
+        _ = statusItem.setEnabled(metric, enabled)
+        appState.systemMonitorPreferences.statusItem = statusItem
+        appState.systemMonitor.preferencesChanged()
+        appState.systemMonitorStatusItem.preferencesChanged()
     }
 
     private func statusItemTitle(_ metric: SystemMonitorMetric) -> String {
@@ -290,6 +298,12 @@ struct SystemMonitorSettingsTab: View {
 @MainActor
 enum SystemMonitorStatusItemReorderTesting {
     static var move: ((IndexSet, Int) -> Void)?
+}
+
+/// Drive formal status-item metric Toggle from effect tests (same setter as the settings row).
+@MainActor
+enum SystemMonitorStatusItemToggleTesting {
+    static var set: ((SystemMonitorMetric, Bool) -> Void)?
 }
 
 #if DEBUG

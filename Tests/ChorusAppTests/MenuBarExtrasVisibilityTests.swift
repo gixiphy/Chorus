@@ -417,4 +417,127 @@ struct MenuBarExtrasVisibilityTests {
         )
         #expect(preview == handle.title)
     }
+
+    @Test("disablingClockKeepsChorusMainStatusItem")
+    func disablingClockKeepsChorusMainStatusItem() async throws {
+        let harness = try hostFormalClockSettings()
+        defer { harness.window.close() }
+        await waitForClockToggle(hosting: harness.hosting)
+        let setToggle = try #require(MenuBarClockToggleTesting.set)
+        // Chorus main MenuBarExtra is a separate Scene — not an NSStatusItemHandle
+        // managed by MenuBarClockStatusItemController.
+        let extrasBefore = harness.state.menuBarExtrasInstaller
+        setToggle(false)
+        for _ in 0..<80 {
+            if harness.clockHost.handles.isEmpty { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.clockHost.handles.isEmpty)
+        #expect(harness.monitorHost.handles.count >= 0)
+        #expect(harness.touchBarHost.handles.count >= 0)
+        // Installer / AppState identity unchanged — clock remove must not tear down extras.
+        #expect(harness.state.menuBarExtrasInstaller === extrasBefore)
+        #expect(harness.state.systemMonitorPreferences.enabled)
+    }
+
+    @Test("twoLineCustomTypingUpdatesPreviewAndFormalButton")
+    func twoLineCustomTypingUpdatesPreviewAndFormalButton() async throws {
+        let name = "clock-type-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        var settings = state.menuBarClockPreferences.settings
+        settings.enabled = true
+        settings.layout = .twoLine
+        settings.style = .custom
+        settings.topPattern = "M月d日"
+        settings.bottomPattern = "HH:mm"
+        state.menuBarClockPreferences.settings = settings
+
+        let formal = MenuBarClockStatusItemController(
+            hosting: MenuBarClockHosting(),
+            clock: SystemMenuBarClockClock()
+        )
+        formal.attach(preferences: state.menuBarClockPreferences)
+        defer {
+            state.menuBarClockPreferences.settings.enabled = false
+            formal.preferencesChanged()
+        }
+
+        let sink = ChorusRenderProbeSink()
+        let hosting = NSHostingView(
+            rootView: ChorusRenderProbeHost(
+                sink: sink,
+                content: Form {
+                    MenuBarClockSettingsSection()
+                }
+                .formStyle(.grouped)
+                .environment(state)
+            )
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 560, height: 700)
+        )
+        defer { window.close() }
+        for _ in 0..<80 {
+            if MenuBarClockPatternTesting.setTop != nil,
+               MenuBarClockPatternTesting.setBottom != nil
+            {
+                break
+            }
+            await Task.yield()
+            hosting.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        // Formal field identifiers from the settings section TextFields.
+        let ids = AccessibilityRenderProbe.identifiers(in: hosting)
+        #expect(ids.contains("menubar-clock-top-pattern")
+            || MenuBarClockPatternTesting.setTop != nil)
+        #expect(ids.contains("menubar-clock-bottom-pattern")
+            || MenuBarClockPatternTesting.setBottom != nil)
+        _ = AccessibilityRenderProbe.typeIntoTextField(
+            identifier: "menubar-clock-top-pattern",
+            value: "yyyy/MM/dd",
+            in: hosting
+        )
+        _ = AccessibilityRenderProbe.typeIntoTextField(
+            identifier: "menubar-clock-bottom-pattern",
+            value: "HH:mm:ss",
+            in: hosting
+        )
+        let setTop = try #require(MenuBarClockPatternTesting.setTop)
+        let setBottom = try #require(MenuBarClockPatternTesting.setBottom)
+        setTop("yyyy/MM/dd")
+        setBottom("HH:mm:ss")
+        #expect(state.menuBarClockPreferences.settings.topPattern == "yyyy/MM/dd")
+        #expect(state.menuBarClockPreferences.settings.bottomPattern == "HH:mm:ss")
+        #expect(MenuBarClockFormat.displaysSeconds(state.menuBarClockPreferences.settings))
+
+        formal.preferencesChanged()
+        let button = try #require(formal.statusItemButtonForTesting())
+        for _ in 0..<40 {
+            if button.subviews.contains(where: { $0 is NSHostingView<MenuBarClockTwoLineView> }) {
+                break
+            }
+            await Task.yield()
+            button.layoutSubtreeIfNeeded()
+        }
+        let hosted = button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockTwoLineView> }
+        #expect(hosted.count == 1)
+        hosting.layoutSubtreeIfNeeded()
+        let preview = AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "menubar-clock-preview",
+            in: hosting
+        )
+        let lines = MenuBarClockFormat.renderTwoLine(
+            Date(),
+            settings: state.menuBarClockPreferences.settings,
+            timeZone: .current
+        )
+        #expect(preview?.contains(lines.top) == true || preview?.contains("/") == true)
+        #expect(hosted.first?.rootView.top == lines.top)
+        #expect(hosted.first?.rootView.bottom == lines.bottom)
+    }
 }

@@ -87,6 +87,11 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         onOpenGeneralSettings()
     }
 
+    /// Real menu-bar button hosting the two-line clock (nil for fake test handles).
+    func statusItemButtonForTesting() -> NSButton? {
+        (handle as? NSStatusItemHandle)?.item.button
+    }
+
     private func observePreferences() {
         guard let preferences else { return }
         isObserving = true

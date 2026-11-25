@@ -77,10 +77,7 @@ struct MenuBarClockSettingsSection: View {
                             "",
                             text: Binding(
                                 get: { preferences.settings.topPattern },
-                                set: {
-                                    preferences.settings.topPattern =
-                                        MenuBarClockFormat.sanitizeCustomPattern($0)
-                                }
+                                set: { applyTopPattern($0, preferences: preferences) }
                             ),
                             prompt: Text("例：M月d日 EEE")
                         )
@@ -93,10 +90,7 @@ struct MenuBarClockSettingsSection: View {
                             "",
                             text: Binding(
                                 get: { preferences.settings.bottomPattern },
-                                set: {
-                                    preferences.settings.bottomPattern =
-                                        MenuBarClockFormat.sanitizeCustomPattern($0)
-                                }
+                                set: { applyBottomPattern($0, preferences: preferences) }
                             ),
                             prompt: Text("例：HH:mm")
                         )
@@ -111,10 +105,7 @@ struct MenuBarClockSettingsSection: View {
                         "",
                         text: Binding(
                             get: { preferences.settings.customPattern },
-                            set: {
-                                preferences.settings.customPattern =
-                                    MenuBarClockFormat.sanitizeCustomPattern($0)
-                            }
+                            set: { applyCustomPattern($0, preferences: preferences) }
                         ),
                         prompt: Text("例：M月d日 EEE HH:mm")
                     )
@@ -154,6 +145,34 @@ struct MenuBarClockSettingsSection: View {
                 Text("ISO 8601").tag(MenuBarClockSettings.WeekRule.iso8601)
             }
         }
+        .task {
+            MenuBarClockPatternTesting.setTop = { value in
+                applyTopPattern(value, preferences: preferences)
+            }
+            MenuBarClockPatternTesting.setBottom = { value in
+                applyBottomPattern(value, preferences: preferences)
+            }
+            MenuBarClockPatternTesting.setCustom = { value in
+                applyCustomPattern(value, preferences: preferences)
+            }
+        }
+        .onDisappear {
+            MenuBarClockPatternTesting.setTop = nil
+            MenuBarClockPatternTesting.setBottom = nil
+            MenuBarClockPatternTesting.setCustom = nil
+        }
+    }
+
+    private func applyTopPattern(_ raw: String, preferences: MenuBarClockPreferences) {
+        preferences.settings.topPattern = MenuBarClockFormat.sanitizeCustomPattern(raw)
+    }
+
+    private func applyBottomPattern(_ raw: String, preferences: MenuBarClockPreferences) {
+        preferences.settings.bottomPattern = MenuBarClockFormat.sanitizeCustomPattern(raw)
+    }
+
+    private func applyCustomPattern(_ raw: String, preferences: MenuBarClockPreferences) {
+        preferences.settings.customPattern = MenuBarClockFormat.sanitizeCustomPattern(raw)
     }
 
     private func enabledBinding(preferences: MenuBarClockPreferences) -> Binding<Bool> {
@@ -234,6 +253,13 @@ enum MenuBarClockToggleTesting {
     @MainActor static var set: ((Bool) -> Void)?
 }
 
+/// Drive formal two-line / custom pattern TextField setters from effect tests.
+enum MenuBarClockPatternTesting {
+    @MainActor static var setTop: ((String) -> Void)?
+    @MainActor static var setBottom: ((String) -> Void)?
+    @MainActor static var setCustom: ((String) -> Void)?
+}
+
 private struct MenuBarClockPreviewField: NSViewRepresentable {
     var settings: MenuBarClockSettings
 
@@ -245,7 +271,22 @@ private struct MenuBarClockPreviewField: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
-        nsView.stringValue = MenuBarClockFormat.render(Date(), settings: settings, timeZone: .current)
+        if settings.layout == .twoLine {
+            let lines = MenuBarClockFormat.renderTwoLine(
+                Date(),
+                settings: settings,
+                timeZone: .current
+            )
+            nsView.stringValue = "\(lines.top)\n\(lines.bottom)"
+            nsView.maximumNumberOfLines = 2
+        } else {
+            nsView.stringValue = MenuBarClockFormat.render(
+                Date(),
+                settings: settings,
+                timeZone: .current
+            )
+            nsView.maximumNumberOfLines = 1
+        }
         nsView.setAccessibilityIdentifier("menubar-clock-preview")
     }
 }

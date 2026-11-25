@@ -805,4 +805,159 @@ struct DockOverlayControllerTests {
         #expect(!h.controller.sessionIsActive)
         #expect(Set(sessionRefs).isSubset(of: Set(h.registrar.unregisteredRefs)))
     }
+
+    @Test("realFlagsChangedEventThroughTapCallback")
+    func realFlagsChangedEventThroughTapCallback() {
+        let installer = CarbonDockOverlayFnTriggerInstaller()
+        var fired = 0
+        installer.configureHoldFilterForTesting(modifiers: [.function, .control]) {
+            fired += 1
+        }
+        let fnControl = CGEventFlags(
+            rawValue: CGEventFlags.maskSecondaryFn.rawValue | CGEventFlags.maskControl.rawValue
+        )
+        // Must go through the formal tap callback with a real flagsChanged CGEvent.
+        #expect(
+            installer.processThroughFormalTapCallbackForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: fnControl
+            )
+        )
+        #expect(fired == 1)
+        #expect(
+            !installer.processThroughFormalTapCallbackForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: .maskSecondaryFn
+            )
+        )
+        #expect(fired == 1)
+        #expect(
+            !installer.processThroughFormalTapCallbackForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: .maskControl
+            )
+        )
+        #expect(fired == 1)
+        let withShift = CGEventFlags(
+            rawValue: fnControl.rawValue | CGEventFlags.maskShift.rawValue
+        )
+        #expect(
+            !installer.processThroughFormalTapCallbackForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: withShift
+            )
+        )
+        #expect(fired == 1)
+        #expect(
+            !installer.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: 99, // F3
+                flags: .maskControl
+            )
+        )
+        #expect(fired == 1)
+    }
+
+    @Test("holdTriggerOpensFormalPanelWhenAXTrusted")
+    func holdTriggerOpensFormalPanelWhenAXTrusted() {
+        DockOverlaySettingsTesting.accessibilityTrustedOverride = true
+        defer { DockOverlaySettingsTesting.accessibilityTrustedOverride = nil }
+
+        let center = HotKeyCenter()
+        let registrar = RecordingDockHotKeyRegistrar()
+        let presenter = DockOverlayPanelPresenter()
+        let carbon = CarbonDockOverlayFnTriggerInstaller()
+        let permissions = SystemDockOverlayPermissionChecking()
+        let entries = DockOverlayFixtures.manyEntries(5)
+        let controller = DockOverlayController(
+            center: center,
+            registrar: registrar.make(),
+            presenter: presenter,
+            clock: ManualOverlayClock(),
+            permissions: permissions,
+            tapInstaller: FakeEventTapInstalling(),
+            fnTriggerInstaller: carbon,
+            entriesProvider: { (entries, 1) },
+            perform: { _ in .launched },
+            notice: { _ in }
+        )
+        defer { controller.shutdown() }
+        var settings = DockSettings.default
+        settings.overlayEnabled = true
+        controller.apply(settings: settings, isPrimaryInstance: true)
+        // apply() already installed the controller's onTrigger on the Carbon filter
+        // (even when tapCreate fails). Do not reinstall a test callback.
+        #expect(carbon.installCount >= 1 || !carbon.isInstalled)
+        let fnControl = CGEventFlags(
+            rawValue: CGEventFlags.maskSecondaryFn.rawValue | CGEventFlags.maskControl.rawValue
+        )
+        #expect(
+            carbon.processThroughFormalTapCallbackForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: fnControl
+            )
+        )
+        #expect(presenter.panelForTesting?.isVisible == true)
+    }
+
+    @Test("axGrantedAfterLaunchRetriesRegistration")
+    func axGrantedAfterLaunchRetriesRegistration() async {
+        let h = makeHarness(trusted: false)
+        defer { h.controller.shutdown() }
+        var settings = DockSettings.default
+        settings.overlayEnabled = true
+        h.controller.apply(settings: settings, isPrimaryInstance: true)
+        guard case .failed = h.controller.triggerStatus else {
+            Issue.record("expected failed trigger without AX")
+            return
+        }
+        #expect(!h.fnTrigger.isInstalled)
+
+        h.permissions.isAccessibilityTrusted = true
+        NotificationCenter.default.post(
+            name: NSApplication.didBecomeActiveNotification,
+            object: NSApp
+        )
+        for _ in 0..<50 {
+            if h.fnTrigger.isInstalled { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(h.fnTrigger.isInstalled)
+        #expect(h.controller.triggerStatus == .registered(DockOverlayHotKeyPolicy.defaultChord))
+    }
+
+    @Test("digitKeyActivatesThirteenthEntry")
+    func digitKeyActivatesThirteenthEntry() async {
+        let entries = DockOverlayFixtures.manyEntries(15)
+        let h = makeHarness(entries: entries)
+        defer { h.controller.shutdown() }
+        h.controller.apply(settings: .default, isPrimaryInstance: true)
+        dispatchFnTrigger(h.fnTrigger)
+        #expect(h.controller.sessionIsActive)
+
+        let digitCalls = h.registrar.registerCalls.filter {
+            $0.signature == HotKeyCenter.dockOverlaySessionSignature
+                && DockOverlayKeyCodes.digitKeyCodes.contains($0.keyCode)
+        }
+        // Omitting digitCount (default 0) must fail this — digits must be registered.
+        #expect(digitCalls.count >= 1)
+        #expect(digitCalls.contains { $0.keyCode == DockOverlayKeyCodes.digitKeyCodes[0] })
+
+        dispatchSession(h.center, id: DockOverlayKeySession.digitIDBase)
+        for _ in 0..<50 {
+            if !h.activated.value.isEmpty || !h.launched.value.isEmpty { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let target = entries[12]
+        let activatedMatch = h.activated.value.contains(target.identity)
+        let launchedMatch = h.launched.value.contains(target.identity.appURL)
+        #expect(activatedMatch || launchedMatch)
+    }
 }

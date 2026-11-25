@@ -125,4 +125,19 @@ struct MenuBarClockFormatTests {
         )
         #expect(nextMinute.timeIntervalSince1970 == 1_795_586_760) // 14:06:00
     }
+
+    @Test func twoLineBottomSecondsDrivesDisplaysSeconds() {
+        var twoLine = MenuBarClockSettings.default
+        twoLine.layout = .twoLine
+        twoLine.style = .custom
+        twoLine.customPattern = "HH:mm" // single-line pattern without seconds
+        twoLine.topPattern = "M月d日"
+        twoLine.bottomPattern = "HH:mm:ss"
+        #expect(MenuBarClockFormat.displaysSeconds(twoLine))
+        let next = MenuBarClockFormat.nextRefresh(after: sample, settings: twoLine)
+        #expect(next.timeIntervalSince(sample) <= 1.0 + 0.01)
+
+        twoLine.bottomPattern = "HH:mm"
+        #expect(!MenuBarClockFormat.displaysSeconds(twoLine))
+    }
 }

@@ -447,5 +447,124 @@ struct SystemMonitorSettingsEffectTests {
         _ = view
         #expect(preferences.showPeerSummaries)
     }
+
+    private struct FormalMonitorSettingsHost: View {
+        var state: AppState
+        var body: some View {
+            Form { SystemMonitorSettingsTab() }.environment(state)
+        }
+    }
+
+    private func hostFormalMonitorSettings(state: AppState) async -> NSWindow {
+        let hosting = NSHostingView(rootView: FormalMonitorSettingsHost(state: state))
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 520, height: 640)
+        )
+        for _ in 0..<80 {
+            if SystemMonitorStatusItemReorderTesting.move != nil,
+               SystemMonitorStatusItemToggleTesting.set != nil
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+            hosting.layoutSubtreeIfNeeded()
+        }
+        return window
+    }
+
+    @Test("statusItemReorderDrivesFormalStatusItemColumns")
+    func statusItemReorderDrivesFormalStatusItemColumns() async throws {
+        let name = "reorder-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.systemMonitorPreferences.enabled = true
+        state.systemMonitorPreferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .memory, .gpu]
+        )
+        let formal = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        formal.attach(store: state.systemMonitor, preferences: state.systemMonitorPreferences)
+        defer {
+            state.systemMonitorPreferences.statusItem.enabled = false
+            formal.preferencesChanged()
+        }
+        formal.preferencesChanged()
+        let window = await hostFormalMonitorSettings(state: state)
+        defer { window.close() }
+
+        let move = try #require(SystemMonitorStatusItemReorderTesting.move)
+        let orderBefore = state.systemMonitorPreferences.statusItem.order
+        #expect(orderBefore.first == .cpu)
+        // Move CPU (index 0) after memory — formal onMove wiring must run.
+        move(IndexSet(integer: 0), 2)
+        formal.preferencesChanged()
+        let orderAfter = state.systemMonitorPreferences.statusItem.order
+        #expect(orderAfter != orderBefore)
+        #expect(orderAfter.first != .cpu)
+
+        let button = try #require(formal.statusItemButtonForTesting())
+        for _ in 0..<40 {
+            if !formal.displayedTitleForTesting().isEmpty { break }
+            await Task.yield()
+            button.layoutSubtreeIfNeeded()
+        }
+        let headers = formal.stackColumnsForTesting().map(\.header)
+        let expected = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: nil,
+            configuration: state.systemMonitorPreferences.statusItem,
+            smcCelsius: nil
+        ).map(\.header)
+        #expect(headers == expected)
+        #expect(button.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> })
+
+        // Persist across preferences rebuild from the same defaults.
+        let rebuilt = SystemMonitorPreferences(defaults: state.instance.defaults)
+        #expect(rebuilt.statusItem.order == orderAfter)
+    }
+
+    @Test("statusItemToggleOffRemovesColumnFromFormalButton")
+    func statusItemToggleOffRemovesColumnFromFormalButton() async throws {
+        let name = "toggle-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.systemMonitorPreferences.enabled = true
+        state.systemMonitorPreferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .memory, .gpu]
+        )
+        let formal = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        formal.attach(store: state.systemMonitor, preferences: state.systemMonitorPreferences)
+        defer {
+            state.systemMonitorPreferences.statusItem.enabled = false
+            formal.preferencesChanged()
+        }
+        formal.preferencesChanged()
+        let window = await hostFormalMonitorSettings(state: state)
+        defer { window.close() }
+
+        let set = try #require(SystemMonitorStatusItemToggleTesting.set)
+        #expect(state.systemMonitorPreferences.statusItem.enabledMetrics.contains(.gpu))
+        set(.gpu, false)
+        formal.preferencesChanged()
+        #expect(!state.systemMonitorPreferences.statusItem.enabledMetrics.contains(.gpu))
+        #expect(!state.systemMonitorPreferences.statusItem.metrics.contains(.gpu))
+
+        let button = try #require(formal.statusItemButtonForTesting())
+        for _ in 0..<40 {
+            let title = formal.displayedTitleForTesting()
+            if !title.contains("GPU") { break }
+            await Task.yield()
+            button.layoutSubtreeIfNeeded()
+        }
+        let title = formal.displayedTitleForTesting()
+        #expect(!title.contains("GPU"))
+        #expect(button.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> })
+        let headers = formal.stackColumnsForTesting().map(\.header)
+        #expect(!headers.contains("GPU"))
+    }
 }
 

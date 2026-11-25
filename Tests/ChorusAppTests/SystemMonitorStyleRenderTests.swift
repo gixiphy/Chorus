@@ -377,6 +377,108 @@ struct SystemMonitorStyleRenderTests {
         #expect(headline2 == SystemMonitorPlainText.text(for: .warmingUp, metric: .processes))
         #expect(headline2 != "5")
     }
+
+    @Test func panelStaysFixedWidthWithLongGPUText() async throws {
+        let suite = "panel-width-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .memory, .gpu, .network],
+            interval: .two
+        )
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        preferences.panelExpanded = [.cpu, .memory, .gpu, .network]
+
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: SystemMonitorSampler(now: { 0 })
+        )
+        let longGPU = SystemMonitorPlainText.text(
+            for: .unavailable(.gpuNotExposed),
+            metric: .gpu
+        )
+        #expect(longGPU == "這台 Mac 的顯示卡沒有提供使用率")
+        store.replaceSnapshotForTesting(
+            SystemMonitorSnapshot(
+                cpu: 12,
+                memory: MemoryUsage(
+                    totalBytes: 16_000_000_000,
+                    usedBytes: 8_000_000_000,
+                    compressedBytes: 1_000_000_000,
+                    swapUsedBytes: 500_000_000,
+                    cachedBytes: 2_000_000_000
+                ),
+                network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
+                cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
+                states: [.gpu: .unavailable(.gpuNotExposed)]
+            )
+        )
+
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem.enabled = false
+            statusItem.preferencesChanged()
+        }
+        statusItem.preferencesChanged()
+        statusItem.performClickForTesting()
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        guard let formal = content as? NSHostingView<SystemMonitorPopoverRoot> else {
+            Issue.record("formal popover must host SystemMonitorPopoverRoot")
+            return
+        }
+        // Re-host the formal root in a window that is NOT pre-sized to 320.
+        let probe = NSHostingView(rootView: formal.rootView)
+        let window = AccessibilityRenderProbe.attachToWindow(
+            probe,
+            size: CGSize(width: 480, height: 720)
+        )
+        defer { window.close() }
+        for _ in 0..<20 {
+            probe.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        let fittingWidth = probe.fittingSize.width
+        #expect(abs(fittingWidth - SystemMonitorPanelDesign.panelWidth) < 0.5)
+
+        let width = SystemMonitorPanelDesign.panelWidth
+        var sawSettings = false
+        func walk(_ root: NSView) {
+            if let button = root as? NSButton {
+                let id = button.accessibilityIdentifier()
+                if button.title.contains("設定") || id == "monitor-open-settings" {
+                    sawSettings = true
+                    let frame = button.convert(button.bounds, to: probe)
+                    #expect(frame.minX >= -0.5)
+                    #expect(frame.maxX <= width + 0.5)
+                }
+            }
+            if let field = root as? NSTextField, !field.stringValue.isEmpty {
+                let frame = field.convert(field.bounds, to: probe)
+                #expect(frame.minX >= -0.5, "text minX \(frame.minX) '\(field.stringValue.prefix(24))'")
+                #expect(frame.maxX <= width + 0.5, "text maxX \(frame.maxX)")
+            }
+            root.subviews.forEach(walk)
+        }
+        walk(probe)
+        if !sawSettings {
+            let ids = AccessibilityRenderProbe.identifiers(in: probe)
+            #expect(ids.contains("monitor-open-settings"))
+            if let frame = AccessibilityRenderProbe.frame(
+                forIdentifier: "monitor-open-settings",
+                in: probe
+            ) {
+                #expect(frame.minX >= -0.5)
+                #expect(frame.maxX <= width + 0.5)
+            }
+        }
+        _ = longGPU
+    }
 }
 
 private extension SystemMonitorSnapshot {

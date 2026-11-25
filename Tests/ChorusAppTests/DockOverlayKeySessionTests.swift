@@ -122,4 +122,47 @@ struct DockOverlayKeySessionTests {
         #expect(!tap.isInstalled)
         center.unregisterClient(signature: DockOverlayKeySession.signature)
     }
+
+    @Test("digitHotKeysRegisteredOnlyWhileOpen")
+    func digitHotKeysRegisteredOnlyWhileOpen() {
+        let center = HotKeyCenter()
+        let registrar = RecordingDockHotKeyRegistrar()
+        let tap = FakeEventTapInstalling()
+        let session = DockOverlayKeySession(
+            center: center,
+            registrar: registrar.make(),
+            tapInstaller: tap,
+            onFunctionKey: { _ in },
+            onEscape: {},
+            onMediaKey: { _ in }
+        )
+        // Default digitCount=0 must NOT register digits — call site must pass count.
+        session.begin(route: .carbonHotKeys)
+        let withoutDigits = registrar.registerCalls.filter {
+            $0.signature == HotKeyCenter.dockOverlaySessionSignature
+                && DockOverlayKeyCodes.digitKeyCodes.contains($0.keyCode)
+        }
+        #expect(withoutDigits.isEmpty)
+        session.end()
+
+        session.begin(route: .carbonHotKeys, digitCount: 10)
+        let digitCalls = registrar.registerCalls.filter {
+            $0.signature == HotKeyCenter.dockOverlaySessionSignature
+                && DockOverlayKeyCodes.digitKeyCodes.contains($0.keyCode)
+        }
+        #expect(digitCalls.count == 10)
+        #expect(digitCalls.map(\.keyCode) == DockOverlayKeyCodes.digitKeyCodes)
+        #expect(digitCalls.allSatisfy { $0.modifiers == 0 })
+        let refsBeforeEnd = registrar.registeredRefs
+        session.end()
+        #expect(registrar.unregisterCount >= refsBeforeEnd.count)
+        #expect(!session.isActive)
+        let afterEnd = registrar.registerCalls.filter {
+            $0.signature == HotKeyCenter.dockOverlaySessionSignature
+                && DockOverlayKeyCodes.digitKeyCodes.contains($0.keyCode)
+        }
+        // No new digit registrations after end — only the ones from begin.
+        #expect(afterEnd.count == 10)
+        center.unregisterClient(signature: DockOverlayKeySession.signature)
+    }
 }
