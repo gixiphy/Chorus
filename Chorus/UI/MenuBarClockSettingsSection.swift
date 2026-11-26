@@ -4,6 +4,12 @@ import SwiftUI
 
 struct MenuBarClockSettingsSection: View {
     @Environment(AppState.self) private var appState
+    @State private var calendarAccess: MenuBarCalendarAccess = .notDetermined
+    @State private var calendarSources: [MenuBarCalendarSource] = []
+
+    private var eventsStore: any MenuBarCalendarEventsProviding {
+        appState.menuBarClockStatusItem.eventsStoreForTesting
+    }
 
     var body: some View {
         @Bindable var preferences = appState.menuBarClockPreferences
@@ -139,8 +145,140 @@ struct MenuBarClockSettingsSection: View {
                 Text("ISO 8601").tag(MenuBarClockSettings.WeekRule.iso8601)
             }
         }
+
+        Section("行事曆") {
+            Toggle(
+                "顯示即將到來的行程",
+                isOn: calendarEventsEnabledBinding(preferences: preferences)
+            )
+            .accessibilityIdentifier("menubar-calendar-events-toggle")
+            .background {
+                // Formal NSButton so AX probes lock the same Binding as the Toggle.
+                MenuBarCalendarEventsToggleProbe(
+                    isOn: calendarEventsEnabledBinding(preferences: preferences)
+                )
+            }
+            Text("預設關閉。開啟時才會向系統請求行事曆權限；只讀取本機行程，不會寫入或修改，也不會送到外部。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("menubar-calendar-events-help")
+
+            if preferences.settings.calendarEventsEnabled {
+                calendarAccessCaption
+
+                Stepper(
+                    value: Binding(
+                        get: { preferences.settings.upcomingEventDays },
+                        set: { preferences.settings.upcomingEventDays = MenuBarClockSettings.clampDays($0) }
+                    ),
+                    in: 1...30
+                ) {
+                    Text("前瞻 \(preferences.settings.upcomingEventDays) 天")
+                }
+                .accessibilityIdentifier("menubar-calendar-upcoming-days")
+
+                Stepper(
+                    value: Binding(
+                        get: { preferences.settings.upcomingEventLimit },
+                        set: { preferences.settings.upcomingEventLimit = MenuBarClockSettings.clampLimit($0) }
+                    ),
+                    in: 1...20
+                ) {
+                    Text("最多 \(preferences.settings.upcomingEventLimit) 筆")
+                }
+                .accessibilityIdentifier("menubar-calendar-upcoming-limit")
+
+                Toggle(
+                    "選單列顯示下一場行程",
+                    isOn: Binding(
+                        get: { preferences.settings.showNextEventInMenuBar },
+                        set: { preferences.settings.showNextEventInMenuBar = $0 }
+                    )
+                )
+                .accessibilityIdentifier("menubar-calendar-menubar-next-toggle")
+                Text("預設關閉。開啟後在日期時間旁附加下一場行程標題。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if !calendarSources.isEmpty {
+                    Text("要顯示的行事曆（取消勾選＝排除）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(calendarSources) { source in
+                        Toggle(
+                            source.title,
+                            isOn: Binding(
+                                get: {
+                                    !preferences.settings.excludedCalendarIDs.contains(source.identifier)
+                                },
+                                set: { included in
+                                    var excluded = preferences.settings.excludedCalendarIDs
+                                    if included {
+                                        excluded.removeAll { $0 == source.identifier }
+                                    } else if !excluded.contains(source.identifier) {
+                                        excluded.append(source.identifier)
+                                    }
+                                    preferences.settings.excludedCalendarIDs = excluded
+                                }
+                            )
+                        )
+                        .accessibilityIdentifier("menubar-calendar-source-\(source.identifier)")
+                    }
+                }
+            }
+        }
+        .onAppear { refreshCalendarSources() }
+        .onChange(of: preferences.settings.calendarEventsEnabled) { _, enabled in
+            if enabled {
+                Task { await requestCalendarAccessFromSettings() }
+            } else {
+                calendarAccess = eventsStore.accessStatus()
+            }
+        }
         // Pattern fields are driven via formal TextField Bindings + typeIntoTextField.
         // Do not publish parallel setTop/setBottom helpers that bypass those setters.
+    }
+
+    @ViewBuilder
+    private var calendarAccessCaption: some View {
+        switch calendarAccess {
+        case .authorized:
+            Text("已授權讀取本機行事曆（唯讀）。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("menubar-calendar-access-authorized")
+        case .denied, .restricted:
+            Text("系統拒絕行事曆權限。日期與時間仍可使用；請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus 後再開一次。")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .accessibilityIdentifier("menubar-calendar-access-denied")
+        case .notDetermined:
+            Text("尚未向系統提出授權。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("menubar-calendar-access-unknown")
+        }
+    }
+
+    private func calendarEventsEnabledBinding(
+        preferences: MenuBarClockPreferences
+    ) -> Binding<Bool> {
+        Binding(
+            get: { preferences.settings.calendarEventsEnabled },
+            set: { enabled in
+                preferences.settings.calendarEventsEnabled = enabled
+            }
+        )
+    }
+
+    private func refreshCalendarSources() {
+        calendarAccess = eventsStore.accessStatus()
+        calendarSources = eventsStore.availableCalendars()
+    }
+
+    private func requestCalendarAccessFromSettings() async {
+        calendarAccess = await eventsStore.requestAccessIfNeeded()
+        calendarSources = eventsStore.availableCalendars()
     }
 
     private func applyTopPattern(_ raw: String, preferences: MenuBarClockPreferences) {
@@ -231,6 +369,35 @@ struct MenuBarClockSettingsSection: View {
 
 enum MenuBarClockToggleTesting {
     @MainActor static var set: ((Bool) -> Void)?
+}
+
+/// NSButton probe for the calendar-events Toggle Binding (same setter as the SwiftUI Toggle).
+private struct MenuBarCalendarEventsToggleProbe: NSViewRepresentable {
+    var isOn: Binding<Bool>
+
+    func makeCoordinator() -> Coordinator { Coordinator(isOn: isOn) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(checkboxWithTitle: "顯示即將到來的行程", target: context.coordinator, action: #selector(Coordinator.toggled(_:)))
+        button.state = isOn.wrappedValue ? .on : .off
+        button.setAccessibilityIdentifier("menubar-calendar-events-toggle-probe")
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.isOn = isOn
+        nsView.state = isOn.wrappedValue ? .on : .off
+        nsView.setAccessibilityIdentifier("menubar-calendar-events-toggle-probe")
+    }
+
+    final class Coordinator: NSObject {
+        var isOn: Binding<Bool>
+        init(isOn: Binding<Bool>) { self.isOn = isOn }
+
+        @objc func toggled(_ sender: NSButton) {
+            isOn.wrappedValue = sender.state == .on
+        }
+    }
 }
 
 /// Editable pattern field — `typeIntoTextField` writes through the Binding setter.

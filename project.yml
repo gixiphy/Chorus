@@ -154,6 +154,9 @@ targets:
         # 新版也認 WhenInUse 那把；兩把都給同一句免得哪版跳空白對話框。
         NSLocationUsageDescription: Chorus 只用你的所在地計算日出日落時間，作為沒有光線感測器時的環境光估計。位置不會離開這台 Mac。
         NSLocationWhenInUseUsageDescription: Chorus 只用你的所在地計算日出日落時間，作為沒有光線感測器時的環境光估計。位置不會離開這台 Mac。
+        # 日期與時間分頁的即將到來行程（EventKit 唯讀）。只有使用者開啟該功能才會請求授權。
+        NSCalendarsUsageDescription: Chorus 只讀取本機行事曆的即將到來行程，顯示在日期與時間面板；不會寫入或修改行程，也不會送到外部。
+        NSCalendarsFullAccessUsageDescription: Chorus 只讀取本機行事曆的即將到來行程，顯示在日期與時間面板；不會寫入或修改行程，也不會送到外部。
         NSBonjourServices:
           - _chorus._tcp
           - _chorus-pair._tcp
@@ -166,6 +169,8 @@ targets:
         # （log：「supported the hardened runtime but doesn't have the entitlement,
         # not sending #AuthPrompt」）。時間排程的日出日落自動取得靠它。
         com.apple.security.personal-information.location: true
+        # 日期與時間：EventKit 唯讀即將到來行程（hardened runtime 需要這把才會跳出授權對話框）
+        com.apple.security.personal-information.calendars: true
 
   ChorusAppTests:
     type: bundle.unit-test

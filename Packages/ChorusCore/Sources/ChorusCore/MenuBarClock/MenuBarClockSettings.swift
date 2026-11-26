@@ -45,6 +45,16 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
     public var layout: Layout
     public var topPattern: String
     public var bottomPattern: String
+    /// Opt-in EventKit upcoming-events (default off; never request access until on).
+    public var calendarEventsEnabled: Bool
+    /// Inclusive horizon in days from now for the upcoming list (default 7).
+    public var upcomingEventDays: Int
+    /// Max upcoming events shown in the popover (default 8).
+    public var upcomingEventLimit: Int
+    /// When true, append the next event title under/beside the menu-bar clock (default off).
+    public var showNextEventInMenuBar: Bool
+    /// EventKit calendar identifiers the user excluded on the Date & Time page.
+    public var excludedCalendarIDs: [String]
 
     public static let `default` = MenuBarClockSettings(
         enabled: true,
@@ -59,7 +69,12 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         weekRule: .system,
         layout: .singleLine,
         topPattern: "M月d日 EEE",
-        bottomPattern: "HH:mm"
+        bottomPattern: "HH:mm",
+        calendarEventsEnabled: false,
+        upcomingEventDays: 7,
+        upcomingEventLimit: 8,
+        showNextEventInMenuBar: false,
+        excludedCalendarIDs: []
     )
 
     public init(
@@ -75,7 +90,12 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         weekRule: WeekRule,
         layout: Layout = .singleLine,
         topPattern: String = "M月d日 EEE",
-        bottomPattern: String = "HH:mm"
+        bottomPattern: String = "HH:mm",
+        calendarEventsEnabled: Bool = false,
+        upcomingEventDays: Int = 7,
+        upcomingEventLimit: Int = 8,
+        showNextEventInMenuBar: Bool = false,
+        excludedCalendarIDs: [String] = []
     ) {
         self.enabled = enabled
         self.style = style
@@ -90,12 +110,27 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         self.layout = layout
         self.topPattern = topPattern
         self.bottomPattern = bottomPattern
+        self.calendarEventsEnabled = calendarEventsEnabled
+        self.upcomingEventDays = Self.clampDays(upcomingEventDays)
+        self.upcomingEventLimit = Self.clampLimit(upcomingEventLimit)
+        self.showNextEventInMenuBar = showNextEventInMenuBar
+        self.excludedCalendarIDs = excludedCalendarIDs
+    }
+
+    public static func clampDays(_ value: Int) -> Int {
+        min(30, max(1, value))
+    }
+
+    public static func clampLimit(_ value: Int) -> Int {
+        min(20, max(1, value))
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, style, showYear, showDate, showWeekday, showSeconds
         case use24Hour, language, customPattern, weekRule
         case layout, topPattern, bottomPattern
+        case calendarEventsEnabled, upcomingEventDays, upcomingEventLimit
+        case showNextEventInMenuBar, excludedCalendarIDs
         case preset
     }
 
@@ -119,6 +154,20 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         topPattern = try container.decodeIfPresent(String.self, forKey: .topPattern) ?? defaults.topPattern
         bottomPattern = try container.decodeIfPresent(String.self, forKey: .bottomPattern)
             ?? defaults.bottomPattern
+        calendarEventsEnabled = try container.decodeIfPresent(Bool.self, forKey: .calendarEventsEnabled)
+            ?? defaults.calendarEventsEnabled
+        upcomingEventDays = Self.clampDays(
+            try container.decodeIfPresent(Int.self, forKey: .upcomingEventDays)
+                ?? defaults.upcomingEventDays
+        )
+        upcomingEventLimit = Self.clampLimit(
+            try container.decodeIfPresent(Int.self, forKey: .upcomingEventLimit)
+                ?? defaults.upcomingEventLimit
+        )
+        showNextEventInMenuBar = try container.decodeIfPresent(Bool.self, forKey: .showNextEventInMenuBar)
+            ?? defaults.showNextEventInMenuBar
+        excludedCalendarIDs = try container.decodeIfPresent([String].self, forKey: .excludedCalendarIDs)
+            ?? defaults.excludedCalendarIDs
 
         if let kind = try container.decodeIfPresent(StyleKind.self, forKey: .style) {
             switch kind {
@@ -156,6 +205,11 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         try container.encode(layout, forKey: .layout)
         try container.encode(topPattern, forKey: .topPattern)
         try container.encode(bottomPattern, forKey: .bottomPattern)
+        try container.encode(calendarEventsEnabled, forKey: .calendarEventsEnabled)
+        try container.encode(upcomingEventDays, forKey: .upcomingEventDays)
+        try container.encode(upcomingEventLimit, forKey: .upcomingEventLimit)
+        try container.encode(showNextEventInMenuBar, forKey: .showNextEventInMenuBar)
+        try container.encode(excludedCalendarIDs, forKey: .excludedCalendarIDs)
         switch style {
         case .preset(let preset):
             try container.encode(StyleKind.preset, forKey: .style)

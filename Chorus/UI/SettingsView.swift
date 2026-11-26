@@ -8,43 +8,20 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var state = appState
         TabView(selection: $state.settingsSelectedTab) {
-            Tab("一般", systemImage: "gearshape", value: .general) {
-                GeneralSettingsTab()
-            }
-            Tab("顯示器", systemImage: "display", value: .display) {
-                DisplaySettingsTab()
-            }
-            Tab("音訊", systemImage: "speaker.wave.2", value: .audio) {
-                AudioSettingsTab()
-            }
-            Tab("系統狀態", systemImage: "cpu", value: .systemMonitor) {
-                SystemMonitorSettingsTab()
-            }
-            Tab("Dock", systemImage: "rectangle.and.hand.point.up.left", value: .dock) {
-                DockSettingsView()
-            }
-            Tab("視窗排列", systemImage: "rectangle.split.3x1", value: .windowArrangement) {
-                WindowArrangementSettingsView()
-            }
-            Tab("同步", systemImage: "arrow.triangle.2.circlepath", value: .sync) {
-                SyncSettingsTab()
-            }
-            Tab("AI 引擎", systemImage: "brain", value: .advisor) {
-                AdvisorSettingsTab()
-            }
-            Tab("備份", systemImage: "icloud", value: .backup) {
-                BackupSettingsTab()
-            }
-            Tab("診斷", systemImage: "stethoscope", value: .diagnostics) {
-                DiagnosticsSettingsTab()
+            // ForEach keeps TabContentBuilder under the 10-child limit (11 tabs with Date & Time).
+            ForEach(SettingsTab.allCases, id: \.self) { tab in
+                Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                    tab.rootView
+                }
             }
         }
-        // 九個分頁；過窄會把後段擠進 » 溢出選單
-        .frame(width: 720, height: 480)
+        // 十個分頁；過窄會把後段擠進 » 溢出選單
+        .frame(width: 740, height: 520)
         .environment(appState)
         .onAppear {
             consumeDockSettingsRequest()
             consumeGeneralSettingsRequest()
+            consumeDateTimeSettingsRequest()
             consumeSystemMonitorSettingsRequest()
         }
         .onChange(of: appState.openDockSettingsRequested) { _, requested in
@@ -52,6 +29,9 @@ struct SettingsView: View {
         }
         .onChange(of: appState.openGeneralSettingsRequested) { _, requested in
             if requested { consumeGeneralSettingsRequest() }
+        }
+        .onChange(of: appState.openDateTimeSettingsRequested) { _, requested in
+            if requested { consumeDateTimeSettingsRequest() }
         }
         .onChange(of: appState.openSystemMonitorSettingsRequested) { _, requested in
             if requested { consumeSystemMonitorSettingsRequest() }
@@ -70,6 +50,12 @@ struct SettingsView: View {
         appState.openGeneralSettingsRequested = false
     }
 
+    private func consumeDateTimeSettingsRequest() {
+        guard appState.openDateTimeSettingsRequested else { return }
+        appState.settingsSelectedTab = .dateTime
+        appState.openDateTimeSettingsRequested = false
+    }
+
     private func consumeSystemMonitorSettingsRequest() {
         guard appState.openSystemMonitorSettingsRequested else { return }
         appState.settingsSelectedTab = .systemMonitor
@@ -77,9 +63,61 @@ struct SettingsView: View {
     }
 }
 
-enum SettingsTab: Hashable {
-    case general, display, audio, systemMonitor, dock
+enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
+    case general, dateTime, display, audio, systemMonitor, dock
     case windowArrangement, sync, advisor, backup, diagnostics
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .general: String(localized: "一般")
+        case .dateTime: String(localized: "日期與時間")
+        case .display: String(localized: "顯示器")
+        case .audio: String(localized: "音訊")
+        case .systemMonitor: String(localized: "系統狀態")
+        case .dock: "Dock"
+        case .windowArrangement: String(localized: "視窗排列")
+        case .sync: String(localized: "同步")
+        case .advisor: String(localized: "AI 引擎")
+        case .backup: String(localized: "備份")
+        case .diagnostics: String(localized: "診斷")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .general: "gearshape"
+        case .dateTime: "calendar"
+        case .display: "display"
+        case .audio: "speaker.wave.2"
+        case .systemMonitor: "cpu"
+        case .dock: "rectangle.and.hand.point.up.left"
+        case .windowArrangement: "rectangle.split.3x1"
+        case .sync: "arrow.triangle.2.circlepath"
+        case .advisor: "brain"
+        case .backup: "icloud"
+        case .diagnostics: "stethoscope"
+        }
+    }
+
+    @MainActor
+    @ViewBuilder
+    var rootView: some View {
+        switch self {
+        case .general: GeneralSettingsTab()
+        case .dateTime: DateTimeSettingsTab()
+        case .display: DisplaySettingsTab()
+        case .audio: AudioSettingsTab()
+        case .systemMonitor: SystemMonitorSettingsTab()
+        case .dock: DockSettingsView()
+        case .windowArrangement: WindowArrangementSettingsView()
+        case .sync: SyncSettingsTab()
+        case .advisor: AdvisorSettingsTab()
+        case .backup: BackupSettingsTab()
+        case .diagnostics: DiagnosticsSettingsTab()
+        }
+    }
 }
 
 struct GeneralSettingsTab: View {
@@ -107,8 +145,6 @@ struct GeneralSettingsTab: View {
                     appState.headsetBattery.menuBarSettingChanged()
                 }
             ))
-
-            MenuBarClockSettingsSection()
 
             LabeledContent("版本") {
                 let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
@@ -202,7 +238,18 @@ struct GeneralSettingsTab: View {
     }
 }
 
+struct DateTimeSettingsTab: View {
+    var body: some View {
+        Form {
+            MenuBarClockSettingsSection()
+        }
+        .formStyle(.grouped)
+        .accessibilityIdentifier("settings-tab-datetime")
+    }
+}
+
 private struct DisplaySettingsTab: View {
+
     @Environment(AppState.self) private var appState
 
     var body: some View {

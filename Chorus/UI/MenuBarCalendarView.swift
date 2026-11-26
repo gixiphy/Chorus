@@ -108,6 +108,8 @@ final class MenuBarCalendarModel {
 struct MenuBarCalendarView: View {
     @Bindable var model: MenuBarCalendarModel
     var settings: MenuBarClockSettings
+    var upcomingEvents: [MenuBarUpcomingEvent] = []
+    var calendarAccess: MenuBarCalendarAccess = .notDetermined
     var onOpenSettings: () -> Void
 
     var body: some View {
@@ -115,16 +117,61 @@ struct MenuBarCalendarView: View {
             header
             weekdayHeader
             grid
+            if settings.calendarEventsEnabled {
+                upcomingSection
+            }
             footer
         }
         .padding(12)
-        .frame(width: 280, height: 300, alignment: .topLeading)
+        .frame(
+            width: 280,
+            height: settings.calendarEventsEnabled ? 460 : 300,
+            alignment: .topLeading
+        )
         .background {
             MenuBarCalendarKeyCatcher(
                 onLeft: { model.goPrev() },
                 onRight: { model.goNext() }
             )
         }
+    }
+
+    @ViewBuilder
+    private var upcomingSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MenuBarCalendarMessageField(
+                text: "即將到來",
+                identifier: "menubar-calendar-upcoming-header",
+                emphasis: .secondary
+            )
+            switch calendarAccess {
+            case .authorized:
+                if upcomingEvents.isEmpty {
+                    MenuBarCalendarMessageField(
+                        text: "這段期間沒有行程",
+                        identifier: "menubar-calendar-upcoming-empty",
+                        emphasis: .secondary
+                    )
+                } else {
+                    ForEach(upcomingEvents) { event in
+                        MenuBarCalendarUpcomingRow(event: event)
+                    }
+                }
+            case .denied, .restricted:
+                MenuBarCalendarMessageField(
+                    text: "無法讀取行事曆。請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus；日期與時間仍可正常使用。",
+                    identifier: "menubar-calendar-upcoming-denied",
+                    emphasis: .warning
+                )
+            case .notDetermined:
+                MenuBarCalendarMessageField(
+                    text: "尚未授權讀取行事曆。請到「日期與時間」設定頁開啟此功能以提出授權。",
+                    identifier: "menubar-calendar-upcoming-need-auth",
+                    emphasis: .secondary
+                )
+            }
+        }
+        .accessibilityIdentifier("menubar-calendar-upcoming")
     }
 
     private var header: some View {
@@ -261,6 +308,77 @@ private struct MenuBarCalendarKeyCatcher: NSViewRepresentable {
             default:
                 super.keyDown(with: event)
             }
+        }
+    }
+}
+
+private struct MenuBarCalendarUpcomingRow: View {
+    var event: MenuBarUpcomingEvent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            MenuBarCalendarMessageField(
+                text: event.title,
+                identifier: "menubar-calendar-upcoming-row-\(event.id)",
+                emphasis: .primary
+            )
+            MenuBarCalendarMessageField(
+                text: timeLabel,
+                identifier: "menubar-calendar-upcoming-row-\(event.id)-time",
+                emphasis: .secondary
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var timeLabel: String {
+        if event.isAllDay {
+            return String(localized: "整天 · \(event.calendarTitle)")
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_Hant_TW")
+        formatter.dateFormat = "M/d HH:mm"
+        let start = formatter.string(from: event.start)
+        if event.calendarTitle.isEmpty {
+            return start
+        }
+        return "\(start) · \(event.calendarTitle)"
+    }
+}
+
+private struct MenuBarCalendarMessageField: NSViewRepresentable {
+    enum Emphasis {
+        case primary, secondary, warning
+    }
+
+    var text: String
+    var identifier: String
+    var emphasis: Emphasis
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        apply(emphasis, to: field)
+        field.setAccessibilityIdentifier(identifier)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.preferredMaxLayoutWidth = 250
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        nsView.stringValue = text
+        apply(emphasis, to: nsView)
+        nsView.setAccessibilityIdentifier(identifier)
+    }
+
+    private func apply(_ emphasis: Emphasis, to field: NSTextField) {
+        switch emphasis {
+        case .primary:
+            field.textColor = .labelColor
+        case .secondary:
+            field.textColor = .secondaryLabelColor
+        case .warning:
+            field.textColor = .systemOrange
         }
     }
 }

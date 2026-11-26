@@ -71,6 +71,7 @@ final class AppState {
     /// Settings sheet request from menu / status items / panels.
     var openDockSettingsRequested = false
     var openGeneralSettingsRequested = false
+    var openDateTimeSettingsRequested = false
     var openSystemMonitorSettingsRequested = false
     /// Formal settings TabView selection — deep links write here before showSettingsWindow.
     var settingsSelectedTab: SettingsTab = .general
@@ -113,10 +114,17 @@ final class AppState {
         presentSettingsWindow()
     }
 
-    /// Open Settings and select 一般 (calendar footer, clock).
+    /// Open Settings and select 一般.
     func openGeneralSettings() {
         settingsSelectedTab = .general
         openGeneralSettingsRequested = true
+        presentSettingsWindow()
+    }
+
+    /// Open Settings and select 日期與時間 (calendar footer / clock settings).
+    func openDateTimeSettings() {
+        settingsSelectedTab = .dateTime
+        openDateTimeSettingsRequested = true
         presentSettingsWindow()
     }
 
@@ -401,6 +409,12 @@ final class AppState {
         touchBarStatusItem = extras.touchBarController
         menuBarClockPreferences = MenuBarClockPreferences(defaults: instance.defaults)
         menuBarClockStatusItem = extras.clockController
+        #if DEBUG
+        if underTestHost {
+            // Never present a real EventKit TCC sheet from the XCTest host.
+            menuBarClockStatusItem.setEventsStoreForTesting(FakeMenuBarCalendarEventsStore())
+        }
+        #endif
         systemMonitorDesktopWidget = SystemMonitorDesktopWidgetController()
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
@@ -588,7 +602,7 @@ final class AppState {
             },
             clockPreferences: menuBarClockPreferences,
             onOpenGeneralSettings: { [weak self] in
-                self?.openGeneralSettings()
+                self?.openDateTimeSettings()
             }
         )
         // Desktop widget (default off) — view-only NSPanel, no WidgetKit.

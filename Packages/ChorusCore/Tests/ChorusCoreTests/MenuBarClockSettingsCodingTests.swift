@@ -12,7 +12,24 @@ struct MenuBarClockSettingsCodingTests {
         #expect(decoded.enabled == true)
         #expect(decoded.style == .preset(.zhStandard))
         #expect(decoded.weekRule == .system)
+        #expect(decoded.calendarEventsEnabled == false)
+        #expect(decoded.upcomingEventDays == 7)
+        #expect(decoded.upcomingEventLimit == 8)
+        #expect(decoded.showNextEventInMenuBar == false)
+        #expect(decoded.excludedCalendarIDs.isEmpty)
         #expect(decoded == .default)
+    }
+
+    @Test func calendarDefaultsClamp() throws {
+        let json = """
+        {"calendarEventsEnabled":true,"upcomingEventDays":99,"upcomingEventLimit":0,"showNextEventInMenuBar":true,"excludedCalendarIDs":["a"]}
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(MenuBarClockSettings.self, from: json)
+        #expect(decoded.calendarEventsEnabled == true)
+        #expect(decoded.upcomingEventDays == 30)
+        #expect(decoded.upcomingEventLimit == 1)
+        #expect(decoded.showNextEventInMenuBar == true)
+        #expect(decoded.excludedCalendarIDs == ["a"])
     }
 
     @Test func unknownPresetFallsBack() throws {

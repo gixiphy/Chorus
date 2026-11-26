@@ -42,7 +42,9 @@ struct DockSettingsPresentationTests {
             contentsOf: repoRoot.appendingPathComponent("Chorus/UI/SettingsView.swift"),
             encoding: .utf8
         )
-        #expect(settingsSource.contains("Tab(\"Dock\""))
+        // Tab titles come from SettingsTab (ForEach) — lock the Dock label, not a literal Tab("Dock".
+        #expect(settingsSource.contains("case .dock: \"Dock\""))
+        #expect(settingsSource.contains("ForEach(SettingsTab.allCases"))
         #expect(!settingsSource.contains("Dock 與 Touch Bar"))
 
         // Status-item menu uses the shortened settings entry.

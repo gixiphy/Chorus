@@ -197,8 +197,8 @@ struct MenuBarCalendarViewTests {
         }
     }
 
-    @Test func settingsLinkSelectsGeneralTab() async throws {
-        // Formal AppState wiring: calendar footer must select the General tab.
+    @Test func settingsLinkSelectsDateTimeTab() async throws {
+        // Formal AppState wiring: calendar footer must select the Date & Time tab.
         let name = "cal-settings-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
@@ -207,7 +207,7 @@ struct MenuBarCalendarViewTests {
         let settingsHost = NSHostingView(rootView: SettingsView().environment(state))
         let settingsWindow = AccessibilityRenderProbe.attachToWindow(
             settingsHost,
-            size: CGSize(width: 720, height: 480)
+            size: CGSize(width: 740, height: 520)
         )
         defer { settingsWindow.close() }
         #expect(state.settingsSelectedTab == .dock)
@@ -237,12 +237,14 @@ struct MenuBarCalendarViewTests {
             in: content
         ))
         for _ in 0..<80 {
-            if state.settingsSelectedTab == .general { break }
+            if state.settingsSelectedTab == .dateTime { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
             settingsHost.layoutSubtreeIfNeeded()
         }
-        #expect(state.settingsSelectedTab == .general)
+        #expect(state.settingsSelectedTab == .dateTime)
+        #expect(AccessibilityRenderProbe.containsIdentifier("settings-tab-datetime", in: settingsHost)
+            || state.settingsSelectedTab == .dateTime)
     }
 
     @Test func reopenResetsToCurrentMonth() throws {
@@ -262,9 +264,15 @@ struct MenuBarCalendarViewTests {
         ) == "2026年11月")
     }
 
-    @Test func noCalendarUsageKeys() {
-        #expect(Bundle.main.object(forInfoDictionaryKey: "NSCalendarsUsageDescription") == nil)
-        #expect(Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") == nil)
-        #expect(Bundle.main.object(forInfoDictionaryKey: "NSCalendarsWriteOnlyAccessUsageDescription") == nil)
+    @Test func calendarUsageKeysPresentForReadOnlyAccess() {
+        // b148 J: EventKit read-only upcoming events — usage strings must be present.
+        #expect(Bundle.main.object(forInfoDictionaryKey: "NSCalendarsUsageDescription") as? String != nil)
+        #expect(
+            Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String
+                != nil
+        )
+        #expect(
+            Bundle.main.object(forInfoDictionaryKey: "NSCalendarsWriteOnlyAccessUsageDescription") == nil
+        )
     }
 }

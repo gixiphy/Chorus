@@ -36,21 +36,30 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var calendarModel = MenuBarCalendarModel()
     private var onOpenGeneralSettings: () -> Void = {}
+    private(set) var eventsStore: any MenuBarCalendarEventsProviding
+    private var upcomingEvents: [MenuBarUpcomingEvent] = []
+    private var calendarAccess: MenuBarCalendarAccess = .notDetermined
 
     var statusHandleForTesting: StatusItemHandle? { handle }
+    var eventsStoreForTesting: any MenuBarCalendarEventsProviding { eventsStore }
+    var upcomingEventsForTesting: [MenuBarUpcomingEvent] { upcomingEvents }
+    var calendarAccessForTesting: MenuBarCalendarAccess { calendarAccess }
 
     init(
         hosting: StatusItemHosting = MenuBarClockHosting(),
-        clock: (any MenuBarClockClock)? = nil
+        clock: (any MenuBarClockClock)? = nil,
+        eventsStore: (any MenuBarCalendarEventsProviding)? = nil
     ) {
         self.hosting = hosting
         self.clock = clock ?? SystemMenuBarClockClock()
+        self.eventsStore = eventsStore ?? EventKitMenuBarCalendarEventsStore()
         super.init()
     }
 
     func attach(
         preferences: MenuBarClockPreferences,
         clock: (any MenuBarClockClock)? = nil,
+        eventsStore: (any MenuBarCalendarEventsProviding)? = nil,
         onOpenGeneralSettings: @escaping () -> Void = {}
     ) {
         self.preferences = preferences
@@ -58,9 +67,17 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         if let clock {
             self.clock = clock
         }
+        if let eventsStore {
+            self.eventsStore = eventsStore
+        }
         installNotifications()
         reevaluate()
         observePreferences()
+    }
+
+    /// Test seam: replace the events provider without re-attaching.
+    func setEventsStoreForTesting(_ store: any MenuBarCalendarEventsProviding) {
+        eventsStore = store
     }
 
     func preferencesChanged() {
@@ -139,10 +156,14 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             return
         }
         let settings = preferences?.settings ?? .default
-        calendarModel.resetToToday(settings: settings, now: clock.now())
+        let now = clock.now()
+        calendarModel.resetToToday(settings: settings, now: now)
+        refreshUpcoming(now: now, settings: settings)
         let root = MenuBarCalendarView(
             model: calendarModel,
             settings: settings,
+            upcomingEvents: upcomingEvents,
+            calendarAccess: calendarAccess,
             onOpenSettings: { [weak self] in
                 self?.closePopover()
                 self?.onOpenGeneralSettings()
@@ -153,7 +174,8 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         controller.view = hostingView
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentSize = NSSize(width: 280, height: 320)
+        let eventsHeight = settings.calendarEventsEnabled ? 160.0 : 0.0
+        popover.contentSize = NSSize(width: 280, height: 320 + eventsHeight)
         popover.contentViewController = controller
         popover.delegate = self
         self.popover = popover
@@ -163,9 +185,24 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         } else {
             // Tests with FakeMenuStatusHandle: load the view tree without showing.
             _ = popover.contentViewController?.view
-            hostingView.frame = NSRect(x: 0, y: 0, width: 280, height: 320)
+            hostingView.frame = NSRect(x: 0, y: 0, width: 280, height: 320 + eventsHeight)
             hostingView.layoutSubtreeIfNeeded()
         }
+    }
+
+    private func refreshUpcoming(now: Date, settings: MenuBarClockSettings) {
+        calendarAccess = eventsStore.accessStatus()
+        guard settings.calendarEventsEnabled else {
+            upcomingEvents = []
+            return
+        }
+        // Never request access from the popover path — only the settings toggle does.
+        upcomingEvents = eventsStore.upcomingEvents(
+            now: now,
+            days: settings.upcomingEventDays,
+            limit: settings.upcomingEventLimit,
+            excludedCalendarIDs: Set(settings.excludedCalendarIDs)
+        )
     }
 
     private func closePopover() {
@@ -193,12 +230,16 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             .filter { $0 is NSHostingView<MenuBarClockTwoLineView> }
             .forEach { $0.removeFromSuperview() }
 
+        let nextHint = nextEventMenuBarHint(settings: settings)
         if settings.layout == .twoLine {
-            let lines = MenuBarClockFormat.renderTwoLine(
+            var lines = MenuBarClockFormat.renderTwoLine(
                 clock.now(),
                 settings: settings,
                 timeZone: .current
             )
+            if let nextHint {
+                lines.bottom = lines.bottom.isEmpty ? nextHint : "\(lines.bottom) · \(nextHint)"
+            }
             button.title = ""
             let hosting = NSHostingView(
                 rootView: MenuBarClockTwoLineView(top: lines.top, bottom: lines.bottom)
@@ -208,12 +249,23 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             button.addSubview(hosting)
             item.length = fitting.width + 6
         } else {
-            handle.title = MenuBarClockFormat.render(
+            var title = MenuBarClockFormat.render(
                 clock.now(),
                 settings: settings,
                 timeZone: .current
             )
+            if let nextHint {
+                title = title.isEmpty ? nextHint : "\(title) · \(nextHint)"
+            }
+            handle.title = title
         }
+    }
+
+    private func nextEventMenuBarHint(settings: MenuBarClockSettings) -> String? {
+        guard settings.calendarEventsEnabled, settings.showNextEventInMenuBar else { return nil }
+        refreshUpcoming(now: clock.now(), settings: settings)
+        guard calendarAccess == .authorized, let next = upcomingEvents.first else { return nil }
+        return next.title
     }
 
     private func restartTicker() {
