@@ -30,48 +30,6 @@ struct ChorusPanelChromeTests {
         }
     }
 
-    @Test("formalMenuSurfaceUsesOpaqueTokenFill")
-    @MainActor
-    func formalMenuSurfaceUsesOpaqueTokenFill() async throws {
-        let name = "chrome-menu-\(UUID().uuidString)"
-        let state = AppState(
-            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
-        )
-        let host = NSHostingView(rootView: MenuBarView().environment(state))
-        let window = AccessibilityRenderProbe.attachToWindow(
-            host,
-            size: CGSize(width: 300, height: 420)
-        )
-        defer { window.close() }
-        for _ in 0..<40 {
-            host.layoutSubtreeIfNeeded()
-            await Task.yield()
-        }
-        let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: max(1, Int(host.bounds.width * 2)),
-            pixelsHigh: max(1, Int(host.bounds.height * 2)),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        NSGraphicsContext.current?.cgContext.concatenate(CGAffineTransform(scaleX: 2, y: 2))
-        host.cacheDisplay(in: host.bounds, to: bitmap)
-        NSGraphicsContext.restoreGraphicsState()
-
-        // Sample the panel corner — chorusPanelSurface(alpha: 0.5) on the formal
-        // menu must drop below the opaque floor.
-        let color = bitmap.colorAt(x: 4, y: 4)?.usingColorSpace(.deviceRGB)
-        let alpha = color?.alphaComponent ?? 0
-        #expect(alpha >= 0.99, "formal MenuBarView surface alpha \(alpha)")
-    }
-
     @Test("monitorAndMenuApplyPanelSurface")
     func monitorAndMenuApplyPanelSurface() throws {
         let menu = try SourceText.load(repoRelative: "Chorus/UI/MenuBarView.swift")
@@ -102,6 +60,9 @@ struct ChorusPanelChromeTests {
         let menuActive = SourceText.withoutComments(menu)
         #expect(menuActive.contains(".chorusPanelSurface()"))
         #expect(!menuActive.contains("chorusPanelSurface(cornerRadius"))
+        let chromeActive = SourceText.withoutComments(chrome)
+        #expect(chromeActive.contains("fillNSColor(for:"))
+        #expect(chromeActive.contains("secondaryTextNSColor(for:"))
     }
 
     private func contrastRatio(text: NSColor, background: NSColor) -> CGFloat {

@@ -955,13 +955,19 @@ struct SystemMonitorStyleRenderTests {
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
             _ = label // AX presence of the module label is part of the formal row lock.
-            // Include the title-row right edge (no panelInset carve-out) so a
-            // corner backtick overlay still fails the background probe.
+            // Trailing gutter past the headline, including the row's right edge
+            // (no panelInset carve-out) so a corner backtick overlay fails.
             let rightProbe = NSRect(
                 x: headlineFrame.maxX + 1,
-                y: row.minY,
+                y: row.midY - 2,
                 width: max(0, row.maxX - headlineFrame.maxX - 1),
-                height: max(4, row.height)
+                height: 4
+            )
+            let cornerProbe = NSRect(
+                x: row.maxX - 5,
+                y: row.minY + 1,
+                width: 4,
+                height: 4
             )
             if rightProbe.width > 1 {
                 #expect(
@@ -973,6 +979,14 @@ struct SystemMonitorStyleRenderTests {
                     "stray stroke on \(module) trailing gutter incl. right edge"
                 )
             }
+            #expect(
+                SystemMonitorStyleFixtures.regionIsNearBackground(
+                    bitmap,
+                    rect: cornerProbe,
+                    contentBounds: content.bounds
+                ),
+                "stray stroke on \(module) title-row right corner"
+            )
         }
     }
 

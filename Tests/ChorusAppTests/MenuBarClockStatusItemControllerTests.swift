@@ -309,23 +309,34 @@ struct MenuBarClockStatusItemControllerTests {
     }
 
     @Test func monthIconStylesDifferAndToggleOffRemoves() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+
         let name = "clock-month-styles-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         // Drive the formal status item that AppState already owns — do not copy
         // settings onto a second controller to "pass" the toggle.
+        let clock = ManualMenuBarClockClock(now: sample)
         var settings = state.menuBarClockPreferences.settings
         settings.enabled = true
         settings.showMonthIcon = true
         settings.monthIconStyle = .calendarPage
         state.menuBarClockPreferences.settings = settings
         let controller = state.menuBarClockStatusItem
+        controller.attach(preferences: state.menuBarClockPreferences, clock: clock)
         controller.preferencesChanged()
         defer {
             state.menuBarClockPreferences.settings.enabled = false
             controller.preferencesChanged()
         }
+        for _ in 0..<80 {
+            if controller.statusItemButtonForTesting()?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(controller.statusItemButtonForTesting()?.window != nil)
 
         let host = NSHostingView(rootView: DateTimeSettingsTab().environment(state))
         let window = AccessibilityRenderProbe.attachToWindow(host, size: CGSize(width: 560, height: 900))
@@ -353,10 +364,17 @@ struct MenuBarClockStatusItemControllerTests {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             #expect(state.menuBarClockPreferences.settings.monthIconStyle == style)
-            let button = try #require(controller.statusItemButtonForTesting())
-            let image = try #require(button.image)
-            let month = Calendar.current.component(.month, from: Date())
-            let expected = MenuBarMonthIconRenderer.image(month: month, style: style)
+            controller.preferencesChanged()
+            var button: NSButton?
+            for _ in 0..<40 {
+                button = controller.statusItemButtonForTesting()
+                if button?.image != nil { break }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            let shown = try #require(button)
+            let image = try #require(shown.image)
+            let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
             #expect(MenuBarMonthIconBitmap.equals(image, expected))
             #expect(image.isTemplate == (style != .calendarPage))
             // Preview must follow the same formal Picker Binding.
@@ -385,6 +403,7 @@ struct MenuBarClockStatusItemControllerTests {
             await Task.yield()
         }
         #expect(state.menuBarClockPreferences.settings.showMonthIcon == false)
+        controller.preferencesChanged()
         #expect(controller.statusItemButtonForTesting()?.image == nil)
     }
 

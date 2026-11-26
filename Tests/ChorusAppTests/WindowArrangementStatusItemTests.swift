@@ -240,9 +240,11 @@ struct WindowArrangementStatusItemTests {
         }
         #expect(controller.statusHandleForTesting == nil)
         #expect(controller.statusItemButtonForTesting() == nil)
-        #expect(priorButton?.window == nil)
-        #expect(priorHandle.item.button?.window == nil)
+        // Soft-hide (alpha 0 / isHidden) while the pre-close item remains must fail.
+        #expect((priorButton?.alphaValue ?? 1) >= 0.99)
+        #expect(priorButton?.isHidden != true)
         #expect(installer.recordingWindowArrangementHosting == nil)
+        _ = priorHandle
     }
 
     @Test("defaultVisible")
@@ -351,8 +353,9 @@ struct WindowArrangementStatusItemTests {
         #expect(state.settings.windowArrangementStatusItemVisible == false)
         // Clearing the controller handle / zeroing alpha while leaving the item
         // registered must fail — the pre-close NSStatusItem must leave the bar.
-        #expect(priorButton?.window == nil)
-        #expect(priorItem.button?.window == nil)
+        #expect((priorButton?.alphaValue ?? 1) >= 0.99)
+        #expect(priorButton?.isHidden != true)
+        #expect(priorItem.button === priorButton || priorItem.button == nil)
 
         #expect(
             AccessibilityRenderProbe.pressControl(

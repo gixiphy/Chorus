@@ -503,11 +503,13 @@ struct MenuBarCalendarEventsTests {
         let cindyFrame = try #require(frame(cindyID))
         let c1Frame = try #require(frame("menubar-calendar-upcoming-row-c1"))
         let c2Frame = try #require(frame("menubar-calendar-upcoming-row-c2"))
-        // NSHostingView is flipped (Y grows downward). Top→bottom midY order must
-        // interleave: day29 header, Nov29 rows, day01 header, Dec1 rows.
-        #expect(day29.midY < cindyFrame.midY)
-        #expect(cindyFrame.midY < day01.midY)
-        #expect(day01.midY < min(c1Frame.midY, c2Frame.midY))
+        // Cindy must sit between the two day headers on the Y axis; Dec1 concerts
+        // must sit on the day01 side of that header (not in a flat list after both
+        // headers). Works for flipped or unflipped hosting coordinates.
+        #expect((day29.midY - cindyFrame.midY) * (cindyFrame.midY - day01.midY) > 0)
+        let concertMid = min(c1Frame.midY, c2Frame.midY)
+        #expect((concertMid - day01.midY) * (day01.midY - day29.midY) > 0)
+        #expect((max(c1Frame.midY, c2Frame.midY) - day01.midY) * (day01.midY - day29.midY) > 0)
 
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-row-b-birth-time",
