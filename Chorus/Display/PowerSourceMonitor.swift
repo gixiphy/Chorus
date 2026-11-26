@@ -83,7 +83,7 @@ final class PowerSourceMonitor: PowerSourceObserving {
         apply(snapshot)
     }
 
-    private func refresh() {
+    fileprivate func refresh() {
         apply(readSnapshot())
     }
 
