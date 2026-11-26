@@ -229,6 +229,8 @@ struct WindowArrangementStatusItemTests {
         #expect(handle.item.button?.window != nil)
         #expect(installer.recordingWindowArrangementHosting == nil)
 
+        let priorHandle = try #require(handle)
+        let priorButton = priorHandle.item.button
         settings.windowArrangementEnabled = false
         controller.preferencesChanged()
         for _ in 0..<80 {
@@ -238,6 +240,8 @@ struct WindowArrangementStatusItemTests {
         }
         #expect(controller.statusHandleForTesting == nil)
         #expect(controller.statusItemButtonForTesting() == nil)
+        #expect(priorButton?.window == nil)
+        #expect(priorHandle.item.button?.window == nil)
         #expect(installer.recordingWindowArrangementHosting == nil)
     }
 
@@ -326,6 +330,10 @@ struct WindowArrangementStatusItemTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
 
+        let priorHandle = try #require(controller.statusHandleForTesting as? NSStatusItemHandle)
+        let priorItem = priorHandle.item
+        let priorButton = priorItem.button
+
         #expect(
             AccessibilityRenderProbe.pressControl(
                 identifier: "window-arrangement-status-item-toggle",
@@ -341,6 +349,10 @@ struct WindowArrangementStatusItemTests {
         #expect(controller.statusHandleForTesting == nil)
         #expect(controller.statusItemButtonForTesting() == nil)
         #expect(state.settings.windowArrangementStatusItemVisible == false)
+        // Clearing the controller handle / zeroing alpha while leaving the item
+        // registered must fail — the pre-close NSStatusItem must leave the bar.
+        #expect(priorButton?.window == nil)
+        #expect(priorItem.button?.window == nil)
 
         #expect(
             AccessibilityRenderProbe.pressControl(

@@ -447,27 +447,28 @@ struct MenuBarCalendarEventsTests {
         content.layoutSubtreeIfNeeded()
 
         // Count title NSTextFields only — AX label+value would double-count one row.
-        let titleValues = [
-            AccessibilityRenderProbe.textFieldStringValue(
-                forIdentifier: "menubar-calendar-upcoming-row-b-birth",
-                in: content
-            ),
-            AccessibilityRenderProbe.textFieldStringValue(
-                forIdentifier: "menubar-calendar-upcoming-row-b-email",
-                in: content
-            ),
-            AccessibilityRenderProbe.textFieldStringValue(
-                forIdentifier: "menubar-calendar-upcoming-row-c1",
-                in: content
-            ),
-            AccessibilityRenderProbe.textFieldStringValue(
-                forIdentifier: "menubar-calendar-upcoming-row-c2",
-                in: content
-            ),
-        ].compactMap { $0 }
+        let titleIDs = [
+            "menubar-calendar-upcoming-row-b-birth",
+            "menubar-calendar-upcoming-row-b-email",
+            "menubar-calendar-upcoming-row-c1",
+            "menubar-calendar-upcoming-row-c2",
+        ]
+        let titleValues = titleIDs.compactMap {
+            AccessibilityRenderProbe.textFieldStringValue(forIdentifier: $0, in: content)
+        }
         #expect(titleValues.allSatisfy { !$0.contains("@") })
         let cindyCount = titleValues.filter { $0.contains("Cindy Yan的生日") }.count
         #expect(cindyCount == 1)
+
+        // Calendar labels must also be free of email — reading titles alone is not enough.
+        let calendarIDs = titleIDs.map { "\($0)-calendar" }
+        let calendarValues = calendarIDs.compactMap {
+            AccessibilityRenderProbe.textFieldStringValue(forIdentifier: $0, in: content)
+        }
+        #expect(!calendarValues.isEmpty)
+        #expect(calendarValues.allSatisfy { !$0.contains("@") })
+        #expect(calendarValues.contains(where: { $0 == "生日" || $0 == "Google" }))
+
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-day-2026-11-29",
             in: content
@@ -482,7 +483,32 @@ struct MenuBarCalendarEventsTests {
                 in: content
             )
         )
+        let day01 = try #require(
+            AccessibilityRenderProbe.frame(
+                forIdentifier: "menubar-calendar-upcoming-day-2026-12-01",
+                in: content
+            )
+        )
         #expect(content.bounds.contains(day29))
+
+        // Each event must sit under its own day header — listing all headers then a
+        // flat event list must fail this interleaving check.
+        func frame(_ id: String) -> CGRect? {
+            AccessibilityRenderProbe.frame(forIdentifier: id, in: content)
+        }
+        let cindyID = AccessibilityRenderProbe.containsIdentifier(
+            "menubar-calendar-upcoming-row-b-birth",
+            in: content
+        ) ? "menubar-calendar-upcoming-row-b-birth" : "menubar-calendar-upcoming-row-b-email"
+        let cindyFrame = try #require(frame(cindyID))
+        let c1Frame = try #require(frame("menubar-calendar-upcoming-row-c1"))
+        let c2Frame = try #require(frame("menubar-calendar-upcoming-row-c2"))
+        // NSHostingView is flipped (Y grows downward). Top→bottom midY order must
+        // interleave: day29 header, Nov29 rows, day01 header, Dec1 rows.
+        #expect(day29.midY < cindyFrame.midY)
+        #expect(cindyFrame.midY < day01.midY)
+        #expect(day01.midY < min(c1Frame.midY, c2Frame.midY))
+
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-row-b-birth-time",
             in: content
