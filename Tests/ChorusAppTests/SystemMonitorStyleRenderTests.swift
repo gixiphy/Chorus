@@ -955,11 +955,13 @@ struct SystemMonitorStyleRenderTests {
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
             _ = label // AX presence of the module label is part of the formal row lock.
+            // Include the title-row right edge (no panelInset carve-out) so a
+            // corner backtick overlay still fails the background probe.
             let rightProbe = NSRect(
                 x: headlineFrame.maxX + 1,
-                y: row.midY - 2,
-                width: max(0, row.maxX - SystemMonitorPanelDesign.Space.panelInset - headlineFrame.maxX - 1),
-                height: 4
+                y: row.minY,
+                width: max(0, row.maxX - headlineFrame.maxX - 1),
+                height: max(4, row.height)
             )
             if rightProbe.width > 1 {
                 #expect(
@@ -967,11 +969,10 @@ struct SystemMonitorStyleRenderTests {
                         bitmap,
                         rect: rightProbe,
                         contentBounds: content.bounds
-                    )
+                    ),
+                    "stray stroke on \(module) trailing gutter incl. right edge"
                 )
             }
-            // Mid-row label→sparkline gap is locked by sparseHistoryDrawsNothing (Canvas
-            // unit). Formal popover lock here is the trailing gutter past the headline.
         }
     }
 
@@ -1000,6 +1001,118 @@ struct SystemMonitorStyleRenderTests {
         #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(denseImage))
         #expect(sparseImage.size.width <= 48 + 0.5)
         #expect(denseImage.size.width <= 48 + 0.5)
+    }
+
+    @Test("formalPanelSparklineVisibleWhenDense")
+    func formalPanelSparklineVisibleWhenDense() async throws {
+        let suite = "formal-spark-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu],
+            interval: .five
+        )
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        preferences.panelExpanded = []
+
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: SystemMonitorSampler(now: { 0 })
+        )
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 22, gpu: .percent(9)))
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(.cpu, 10, at: start)
+        history.append(.cpu, 15, at: start.addingTimeInterval(5))
+        history.append(.cpu, 20, at: start.addingTimeInterval(10))
+        history.append(.cpu, 25, at: start.addingTimeInterval(15))
+        store.replaceHistoryForTesting(history)
+
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem.enabled = false
+            statusItem.preferencesChanged()
+        }
+        statusItem.preferencesChanged()
+        var button: NSButton?
+        for _ in 0..<80 {
+            button = statusItem.statusItemButtonForTesting()
+            if button?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let statusButton = try #require(button)
+        statusButton.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        statusItem.performClickForTesting()
+        for _ in 0..<80 where !statusItem.popoverIsShownForTesting() {
+            statusItem.performClickForTesting()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(statusItem.popoverIsShownForTesting())
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        store.replaceHistoryForTesting(history)
+        for _ in 0..<40 {
+            content.layoutSubtreeIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        let label = try #require(
+            AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-label-cpu", in: content)
+        )
+        let headline = try #require(
+            AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-cpu", in: content)
+        )
+        let labelFrame = label.convert(label.bounds, to: content)
+        let headlineFrame = headline.convert(headline.bounds, to: content)
+        // Sparkline sits between label and headline on the formal panel row.
+        let sparkRect = NSRect(
+            x: labelFrame.maxX + 2,
+            y: min(labelFrame.minY, headlineFrame.minY),
+            width: max(8, headlineFrame.minX - labelFrame.maxX - 4),
+            height: max(labelFrame.height, headlineFrame.height)
+        )
+        #expect(sparkRect.width > 4)
+
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: max(1, Int(content.bounds.width * 2)),
+            pixelsHigh: max(1, Int(content.bounds.height * 2)),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSGraphicsContext.current?.cgContext.concatenate(CGAffineTransform(scaleX: 2, y: 2))
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        NSGraphicsContext.restoreGraphicsState()
+
+        // Opacity(0) on the formal sparkline(for:) call site must fail — this is
+        // not a separately hosted SystemMonitorSparkline unit render.
+        #expect(
+            !SystemMonitorStyleFixtures.regionIsNearBackground(
+                bitmap,
+                rect: sparkRect,
+                contentBounds: content.bounds,
+                threshold: 18
+            ),
+            "formal panel dense sparkline must paint visible strokes"
+        )
     }
 }
 

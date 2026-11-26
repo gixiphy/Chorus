@@ -70,9 +70,11 @@ struct SystemMonitorPopoverHeightTests {
 
     @Test("noLargeBlankAtBottom")
     func noLargeBlankAtBottom() async throws {
+        // Fixture must include an expanded module that has detail rows (network),
+        // not only collapsed titles — otherwise a clipped-detail variant can pass.
         let harness = try await openFormalPopover(
-            expanded: [.cpu],
-            metrics: [.cpu, .memory, .gpu]
+            expanded: [.cpu, .network],
+            metrics: [.cpu, .memory, .gpu, .network]
         )
         defer { harness.cleanup() }
 
@@ -94,6 +96,13 @@ struct SystemMonitorPopoverHeightTests {
         }
 
         try assertFooterGap()
+        let down = try #require(
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-detail-下行",
+                in: harness.content
+            )
+        )
+        #expect(!down.isEmpty)
         #expect(
             AccessibilityRenderProbe.pressControl(
                 identifier: "monitor-module-memory",
@@ -121,16 +130,30 @@ struct SystemMonitorPopoverHeightTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        let network = try #require(
+        // Last detail row (not merely the network title control) must stay in view.
+        let lastDetail = try #require(
             AccessibilityRenderProbe.frame(
-                forIdentifier: "monitor-module-network",
+                forIdentifier: "monitor-detail-上行",
+                in: harness.content
+            ) ?? AccessibilityRenderProbe.frame(
+                forIdentifier: "monitor-detail-下行",
                 in: harness.content
             )
         )
+        let detailText = try #require(
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-detail-上行",
+                in: harness.content
+            ) ?? AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-detail-下行",
+                in: harness.content
+            )
+        )
+        #expect(!detailText.isEmpty)
         let contentHeight = harness.statusItem.popoverContentSizeForTesting()?.height
             ?? harness.content.bounds.height
-        #expect(network.minY >= -0.5)
-        #expect(network.maxY <= contentHeight + 1)
+        #expect(lastDetail.minY >= -0.5)
+        #expect(lastDetail.maxY <= contentHeight + 1)
     }
 
     @Test("panelWidthStays320")
