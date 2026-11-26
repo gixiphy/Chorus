@@ -6,15 +6,25 @@ import Foundation
 /// Tap for Dock overlay triggers that need Accessibility (fn/Globe involved).
 /// - fn + key: keyDown with exactly `.function`
 /// - fn + control hold: flagsChanged when flags become exactly `.function + .control`
+/// While the overlay is open, the same hold tap also swallows session keyDown/keyUp
+/// for the labeled slots (so ⌃ need not be released first).
 /// Lone fn / lone control / ⌃F-keys / fn media keys are never swallowed.
 @MainActor
 protocol DockOverlayFnTriggerInstalling: AnyObject {
     var isInstalled: Bool { get }
     var installCount: Int { get }
     var removeCount: Int { get }
+    var sessionKeysActive: Bool { get }
     func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool
     /// Hold chord: fire when modifier flags become exactly the requested set.
     func installHold(modifiers: KeyChord.Modifiers, onTrigger: @escaping () -> Void) -> Bool
+    /// Overlay-open session: map physical keyCodes to slots while hold tap is active.
+    func beginSessionKeys(
+        _ slotsByKeyCode: [UInt16: Int],
+        onSlot: @escaping (Int) -> Void,
+        onEscape: @escaping () -> Void
+    )
+    func endSessionKeys()
     func remove()
 }
 
@@ -28,11 +38,19 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     private(set) var isInstalled = false
     private(set) var installCount = 0
     private(set) var removeCount = 0
+    private(set) var lastEventsOfInterestForTesting: CGEventMask = 0
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var onTrigger: (() -> Void)?
     private var mode: Mode = .keyDown(keyCode: 2)
     private var holdEngaged = false
+
+    private var sessionSlots: [UInt16: Int]?
+    private var onSessionSlot: ((Int) -> Void)?
+    private var onSessionEscape: (() -> Void)?
+    private var swallowedUntilKeyUp: Set<UInt16> = []
+
+    var sessionKeysActive: Bool { sessionSlots != nil }
 
     func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool {
         install(
@@ -43,11 +61,33 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     }
 
     func installHold(modifiers: KeyChord.Modifiers, onTrigger: @escaping () -> Void) -> Bool {
-        install(
+        let mask = CGEventMask(
+            (1 << CGEventType.flagsChanged.rawValue)
+                | (1 << CGEventType.keyDown.rawValue)
+                | (1 << CGEventType.keyUp.rawValue)
+        )
+        return install(
             mode: .hold(modifiers: modifiers),
-            eventsOfInterest: CGEventMask(1 << CGEventType.flagsChanged.rawValue),
+            eventsOfInterest: mask,
             onTrigger: onTrigger
         )
+    }
+
+    func beginSessionKeys(
+        _ slotsByKeyCode: [UInt16: Int],
+        onSlot: @escaping (Int) -> Void,
+        onEscape: @escaping () -> Void
+    ) {
+        sessionSlots = slotsByKeyCode
+        onSessionSlot = onSlot
+        onSessionEscape = onEscape
+    }
+
+    func endSessionKeys() {
+        sessionSlots = nil
+        onSessionSlot = nil
+        onSessionEscape = nil
+        // Keep swallowedUntilKeyUp so autorepeat/keyUp after select stay swallowed.
     }
 
     private func install(
@@ -59,6 +99,7 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         self.mode = mode
         self.onTrigger = onTrigger
         self.holdEngaged = false
+        lastEventsOfInterestForTesting = eventsOfInterest
         let selfPointer = Unmanaged.passUnretained(self).toOpaque()
         guard let created = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -81,7 +122,13 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     }
 
     func remove() {
-        guard isInstalled || tap != nil else { return }
+        guard isInstalled || tap != nil else {
+            sessionSlots = nil
+            onSessionSlot = nil
+            onSessionEscape = nil
+            swallowedUntilKeyUp = []
+            return
+        }
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -93,6 +140,10 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         runLoopSource = nil
         onTrigger = nil
         holdEngaged = false
+        sessionSlots = nil
+        onSessionSlot = nil
+        onSessionEscape = nil
+        swallowedUntilKeyUp = []
         if isInstalled {
             removeCount += 1
             isInstalled = false
@@ -104,6 +155,7 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         self.mode = .keyDown(keyCode: keyCode)
         self.onTrigger = onTrigger
         self.holdEngaged = false
+        lastEventsOfInterestForTesting = CGEventMask(1 << CGEventType.keyDown.rawValue)
     }
 
     func configureHoldFilterForTesting(
@@ -113,13 +165,19 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         self.mode = .hold(modifiers: modifiers)
         self.onTrigger = onTrigger
         self.holdEngaged = false
+        lastEventsOfInterestForTesting = CGEventMask(
+            (1 << CGEventType.flagsChanged.rawValue)
+                | (1 << CGEventType.keyDown.rawValue)
+                | (1 << CGEventType.keyUp.rawValue)
+        )
     }
 
     /// Build a CGEvent whose `type` field matches `type` (no keyDown/up stand-in for flagsChanged).
     static func makeCGEventForTesting(
         type: CGEventType,
         keyCode: Int64,
-        flags: CGEventFlags
+        flags: CGEventFlags,
+        autorepeat: Bool = false
     ) -> CGEvent? {
         switch type {
         case .flagsChanged:
@@ -135,6 +193,9 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
                 keyDown: type == .keyDown
             ) else { return nil }
             event.flags = flags
+            if autorepeat {
+                event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            }
             return event
         default:
             return nil
@@ -146,10 +207,15 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     func processEventForTesting(
         type: CGEventType,
         keyCode: Int64,
-        flags: CGEventFlags
+        flags: CGEventFlags,
+        autorepeat: Bool = false
     ) -> Bool {
-        guard let event = Self.makeCGEventForTesting(type: type, keyCode: keyCode, flags: flags)
-        else { return false }
+        guard let event = Self.makeCGEventForTesting(
+            type: type,
+            keyCode: keyCode,
+            flags: flags,
+            autorepeat: autorepeat
+        ) else { return false }
         precondition(event.type == type, "synthetic event type must match")
         return processTapEvent(type: type, event: event)
     }
@@ -159,10 +225,15 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     func processThroughFormalTapCallbackForTesting(
         type: CGEventType,
         keyCode: Int64,
-        flags: CGEventFlags
+        flags: CGEventFlags,
+        autorepeat: Bool = false
     ) -> Bool {
-        guard let event = Self.makeCGEventForTesting(type: type, keyCode: keyCode, flags: flags)
-        else { return false }
+        guard let event = Self.makeCGEventForTesting(
+            type: type,
+            keyCode: keyCode,
+            flags: flags,
+            autorepeat: autorepeat
+        ) else { return false }
         precondition(event.type == type, "synthetic event type must match")
         let proxy = unsafeBitCast(Int(0), to: CGEventTapProxy.self)
         let result = dockOverlayFnTriggerTapCallback(
@@ -179,23 +250,30 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         }
-        guard let nsEvent = NSEvent(cgEvent: event) else { return false }
-        let flags = nsEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
         switch mode {
         case .keyDown(let keyCode):
-            // Lone fn is flagsChanged — never listen or swallow it here (mask is keyDown-only).
+            guard let nsEvent = NSEvent(cgEvent: event) else { return false }
+            let flags = nsEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
             guard type == .keyDown else { return false }
-            // Exactly .function — Caps Lock or any Carbon modifier must pass through.
             guard flags == .function, nsEvent.keyCode == keyCode else { return false }
             onTrigger?()
             return true
 
         case .hold(let modifiers):
-            // flagsChanged only. Swallow only when both modifiers are held so
-            // system dictation / 🌐 actions lose; lone fn/control and keyDown
-            // (⌃F2/F3, fn media) always pass through.
-            guard type == .flagsChanged else { return false }
+            return processHoldEvent(type: type, event: event, modifiers: modifiers)
+        }
+    }
+
+    private func processHoldEvent(
+        type: CGEventType,
+        event: CGEvent,
+        modifiers: KeyChord.Modifiers
+    ) -> Bool {
+        switch type {
+        case .flagsChanged:
+            guard let nsEvent = NSEvent(cgEvent: event) else { return false }
+            let flags = nsEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let want = Self.nsFlags(from: modifiers)
             if flags == want {
                 if !holdEngaged {
@@ -205,6 +283,51 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
                 return true
             }
             holdEngaged = false
+            return false
+
+        case .keyDown:
+            // Fast path: no session and nothing to swallow — never build NSEvent.
+            if sessionSlots == nil, swallowedUntilKeyUp.isEmpty {
+                return false
+            }
+            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            if swallowedUntilKeyUp.contains(keyCode) {
+                return true
+            }
+            guard sessionSlots != nil else { return false }
+
+            guard let nsEvent = NSEvent(cgEvent: event) else { return false }
+            let flags = nsEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let disallowed: NSEvent.ModifierFlags = [.command, .option, .shift]
+            if !flags.intersection(disallowed).isEmpty {
+                return false
+            }
+            let allowed: NSEvent.ModifierFlags = [.function, .control, .capsLock]
+            if !flags.subtracting(allowed).isEmpty {
+                return false
+            }
+
+            if keyCode == 53 { // Escape
+                swallowedUntilKeyUp.insert(keyCode)
+                onSessionEscape?()
+                return true
+            }
+            if let slot = sessionSlots?[keyCode] {
+                swallowedUntilKeyUp.insert(keyCode)
+                onSessionSlot?(slot)
+                return true
+            }
+            return false
+
+        case .keyUp:
+            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            if swallowedUntilKeyUp.contains(keyCode) {
+                swallowedUntilKeyUp.remove(keyCode)
+                return true
+            }
+            return false
+
+        default:
             return false
         }
     }

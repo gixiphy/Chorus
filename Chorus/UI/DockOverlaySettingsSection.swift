@@ -124,7 +124,7 @@ struct DockOverlaySettingsSection: View {
                     .chorusRenderProbe("dock-overlay-validation:\(validationMessage)")
             }
 
-            Text("同時按住 🌐 fn 與 ⌃ control（預設 🌐⌃）叫出 Dock 疊層並攔截這組修飾鍵（避免系統聽寫／🌐）；再按 1–0、Q–P、A–L、Z–M（依鍵盤位置）開啟或帶到前景。Esc 或 8 秒後關閉。單按 fn 或單按 control 不會攔截。⌃F2／⌃F3 與 fn 媒體鍵照常。")
+            Text("同時按住 🌐 fn 與 ⌃ control（預設 🌐⌃）叫出 Dock 疊層並攔截這組修飾鍵（避免系統聽寫／🌐）；不必放開，直接按 1–0、Q–P、A–L、Z–M（依鍵盤位置）開啟或帶到前景。Esc 或 8 秒後關閉。單按 fn 或單按 control 不會攔截。⌃F2／⌃F3 與 fn 媒體鍵照常。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

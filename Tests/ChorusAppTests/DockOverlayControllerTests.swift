@@ -989,4 +989,299 @@ struct DockOverlayControllerTests {
         let launchedMatch = h.launched.value.contains(target.identity.appURL)
         #expect(activatedMatch || launchedMatch)
     }
+
+    // MARK: - L: hold fn＋control session keys
+
+    private func makeCarbonHoldHarness(
+        entries: [DockAppEntry] = DockOverlayFixtures.manyEntries(36)
+    ) -> (
+        controller: DockOverlayController,
+        carbon: CarbonDockOverlayFnTriggerInstaller,
+        performed: Box<[DockAppEntry]>,
+        presenter: DockOverlayPanelPresenter
+    ) {
+        DockOverlaySettingsTesting.accessibilityTrustedOverride = true
+        let center = HotKeyCenter()
+        let presenter = DockOverlayPanelPresenter()
+        let carbon = CarbonDockOverlayFnTriggerInstaller()
+        let performed = Box<[DockAppEntry]>([])
+        let controller = DockOverlayController(
+            center: center,
+            registrar: .carbon,
+            presenter: presenter,
+            clock: ManualOverlayClock(),
+            permissions: SystemDockOverlayPermissionChecking(),
+            fnTriggerInstaller: carbon,
+            entriesProvider: { (entries, 1) },
+            perform: { entry in
+                performed.value.append(entry)
+                return .activated
+            },
+            notice: { _ in }
+        )
+        var settings = DockSettings.default
+        settings.overlayEnabled = true
+        controller.apply(settings: settings, isPrimaryInstance: true)
+        return (controller, carbon, performed, presenter)
+    }
+
+    private var fnControlFlags: CGEventFlags {
+        CGEventFlags(
+            rawValue: CGEventFlags.maskSecondaryFn.rawValue | CGEventFlags.maskControl.rawValue
+        )
+    }
+
+    private func openOverlayViaHold(_ carbon: CarbonDockOverlayFnTriggerInstaller) {
+        #expect(
+            carbon.processThroughFormalTapCallbackForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: fnControlFlags
+            )
+        )
+    }
+
+    @Test(arguments: [0, 9, 10, 19, 20, 28, 29, 35])
+    func chordStillHeldSelectsSlot(slot: Int) async {
+        let entries = DockOverlayFixtures.manyEntries(36)
+        let h = makeCarbonHoldHarness(entries: entries)
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        #expect(h.presenter.panelForTesting?.isVisible == true)
+        #expect(h.carbon.sessionKeysActive)
+
+        let key = DockOverlayKeyboardOrder.keys[slot]
+        #expect(
+            h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: Int64(key.keyCode),
+                flags: fnControlFlags
+            )
+        )
+        for _ in 0..<40 where h.performed.value.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(h.performed.value.count == 1)
+        #expect(h.performed.value.first?.identity == entries[slot].identity)
+        #expect(!h.controller.sessionIsActive)
+    }
+
+    @Test("chordHeldVariantsAndModifiers")
+    func chordHeldVariantsAndModifiers() {
+        let h = makeCarbonHoldHarness()
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        let q = DockOverlayKeyboardOrder.keys[10]
+        for flags in [
+            CGEventFlags([]),
+            .maskControl,
+            .maskSecondaryFn,
+        ] as [CGEventFlags] {
+            #expect(
+                h.carbon.processThroughFormalTapCallbackForTesting(
+                    type: .keyDown,
+                    keyCode: Int64(q.keyCode),
+                    flags: flags
+                )
+            )
+        }
+        #expect(h.performed.value.count == 1)
+
+        // Re-open for modifier pass-through checks.
+        openOverlayViaHold(h.carbon)
+        let before = h.performed.value.count
+        for extra in [CGEventFlags.maskCommand, .maskAlternate, .maskShift] {
+            let flags = CGEventFlags(rawValue: fnControlFlags.rawValue | extra.rawValue)
+            #expect(
+                !h.carbon.processThroughFormalTapCallbackForTesting(
+                    type: .keyDown,
+                    keyCode: Int64(q.keyCode),
+                    flags: flags
+                )
+            )
+        }
+        #expect(h.performed.value.count == before)
+        #expect(h.carbon.sessionKeysActive)
+    }
+
+    @Test("autorepeatAndKeyUpSwallowedAfterSelect")
+    func autorepeatAndKeyUpSwallowedAfterSelect() async {
+        let h = makeCarbonHoldHarness()
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        let q = DockOverlayKeyboardOrder.keys[10]
+        #expect(
+            h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: Int64(q.keyCode),
+                flags: fnControlFlags
+            )
+        )
+        for _ in 0..<40 where h.performed.value.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let count = h.performed.value.count
+        #expect(
+            h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: Int64(q.keyCode),
+                flags: fnControlFlags,
+                autorepeat: true
+            )
+        )
+        #expect(
+            h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyUp,
+                keyCode: Int64(q.keyCode),
+                flags: fnControlFlags
+            )
+        )
+        #expect(h.performed.value.count == count)
+        #expect(
+            !h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: Int64(q.keyCode),
+                flags: .maskControl
+            )
+        )
+    }
+
+    @Test("symbolKeysPassThroughWhileOpen")
+    func symbolKeysPassThroughWhileOpen() {
+        let h = makeCarbonHoldHarness()
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        #expect(h.carbon.sessionKeysActive)
+        let symbols: [Int64] = [27, 24, 33, 30, 42, 41, 39, 43, 47, 44]
+        for code in symbols {
+            #expect(
+                !h.carbon.processThroughFormalTapCallbackForTesting(
+                    type: .keyDown,
+                    keyCode: code,
+                    flags: fnControlFlags
+                )
+            )
+        }
+        #expect(h.carbon.sessionKeysActive)
+        #expect(h.performed.value.isEmpty)
+    }
+
+    @Test("unassignedSlotPassesThrough")
+    func unassignedSlotPassesThrough() {
+        let h = makeCarbonHoldHarness(entries: DockOverlayFixtures.manyEntries(5))
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        let y = DockOverlayKeyboardOrder.keys[5] // slot 5, only 5 apps → unassigned
+        #expect(y.slot == 5)
+        #expect(
+            !h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: Int64(y.keyCode),
+                flags: fnControlFlags
+            )
+        )
+        #expect(h.performed.value.isEmpty)
+        #expect(h.carbon.sessionKeysActive)
+    }
+
+    @Test("escapeWhileHeldCloses")
+    func escapeWhileHeldCloses() {
+        let h = makeCarbonHoldHarness()
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        #expect(
+            h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: 53,
+                flags: fnControlFlags
+            )
+        )
+        #expect(!h.controller.sessionIsActive)
+    }
+
+    @Test("noKeyDownSwallowedWhenClosed")
+    func noKeyDownSwallowedWhenClosed() {
+        let h = makeCarbonHoldHarness()
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        #expect(!h.carbon.sessionKeysActive)
+        for key in DockOverlayKeyboardOrder.keys {
+            #expect(
+                !h.carbon.processThroughFormalTapCallbackForTesting(
+                    type: .keyDown,
+                    keyCode: Int64(key.keyCode),
+                    flags: fnControlFlags
+                )
+            )
+        }
+        #expect(
+            !h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: 53,
+                flags: fnControlFlags
+            )
+        )
+    }
+
+    @Test("mediaAndFunctionKeysPassThrough")
+    func mediaAndFunctionKeysPassThrough() {
+        let h = makeCarbonHoldHarness()
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        #expect(
+            !h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: 122, // F1
+                flags: .maskSecondaryFn
+            )
+        )
+        #expect(h.carbon.sessionKeysActive)
+    }
+
+    @Test("installHoldMaskIncludesKeyDownUp")
+    func installHoldMaskIncludesKeyDownUp() {
+        let installer = CarbonDockOverlayFnTriggerInstaller()
+        _ = installer.installHold(modifiers: [.function, .control]) {}
+        defer { installer.remove() }
+        let mask = installer.lastEventsOfInterestForTesting
+        #expect(mask & CGEventMask(1 << CGEventType.flagsChanged.rawValue) != 0)
+        #expect(mask & CGEventMask(1 << CGEventType.keyDown.rawValue) != 0)
+        #expect(mask & CGEventMask(1 << CGEventType.keyUp.rawValue) != 0)
+    }
+
+    @Test("copyNoLongerSaysReleaseFirst")
+    func copyNoLongerSaysReleaseFirst() throws {
+        let panel = try SourceText.load(repoRelative: "Chorus/Dock/DockOverlayPanel.swift")
+        let settings = try SourceText.load(repoRelative: "Chorus/UI/DockOverlaySettingsSection.swift")
+        let activePanel = SourceText.withoutComments(panel)
+        let activeSettings = SourceText.withoutComments(settings)
+        #expect(!activePanel.contains("放開 fn＋control 後"))
+        #expect(activePanel.contains("按住 fn＋control 直接按"))
+        #expect(activeSettings.contains("不必放開，直接按"))
+    }
 }

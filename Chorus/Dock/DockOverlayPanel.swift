@@ -158,7 +158,7 @@ struct DockOverlayView: View {
                 Text("Esc 關閉・8 秒後自動關閉")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text("放開 fn＋control 後，按數字或字母鍵（依鍵盤位置）")
+                Text("按住 fn＋control 直接按數字或字母鍵（依鍵盤位置），放開後再按也可以")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

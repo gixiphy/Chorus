@@ -115,7 +115,10 @@ final class FakeFnTriggerInstalling: DockOverlayFnTriggerInstalling {
     private(set) var removeCount = 0
     private(set) var lastKeyCode: UInt16?
     private(set) var lastHoldModifiers: KeyChord.Modifiers?
+    private(set) var sessionKeysActive = false
     private var onTrigger: (() -> Void)?
+    private var onSessionSlot: ((Int) -> Void)?
+    private var onSessionEscape: (() -> Void)?
     var failInstall = false
 
     func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool {
@@ -138,9 +141,27 @@ final class FakeFnTriggerInstalling: DockOverlayFnTriggerInstalling {
         return true
     }
 
+    func beginSessionKeys(
+        _ slotsByKeyCode: [UInt16: Int],
+        onSlot: @escaping (Int) -> Void,
+        onEscape: @escaping () -> Void
+    ) {
+        sessionKeysActive = true
+        onSessionSlot = onSlot
+        onSessionEscape = onEscape
+        _ = slotsByKeyCode
+    }
+
+    func endSessionKeys() {
+        sessionKeysActive = false
+        onSessionSlot = nil
+        onSessionEscape = nil
+    }
+
     func remove() {
         guard isInstalled else { return }
         onTrigger = nil
+        endSessionKeys()
         isInstalled = false
         removeCount += 1
     }

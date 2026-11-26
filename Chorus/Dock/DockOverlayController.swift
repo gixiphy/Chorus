@@ -187,6 +187,7 @@ final class DockOverlayController {
     func close(reason: DockOverlayCloseReason) {
         timeoutTask?.cancel()
         timeoutTask = nil
+        fnTrigger.endSessionKeys()
         session.end()
         sessionPartialFailures = []
         presenter.hide()
@@ -244,6 +245,16 @@ final class DockOverlayController {
         _ = session.begin(keyCount: layout.labeled.count)
         sessionPartialFailures = session.sessionFailedFunctionKeys
         tapCreationFailed = false
+        let slotMap = Dictionary(
+            uniqueKeysWithValues: DockOverlayKeyboardOrder.keys
+                .prefix(layout.labeled.count)
+                .map { (UInt16($0.keyCode), $0.slot) }
+        )
+        fnTrigger.beginSessionKeys(
+            slotMap,
+            onSlot: { [weak self] slot in self?.handleKey(slot: slot) },
+            onEscape: { [weak self] in self?.close(reason: .escape) }
+        )
         presenter.show(layout)
         state = .open(layout: layout, openedAt: ContinuousClock.now, token: token)
         timeoutTask?.cancel()
