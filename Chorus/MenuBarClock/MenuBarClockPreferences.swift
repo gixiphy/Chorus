@@ -25,6 +25,8 @@ final class MenuBarClockPreferences {
         if let data = defaults.data(forKey: Keys.settings),
            let decoded = try? JSONDecoder().decode(MenuBarClockSettings.self, from: data) {
             settings = decoded
+            // Re-save so legacy keys (e.g. showNextEventInMenuBar) are scrubbed from the blob.
+            save()
         } else {
             settings = .default
         }

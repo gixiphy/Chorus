@@ -15,7 +15,6 @@ struct MenuBarClockSettingsCodingTests {
         #expect(decoded.calendarEventsEnabled == false)
         #expect(decoded.upcomingEventDays == 7)
         #expect(decoded.upcomingEventLimit == 8)
-        #expect(decoded.showNextEventInMenuBar == false)
         #expect(decoded.excludedCalendarIDs.isEmpty)
         #expect(decoded == .default)
     }
@@ -28,8 +27,23 @@ struct MenuBarClockSettingsCodingTests {
         #expect(decoded.calendarEventsEnabled == true)
         #expect(decoded.upcomingEventDays == 30)
         #expect(decoded.upcomingEventLimit == 1)
-        #expect(decoded.showNextEventInMenuBar == true)
         #expect(decoded.excludedCalendarIDs == ["a"])
+        let encoded = try JSONEncoder().encode(decoded)
+        let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        #expect(object?["showNextEventInMenuBar"] == nil)
+    }
+
+    @Test func legacyNextEventKeyIgnoredOnDecode() throws {
+        let json = """
+        {"calendarEventsEnabled":true,"showNextEventInMenuBar":true}
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(MenuBarClockSettings.self, from: json)
+        #expect(decoded.calendarEventsEnabled == true)
+        let encoded = try JSONEncoder().encode(decoded)
+        let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        #expect(object?["showNextEventInMenuBar"] == nil)
+        let text = String(data: encoded, encoding: .utf8) ?? ""
+        #expect(!text.contains("showNextEventInMenuBar"))
     }
 
     @Test func unknownPresetFallsBack() throws {

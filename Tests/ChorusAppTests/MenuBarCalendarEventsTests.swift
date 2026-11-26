@@ -357,6 +357,128 @@ struct MenuBarCalendarEventsTests {
         // Formal SettingsView Tab for .dateTime must still paint DateTimeSettingsTab.
         try await assertDateTimeSettingsTabRendered(state: state)
     }
+
+    @Test("nextEventRemovedFromMenuBar")
+    func nextEventRemovedFromMenuBar() async throws {
+        let suite = "cal-next-removed-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacyJSON = """
+        {"enabled":true,"style":"preset","preset":"zhStandard","calendarEventsEnabled":true,"showNextEventInMenuBar":true,"upcomingEventDays":7,"upcomingEventLimit":8}
+        """.data(using: .utf8)!
+        defaults.set(legacyJSON, forKey: "chorus.menuBarClock")
+
+        let fake = FakeMenuBarCalendarEventsStore()
+        fake.status = .authorized
+        fake.events = [
+            MenuBarUpcomingEvent(
+                id: "next-1",
+                title: "X-ReCHORD",
+                start: sample.addingTimeInterval(600),
+                end: sample.addingTimeInterval(3_600),
+                isAllDay: false,
+                calendarTitle: "工作",
+                calendarIdentifier: "work"
+            ),
+        ]
+
+        let preferences = MenuBarClockPreferences(defaults: defaults)
+        #expect(preferences.settings.calendarEventsEnabled == true)
+
+        let singleController = MenuBarClockStatusItemController(
+            hosting: MenuBarClockHosting(),
+            clock: ManualMenuBarClockClock(now: sample),
+            eventsStore: fake
+        )
+        singleController.attach(preferences: preferences, eventsStore: fake)
+        defer {
+            preferences.settings.enabled = false
+            singleController.preferencesChanged()
+        }
+        let singleButton = try #require(singleController.statusItemButtonForTesting())
+        #expect(!(singleButton.title.contains("X-ReCHORD")))
+        #expect(!AccessibilityRenderProbe.containsText("X-ReCHORD", in: singleButton))
+
+        var twoLine = preferences.settings
+        twoLine.layout = .twoLine
+        twoLine.style = .custom
+        twoLine.topPattern = "M月d日"
+        twoLine.bottomPattern = "HH:mm"
+        preferences.settings = twoLine
+        singleController.preferencesChanged()
+        let twoLineButton = try #require(singleController.statusItemButtonForTesting())
+        #expect(!AccessibilityRenderProbe.containsText("X-ReCHORD", in: twoLineButton))
+        let hosted = twoLineButton.subviews.compactMap { $0 as? NSHostingView<MenuBarClockTwoLineView> }
+        #expect(hosted.count == 1)
+        #expect(!(hosted.first?.rootView.top.contains("X-ReCHORD") ?? false))
+        #expect(!(hosted.first?.rootView.bottom.contains("X-ReCHORD") ?? false))
+    }
+
+    @Test("settingsHasNoNextEventToggle")
+    func settingsHasNoNextEventToggle() async throws {
+        let name = "cal-no-next-toggle-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.menuBarClockPreferences.settings.calendarEventsEnabled = true
+        let host = NSHostingView(
+            rootView: DateTimeSettingsTab().environment(state)
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            host,
+            size: CGSize(width: 560, height: 900)
+        )
+        defer { window.close() }
+        for _ in 0..<40 {
+            host.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        #expect(!AccessibilityRenderProbe.containsIdentifier(
+            "menubar-calendar-menubar-next-toggle",
+            in: host
+        ))
+        #expect(!AccessibilityRenderProbe.containsText("選單列顯示下一場行程", in: host))
+
+        let sectionSource = try SourceText.load(
+            repoRelative: "Chorus/UI/MenuBarClockSettingsSection.swift"
+        )
+        let active = SourceText.withoutComments(sectionSource)
+        #expect(!active.contains("menubar-calendar-menubar-next-toggle"))
+        #expect(!active.contains("showNextEventInMenuBar"))
+    }
+
+    @Test("legacyKeyScrubbedOnLoad")
+    func legacyKeyScrubbedOnLoad() throws {
+        let suite = "cal-scrub-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacyJSON = """
+        {"enabled":true,"calendarEventsEnabled":true,"showNextEventInMenuBar":true}
+        """.data(using: .utf8)!
+        defaults.set(legacyJSON, forKey: "chorus.menuBarClock")
+        _ = MenuBarClockPreferences(defaults: defaults)
+        let data = try #require(defaults.data(forKey: "chorus.menuBarClock"))
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["showNextEventInMenuBar"] == nil)
+        let text = String(data: data, encoding: .utf8) ?? ""
+        #expect(!text.contains("showNextEventInMenuBar"))
+    }
+
+    @Test("nextEventSymbolsRemovedFromSource")
+    func nextEventSymbolsRemovedFromSource() throws {
+        let paths = [
+            "Chorus/MenuBarClock/MenuBarClockStatusItemController.swift",
+            "Chorus/MenuBarClock/MenuBarClockPreferences.swift",
+            "Chorus/UI/MenuBarClockSettingsSection.swift",
+            "Packages/ChorusCore/Sources/ChorusCore/MenuBarClock/MenuBarClockSettings.swift",
+        ]
+        for path in paths {
+            let source = try SourceText.load(repoRelative: path)
+            let active = SourceText.withoutComments(source)
+            #expect(!active.contains("showNextEventInMenuBar"), "still in \(path)")
+            #expect(!active.contains("nextEventMenuBarHint"), "still in \(path)")
+        }
+    }
 }
 
 /// Comment-stripped / macOS-active wiring for Date & Time deep links.

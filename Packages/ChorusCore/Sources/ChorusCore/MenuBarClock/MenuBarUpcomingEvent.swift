@@ -1,6 +1,6 @@
 import Foundation
 
-/// Read-only upcoming calendar item for the Date & Time popover / optional menu-bar hint.
+/// Read-only upcoming calendar item for the Date & Time popover.
 public struct MenuBarUpcomingEvent: Sendable, Equatable, Identifiable {
     public var id: String
     public var title: String

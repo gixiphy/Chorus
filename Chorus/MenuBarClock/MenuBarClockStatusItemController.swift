@@ -230,16 +230,12 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             .filter { $0 is NSHostingView<MenuBarClockTwoLineView> }
             .forEach { $0.removeFromSuperview() }
 
-        let nextHint = nextEventMenuBarHint(settings: settings)
         if settings.layout == .twoLine {
-            var lines = MenuBarClockFormat.renderTwoLine(
+            let lines = MenuBarClockFormat.renderTwoLine(
                 clock.now(),
                 settings: settings,
                 timeZone: .current
             )
-            if let nextHint {
-                lines.bottom = lines.bottom.isEmpty ? nextHint : "\(lines.bottom) · \(nextHint)"
-            }
             button.title = ""
             let hosting = NSHostingView(
                 rootView: MenuBarClockTwoLineView(top: lines.top, bottom: lines.bottom)
@@ -249,23 +245,12 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             button.addSubview(hosting)
             item.length = fitting.width + 6
         } else {
-            var title = MenuBarClockFormat.render(
+            handle.title = MenuBarClockFormat.render(
                 clock.now(),
                 settings: settings,
                 timeZone: .current
             )
-            if let nextHint {
-                title = title.isEmpty ? nextHint : "\(title) · \(nextHint)"
-            }
-            handle.title = title
         }
-    }
-
-    private func nextEventMenuBarHint(settings: MenuBarClockSettings) -> String? {
-        guard settings.calendarEventsEnabled, settings.showNextEventInMenuBar else { return nil }
-        refreshUpcoming(now: clock.now(), settings: settings)
-        guard calendarAccess == .authorized, let next = upcomingEvents.first else { return nil }
-        return next.title
     }
 
     private func restartTicker() {

@@ -183,18 +183,6 @@ struct MenuBarClockSettingsSection: View {
                 }
                 .accessibilityIdentifier("menubar-calendar-upcoming-limit")
 
-                Toggle(
-                    "選單列顯示下一場行程",
-                    isOn: Binding(
-                        get: { preferences.settings.showNextEventInMenuBar },
-                        set: { preferences.settings.showNextEventInMenuBar = $0 }
-                    )
-                )
-                .accessibilityIdentifier("menubar-calendar-menubar-next-toggle")
-                Text("預設關閉。開啟後在日期時間旁附加下一場行程標題。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
                 if !calendarSources.isEmpty {
                     Text("要顯示的行事曆（取消勾選＝排除）")
                         .font(.caption)
