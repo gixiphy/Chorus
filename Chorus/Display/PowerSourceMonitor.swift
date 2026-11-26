@@ -15,7 +15,7 @@ protocol PowerSourceObserving: AnyObject {
 /// 內建電池與系統溫度的監聽。
 ///
 /// 電量靠 `IOPSNotificationCreateRunLoopSource`；溫度靠
-/// `ProcessInfo.thermalStateDidChangeNotification`。兩者都無需權限。
+/// `ProcessInfo.thermalStateDidChangeNotification`. 兩者都無需權限。
 @MainActor
 @Observable
 final class PowerSourceMonitor: PowerSourceObserving {
@@ -24,6 +24,8 @@ final class PowerSourceMonitor: PowerSourceObserving {
     @ObservationIgnored var onChange: (() -> Void)?
 
     @ObservationIgnored private var powerLoopSource: CFRunLoopSource?
+    /// Weak bridge so IOPS callbacks never retain or UAF a freed monitor.
+    nonisolated(unsafe) private let powerBridge = PowerSourceBridge()
     @ObservationIgnored private var thermalObserver: NSObjectProtocol?
     @ObservationIgnored private var running = false
     @ObservationIgnored private let readSnapshot: () -> PowerSnapshot
@@ -36,6 +38,14 @@ final class PowerSourceMonitor: PowerSourceObserving {
         self.readSnapshot = readSnapshot
         self.notificationCenter = notificationCenter
         self.snapshot = readSnapshot()
+        powerBridge.monitor = self
+    }
+
+    deinit {
+        powerBridge.monitor = nil
+        if let powerLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerLoopSource, .defaultMode)
+        }
     }
 
     func start() {
@@ -48,7 +58,10 @@ final class PowerSourceMonitor: PowerSourceObserving {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            // Never MainActor.assumeIsolated from NotificationCenter — hop instead.
+            Task { @MainActor in
+                self?.refresh()
+            }
         }
     }
 
@@ -83,12 +96,14 @@ final class PowerSourceMonitor: PowerSourceObserving {
 
     private func installPowerSourceNotifications() {
         guard powerLoopSource == nil else { return }
-        let context = Unmanaged.passUnretained(self)
+        let bridge = Unmanaged.passUnretained(powerBridge)
         guard let source = IOPSNotificationCreateRunLoopSource({ info in
             guard let info else { return }
-            let monitor = Unmanaged<PowerSourceMonitor>.fromOpaque(info).takeUnretainedValue()
-            MainActor.assumeIsolated { monitor.refresh() }
-        }, context.toOpaque())?.takeRetainedValue() else {
+            let bridge = Unmanaged<PowerSourceBridge>.fromOpaque(info).takeUnretainedValue()
+            Task { @MainActor in
+                bridge.monitor?.refresh()
+            }
+        }, bridge.toOpaque())?.takeRetainedValue() else {
             ChorusLog.display.error("IOPSNotificationCreateRunLoopSource failed")
             return
         }
@@ -146,4 +161,9 @@ final class PowerSourceMonitor: PowerSourceObserving {
             thermal: thermal
         )
     }
+}
+
+/// Non-owning callback target for IOPS run-loop source (avoids UAF on freed monitor).
+private final class PowerSourceBridge: @unchecked Sendable {
+    weak var monitor: PowerSourceMonitor?
 }
