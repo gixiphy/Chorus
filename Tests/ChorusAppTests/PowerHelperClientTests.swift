@@ -1772,14 +1772,24 @@ struct LidClosedSessionStorePERF1R5Tests {
         await store.awaitLoadedForTesting()
         let suite = "perf1-cleanup-controller-\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
+        // FakeLid defaults to .open; persistSession then clear()s on restore/reevaluate.
+        // While we await save.waitUntilEntered the MainActor yields, that clear advances
+        // revision and marks the in-flight save obsolete before writeSink.set — the gate
+        // never enters. Keep lid non-open so the controller cannot clear during the wedge.
+        let lid = LidSleepGuardControllerTests.FakeLid()
+        lid.reading = .unknown
         let controller = LidSleepGuardController(
             settings: SettingsStore(defaults: UserDefaults(suiteName: suite)!),
-            helper: LidSleepGuardControllerTests.FakeHelper(), lid: LidSleepGuardControllerTests.FakeLid(),
+            helper: LidSleepGuardControllerTests.FakeHelper(), lid: lid,
             notifier: LidSleepGuardControllerTests.FakeNotifier(), sessionStore: store, sleepDisabledProbe: { nil })
         defer { controller.shutdown() }
         let power = PowerSnapshot(hasInternalBattery: true, onBattery: false, percent: 80, thermal: .nominal)
         let idle = KeepAwakeBusyState(isBusy: false, contributing: [], releaseAt: nil)
-        controller.update(agentModeActive: false, busy: idle, power: power, existingFloor: .percent20)
+        // Drain async session restoration before the gated save/clear sequence.
+        for _ in 0..<50 {
+            controller.update(agentModeActive: false, busy: idle, power: power, existingFloor: .percent20)
+            await Task.yield()
+        }
         store.save(continuousClosedAt: 10, bootSessionUUID: "BOOT", maxDurationLatched: false)
         #expect(await save.waitUntilEntered(timeoutSeconds: 2))
         store.clear()
