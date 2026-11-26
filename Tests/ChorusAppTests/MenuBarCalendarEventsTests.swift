@@ -514,7 +514,8 @@ struct MenuBarCalendarEventsTests {
         // Never read EKCalendar.source directly — IUO traps when access is denied.
         let localSourceTitle = (local.value(forKey: "source") as? EKSource)?.title
         #expect(localMapped.calendarSourceTitle == localSourceTitle)
-        let localTypeRaw = local.value(forKey: "type") as? UInt
+        let localTypeRaw = (local.value(forKey: "type") as? NSNumber)?.intValue
+            ?? (local.value(forKey: "type") as? Int)
         let localIsBirthday = localTypeRaw.flatMap(EKCalendarType.init(rawValue:)) == .birthday
         #expect(localMapped.isBirthdayCalendar == localIsBirthday)
 

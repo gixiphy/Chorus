@@ -91,8 +91,11 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
         let sourceTitle = (calendar?.value(forKey: "source") as? EKSource)?.title
         let isBirthday: Bool = {
             guard let calendar else { return false }
-            if let raw = calendar.value(forKey: "type") as? UInt {
+            if let raw = calendar.value(forKey: "type") as? Int {
                 return EKCalendarType(rawValue: raw) == .birthday
+            }
+            if let number = calendar.value(forKey: "type") as? NSNumber {
+                return EKCalendarType(rawValue: number.intValue) == .birthday
             }
             return false
         }()
