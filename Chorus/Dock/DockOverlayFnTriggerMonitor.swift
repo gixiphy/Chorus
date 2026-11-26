@@ -38,7 +38,11 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     private(set) var isInstalled = false
     private(set) var installCount = 0
     private(set) var removeCount = 0
+    /// Mirror of the mask actually passed to `CGEvent.tapCreate` (same local).
     private(set) var lastEventsOfInterestForTesting: CGEventMask = 0
+    /// Observes the exact `eventsOfInterest` argument handed to `CGEvent.tapCreate`.
+    /// Tests must assert this probe — a separately mutated recording is not enough.
+    static var tapCreateEventsOfInterestProbeForTesting: ((CGEventMask) -> Void)?
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var onTrigger: (() -> Void)?
@@ -51,6 +55,8 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     private var swallowedUntilKeyUp: Set<UInt16> = []
 
     var sessionKeysActive: Bool { sessionSlots != nil }
+    /// Formal session map installed by `beginSessionKeys` (nil when inactive).
+    var sessionSlotsForTesting: [UInt16: Int]? { sessionSlots }
 
     func install(keyCode: UInt16, onTrigger: @escaping () -> Void) -> Bool {
         install(
@@ -99,13 +105,16 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         self.mode = mode
         self.onTrigger = onTrigger
         self.holdEngaged = false
-        lastEventsOfInterestForTesting = eventsOfInterest
+        // One local feeds both the test probe and tapCreate — they cannot diverge.
+        let maskForTap = eventsOfInterest
+        lastEventsOfInterestForTesting = maskForTap
+        Self.tapCreateEventsOfInterestProbeForTesting?(maskForTap)
         let selfPointer = Unmanaged.passUnretained(self).toOpaque()
         guard let created = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: eventsOfInterest,
+            eventsOfInterest: maskForTap,
             callback: dockOverlayFnTriggerTapCallback,
             userInfo: selfPointer
         ) else {

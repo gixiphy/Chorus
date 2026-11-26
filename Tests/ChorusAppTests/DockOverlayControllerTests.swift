@@ -1041,7 +1041,7 @@ struct DockOverlayControllerTests {
         )
     }
 
-    @Test(arguments: [0, 9, 10, 19, 20, 28, 29, 35])
+    @Test(arguments: [0, 1, 9, 10, 19, 20, 28, 29, 35])
     func chordStillHeldSelectsSlot(slot: Int) async {
         let entries = DockOverlayFixtures.manyEntries(36)
         let h = makeCarbonHoldHarness(entries: entries)
@@ -1281,14 +1281,138 @@ struct DockOverlayControllerTests {
     }
 
     @Test("installHoldMaskIncludesKeyDownUp")
-    func installHoldMaskIncludesKeyDownUp() {
+    func installHoldMaskIncludesKeyDownUp() throws {
+        var probed: CGEventMask?
+        CarbonDockOverlayFnTriggerInstaller.tapCreateEventsOfInterestProbeForTesting = { probed = $0 }
+        defer { CarbonDockOverlayFnTriggerInstaller.tapCreateEventsOfInterestProbeForTesting = nil }
         let installer = CarbonDockOverlayFnTriggerInstaller()
         _ = installer.installHold(modifiers: [.function, .control]) {}
         defer { installer.remove() }
-        let mask = installer.lastEventsOfInterestForTesting
+        // Must observe the mask actually passed to CGEvent.tapCreate — not a
+        // separately mutated recording that can claim keyDown while tapCreate
+        // only got flagsChanged.
+        let mask = try #require(probed)
+        #expect(mask == installer.lastEventsOfInterestForTesting)
         #expect(mask & CGEventMask(1 << CGEventType.flagsChanged.rawValue) != 0)
         #expect(mask & CGEventMask(1 << CGEventType.keyDown.rawValue) != 0)
         #expect(mask & CGEventMask(1 << CGEventType.keyUp.rawValue) != 0)
+    }
+
+    @Test("openSessionMapIncludesAll36KeysIncludingSlot1")
+    func openSessionMapIncludesAll36KeysIncludingSlot1() async throws {
+        let entries = DockOverlayFixtures.manyEntries(36)
+        let h = makeCarbonHoldHarness(entries: entries)
+        defer {
+            h.controller.shutdown()
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+        }
+        openOverlayViaHold(h.carbon)
+        #expect(h.carbon.sessionKeysActive)
+        let map = try #require(h.carbon.sessionSlotsForTesting)
+        #expect(map.count == 36)
+        for key in DockOverlayKeyboardOrder.keys {
+            #expect(map[UInt16(key.keyCode)] == key.slot)
+        }
+        let slot1 = DockOverlayKeyboardOrder.keys[1]
+        #expect(map[UInt16(slot1.keyCode)] == 1)
+        // While open with fn＋control still held, slot-1 keyDown must go through
+        // the formal tap callback (not only a closed-overlay pass-through loop).
+        #expect(
+            h.carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: Int64(slot1.keyCode),
+                flags: fnControlFlags
+            )
+        )
+        for _ in 0..<40 where h.performed.value.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(h.performed.value.count == 1)
+        #expect(h.performed.value.first?.identity == entries[1].identity)
+    }
+
+    @Test("formalAppStateProviderSelectsMenuBarOnlyFixture")
+    func formalAppStateProviderSelectsMenuBarOnlyFixture() async throws {
+        DockOverlaySettingsTesting.accessibilityTrustedOverride = true
+        defer { DockOverlaySettingsTesting.accessibilityTrustedOverride = nil }
+
+        let pinned = DockOverlayFixtures.manyEntries(30)
+        // Fixture identity — launcher stubs only; never opens a real user app.
+        let menuURL = URL(fileURLWithPath: "/Applications/ChorusMenuBarFixture.app")
+        let menuID = "com.chorus.menubar-fixture"
+        let menu = DockAppEntry(
+            identity: DockAppIdentity(bundleIdentifier: menuID, appURL: menuURL),
+            displayName: "MenuBarFixture",
+            isRunning: true,
+            isMenuBarOnly: true
+        )
+        let name = "b149-m-formal-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.dockCoordinator.isPrimaryInstance = true
+        state.dockCoordinator.catalog.freezeSnapshotForTesting(
+            DockSnapshot(version: 1, pinned: pinned, running: [], menuBarOnly: [menu])
+        )
+
+        let reopened = Box<[URL]>([])
+        let activated = Box<Int>(0)
+        let opened = Box<[URL]>([])
+        let sentinel = NSRunningApplication.current
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { url in
+                opened.value.append(url.standardizedFileURL)
+                return sentinel
+            },
+            reopenRunning: { url in
+                reopened.value.append(url.standardizedFileURL)
+                return sentinel
+            },
+            runningApplications: { [] },
+            activate: { _ in activated.value += 1 },
+            hasOnScreenWindow: { _ in true },
+            pressExtrasMenuBar: { _ in false }
+        )
+        state.dockCoordinator.actionExecutor.replaceLauncherForTesting(launcher)
+
+        var dock = state.settings.dock
+        dock.overlayEnabled = true
+        state.settings.dock = dock
+        state.dockCoordinator.applySettings(dock)
+        state.dockOverlayController.apply(settings: dock, isPrimaryInstance: true)
+
+        let carbon = try #require(
+            state.dockOverlayController.fnTriggerInstallerForTesting
+                as? CarbonDockOverlayFnTriggerInstaller
+        )
+        openOverlayViaHold(carbon)
+
+        guard case .open(let layout, _, _) = state.dockOverlayController.state else {
+            Issue.record("expected formal AppState overlay open")
+            return
+        }
+        // Formal AppState entriesProvider (reloadCatalog → overlayEntries), not a
+        // hand-built snapshot or catalog.allEntries.
+        #expect(layout.labeled.count == 31)
+        #expect(layout.labeled[30].entry.isMenuBarOnly == true)
+        #expect(layout.labeled[30].entry.identity == menu.identity)
+
+        let key = DockOverlayKeyboardOrder.keys[30]
+        #expect(
+            carbon.processThroughFormalTapCallbackForTesting(
+                type: .keyDown,
+                keyCode: Int64(key.keyCode),
+                flags: fnControlFlags
+            )
+        )
+        for _ in 0..<80 where opened.value.isEmpty && reopened.value.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(opened.value == [menuURL.standardizedFileURL])
+        #expect(reopened.value.isEmpty)
+        state.dockOverlayController.shutdown()
     }
 
     @Test("copyNoLongerSaysReleaseFirst")

@@ -66,6 +66,8 @@ final class DockOverlayController {
     @ObservationIgnored private let permissions: DockOverlayPermissionChecking
     @ObservationIgnored private let session: DockOverlayKeySession
     @ObservationIgnored private let fnTrigger: DockOverlayFnTriggerInstalling
+    /// Formal hold/keyDown tap installer wired at init (AppState uses Carbon).
+    var fnTriggerInstallerForTesting: DockOverlayFnTriggerInstalling { fnTrigger }
     @ObservationIgnored private var entriesProvider: () -> (entries: [DockAppEntry], version: UInt64)
     @ObservationIgnored private var perform: (DockAppEntry) async -> DockActionResult
     @ObservationIgnored private var notice: (String) -> Void

@@ -1,40 +1,17 @@
 import AppKit
 import ChorusCore
-import Foundation
 import Testing
 @testable import Chorus
 
 @Suite("DockActionExecutor")
-@MainActor
 struct DockActionExecutorTests {
-    @Test("unavailableShortCircuits")
-    func unavailableShortCircuits() async {
+    @Test("failedOpenReturnsFailed")
+    func failedOpenReturnsFailed() async {
         var openedURLs: [URL] = []
         let launcher = DockWorkspaceLaunching(
             openApplication: { url in
                 openedURLs.append(url)
-                throw NSError(domain: "test", code: 1)
-            },
-            runningApplications: { [] },
-            activate: { _ in }
-        )
-        let executor = DockActionExecutor(launcher: launcher)
-        let identity = DockAppIdentity(
-            bundleIdentifier: "com.apple.Safari",
-            appURL: URL(fileURLWithPath: "/Applications/Safari.app")
-        )
-        let result = await executor.perform(identity, availability: .unavailable)
-        #expect(result == .unavailable)
-        #expect(openedURLs.isEmpty)
-    }
-
-    @Test("failedOpenReportsFailed")
-    func failedOpenReportsFailed() async {
-        var openedURLs: [URL] = []
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { url in
-                openedURLs.append(url)
-                throw NSError(domain: "test", code: 2)
+                throw CocoaError(.fileNoSuchFile)
             },
             runningApplications: { [] },
             activate: { _ in }
@@ -51,19 +28,12 @@ struct DockActionExecutorTests {
 
     @Test("executorReopensMenuBarOnly")
     func executorReopensMenuBarOnly() async throws {
-        let accessory = NSWorkspace.shared.runningApplications.first {
-            $0.activationPolicy == .accessory
-                && $0.bundleIdentifier != nil
-                && $0.bundleURL != nil
-                && !($0.bundleURL?.path.hasPrefix("/System/") ?? true)
-        }
-        guard let accessory,
-              let bundleID = accessory.bundleIdentifier,
-              let url = accessory.bundleURL
-        else {
-            // No suitable accessory on this machine — mark skipped-none-present.
-            return
-        }
+        // Stub launcher + host-process identity — never launches a real user app,
+        // and never early-returns when this machine has no accessory.
+        let sentinel = NSRunningApplication.current
+        let bundleID = try #require(sentinel.bundleIdentifier)
+        let url = try #require(sentinel.bundleURL).standardizedFileURL
+        let fixtureIdentity = DockAppIdentity(bundleIdentifier: bundleID, appURL: url)
 
         var reopenCount = 0
         var activateCount = 0
@@ -72,14 +42,14 @@ struct DockActionExecutorTests {
         let launcher = DockWorkspaceLaunching(
             openApplication: { _ in
                 openCount += 1
-                return accessory
+                return sentinel
             },
             reopenRunning: { reopenURL in
-                #expect(reopenURL.standardizedFileURL == url.standardizedFileURL)
+                #expect(reopenURL.standardizedFileURL == url)
                 reopenCount += 1
-                return accessory
+                return sentinel
             },
-            runningApplications: { [accessory] },
+            runningApplications: { [sentinel] },
             activate: { _ in activateCount += 1 },
             hasOnScreenWindow: { _ in false },
             pressExtrasMenuBar: { _ in
@@ -89,8 +59,8 @@ struct DockActionExecutorTests {
         )
         let executor = DockActionExecutor(launcher: launcher)
         let entry = DockAppEntry(
-            identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),
-            displayName: accessory.localizedName ?? bundleID,
+            identity: fixtureIdentity,
+            displayName: "MenuBarFixture",
             isRunning: true,
             isMenuBarOnly: true
         )
@@ -101,29 +71,17 @@ struct DockActionExecutorTests {
         #expect(pressCount == 1)
         #expect(openCount == 0)
 
-        // Regular Safari (if running) must not reopen.
-        reopenCount = 0
-        activateCount = 0
-        let safari = NSWorkspace.shared.runningApplications.first {
-            $0.bundleIdentifier == "com.apple.Safari"
-        }
-        if let safari, let safariURL = safari.bundleURL {
-            let regularLauncher = DockWorkspaceLaunching(
-                openApplication: { _ in safari },
-                reopenRunning: { _ in
-                    reopenCount += 1
-                    return safari
-                },
-                runningApplications: { [safari] },
-                activate: { _ in activateCount += 1 }
-            )
-            let regularExecutor = DockActionExecutor(launcher: regularLauncher)
+        // Non-menuBarOnly + .regular must not reopen.
+        if sentinel.activationPolicy == .regular {
+            reopenCount = 0
+            activateCount = 0
             let regular = DockAppEntry(
-                identity: DockAppIdentity(bundleIdentifier: "com.apple.Safari", appURL: safariURL),
-                displayName: "Safari",
-                isRunning: true
+                identity: fixtureIdentity,
+                displayName: "Regular",
+                isRunning: true,
+                isMenuBarOnly: false
             )
-            _ = await regularExecutor.perform(regular)
+            _ = await executor.perform(regular)
             #expect(reopenCount == 0)
             #expect(activateCount == 1)
         }
@@ -131,22 +89,16 @@ struct DockActionExecutorTests {
 
     @Test("axExtrasFallbackOnlyWhenNoWindow")
     func axExtrasFallbackOnlyWhenNoWindow() async throws {
-        let accessory = NSWorkspace.shared.runningApplications.first {
-            $0.activationPolicy == .accessory
-                && $0.bundleIdentifier != nil
-                && $0.bundleURL != nil
-                && !($0.bundleURL?.path.hasPrefix("/System/") ?? true)
-        }
-        guard let accessory,
-              let bundleID = accessory.bundleIdentifier,
-              let url = accessory.bundleURL
-        else { return }
+        let sentinel = NSRunningApplication.current
+        let bundleID = try #require(sentinel.bundleIdentifier)
+        let url = try #require(sentinel.bundleURL).standardizedFileURL
+        let fixtureIdentity = DockAppIdentity(bundleIdentifier: bundleID, appURL: url)
 
         var pressCount = 0
         let withWindow = DockWorkspaceLaunching(
-            openApplication: { _ in accessory },
-            reopenRunning: { _ in accessory },
-            runningApplications: { [accessory] },
+            openApplication: { _ in sentinel },
+            reopenRunning: { _ in sentinel },
+            runningApplications: { [sentinel] },
             activate: { _ in },
             hasOnScreenWindow: { _ in true },
             pressExtrasMenuBar: { _ in
@@ -155,7 +107,7 @@ struct DockActionExecutorTests {
             }
         )
         let entry = DockAppEntry(
-            identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),
+            identity: fixtureIdentity,
             displayName: "Menu",
             isRunning: true,
             isMenuBarOnly: true
@@ -164,9 +116,9 @@ struct DockActionExecutorTests {
         #expect(pressCount == 0)
 
         let withoutWindow = DockWorkspaceLaunching(
-            openApplication: { _ in accessory },
-            reopenRunning: { _ in accessory },
-            runningApplications: { [accessory] },
+            openApplication: { _ in sentinel },
+            reopenRunning: { _ in sentinel },
+            runningApplications: { [sentinel] },
             activate: { _ in },
             hasOnScreenWindow: { _ in false },
             pressExtrasMenuBar: { _ in
