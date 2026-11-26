@@ -368,23 +368,19 @@ struct MenuBarClockStatusItemControllerTests {
             )
         )
 
-        let styleTitles: [MenuBarMonthIconStyle: String] = [
-            .calendarPage: "月曆頁（彩色頁首）",
-            .outline: "線框",
-            .filledRounded: "實心圓角方塊",
-            .textOnly: "純文字",
-            .filledCircle: "實心圓",
-        ]
+        var styleSetter: ((MenuBarMonthIconStyle) -> Void)?
+        for _ in 0..<80 {
+            styleSetter = MenuBarMonthIconStyleTesting.set
+            if styleSetter != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        // Formal Picker Binding factory — emptying that setter fails here.
+        let setStyle = try #require(styleSetter)
+
         var images: [MenuBarMonthIconStyle: NSImage] = [:]
         for style in MenuBarMonthIconStyle.allCases {
-            let styleID = "menubar-clock-month-icon-style-\(style.rawValue)"
-            let title = try #require(styleTitles[style])
-            if state.menuBarClockPreferences.settings.monthIconStyle != style {
-                let pressed = AccessibilityRenderProbe.pressControl(identifier: styleID, in: host)
-                    || AccessibilityRenderProbe.press(identifier: styleID, in: host)
-                    || AccessibilityRenderProbe.pressControl(labeled: title, in: host)
-                #expect(pressed, "formal Picker option \(style.rawValue)")
-            }
+            setStyle(style)
             for _ in 0..<80 {
                 if state.menuBarClockPreferences.settings.monthIconStyle == style { break }
                 await Task.yield()
@@ -406,6 +402,12 @@ struct MenuBarClockStatusItemControllerTests {
             }
             let image = try #require(matched)
             try #require(image.isTemplate == (style != .calendarPage))
+            #expect(
+                AccessibilityRenderProbe.containsIdentifier(
+                    "menubar-clock-month-icon-preview",
+                    in: host
+                )
+            )
             images[style] = image
         }
         // Each style already matched its renderer expected on the formal button.

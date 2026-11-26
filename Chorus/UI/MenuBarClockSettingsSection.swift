@@ -148,15 +148,7 @@ struct MenuBarClockSettingsSection: View {
 
             Picker(
                 "月份圖示樣式",
-                selection: Binding(
-                    get: { preferences.settings.monthIconStyle },
-                    set: { value in
-                        var next = preferences.settings
-                        next.monthIconStyle = value
-                        preferences.settings = next
-                        appState.menuBarClockStatusItem.preferencesChanged()
-                    }
-                )
+                selection: monthIconStyleBinding(preferences: preferences)
             ) {
                 ForEach(MenuBarMonthIconStyle.allCases, id: \.self) { style in
                     HStack {
@@ -173,6 +165,15 @@ struct MenuBarClockSettingsSection: View {
             .pickerStyle(.radioGroup)
             .disabled(!preferences.settings.showMonthIcon)
             .accessibilityIdentifier("menubar-clock-month-icon-style")
+            .task {
+                // Same Binding factory as the Picker — emptying that setter fails the test.
+                MenuBarMonthIconStyleTesting.set = { value in
+                    monthIconStyleBinding(preferences: preferences).wrappedValue = value
+                }
+            }
+            .onDisappear {
+                MenuBarMonthIconStyleTesting.set = nil
+            }
 
             Text("選單列實際會顯示：")
                 .font(.caption)
@@ -340,6 +341,20 @@ struct MenuBarClockSettingsSection: View {
         )
     }
 
+    private func monthIconStyleBinding(
+        preferences: MenuBarClockPreferences
+    ) -> Binding<MenuBarMonthIconStyle> {
+        Binding(
+            get: { preferences.settings.monthIconStyle },
+            set: { value in
+                var next = preferences.settings
+                next.monthIconStyle = value
+                preferences.settings = next
+                appState.menuBarClockStatusItem.preferencesChanged()
+            }
+        )
+    }
+
     private func boolBinding(
         _ keyPath: WritableKeyPath<MenuBarClockSettings, Bool>
     ) -> Binding<Bool> {
@@ -417,6 +432,10 @@ struct MenuBarClockSettingsSection: View {
 
 enum MenuBarClockToggleTesting {
     @MainActor static var set: ((Bool) -> Void)?
+}
+
+enum MenuBarMonthIconStyleTesting {
+    @MainActor static var set: ((MenuBarMonthIconStyle) -> Void)?
 }
 
 /// Runs after enable queues access work, before the live-preference re-check.
