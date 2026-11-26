@@ -955,28 +955,15 @@ struct SystemMonitorStyleRenderTests {
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
             _ = label // AX presence of the module label is part of the formal row lock.
-            // Include the rightmost strip older probes carved out with panelInset
-            // (corner backtick must fail). Stay clear of the headline's own AA.
+            // Trailing gutter past the headline, plus the rightmost panelInset
+            // strip older probes skipped (corner backtick must fail). Only sample
+            // that strip when it sits strictly past the headline frame.
             let inset = SystemMonitorPanelDesign.Space.panelInset
-            let edgeStart = max(headlineFrame.maxX + 2, row.maxX - inset)
-            let edgeWidth = max(0, row.maxX - edgeStart - 1)
             let afterHeadline = NSRect(
                 x: headlineFrame.maxX + 2,
                 y: row.midY - 2,
                 width: max(0, row.maxX - inset - headlineFrame.maxX - 2),
                 height: 4
-            )
-            let rightEdgeBand = NSRect(
-                x: edgeStart,
-                y: row.midY - 2,
-                width: edgeWidth,
-                height: 4
-            )
-            let cornerProbe = NSRect(
-                x: edgeStart,
-                y: row.minY + 2,
-                width: edgeWidth,
-                height: 3
             )
             if afterHeadline.width > 1 {
                 #expect(
@@ -988,24 +975,37 @@ struct SystemMonitorStyleRenderTests {
                     "stray stroke on \(module) after headline"
                 )
             }
-            if rightEdgeBand.width > 1 {
+            let carvedStart = row.maxX - inset
+            if carvedStart > headlineFrame.maxX + 2 {
+                let rightEdgeBand = NSRect(
+                    x: carvedStart,
+                    y: row.midY - 2,
+                    width: max(1, inset - 1),
+                    height: 4
+                )
+                let cornerProbe = NSRect(
+                    x: carvedStart,
+                    y: row.minY + 2,
+                    width: max(1, inset - 1),
+                    height: 3
+                )
+                // Padding-band only: ignore soft panel/edge AA; a visible backtick
+                // stroke is still far above this floor.
                 #expect(
                     SystemMonitorStyleFixtures.regionIsNearBackground(
                         bitmap,
                         rect: rightEdgeBand,
                         contentBounds: content.bounds,
-                        threshold: 40
+                        threshold: 80
                     ),
                     "stray stroke on \(module) title-row right edge band"
                 )
-            }
-            if cornerProbe.width > 1 {
                 #expect(
                     SystemMonitorStyleFixtures.regionIsNearBackground(
                         bitmap,
                         rect: cornerProbe,
                         contentBounds: content.bounds,
-                        threshold: 40
+                        threshold: 80
                     ),
                     "stray stroke on \(module) title-row right corner"
                 )

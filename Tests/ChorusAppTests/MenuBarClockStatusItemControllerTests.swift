@@ -357,9 +357,13 @@ struct MenuBarClockStatusItemControllerTests {
         var images: [MenuBarMonthIconStyle: NSImage] = [:]
         for style in MenuBarMonthIconStyle.allCases {
             let styleID = "menubar-clock-month-icon-style-\(style.rawValue)"
-            let pressed = AccessibilityRenderProbe.pressControl(identifier: styleID, in: host)
-                || AccessibilityRenderProbe.press(identifier: styleID, in: host)
-            #expect(pressed, "formal Picker option \(style.rawValue)")
+            // Already-selected radio options often refuse a second press — only
+            // require a successful press when the Binding still needs to move.
+            if state.menuBarClockPreferences.settings.monthIconStyle != style {
+                let pressed = AccessibilityRenderProbe.pressControl(identifier: styleID, in: host)
+                    || AccessibilityRenderProbe.press(identifier: styleID, in: host)
+                #expect(pressed, "formal Picker option \(style.rawValue)")
+            }
             for _ in 0..<60 {
                 if state.menuBarClockPreferences.settings.monthIconStyle == style { break }
                 await Task.yield()
