@@ -286,10 +286,7 @@ final class AppState {
             },
             perform: { [weak dockCoordinator] entry in
                 guard let dockCoordinator else { return .failed }
-                return await dockCoordinator.actionExecutor.perform(
-                    entry.identity,
-                    availability: entry.availability
-                )
+                return await dockCoordinator.actionExecutor.perform(entry)
             },
             notice: { title in
                 sharedKeyOSD.show(icon: "exclamationmark.triangle", level: nil, title: title)

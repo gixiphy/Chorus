@@ -84,9 +84,9 @@ final class DockCoordinator {
         overlayController?.tapCreationFailed ?? false
     }
 
-    /// Pinned apps followed by running (unpinned) apps — overlay source order.
+    /// Pinned, then running, then menu-bar-only — overlay source order.
     var overlayEntries: [DockAppEntry] {
-        catalog.snapshot.pinned + catalog.snapshot.running
+        catalog.snapshot.pinned + catalog.snapshot.running + catalog.snapshot.menuBarOnly
     }
 
     var touchBarEntrySummary: (total: Int, pinned: Int, running: Int) {

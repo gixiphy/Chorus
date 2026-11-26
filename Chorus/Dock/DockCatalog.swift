@@ -2,6 +2,43 @@ import AppKit
 import ChorusCore
 import Foundation
 
+/// Value-type record of an `NSRunningApplication` for catalog reload tests.
+struct DockRunningAppRecord: Equatable, Sendable {
+    var bundleIdentifier: String?
+    var bundleURL: URL?
+    var localizedName: String?
+    var activationPolicy: NSApplication.ActivationPolicy
+    var processIdentifier: pid_t
+    var isTerminated: Bool
+
+    init(
+        bundleIdentifier: String?,
+        bundleURL: URL?,
+        localizedName: String?,
+        activationPolicy: NSApplication.ActivationPolicy,
+        processIdentifier: pid_t,
+        isTerminated: Bool = false
+    ) {
+        self.bundleIdentifier = bundleIdentifier
+        self.bundleURL = bundleURL
+        self.localizedName = localizedName
+        self.activationPolicy = activationPolicy
+        self.processIdentifier = processIdentifier
+        self.isTerminated = isTerminated
+    }
+
+    init(app: NSRunningApplication) {
+        self.init(
+            bundleIdentifier: app.bundleIdentifier,
+            bundleURL: app.bundleURL,
+            localizedName: app.localizedName,
+            activationPolicy: app.activationPolicy,
+            processIdentifier: app.processIdentifier,
+            isTerminated: app.isTerminated
+        )
+    }
+}
+
 @MainActor
 final class DockCatalog {
     private let preferences: DockPreferencesReader
@@ -10,6 +47,7 @@ final class DockCatalog {
     private(set) var lastReadStatus: DockPreferencesReadStatus = .ok
     private var nextVersion: UInt64 = 1
     private var previousRunningOrder: [DockAppIdentity] = []
+    private var previousMenuBarOrder: [DockAppIdentity] = []
 
     /// When set, `reload` returns this frozen list (AppState entriesProvider path).
     private var frozenTestingSnapshot: DockSnapshot?
@@ -25,8 +63,9 @@ final class DockCatalog {
             self.snapshot = initial
             self.nextVersion = initial.version + 1
             self.previousRunningOrder = initial.running.map(\.identity)
+            self.previousMenuBarOrder = initial.menuBarOnly.map(\.identity)
         } else {
-            self.snapshot = DockSnapshot(version: 0, pinned: [], running: [])
+            self.snapshot = DockSnapshot(version: 0, pinned: [], running: [], menuBarOnly: [])
         }
     }
 
@@ -36,15 +75,22 @@ final class DockCatalog {
         self.snapshot = snapshot
         nextVersion = max(nextVersion, snapshot.version + 1)
         previousRunningOrder = snapshot.running.map(\.identity)
+        previousMenuBarOrder = snapshot.menuBarOnly.map(\.identity)
     }
 
     @discardableResult
     func reload(runningApplications: [NSRunningApplication] = NSWorkspace.shared.runningApplications) -> DockSnapshot {
+        reload(records: runningApplications.map(DockRunningAppRecord.init(app:)))
+    }
+
+    @discardableResult
+    func reload(records: [DockRunningAppRecord]) -> DockSnapshot {
         if let frozen = frozenTestingSnapshot {
             let bumped = DockSnapshot(
                 version: nextVersion,
                 pinned: frozen.pinned,
-                running: frozen.running
+                running: frozen.running,
+                menuBarOnly: frozen.menuBarOnly
             )
             nextVersion += 1
             snapshot = bumped
@@ -65,17 +111,34 @@ final class DockCatalog {
         }
 
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let runningCandidates: [DockAppEntry] = runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular else { return nil }
-            guard let bundleID = app.bundleIdentifier else { return nil }
-            guard let url = app.bundleURL else { return nil }
+        let runningCandidates: [DockAppEntry] = records.compactMap { record in
+            guard !record.isTerminated else { return nil }
+            guard record.activationPolicy == .regular else { return nil }
+            guard let bundleID = record.bundleIdentifier else { return nil }
+            guard let url = record.bundleURL else { return nil }
             return DockAppEntry(
                 identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),
-                displayName: app.localizedName ?? bundleID,
+                displayName: record.localizedName ?? bundleID,
                 isRunning: true,
                 isFrontmost: bundleID == frontmost,
                 availability: .available,
-                processIdentifier: app.processIdentifier
+                processIdentifier: record.processIdentifier
+            )
+        }
+
+        let menuBarCandidates: [DockAppEntry] = records.compactMap { record in
+            guard Self.isMenuBarOnlyCandidate(record, excludedBundleIDs: excludedBundleIDs) else {
+                return nil
+            }
+            guard let bundleID = record.bundleIdentifier, let url = record.bundleURL else { return nil }
+            return DockAppEntry(
+                identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),
+                displayName: record.localizedName ?? bundleID,
+                isRunning: true,
+                isFrontmost: false,
+                availability: .available,
+                processIdentifier: record.processIdentifier,
+                isMenuBarOnly: true
             )
         }
 
@@ -85,6 +148,12 @@ final class DockCatalog {
             if let match = runningCandidates.first(where: { $0.identity == pinnedAnnotated[i].identity }) {
                 pinnedAnnotated[i].isRunning = true
                 pinnedAnnotated[i].isFrontmost = match.isFrontmost
+                pinnedAnnotated[i].processIdentifier = match.processIdentifier
+                pinnedAnnotated[i].availability = .available
+            } else if let match = menuBarCandidates.first(where: {
+                $0.identity.bundleIdentifier == pinnedAnnotated[i].identity.bundleIdentifier
+            }) {
+                pinnedAnnotated[i].isRunning = true
                 pinnedAnnotated[i].processIdentifier = match.processIdentifier
                 pinnedAnnotated[i].availability = .available
             } else if pinnedAnnotated[i].availability == .available {
@@ -100,11 +169,37 @@ final class DockCatalog {
             pinnedFromDock: pinnedAnnotated,
             runningCandidates: runningCandidates,
             previousRunningOrder: previousRunningOrder,
+            menuBarCandidates: menuBarCandidates,
+            previousMenuBarOrder: previousMenuBarOrder,
             excludedBundleIDs: excludedBundleIDs,
             snapshotVersion: version
         )
         snapshot = merged
         previousRunningOrder = merged.running.map(\.identity)
+        previousMenuBarOrder = merged.menuBarOnly.map(\.identity)
         return merged
+    }
+
+    static func isMenuBarOnlyCandidate(
+        _ record: DockRunningAppRecord,
+        excludedBundleIDs: Set<String>
+    ) -> Bool {
+        guard !record.isTerminated else { return false }
+        guard record.activationPolicy == .accessory else { return false }
+        guard let bundleID = record.bundleIdentifier, !bundleID.isEmpty else { return false }
+        guard !excludedBundleIDs.contains(bundleID) else { return false }
+        guard let url = record.bundleURL else { return false }
+        let path = url.path
+        guard path.hasSuffix(".app") else { return false }
+        if path.hasPrefix("/System/") { return false }
+        if path.hasPrefix("/Library/Apple/") { return false }
+        // Nested helper: after dropping the last .app segment, path still contains .app/
+        var trimmed = path
+        if trimmed.hasSuffix("/") { trimmed.removeLast() }
+        if let range = trimmed.range(of: ".app", options: [.backwards]) {
+            let before = trimmed[..<range.lowerBound]
+            if before.contains(".app/") { return false }
+        }
+        return true
     }
 }

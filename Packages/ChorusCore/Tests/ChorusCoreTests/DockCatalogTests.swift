@@ -318,4 +318,163 @@ struct DockCatalogTests {
         #expect(snapshot.pinned[0].identity.bundleIdentifier == DockCatalogPolicy.finderBundleIdentifier)
         #expect(snapshot.running.isEmpty)
     }
+
+    @Test("menuBarOnlyAppendedAfterRunning")
+    func menuBarOnlyAppendedAfterRunning() {
+        // Finder is always prepended by merge; 19 extras → 20 pinned + 10 running = 30 Dock slots.
+        let pinned = (0..<19).map { i in
+            entry(bundle: "com.pin.\(i)", path: "/Applications/P\(i).app", name: "P\(i)", pinned: true)
+        }
+        let running = (0..<10).map { i in
+            entry(bundle: "com.run.\(i)", path: "/Applications/R\(i).app", name: "R\(i)", running: true)
+        }
+        let menu = (0..<10).map { i in
+            DockAppEntry(
+                identity: DockAppIdentity(
+                    bundleIdentifier: "com.menu.\(i)",
+                    appURL: URL(fileURLWithPath: "/Applications/M\(i).app")
+                ),
+                displayName: "M\(i)",
+                isRunning: true,
+                isMenuBarOnly: true
+            )
+        }
+        let without = DockCatalogPolicy.merge(
+            pinnedFromDock: pinned,
+            runningCandidates: running,
+            snapshotVersion: 1
+        )
+        let with = DockCatalogPolicy.merge(
+            pinnedFromDock: pinned,
+            runningCandidates: running,
+            menuBarCandidates: menu,
+            snapshotVersion: 2
+        )
+        let overlayWithout = without.pinned + without.running
+        let overlayWith = with.pinned + with.running + with.menuBarOnly
+        #expect(overlayWithout.count == 30)
+        #expect(Array(overlayWith.prefix(30).map(\.identity)) == overlayWithout.map(\.identity))
+        #expect(with.menuBarOnly.count == 10)
+        #expect(with.allEntries.count == 30)
+        #expect(with.allEntries.allSatisfy { !$0.isMenuBarOnly })
+    }
+
+    @Test("menuBarDedupedAgainstDock")
+    func menuBarDedupedAgainstDock() {
+        let pinned = entry(
+            bundle: "com.same",
+            path: "/Applications/Same.app",
+            name: "Same",
+            pinned: true
+        )
+        let menuSameIdentity = DockAppEntry(
+            identity: pinned.identity,
+            displayName: "Same",
+            isRunning: true,
+            isMenuBarOnly: true
+        )
+        let menuSameBundle = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: "com.same",
+                appURL: URL(fileURLWithPath: "/Users/me/Applications/Same.app")
+            ),
+            displayName: "Same copy",
+            isRunning: true,
+            isMenuBarOnly: true
+        )
+        let menuDupPID = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: "com.menu.only",
+                appURL: URL(fileURLWithPath: "/Applications/Only.app")
+            ),
+            displayName: "Only",
+            isRunning: true,
+            processIdentifier: 1,
+            isMenuBarOnly: true
+        )
+        let menuDupPID2 = DockAppEntry(
+            identity: menuDupPID.identity,
+            displayName: "Only",
+            isRunning: true,
+            processIdentifier: 2,
+            isMenuBarOnly: true
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [pinned],
+            runningCandidates: [],
+            menuBarCandidates: [menuSameIdentity, menuSameBundle, menuDupPID, menuDupPID2],
+            snapshotVersion: 1
+        )
+        #expect(snapshot.menuBarOnly.map(\.identity.bundleIdentifier) == ["com.menu.only"])
+    }
+
+    @Test("menuBarOrderStableAcrossReloads")
+    func menuBarOrderStableAcrossReloads() {
+        let first = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: "com.menu.a",
+                appURL: URL(fileURLWithPath: "/Applications/A.app")
+            ),
+            displayName: "A",
+            isRunning: true,
+            isMenuBarOnly: true
+        )
+        let second = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: "com.menu.b",
+                appURL: URL(fileURLWithPath: "/Applications/B.app")
+            ),
+            displayName: "B",
+            isRunning: true,
+            isMenuBarOnly: true
+        )
+        let third = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: "com.menu.c",
+                appURL: URL(fileURLWithPath: "/Applications/C.app")
+            ),
+            displayName: "C",
+            isRunning: true,
+            isMenuBarOnly: true
+        )
+        let round1 = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [],
+            menuBarCandidates: [second, first],
+            snapshotVersion: 1
+        )
+        #expect(round1.menuBarOnly.map(\.identity.bundleIdentifier) == ["com.menu.a", "com.menu.b"])
+        let round2 = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [],
+            menuBarCandidates: [third, first, second],
+            previousMenuBarOrder: round1.menuBarOnly.map(\.identity),
+            snapshotVersion: 2
+        )
+        #expect(round2.menuBarOnly.map(\.identity.bundleIdentifier) == [
+            "com.menu.a", "com.menu.b", "com.menu.c",
+        ])
+    }
+
+    @Test("menuBarOnlyNotInAllEntries")
+    func menuBarOnlyNotInAllEntries() {
+        let menu = DockAppEntry(
+            identity: DockAppIdentity(
+                bundleIdentifier: "com.menu.x",
+                appURL: URL(fileURLWithPath: "/Applications/X.app")
+            ),
+            displayName: "X",
+            isRunning: true,
+            isMenuBarOnly: true
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [],
+            menuBarCandidates: [menu],
+            snapshotVersion: 1
+        )
+        #expect(snapshot.menuBarOnly.count == 1)
+        #expect(snapshot.allEntries.isEmpty || snapshot.allEntries.allSatisfy { !$0.isMenuBarOnly })
+        #expect(!snapshot.allEntries.contains(where: { $0.identity.bundleIdentifier == "com.menu.x" }))
+    }
 }
