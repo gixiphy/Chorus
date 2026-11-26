@@ -117,3 +117,16 @@ public struct DockSnapshot: Hashable, Codable, Sendable, Equatable {
     /// Touch Bar continues to use pinned＋running only.
     public var allEntries: [DockAppEntry] { pinned + running }
 }
+
+public enum DockActionResult: String, Codable, Sendable, Equatable {
+    case launched
+    case activated
+    case unavailable
+    case failed
+}
+
+public enum DockPreferencesReadStatus: String, Codable, Sendable, Equatable {
+    case ok
+    case failed
+    case usingCachedSnapshot
+}
