@@ -86,6 +86,11 @@ final class SystemMonitorStore {
         }
     }
 
+    /// Test seam: replace sparkline history without appending another snapshot sample.
+    func replaceHistoryForTesting(_ value: SystemMonitorHistory) {
+        history = value
+    }
+
     /// Test seam: inspect the cadence plan after visibility / preference changes.
     var currentPlanForTesting: SystemMonitorPlan { currentPlan }
 

@@ -184,4 +184,49 @@ enum SystemMonitorStyleFixtures {
         }
         return false
     }
+
+    /// True when every sampled pixel in `rect` (content coordinates) is near the
+    /// mean background of the bitmap — used to catch stray headline/sparkline strokes.
+    static func regionIsNearBackground(
+        _ bitmap: NSBitmapImageRep,
+        rect: NSRect,
+        contentBounds: NSRect,
+        threshold: Double = 28
+    ) -> Bool {
+        guard rect.width > 0, rect.height > 0, contentBounds.width > 0, contentBounds.height > 0 else {
+            return true
+        }
+        let scaleX = CGFloat(bitmap.pixelsWide) / contentBounds.width
+        let scaleY = CGFloat(bitmap.pixelsHigh) / contentBounds.height
+        // Sample a few background pixels from the left inset as reference.
+        let bgX = Int(4 * scaleX)
+        let bgY = Int((contentBounds.height - 4) * scaleY)
+        let bg = bitmap.colorAt(x: min(max(bgX, 0), bitmap.pixelsWide - 1),
+                                y: min(max(bgY, 0), bitmap.pixelsHigh - 1))
+        let bgComponents = bg?.usingColorSpace(.deviceRGB)?.cgColor.components ?? [0, 0, 0, 1]
+
+        let minX = Int(rect.minX * scaleX)
+        let maxX = Int(rect.maxX * scaleX)
+        let minY = Int((contentBounds.height - rect.maxY) * scaleY)
+        let maxY = Int((contentBounds.height - rect.minY) * scaleY)
+        var checked = 0
+        for x in stride(from: minX, through: maxX, by: max(1, (maxX - minX) / 8)) {
+            for y in stride(from: minY, through: maxY, by: max(1, (maxY - minY) / 4)) {
+                let px = min(max(x, 0), bitmap.pixelsWide - 1)
+                let py = min(max(y, 0), bitmap.pixelsHigh - 1)
+                guard let color = bitmap.colorAt(x: px, y: py)?
+                    .usingColorSpace(.deviceRGB)?.cgColor.components
+                else { continue }
+                checked += 1
+                var delta = 0.0
+                for i in 0..<min(3, bgComponents.count) {
+                    delta += abs(Double(color[i] - bgComponents[i]) * 255)
+                }
+                if delta > threshold {
+                    return false
+                }
+            }
+        }
+        return checked > 0
+    }
 }

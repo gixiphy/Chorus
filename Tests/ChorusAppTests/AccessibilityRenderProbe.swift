@@ -65,6 +65,18 @@ enum AccessibilityRenderProbe {
         textField(forIdentifier: id, in: root)?.stringValue
     }
 
+    /// The unique `NSTextField` with accessibility identifier `id`, or nil.
+    static func nsTextField(forIdentifier id: String, in root: NSView) -> NSTextField? {
+        var matches: [NSTextField] = []
+        walk(root) { element in
+            guard let field = element as? NSTextField else { return }
+            guard identifier(of: field) == id else { return }
+            matches.append(field)
+        }
+        guard matches.count == 1 else { return nil }
+        return matches.first
+    }
+
     /// Type into the unique editable `NSTextField` with accessibility identifier `id`
     /// and notify its control so SwiftUI Bindings update.
     @discardableResult

@@ -168,14 +168,15 @@ struct SystemMonitorDetailView: View {
                         value: label(for: module),
                         identifier: "monitor-label-\(module.rawValue)"
                     )
-                    .layoutPriority(2)
                     sparkline(for: module)
                         .frame(width: SystemMonitorPanelDesign.sparklineWidth)
+                        .clipped()
                     Spacer(minLength: SystemMonitorPanelDesign.Space.s)
                     MonitorHeadlineTextField(
                         value: headline(for: module),
                         identifier: "monitor-headline-\(module.rawValue)"
                     )
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(maxWidth: SystemMonitorPanelDesign.headlineMaxWidth)
                     .layoutPriority(1)
                 }
@@ -408,6 +409,8 @@ private struct MonitorModuleLabelTextField: NSViewRepresentable {
         field.lineBreakMode = .byTruncatingTail
         field.maximumNumberOfLines = 1
         field.setAccessibilityIdentifier(identifier)
+        field.setContentHuggingPriority(.required, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         return field
     }
 
@@ -439,7 +442,7 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
         field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
         field.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.required, for: .horizontal)
         return field
     }
 

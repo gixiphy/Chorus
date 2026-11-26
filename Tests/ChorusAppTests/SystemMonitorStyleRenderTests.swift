@@ -649,6 +649,256 @@ struct SystemMonitorStyleRenderTests {
         ].max() ?? 0
         #expect(farthest <= width + 0.5)
     }
+
+    @Test("headlineNotSqueezedInFormalPopover")
+    func headlineNotSqueezedInFormalPopover() async throws {
+        let suite = "headline-squeeze-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .memory, .gpu],
+            interval: .five
+        )
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        preferences.panelExpanded = []
+
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: SystemMonitorSampler(now: { 0 })
+        )
+        store.replaceSnapshotForTesting(
+            SystemMonitorSnapshot(
+                cpu: 22,
+                gpu: .percent(9),
+                memory: MemoryUsage(
+                    totalBytes: 16_000_000_000,
+                    usedBytes: 8_000_000_000,
+                    compressedBytes: 1_000_000_000,
+                    swapUsedBytes: 0,
+                    cachedBytes: 2_000_000_000
+                )
+            )
+        )
+
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem.enabled = false
+            statusItem.preferencesChanged()
+        }
+        statusItem.preferencesChanged()
+        var button: NSButton?
+        for _ in 0..<80 {
+            button = statusItem.statusItemButtonForTesting()
+            if button?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let statusButton = try #require(button)
+        statusButton.window?.orderFrontRegardless()
+        statusItem.performClickForTesting()
+        for _ in 0..<40 where !statusItem.popoverIsShownForTesting() {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(statusItem.popoverIsShownForTesting())
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        content.layoutSubtreeIfNeeded()
+
+        let expected: [(String, String)] = [
+            ("monitor-headline-cpu", SystemMonitorFormatting.percent(22)),
+            ("monitor-headline-gpu", SystemMonitorFormatting.percent(9)),
+        ]
+        for (id, want) in expected {
+            let field = try #require(AccessibilityRenderProbe.nsTextField(forIdentifier: id, in: content))
+            #expect(field.stringValue == want)
+            #expect(field.frame.width + 0.5 >= field.intrinsicContentSize.width)
+            let cellWidth = field.cell!.cellSize(forBounds: NSRect(
+                x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: field.bounds.height
+            )).width
+            #expect(cellWidth <= field.bounds.width + 0.5)
+        }
+    }
+
+    @Test("noStrayStrokesRightOfHeadline")
+    func noStrayStrokesRightOfHeadline() async throws {
+        let suite = "headline-stray-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .memory, .gpu],
+            interval: .five
+        )
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        preferences.panelExpanded = []
+
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: SystemMonitorSampler(now: { 0 })
+        )
+        // Sparse short history (2 samples) — H2 must not paint stubs.
+        store.replaceSnapshotForTesting(
+            SystemMonitorSnapshot(
+                cpu: 22,
+                gpu: .percent(9),
+                memory: MemoryUsage(
+                    totalBytes: 16_000_000_000,
+                    usedBytes: 8_000_000_000,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0,
+                    cachedBytes: 0
+                )
+            )
+        )
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(.cpu, 22, at: start)
+        history.append(.cpu, 24, at: start.addingTimeInterval(5))
+        history.append(.gpu, 9, at: start)
+        history.append(.gpu, 11, at: start.addingTimeInterval(5))
+        history.append(.memoryUsed, 0.5, at: start)
+        history.append(.memoryUsed, 0.55, at: start.addingTimeInterval(5))
+        store.replaceHistoryForTesting(history)
+
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem.enabled = false
+            statusItem.preferencesChanged()
+        }
+        statusItem.preferencesChanged()
+        var button: NSButton?
+        for _ in 0..<80 {
+            button = statusItem.statusItemButtonForTesting()
+            if button?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let statusButton = try #require(button)
+        statusButton.window?.orderFrontRegardless()
+        statusItem.performClickForTesting()
+        for _ in 0..<40 where !statusItem.popoverIsShownForTesting() {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(statusItem.popoverIsShownForTesting())
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        content.layoutSubtreeIfNeeded()
+
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(content.bounds.width * 2),
+            pixelsHigh: Int(content.bounds.height * 2),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        let scale = CGAffineTransform(scaleX: 2, y: 2)
+        NSGraphicsContext.current?.cgContext.concatenate(scale)
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        NSGraphicsContext.restoreGraphicsState()
+
+        for module in ["cpu", "memory", "gpu"] {
+            let headline = try #require(
+                AccessibilityRenderProbe.nsTextField(
+                    forIdentifier: "monitor-headline-\(module)",
+                    in: content
+                )
+            )
+            let label = try #require(
+                AccessibilityRenderProbe.nsTextField(
+                    forIdentifier: "monitor-label-\(module)",
+                    in: content
+                )
+            )
+            let row = AccessibilityRenderProbe.frame(
+                forIdentifier: "monitor-module-\(module)",
+                in: content
+            ) ?? headline.superview.map {
+                $0.convert($0.bounds, to: content)
+            } ?? .zero
+            let rightProbe = NSRect(
+                x: headline.frame.maxX + 1,
+                y: row.midY - 2,
+                width: max(0, row.maxX - SystemMonitorPanelDesign.Space.panelInset - headline.frame.maxX - 1),
+                height: 4
+            )
+            if rightProbe.width > 1 {
+                #expect(
+                    SystemMonitorStyleFixtures.regionIsNearBackground(
+                        bitmap,
+                        rect: rightProbe,
+                        contentBounds: content.bounds
+                    )
+                )
+            }
+            // Between label trailing edge and sparkline leading edge (sparkline is 48pt).
+            let sparkleLeading = headline.frame.minX - SystemMonitorPanelDesign.sparklineWidth
+                - SystemMonitorPanelDesign.Space.s
+            let midProbe = NSRect(
+                x: label.frame.maxX + 1,
+                y: row.midY - 2,
+                width: max(0, sparkleLeading - label.frame.maxX - 1),
+                height: 4
+            )
+            if midProbe.width > 2 {
+                #expect(
+                    SystemMonitorStyleFixtures.regionIsNearBackground(
+                        bitmap,
+                        rect: midProbe,
+                        contentBounds: content.bounds
+                    )
+                )
+            }
+        }
+    }
+
+    @Test("sparseHistoryDrawsNothing")
+    func sparseHistoryDrawsNothing() throws {
+        // Two compact samples (<3) must not paint; three or more must paint inside 48pt.
+        let sparse = SystemMonitorSparkline(
+            values: [Optional(10.0), Optional(20.0)],
+            range: 0...30
+        )
+        let dense = SystemMonitorSparkline(
+            values: [Optional(10.0), Optional(15.0), Optional(20.0), Optional(25.0)],
+            range: 0...30
+        )
+        let sparseImage = SystemMonitorStyleFixtures.renderView(
+            sparse,
+            size: CGSize(width: 48, height: 12),
+            appearance: .aqua
+        )
+        let denseImage = SystemMonitorStyleFixtures.renderView(
+            dense,
+            size: CGSize(width: 48, height: 12),
+            appearance: .aqua
+        )
+        #expect(!SystemMonitorStyleFixtures.hasNonEmptyPixels(sparseImage))
+        #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(denseImage))
+        #expect(sparseImage.size.width <= 48 + 0.5)
+        #expect(denseImage.size.width <= 48 + 0.5)
+    }
 }
 
 private extension SystemMonitorSnapshot {

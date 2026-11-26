@@ -54,6 +54,18 @@ struct SystemMonitorHistoryTests {
         #expect(spark.compactMap { $0 } == [11, 22])
     }
 
+    @Test("fiveSecondSamplingCompactsOneSecondNilGaps")
+    func fiveSecondSamplingCompactsOneSecondNilGaps() {
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(.cpu, 10, at: start)
+        history.append(.cpu, 20, at: start.addingTimeInterval(5))
+        history.append(.cpu, 30, at: start.addingTimeInterval(10))
+        let spark = history.sparklineValues(for: .cpu, minimumLongPoints: 3)
+        #expect(spark.compactMap { $0 } == [10, 20, 30])
+        #expect(spark.allSatisfy { $0 != nil })
+    }
+
     @Test("snapshotAppendFillsSeries")
     func snapshotAppendFillsSeries() {
         var history = SystemMonitorHistory()

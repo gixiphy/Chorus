@@ -131,11 +131,16 @@ public struct SystemMonitorHistory: Sendable, Equatable {
     }
 
     /// Prefer 24h buffer when it has enough points; otherwise short buffer.
+    /// Nil gaps are compacted so 5-second sampling into 1-second buckets cannot
+    /// leave isolated stub segments for the sparkline renderer.
     public func sparklineValues(for series: Series, minimumLongPoints: Int = 3) -> [Double?] {
+        let raw: [Double?]
         if let longBuffer = long[series], longBuffer.nonNilCount >= minimumLongPoints {
-            return longBuffer.orderedValues()
+            raw = longBuffer.orderedValues()
+        } else {
+            raw = short[series]?.orderedValues() ?? []
         }
-        return short[series]?.orderedValues() ?? []
+        return raw.compactMap { $0 }.map { Optional($0) }
     }
 }
 

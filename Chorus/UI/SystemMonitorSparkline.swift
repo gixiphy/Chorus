@@ -13,7 +13,8 @@ struct SystemMonitorSparkline: View {
                 draw(values: secondaryValues, in: context, size: size, opacity: 0.45)
             }
         }
-        .frame(width: 56, height: 12)
+        .frame(width: SystemMonitorPanelDesign.sparklineWidth, height: 12)
+        .clipped()
         .accessibilityHidden(true)
     }
 
@@ -23,23 +24,23 @@ struct SystemMonitorSparkline: View {
         size: CGSize,
         opacity: Double
     ) {
-        guard values.count > 1 else { return }
+        // Compress nil gaps and require ≥3 samples so sparse 5s sampling
+        // into 1s buckets cannot paint isolated stub strokes.
+        let points = values.compactMap { value -> Double? in
+            guard let value, value.isFinite else { return nil }
+            return value
+        }
+        guard points.count >= 3 else { return }
         let span = max(range.upperBound - range.lowerBound, 0.0001)
         var path = Path()
-        var started = false
-        for (index, value) in values.enumerated() {
-            guard let value, value.isFinite else {
-                started = false
-                continue
-            }
-            let x = size.width * CGFloat(index) / CGFloat(values.count - 1)
+        for (index, value) in points.enumerated() {
+            let x = size.width * CGFloat(index) / CGFloat(points.count - 1)
             let normalized = (value - range.lowerBound) / span
             let y = size.height * (1 - CGFloat(min(1, max(0, normalized))))
-            if started {
-                path.addLine(to: CGPoint(x: x, y: y))
-            } else {
+            if index == 0 {
                 path.move(to: CGPoint(x: x, y: y))
-                started = true
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
             }
         }
         context.stroke(
