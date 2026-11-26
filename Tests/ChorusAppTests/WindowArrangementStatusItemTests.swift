@@ -137,6 +137,11 @@ struct WindowArrangementStatusItemTests {
         #expect(!controller.popoverIsShownForTesting())
 
         // Chorus MenuBarView must not paint the old disclosure section.
+        // Enable on the AppState store that feeds the composite menu — the
+        // independent panel SettingsStore alone must not satisfy this AX lock.
+        // A wrapper that re-adds WindowArrangementMenuSection only when
+        // windowArrangementEnabled is true would otherwise slip past.
+        state.settings.windowArrangementEnabled = true
         let chorusHost = NSHostingView(rootView: MenuBarView().environment(state))
         let chorusWindow = AccessibilityRenderProbe.attachToWindow(
             chorusHost,
