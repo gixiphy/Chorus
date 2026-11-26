@@ -261,7 +261,6 @@ final class AppState {
         let dockOverlay = DockOverlayController(
             center: hotKeyCenter,
             presenter: overlayPresenter,
-            tapInstaller: CarbonDockOverlayEventTapInstaller(),
             fnTriggerInstaller: CarbonDockOverlayFnTriggerInstaller(),
             entriesProvider: { [weak dockCoordinator] in
                 guard let dockCoordinator else { return ([], 0) }

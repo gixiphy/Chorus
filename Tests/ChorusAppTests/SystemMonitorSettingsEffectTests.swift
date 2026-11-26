@@ -332,6 +332,8 @@ struct SystemMonitorSettingsEffectTests {
         )
         // Real NSStatusItem path so assertions read formal button hosting text —
         // EffectFakeStatusHandle.title alone would still pass without addSubview.
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
         let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         statusItem.attach(store: store, preferences: preferences)
         defer {
@@ -520,6 +522,8 @@ struct SystemMonitorSettingsEffectTests {
         )
         // Same preferences the settings tab writes — observation refreshes columns
         // without a manual preferencesChanged after the move.
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
         let formal = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         formal.attach(store: state.systemMonitor, preferences: state.systemMonitorPreferences)
         defer {
@@ -586,6 +590,8 @@ struct SystemMonitorSettingsEffectTests {
             enabled: true,
             metrics: [.cpu, .memory, .gpu]
         )
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
         let formal = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         formal.attach(store: state.systemMonitor, preferences: state.systemMonitorPreferences)
         defer {

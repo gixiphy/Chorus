@@ -91,7 +91,6 @@ final class DockOverlayController {
         presenter: DockOverlayPresenting,
         clock: DockOverlayClock = ContinuousDockOverlayClock(),
         permissions: DockOverlayPermissionChecking = SystemDockOverlayPermissionChecking(),
-        tapInstaller: DockOverlayEventTapInstalling,
         fnTriggerInstaller: DockOverlayFnTriggerInstalling = CarbonDockOverlayFnTriggerInstaller(),
         entriesProvider: @escaping () -> (entries: [DockAppEntry], version: UInt64),
         perform: @escaping (DockAppEntry) async -> DockActionResult,
@@ -113,10 +112,8 @@ final class DockOverlayController {
         self.session = DockOverlayKeySession(
             center: center,
             registrar: registrar,
-            tapInstaller: tapInstaller,
-            onFunctionKey: { number in owner.controller?.handleFunctionKey(number) },
-            onEscape: { owner.controller?.close(reason: .escape) },
-            onMediaKey: { number in owner.controller?.handleFunctionKey(number) }
+            onKey: { slot in owner.controller?.handleKey(slot: slot) },
+            onEscape: { owner.controller?.close(reason: .escape) }
         )
         owner.controller = self
 
@@ -218,11 +215,7 @@ final class DockOverlayController {
             close(reason: .retrigger)
             return
         }
-        // Do not pass tapCreationFailed into the open gate — a prior tap install
-        // failure must still allow the next trigger to retry session.begin.
-        // Settings UI continues to read `tapCreationFailed` for guidance.
         let decision = DockOverlayPermissionPolicy.decide(
-            route: settings.overlayKeyRoute,
             accessibilityTrusted: permissions.isAccessibilityTrusted,
             tapCreationFailed: false,
             triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
@@ -232,11 +225,7 @@ final class DockOverlayController {
         missingPermissions = decision.missing
         guard decision.canOpen else {
             logOverlay("open blocked permissions=\(decision.missing)")
-            if decision.missing.contains(.inputMonitoring) {
-                notice("需要輸入監控權限（見 Dock 設定）")
-            } else {
-                notice("需要輔助使用權限（見 Dock 設定）")
-            }
+            notice("需要輔助使用權限（見 Dock 設定）")
             return
         }
         let provided = entriesProvider()
@@ -252,31 +241,8 @@ final class DockOverlayController {
     private func open(layout: DockOverlayLayout) {
         sessionToken &+= 1
         let token = sessionToken
-        let digitCount = layout.labeled.filter {
-            if case .digit = $0.shortcut { return true }
-            return false
-        }.count
-        let tapInstalled = session.begin(
-            route: settings.overlayKeyRoute,
-            digitCount: digitCount
-        )
+        _ = session.begin(keyCount: layout.labeled.count)
         sessionPartialFailures = session.sessionFailedFunctionKeys
-        if settings.overlayKeyRoute == .carbonPlusMediaKeyTap, !tapInstalled {
-            tapCreationFailed = true
-            let decision = DockOverlayPermissionPolicy.decide(
-                route: settings.overlayKeyRoute,
-                accessibilityTrusted: permissions.isAccessibilityTrusted,
-                tapCreationFailed: true,
-                triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
-                    settings.overlayHotKey
-                )
-            )
-            missingPermissions = decision.missing
-            session.end()
-            sessionPartialFailures = []
-            notice("需要輸入監控權限（見 Dock 設定）")
-            return
-        }
         tapCreationFailed = false
         presenter.show(layout)
         state = .open(layout: layout, openedAt: ContinuousClock.now, token: token)
@@ -290,17 +256,9 @@ final class DockOverlayController {
         }
     }
 
-    private func handleFunctionKey(_ number: Int) {
+    private func handleKey(slot: Int) {
         guard case .open(let layout, _, let token) = state else { return }
-        let entry: DockAppEntry?
-        if number > 0 {
-            entry = layout.entry(for: .function(number))
-        } else {
-            let digitSlot = -number - 1
-            guard digitSlot >= 0, digitSlot < DockOverlayLayout.digitSequence.count else { return }
-            entry = layout.entry(for: .digit(DockOverlayLayout.digitSequence[digitSlot]))
-        }
-        guard let entry else { return }
+        guard let entry = layout.entry(slot: slot) else { return }
         activate(entry: entry, reason: .selected, expectedToken: token)
     }
 

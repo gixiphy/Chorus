@@ -172,22 +172,35 @@ public enum SystemMonitorStatusItemTint: String, Sendable, Equatable {
     case critical
 }
 
+public struct SystemMonitorStatusPair: Sendable, Equatable {
+    public var down: String
+    public var up: String
+
+    public init(down: String, up: String) {
+        self.down = down
+        self.up = up
+    }
+}
+
 public struct SystemMonitorStatusColumn: Sendable, Equatable {
     public var header: String
     public var value: String
     public var tint: SystemMonitorStatusItemTint
     public var isBatteryCapsule: Bool
+    public var pair: SystemMonitorStatusPair?
 
     public init(
         header: String,
         value: String,
         tint: SystemMonitorStatusItemTint = .primary,
-        isBatteryCapsule: Bool = false
+        isBatteryCapsule: Bool = false,
+        pair: SystemMonitorStatusPair? = nil
     ) {
         self.header = header
         self.value = value
         self.tint = tint
         self.isBatteryCapsule = isBatteryCapsule
+        self.pair = pair
     }
 }
 
@@ -241,12 +254,12 @@ public enum SystemMonitorStatusItemFormatting {
                 return SystemMonitorStatusColumn(header: "DISK", value: "—")
             case .network:
                 if let network = snapshot?.network {
-                    let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
-                    let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
-                    // Stacked columns render this as two lines: ↓ then ↑.
+                    let down = SystemMonitorFormatting.menuBarRate(network.downBytesPerSecond)
+                    let up = SystemMonitorFormatting.menuBarRate(network.upBytesPerSecond)
                     return SystemMonitorStatusColumn(
                         header: "NET",
-                        value: "↓\(down)\n↑\(up)"
+                        value: "↓\(down) ↑\(up)",
+                        pair: SystemMonitorStatusPair(down: down, up: up)
                     )
                 }
                 return SystemMonitorStatusColumn(header: "NET", value: "—")

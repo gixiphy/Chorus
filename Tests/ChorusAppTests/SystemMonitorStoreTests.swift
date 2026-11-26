@@ -196,7 +196,7 @@ final class CounterBox: @unchecked Sendable {
 }
 
 @MainActor
-@Suite("SystemMonitorStore")
+@Suite("SystemMonitorStore", .serialized)
 struct SystemMonitorStoreTests {
     private func makePreferences(
         enabled: Bool = true,
@@ -418,6 +418,8 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: clock.value
         )
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
         let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         statusItem.attach(store: store, preferences: prefs)
         defer {
@@ -524,6 +526,8 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: clock.value
         )
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
         let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         statusItem.attach(store: store, preferences: prefs)
         defer {

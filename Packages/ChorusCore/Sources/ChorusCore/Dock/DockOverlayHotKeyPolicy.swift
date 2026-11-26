@@ -154,9 +154,8 @@ public enum DockOverlayHotKeyPolicy {
     }
 
     private static func isPlainFunctionKeyOrEscape(_ keyCode: UInt16) -> Bool {
-        let fKeys: Set<UInt16> = [
-            122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 53,
-        ]
-        return fKeys.contains(keyCode)
+        // Overlay session claims Esc plus the 36 QWERTY-position keys while open.
+        if keyCode == 53 { return true }
+        return DockOverlayKeyboardOrder.keys.contains { $0.keyCode == UInt32(keyCode) }
     }
 }

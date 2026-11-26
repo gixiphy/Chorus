@@ -124,31 +124,13 @@ struct DockOverlaySettingsSection: View {
                     .chorusRenderProbe("dock-overlay-validation:\(validationMessage)")
             }
 
-            Text("同時按住 🌐 fn 與 ⌃ control（預設 🌐⌃）叫出 Dock 疊層並攔截這組修飾鍵（避免系統聽寫／🌐）；再按 F1–F12 開啟或帶到前景。Esc 或 8 秒後關閉。單按 fn 或單按 control 不會攔截。⌃F2／⌃F3 與 fn 媒體鍵照常。若 F 鍵會調亮度或音量，請按住 fn 再按 F 鍵，或到「系統設定 › 鍵盤 › 鍵盤快速鍵 › 功能鍵」開啟標準功能鍵。")
+            Text("同時按住 🌐 fn 與 ⌃ control（預設 🌐⌃）叫出 Dock 疊層並攔截這組修飾鍵（避免系統聽寫／🌐）；再按 1–0、Q–P、A–L、Z–M（依鍵盤位置）開啟或帶到前景。Esc 或 8 秒後關閉。單按 fn 或單按 control 不會攔截。⌃F2／⌃F3 與 fn 媒體鍵照常。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Toggle("疊層開啟時也接住亮度／音量鍵", isOn: Binding(
-                get: { settings.dock.overlayCapturesMediaKeys },
-                set: { enabled in
-                    if enabled, !AXIsProcessTrusted() {
-                        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-                        AXIsProcessTrustedWithOptions(options)
-                    }
-                    var dock = settings.dock
-                    dock.overlayCapturesMediaKeys = enabled
-                    settings.dock = dock
-                    appState.dockCoordinator.applySettings(dock)
-                    refreshPermissionState()
-                }
-            ))
-            .disabled(!settings.dock.overlayEnabled)
-
-            // Default fn＋D guidance must appear without opening the media-key route.
             if settings.dock.overlayEnabled,
-               settings.dock.overlayCapturesMediaKeys
-                || DockOverlayHotKeyPolicy.triggerRequiresAccessibility(settings.dock.overlayHotKey)
+               DockOverlayHotKeyPolicy.triggerRequiresAccessibility(settings.dock.overlayHotKey)
                 || tapCreationFailed
             {
                 permissionGuidance
@@ -187,8 +169,9 @@ struct DockOverlaySettingsSection: View {
             DockOverlaySettingsTesting.restoreDefault = nil
             DockOverlaySettingsTesting.recheckPermissions = nil
         }
-        .task(id: settings.dock.overlayCapturesMediaKeys) {
-            guard settings.dock.overlayCapturesMediaKeys else { return }
+        .task(id: settings.dock.overlayHotKey) {
+            guard DockOverlayHotKeyPolicy.triggerRequiresAccessibility(settings.dock.overlayHotKey)
+            else { return }
             while !Task.isCancelled {
                 refreshPermissionState()
                 try? await Task.sleep(for: .seconds(3))
@@ -239,7 +222,14 @@ struct DockOverlaySettingsSection: View {
 
         let failures = appState.dockCoordinator.overlaySessionPartialFailures
         if let first = failures.first {
-            Text("疊層開啟時 F\(first) 無法接管")
+            let label: String = {
+                let slot = Int(first) - 1
+                if slot >= 0, slot < DockOverlayKeyboardOrder.keys.count {
+                    return DockOverlayKeyboardOrder.keys[slot].label
+                }
+                return "\(first)"
+            }()
+            Text("疊層開啟時 \(label) 無法接管")
                 .font(.caption)
                 .foregroundStyle(.orange)
         }
@@ -361,9 +351,8 @@ struct DockOverlaySettingsSection: View {
     private func refreshPermissionState() {
         // Same resolver as `@State` init — override first; production still reads real AX.
         accessibilityTrusted = DockOverlaySettingsTesting.resolvedAccessibilityTrusted()
-        // Keep and apply the policy result — AX alone is not enough for media/fn guidance.
+        // Keep and apply the policy result — AX alone is not enough for fn-hold guidance.
         let decision = DockOverlayPermissionPolicy.decide(
-            route: appState.settings.dock.overlayKeyRoute,
             accessibilityTrusted: accessibilityTrusted,
             tapCreationFailed: tapCreationFailed,
             triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(

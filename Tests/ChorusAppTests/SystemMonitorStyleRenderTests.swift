@@ -111,7 +111,7 @@ struct SystemMonitorStyleRenderTests {
             (NSAppearance.Name.darkAqua, "after-statusitem-dark.png"),
         ] {
             let image = SystemMonitorStyleFixtures.renderView(
-                SystemMonitorStatusItemView(columns: columns),
+                SystemMonitorStatusItemView(columns: columns, barHeight: 22),
                 appearance: appearance
             )
             #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(image))
@@ -420,6 +420,8 @@ struct SystemMonitorStyleRenderTests {
             )
         )
 
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
         let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         statusItem.attach(store: store, preferences: preferences)
         defer {

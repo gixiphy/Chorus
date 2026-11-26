@@ -72,6 +72,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?
     private var onOpenSettings: () -> Void = {}
     private var isObserving = false
+    /// Stable across refreshes so geometry reporters keep one token.
+    private var statusItemReportToken = UUID()
 
     init(hosting: StatusItemHosting = NSStatusBarHosting()) {
         self.hosting = hosting
@@ -323,12 +325,29 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         let title = columns.map { "\($0.header) \($0.value)" }.joined(separator: " · ")
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             handle.title = ""
-            let hosting = NSHostingView(rootView: SystemMonitorStatusItemView(columns: columns))
-            hosting.frame.size = hosting.fittingSize
-            button.subviews.filter { $0 is NSHostingView<SystemMonitorStatusItemView> }.forEach { $0.removeFromSuperview() }
+            let barHeight = max(
+                button.bounds.height > 0 ? button.bounds.height : NSStatusBar.system.thickness,
+                NSStatusBar.system.thickness
+            )
+            let hosting = NSHostingView(
+                rootView: SystemMonitorStatusItemView(
+                    columns: columns,
+                    barHeight: barHeight,
+                    reportToken: statusItemReportToken
+                )
+            )
+            let fitting = hosting.fittingSize
+            let buttonHeight = max(button.bounds.height, barHeight)
+            let height = min(fitting.height, buttonHeight)
+            button.subviews.filter { $0 is NSHostingView<SystemMonitorStatusItemView> }.forEach {
+                $0.removeFromSuperview()
+            }
             button.addSubview(hosting)
-            hosting.frame.origin = .zero
-            real.item.length = max(hosting.fittingSize.width + 8, NSStatusItem.variableLength)
+            let originY = button.bounds.height > 0
+                ? (button.bounds.height - height) / 2
+                : 0
+            hosting.frame = CGRect(x: 0, y: originY, width: fitting.width, height: height)
+            real.item.length = max(fitting.width + 8, NSStatusItem.variableLength)
         } else {
             handle.title = title
         }

@@ -90,10 +90,14 @@ struct DockOverlayHotKeyPolicyTests {
         #expect(name == "將焦點移到 Dock")
     }
 
-    @Test("rejectsPlainFunctionKeysAndEscape")
-    func rejectsPlainFunctionKeysAndEscape() {
+    @Test("rejectsPlainOverlayKeysAndEscape")
+    func rejectsPlainOverlayKeysAndEscape() {
         #expect(
-            DockOverlayHotKeyPolicy.validate(KeyChord(keyCode: 122, modifiers: []))
+            DockOverlayHotKeyPolicy.validate(KeyChord(keyCode: 12, modifiers: [])) // q
+                == .reservedForOverlay
+        )
+        #expect(
+            DockOverlayHotKeyPolicy.validate(KeyChord(keyCode: 18, modifiers: [])) // 1
                 == .reservedForOverlay
         )
         #expect(

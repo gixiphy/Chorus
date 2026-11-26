@@ -20,7 +20,6 @@ struct DockSettingsCodingTests {
         #expect(settings.statusItemEnabled == true)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
-        #expect(settings.overlayCapturesMediaKeys == false)
     }
 
     @Test("statusItemEnabledDefaultsTrueWhenMissing")
@@ -39,8 +38,6 @@ struct DockSettingsCodingTests {
         let settings = DockSettingsCoding.load(from: defaults)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
-        #expect(settings.overlayCapturesMediaKeys == false)
-        #expect(settings.overlayKeyRoute == .carbonHotKeys)
     }
 
     @Test("overlayHotKeyRoundTrips")
@@ -50,13 +47,10 @@ struct DockSettingsCodingTests {
         var settings = DockSettings.default
         settings.overlayHotKey = KeyChord(keyCode: 38, modifiers: [.control, .option, .shift]) // J
         settings.overlayEnabled = false
-        settings.overlayCapturesMediaKeys = true
         DockSettingsCoding.save(settings, to: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
         #expect(loaded.overlayHotKey == settings.overlayHotKey)
         #expect(loaded.overlayEnabled == false)
-        #expect(loaded.overlayCapturesMediaKeys == true)
-        #expect(loaded.overlayKeyRoute == .carbonPlusMediaKeyTap)
     }
 
     /// H3: 🌐D must survive restart — must not fall back to ⌃⌥⇧D.
@@ -114,10 +108,27 @@ struct DockSettingsCodingTests {
         var settings = DockSettings.default
         settings.touchBarEnabled = true
         settings.includeRunningApps = false
-        settings.overlayCapturesMediaKeys = true
         DockSettingsCoding.save(settings, to: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
         #expect(loaded == settings)
+    }
+
+    @Test("legacyMediaKeysIgnoredAndCleared")
+    func legacyMediaKeysIgnoredAndCleared() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: DockSettingsCoding.overlayCapturesMediaKeysKey)
+        DockSettingsCoding.clearLegacyOverlayMediaKeys(from: defaults)
+        #expect(defaults.object(forKey: DockSettingsCoding.overlayCapturesMediaKeysKey) == nil)
+        #expect(defaults.bool(forKey: DockSettingsCoding.overlayMediaKeysRemovedKey) == true)
+        let json = """
+        {"touchBarEnabled":false,"includeRunningApps":true,"hardwareOverride":"automatic",\
+        "statusItemEnabled":true,"overlayEnabled":true,"overlayHotKey":{"keyCode":65535,\
+        "modifiers":3},"overlayCapturesMediaKeys":true}
+        """.replacingOccurrences(of: "\\\n", with: "")
+        let data = Data(json.utf8)
+        let decoded = try? JSONDecoder().decode(DockSettings.self, from: data)
+        #expect(decoded != nil)
     }
 
     @Test("legacyKeyboardFallbackKeysAreIgnoredAndCleared")

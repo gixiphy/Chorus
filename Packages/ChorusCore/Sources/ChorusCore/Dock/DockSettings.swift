@@ -17,7 +17,6 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
     /// Hotkey Dock overlay. Default true when key missing (no TCC on carbon path).
     public var overlayEnabled: Bool
     public var overlayHotKey: KeyChord
-    public var overlayCapturesMediaKeys: Bool
 
     public init(
         touchBarEnabled: Bool = false,
@@ -25,8 +24,7 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         hardwareOverride: DockHardwareOverride = .automatic,
         statusItemEnabled: Bool = true,
         overlayEnabled: Bool = true,
-        overlayHotKey: KeyChord = DockOverlayHotKeyPolicy.defaultChord,
-        overlayCapturesMediaKeys: Bool = false
+        overlayHotKey: KeyChord = DockOverlayHotKeyPolicy.defaultChord
     ) {
         self.touchBarEnabled = touchBarEnabled
         self.includeRunningApps = includeRunningApps
@@ -34,19 +32,15 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         self.statusItemEnabled = statusItemEnabled
         self.overlayEnabled = overlayEnabled
         self.overlayHotKey = overlayHotKey
-        self.overlayCapturesMediaKeys = overlayCapturesMediaKeys
     }
 
     public static let `default` = DockSettings()
 
-    public var overlayKeyRoute: DockOverlayKeyRoute {
-        overlayCapturesMediaKeys ? .carbonPlusMediaKeyTap : .carbonHotKeys
-    }
-
     private enum CodingKeys: String, CodingKey {
         case touchBarEnabled, includeRunningApps, hardwareOverride, statusItemEnabled
-        case overlayEnabled, overlayHotKey, overlayCapturesMediaKeys
-        // Legacy keyboard-fallback keys — ignored on decode.
+        case overlayEnabled, overlayHotKey
+        // Legacy keys — ignored on decode (media-key capture removed in b148).
+        case overlayCapturesMediaKeys
         case shortcutsEnabled, shortcutModifiers, shortcutSnapshot, showHUD
     }
 
@@ -65,10 +59,8 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         } else {
             overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
         }
-        overlayCapturesMediaKeys = try container.decodeIfPresent(
-            Bool.self, forKey: .overlayCapturesMediaKeys
-        ) ?? false
-        // Intentionally ignore legacy keyboard-fallback keys.
+        // Intentionally ignore legacy media-key and keyboard-fallback keys.
+        _ = try container.decodeIfPresent(Bool.self, forKey: .overlayCapturesMediaKeys)
         _ = try container.decodeIfPresent(Bool.self, forKey: .shortcutsEnabled)
         _ = try container.decodeIfPresent(Bool.self, forKey: .showHUD)
     }
@@ -81,7 +73,6 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         try container.encode(statusItemEnabled, forKey: .statusItemEnabled)
         try container.encode(overlayEnabled, forKey: .overlayEnabled)
         try container.encode(overlayHotKey, forKey: .overlayHotKey)
-        try container.encode(overlayCapturesMediaKeys, forKey: .overlayCapturesMediaKeys)
     }
 }
 
@@ -92,7 +83,9 @@ public enum DockSettingsCoding {
     public static let statusItemEnabledKey = DockSettings.keyPrefix + "statusItemEnabled"
     public static let overlayEnabledKey = DockSettings.keyPrefix + "overlayEnabled"
     public static let overlayHotKeyKey = DockSettings.keyPrefix + "overlayHotKey"
+    /// Legacy media-key capture (removed in b148).
     public static let overlayCapturesMediaKeysKey = DockSettings.keyPrefix + "overlayCapturesMediaKeys"
+    public static let overlayMediaKeysRemovedKey = DockSettings.keyPrefix + "overlayMediaKeysRemoved"
 
     /// Legacy keyboard-fallback keys removed in b147.
     public static let shortcutsEnabledKey = DockSettings.keyPrefix + "shortcutsEnabled"
@@ -109,7 +102,6 @@ public enum DockSettingsCoding {
             statusItemEnabledKey,
             overlayEnabledKey,
             overlayHotKeyKey,
-            overlayCapturesMediaKeysKey,
         ]
     }
 
@@ -118,8 +110,6 @@ public enum DockSettingsCoding {
         let includeRunning = defaults.object(forKey: includeRunningAppsKey) as? Bool ?? true
         let statusItem = defaults.object(forKey: statusItemEnabledKey) as? Bool ?? true
         let overlayEnabled = defaults.object(forKey: overlayEnabledKey) as? Bool ?? true
-        let overlayCapturesMediaKeys =
-            defaults.object(forKey: overlayCapturesMediaKeysKey) as? Bool ?? false
 
         let override: DockHardwareOverride
         if let raw = defaults.string(forKey: hardwareOverrideKey),
@@ -144,8 +134,7 @@ public enum DockSettingsCoding {
             hardwareOverride: override,
             statusItemEnabled: statusItem,
             overlayEnabled: overlayEnabled,
-            overlayHotKey: overlayHotKey,
-            overlayCapturesMediaKeys: overlayCapturesMediaKeys
+            overlayHotKey: overlayHotKey
         )
     }
 
@@ -155,7 +144,6 @@ public enum DockSettingsCoding {
         defaults.set(settings.hardwareOverride.rawValue, forKey: hardwareOverrideKey)
         defaults.set(settings.statusItemEnabled, forKey: statusItemEnabledKey)
         defaults.set(settings.overlayEnabled, forKey: overlayEnabledKey)
-        defaults.set(settings.overlayCapturesMediaKeys, forKey: overlayCapturesMediaKeysKey)
         if let data = try? JSONEncoder().encode(settings.overlayHotKey) {
             defaults.set(data, forKey: overlayHotKeyKey)
         }
@@ -169,5 +157,12 @@ public enum DockSettingsCoding {
         defaults.removeObject(forKey: shortcutSnapshotKey)
         defaults.removeObject(forKey: showHUDKey)
         defaults.set(true, forKey: keyboardFallbackRemovedKey)
+    }
+
+    /// One-shot cleanup of legacy media-key capture defaults (b148).
+    public static func clearLegacyOverlayMediaKeys(from defaults: UserDefaults) {
+        if defaults.object(forKey: overlayMediaKeysRemovedKey) as? Bool == true { return }
+        defaults.removeObject(forKey: overlayCapturesMediaKeysKey)
+        defaults.set(true, forKey: overlayMediaKeysRemovedKey)
     }
 }

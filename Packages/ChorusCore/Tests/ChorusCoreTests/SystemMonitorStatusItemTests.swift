@@ -167,6 +167,40 @@ struct SystemMonitorStatusItemTests {
         #expect(config.enabledMetrics == [.gpu])
     }
 
+    @Test func menuBarRateTable() {
+        #expect(SystemMonitorFormatting.menuBarRate(.nan) == "—")
+        #expect(SystemMonitorFormatting.menuBarRate(-1) == "—")
+        #expect(SystemMonitorFormatting.menuBarRate(0) == "0 B/s")
+        #expect(SystemMonitorFormatting.menuBarRate(512) == "512 B/s")
+        #expect(SystemMonitorFormatting.menuBarRate(999) == "999 B/s")
+        #expect(SystemMonitorFormatting.menuBarRate(1_000) == "1 KB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(4_800) == "5 KB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(999_000) == "999 KB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(999_600) == "1.0 MB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(1_300_000) == "1.3 MB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(99_900_000) == "99.9 MB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(99_960_000) == "100 MB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(250_000_000) == "250 MB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(1_200_000_000) == "1.2 GB/s")
+        #expect(SystemMonitorFormatting.menuBarRate(1e12) == "1.0 TB/s")
+    }
+
+    @Test func networkColumnCarriesPair() {
+        let snap = SystemMonitorSnapshot(
+            network: NetworkRate(downBytesPerSecond: 4_800, upBytesPerSecond: 35_000)
+        )
+        let columns = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snap,
+            configuration: .init(enabled: true, metrics: [.network])
+        )
+        #expect(columns.count == 1)
+        #expect(columns[0].header == "NET")
+        #expect(columns[0].pair?.down == "5 KB/s")
+        #expect(columns[0].pair?.up == "35 KB/s")
+        #expect(columns[0].value == "↓5 KB/s ↑35 KB/s")
+        #expect(!columns[0].value.contains("\n"))
+    }
+
     @Test func statusItemDetailOpenSchedulesFullSources() {
         let inputs = SystemMonitorCadenceInputs(
             enabled: true,

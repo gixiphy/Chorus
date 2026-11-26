@@ -6,7 +6,7 @@ import Testing
 @testable import Chorus
 
 @MainActor
-@Suite("SystemMonitorStatusItemController")
+@Suite("SystemMonitorStatusItemController", .serialized)
 struct SystemMonitorStatusItemControllerTests {
     @Test func defaultsCreateWhenEnabledAndToggleRemoves() {
         let hosting = FakeStatusHosting()
@@ -128,6 +128,8 @@ struct SystemMonitorStatusItemControllerTests {
         // Fi 1505: occlusion + six-column hosting must share ONE formal NSStatusItemHandle.
         // Split tests (OccludedWindowStatusHandle title path vs separate NSStatusBarHosting
         // without occlusion) still passed when buttonWindow was always nil.
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
         let hosting = NSStatusBarHosting()
         let controller = SystemMonitorStatusItemController(hosting: hosting)
         let suite = "test-status-digits-\(UUID().uuidString)"
@@ -394,4 +396,209 @@ actor RecordingPeriodsSampler: SystemMonitorSampling {
     func stopSMC() async {}
 
     func callNames() -> [String] { calls }
+}
+
+// MARK: - b148 Net menu-bar pair layout (formal path)
+
+enum NetMenuBarHarness {
+    struct Case: Sendable {
+        var name: String
+        var downPerSecond: UInt64
+        var upPerSecond: UInt64
+        var expectedDown: String
+        var expectedUp: String
+    }
+
+    static let cases: [Case] = [
+        .init(name: "bothNonZero", downPerSecond: 4_800, upPerSecond: 35_000,
+              expectedDown: "5 KB/s", expectedUp: "35 KB/s"),
+        .init(name: "upZero", downPerSecond: 4_800, upPerSecond: 0,
+              expectedDown: "5 KB/s", expectedUp: "0 B/s"),
+        .init(name: "downZero", downPerSecond: 0, upPerSecond: 1_250_000,
+              expectedDown: "0 B/s", expectedUp: "1.3 MB/s"),
+        .init(name: "bytesToKilobytes", downPerSecond: 1_000, upPerSecond: 1_500,
+              expectedDown: "1 KB/s", expectedUp: "2 KB/s"),
+        .init(name: "largeUnits", downPerSecond: 250_000_000, upPerSecond: 1_200_000_000,
+              expectedDown: "250 MB/s", expectedUp: "1.2 GB/s"),
+        .init(name: "roundingPromotes", downPerSecond: 999_600, upPerSecond: 99_960_000,
+              expectedDown: "1.0 MB/s", expectedUp: "100 MB/s"),
+    ]
+}
+
+@MainActor
+@Suite("SystemMonitorStatusItemController.NetPair", .serialized)
+struct SystemMonitorStatusItemNetPairTests {
+    private func runCase(_ netCase: NetMenuBarHarness.Case) async throws -> (
+        button: NSButton,
+        hosting: NSHostingView<SystemMonitorStatusItemView>,
+        downFrame: CGRect,
+        upFrame: CGRect
+    ) {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let hostingBar = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hostingBar)
+        let suiteName = "b148-net-\(netCase.name)-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.sectionExpanded = false
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .network],
+            interval: .one
+        )
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .network]
+        )
+
+        let clock = MutableClock(0)
+        // Counters track fake time so formal delta/elapsed always equals the case rate,
+        // even when the store wakes after a multi-second clock jump.
+        let sampler = SystemMonitorSampler(
+            now: clock.value,
+            cpuReadHook: { CPUTicks(user: 1, system: 1, nice: 0, idle: 1) },
+            networkReadHook: {
+                let t = max(0, clock.now)
+                let received = 1_000_000 + UInt64((Double(netCase.downPerSecond) * t).rounded())
+                let sent = 1_000_000 + UInt64((Double(netCase.upPerSecond) * t).rounded())
+                return [
+                    NetworkInterfaceCounters(index: 1, name: "en0", received: received, sent: sent),
+                ]
+            }
+        )
+        let ticker = ClockBoundTicker(clock: clock)
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: clock.value
+        )
+        controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
+            controller.preferencesChanged()
+        }
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+
+        for step in 0..<500 {
+            if store.snapshot != nil { break }
+            clock.now = Double(step) * 0.05
+            ticker.releaseDue()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        try #require(store.snapshot != nil, "status-item store never sampled")
+
+        var matched = false
+        let rateAnchor = clock.now
+        for step in 1...40 {
+            clock.now = rateAnchor + Double(step)
+            ticker.releaseDue()
+            try? await Task.sleep(for: .milliseconds(2))
+            let down = store.snapshot?.network.map {
+                SystemMonitorFormatting.menuBarRate($0.downBytesPerSecond)
+            }
+            let up = store.snapshot?.network.map {
+                SystemMonitorFormatting.menuBarRate($0.upBytesPerSecond)
+            }
+            if down == netCase.expectedDown, up == netCase.expectedUp {
+                matched = true
+                break
+            }
+        }
+        // Do not advance the clock further — keeps the matched rate on screen.
+        try #require(
+            matched,
+            "rate never reached \(netCase.expectedDown)/\(netCase.expectedUp); snapshot=\(String(describing: store.snapshot?.network)); title=\(controller.displayedTitleForTesting())"
+        )
+
+        let button = try #require(controller.statusItemButtonForTesting())
+        var hosting: NSHostingView<SystemMonitorStatusItemView>?
+        var downFrame = CGRect.zero
+        var upFrame = CGRect.zero
+        var sawPair = false
+        for _ in 0..<120 {
+            button.layoutSubtreeIfNeeded()
+            hosting = button.subviews
+                .compactMap { $0 as? NSHostingView<SystemMonitorStatusItemView> }
+                .first
+            if let hosting {
+                _ = hosting.fittingSize
+                hosting.layoutSubtreeIfNeeded()
+                let frames = SystemMonitorStatusItemTesting.reportedFramesByToken[hosting.rootView.reportToken] ?? [:]
+                if let d = frames["status-item-net-down"], let u = frames["status-item-net-up"],
+                   d.width > 1, u.width > 1, d.height > 0.5, u.height > 0.5,
+                   hosting.rootView.columns.contains(where: {
+                       $0.header == "NET"
+                           && $0.pair?.down == netCase.expectedDown
+                           && $0.pair?.up == netCase.expectedUp
+                   })
+                {
+                    downFrame = d
+                    upFrame = u
+                    sawPair = true
+                    break
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        let hosted = try #require(hosting)
+        try #require(sawPair, "NET pair frames never reported for \(netCase.name)")
+        return (button, hosted, downFrame, upFrame)
+    }
+
+    @Test("formalNetPairFitsInButton", arguments: NetMenuBarHarness.cases)
+    func formalNetPairFitsInButton(_ netCase: NetMenuBarHarness.Case) async throws {
+        let result = try await runCase(netCase)
+        let button = result.button
+        let hosted = result.hosting
+        let downFrame = result.downFrame
+        let upFrame = result.upFrame
+
+        #expect(downFrame.width > 1 && upFrame.width > 1)
+        #expect(downFrame.height > 0.5 && upFrame.height > 0.5)
+        #expect(hosted.rootView.columns.contains {
+            $0.header == "NET"
+                && $0.pair?.down == netCase.expectedDown
+                && $0.pair?.up == netCase.expectedUp
+        })
+        #expect(!hosted.rootView.columns.contains { $0.header == "NET" && $0.value.contains("\n") })
+        #expect(!AccessibilityRenderProbe.containsIdentifier("status-item-header-NET", in: button))
+
+        let downInButton = hosted.convert(downFrame, to: button)
+        let upInButton = hosted.convert(upFrame, to: button)
+        #expect(downInButton.minY >= -0.5)
+        #expect(downInButton.maxY <= button.bounds.height + 0.5)
+        #expect(upInButton.minY >= -0.5)
+        #expect(upInButton.maxY <= button.bounds.height + 0.5)
+
+        let ideals = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[hosted.rootView.reportToken] ?? [:]
+        if let idealDown = ideals["status-item-net-down"] {
+            #expect(idealDown <= NetPairMetrics.valueWidth + 0.5)
+        }
+        if let idealUp = ideals["status-item-net-up"] {
+            #expect(idealUp <= NetPairMetrics.valueWidth + 0.5)
+        }
+
+        #expect(hosted.frame.minY >= -0.5)
+        #expect(hosted.frame.maxY <= button.bounds.height + 0.5)
+        let expectedY = (button.bounds.height - hosted.frame.height) / 2
+        #expect(abs(hosted.frame.origin.y - expectedY) <= 0.5)
+    }
+
+    @Test("netColumnWidthStaysFixedAcrossRates")
+    func netColumnWidthStaysFixedAcrossRates() async throws {
+        let quiet = try await runCase(
+            .init(name: "widthQuiet", downPerSecond: 512, upPerSecond: 0,
+                  expectedDown: "512 B/s", expectedUp: "0 B/s")
+        )
+        let busy = try await runCase(
+            .init(name: "widthBusy", downPerSecond: 999_000_000, upPerSecond: 99_900_000,
+                  expectedDown: "999 MB/s", expectedUp: "99.9 MB/s")
+        )
+        #expect(abs(quiet.downFrame.width - busy.downFrame.width) < 0.5)
+        #expect(abs(quiet.upFrame.width - busy.upFrame.width) < 0.5)
+    }
 }

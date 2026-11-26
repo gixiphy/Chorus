@@ -1,10 +1,5 @@
 import Foundation
 
-public enum DockOverlayKeyRoute: String, Codable, Sendable {
-    case carbonHotKeys
-    case carbonPlusMediaKeyTap
-}
-
 public enum DockOverlayPermission: String, Sendable, Hashable {
     case accessibility
     case inputMonitoring
@@ -23,8 +18,9 @@ public struct DockOverlayPermissionDecision: Equatable, Sendable {
 }
 
 public enum DockOverlayPermissionPolicy {
+    /// Overlay session uses Carbon hotkeys only (media-key tap removed in b148).
+    /// Accessibility is required when the trigger itself needs a CGEvent tap (fn hold).
     public static func decide(
-        route: DockOverlayKeyRoute,
         accessibilityTrusted: Bool,
         tapCreationFailed: Bool = false,
         triggerRequiresAccessibility: Bool = false
@@ -39,18 +35,13 @@ public enum DockOverlayPermissionPolicy {
             }
         }
 
-        switch route {
-        case .carbonHotKeys:
-            break
-        case .carbonPlusMediaKeyTap:
+        if tapCreationFailed {
             required.insert(.accessibility)
             if !accessibilityTrusted {
                 missing.insert(.accessibility)
             }
-            if tapCreationFailed {
-                required.insert(.inputMonitoring)
-                missing.insert(.inputMonitoring)
-            }
+            required.insert(.inputMonitoring)
+            missing.insert(.inputMonitoring)
         }
 
         return DockOverlayPermissionDecision(required: required, missing: missing)

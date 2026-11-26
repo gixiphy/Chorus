@@ -856,6 +856,7 @@ final class SettingsStore {
         remoteDisplayOffsets = defaults.dictionary(forKey: Key.remoteDisplayOffsets) as? [String: Double] ?? [:]
         cloudBackupEnabled = defaults.bool(forKey: Key.cloudBackup)
         DockSettingsCoding.clearLegacyKeyboardFallbackKeys(from: defaults)
+        DockSettingsCoding.clearLegacyOverlayMediaKeys(from: defaults)
         dock = DockSettingsCoding.load(from: defaults)
         focusLastDuration = defaults.object(forKey: Key.focusLastDuration) as? Double ?? 1_500
         focusPendingPeerRestores = (defaults.data(forKey: Key.focusPendingRestores)

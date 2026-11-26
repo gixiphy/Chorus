@@ -40,7 +40,7 @@ private struct DockOverlayFramePreferenceKey: PreferenceKey {
 
 @MainActor
 final class DockOverlayPanelPresenter: DockOverlayPresenting {
-    static let fixedContentSize = CGSize(width: 888, height: 300)
+    static let fixedContentSize = CGSize(width: 888, height: 520)
 
     private var panel: NSPanel?
     /// Reflects the real panel; not a free-standing bool tests can set independently.
@@ -122,17 +122,15 @@ struct DockOverlayView: View {
 
     private let iconSize: CGFloat = 64
     private let spacing: CGFloat = 8
-    private let columns = 12
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // F1–F12 row (pad empty slots so the grid stays 888pt wide).
-            iconRow(tiles: Array(layout.labeled.prefix(12)), padTo: 12)
-
-            // Digit 1–0 row for entries 13–22.
-            let digitTiles = Array(layout.labeled.dropFirst(12).prefix(10))
-            if !digitTiles.isEmpty {
-                iconRow(tiles: digitTiles, padTo: 10)
+            ForEach(Array(DockOverlayKeyboardOrder.rows.enumerated()), id: \.offset) { _, range in
+                let start = range.lowerBound
+                let end = min(range.upperBound, layout.labeled.count)
+                let tiles = start < end ? Array(layout.labeled[start..<end]) : []
+                // Pad empty slots so each keyboard row keeps a fixed width.
+                iconRow(tiles: tiles, padTo: range.count)
             }
 
             if layout.overflowCount > 0 {
@@ -160,7 +158,7 @@ struct DockOverlayView: View {
                 Text("Esc 關閉・8 秒後自動關閉")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text("放開 fn＋control 後，按 F 鍵或數字")
+                Text("放開 fn＋control 後，按數字或字母鍵（依鍵盤位置）")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -206,13 +204,7 @@ struct DockOverlayView: View {
     @ViewBuilder
     private func labeledTile(_ tile: DockOverlayTile) -> some View {
         let badge = tile.shortcut?.badgeLabel
-        let probeID: String = {
-            switch tile.shortcut {
-            case .function(let n): return "F\(n)"
-            case .digit(let n): return "D\(n)"
-            case nil: return "none"
-            }
-        }()
+        let probeID = badge.map { "K\($0)" } ?? "none"
         tileButton(tile, faded: false, badge: badge)
             .background(DockOverlayFrameReporter(id: "dock-overlay-tile-\(probeID)"))
             .chorusRenderProbe(

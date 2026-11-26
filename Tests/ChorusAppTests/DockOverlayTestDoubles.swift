@@ -109,35 +109,6 @@ final class FakePermissionChecking: DockOverlayPermissionChecking {
 }
 
 @MainActor
-final class FakeEventTapInstalling: DockOverlayEventTapInstalling {
-    private(set) var installCount = 0
-    private(set) var removeCount = 0
-    private(set) var isInstalled = false
-    private var onMediaKey: ((Int32) -> Void)?
-    var failInstall = false
-
-    func install(onMediaKey: @escaping (Int32) -> Void) -> Bool {
-        if failInstall { return false }
-        self.onMediaKey = onMediaKey
-        isInstalled = true
-        installCount += 1
-        return true
-    }
-
-    func remove() {
-        guard isInstalled else { return }
-        onMediaKey = nil
-        isInstalled = false
-        removeCount += 1
-    }
-
-    func emit(nxKeyType: Int32) {
-        onMediaKey?(nxKeyType)
-    }
-}
-
-
-@MainActor
 final class FakeFnTriggerInstalling: DockOverlayFnTriggerInstalling {
     private(set) var isInstalled = false
     private(set) var installCount = 0
@@ -204,8 +175,4 @@ enum DockOverlayFixtures {
         (1...count).map { entry("A\($0)") }
     }
 
-    /// Carbon F1–F12 key codes — hardcoded for tests; do not read product constants.
-    static let functionKeyCodesF1ThroughF12: [UInt32] = [
-        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111,
-    ]
 }

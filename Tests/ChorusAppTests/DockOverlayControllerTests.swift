@@ -15,7 +15,6 @@ struct DockOverlayControllerTests {
         version: UInt64 = 1,
         trusted: Bool = true,
         failTrigger: Bool = false,
-        failTap: Bool = false,
         failFnTrigger: Bool = false
     ) -> (
         controller: DockOverlayController,
@@ -24,7 +23,6 @@ struct DockOverlayControllerTests {
         presenter: FakeDockOverlayPresenter,
         clock: ManualOverlayClock,
         permissions: FakePermissionChecking,
-        tap: FakeEventTapInstalling,
         fnTrigger: FakeFnTriggerInstalling,
         launched: Box<[URL]>,
         activated: Box<[DockAppIdentity]>,
@@ -38,8 +36,6 @@ struct DockOverlayControllerTests {
         let presenter = FakeDockOverlayPresenter()
         let clock = ManualOverlayClock()
         let permissions = FakePermissionChecking(trusted: trusted)
-        let tap = FakeEventTapInstalling()
-        tap.failInstall = failTap
         let fnTrigger = FakeFnTriggerInstalling()
         fnTrigger.failInstall = failFnTrigger
         let launched = Box<[URL]>([])
@@ -71,7 +67,6 @@ struct DockOverlayControllerTests {
             presenter: presenter,
             clock: clock,
             permissions: permissions,
-            tapInstaller: tap,
             fnTriggerInstaller: fnTrigger,
             entriesProvider: { (entries, version) },
             perform: { entry in
@@ -86,7 +81,7 @@ struct DockOverlayControllerTests {
                 }
             }
         )
-        return (controller, center, registrar, presenter, clock, permissions, tap, fnTrigger, launched, activated, notices)
+        return (controller, center, registrar, presenter, clock, permissions, fnTrigger, launched, activated, notices)
     }
 
     private final class Box<T> {
@@ -156,17 +151,17 @@ struct DockOverlayControllerTests {
 
     @Test("overflowAppsShownWithoutFunctionKeyAndCount")
     func overflowAppsShownWithoutFunctionKeyAndCount() {
-        // maxLabeled = 22 (F1–F12 then 1–9,0); beyond that stays unlabeled.
-        let h = makeHarness(entries: DockOverlayFixtures.manyEntries(25))
+        // maxLabeled = 36; beyond that stays unlabeled.
+        let h = makeHarness(entries: DockOverlayFixtures.manyEntries(40))
         defer { h.controller.shutdown() }
         h.controller.apply(settings: .default, isPrimaryInstance: true)
         dispatchFnTrigger(h.fnTrigger)
         let layout = h.presenter.shown[0]
-        #expect(layout.labeled.count == 22)
-        #expect(layout.overflowCount == 3)
+        #expect(layout.labeled.count == 36)
+        #expect(layout.overflowCount == 4)
         #expect(layout.overflow.allSatisfy { $0.shortcut == nil })
-        #expect(layout.labeled[12].shortcut == .digit(1))
-        #expect(layout.labeled[21].shortcut == .digit(0))
+        #expect(layout.labeled[10].shortcut?.label == "q")
+        #expect(layout.labeled[35].shortcut?.label == "m")
     }
 
     /// H4: F-key launch must use AppState's formal entriesProvider / perform closures.
@@ -210,7 +205,6 @@ struct DockOverlayControllerTests {
         // Carbon chord avoids AX for open; still uses AppState formal closures.
         var dock = state.settings.dock
         dock.overlayEnabled = true
-        dock.overlayCapturesMediaKeys = false
         dock.overlayHotKey = KeyChord(keyCode: 2, modifiers: [.control, .option, .shift])
         state.settings.dock = dock
         state.dockCoordinator.applySettings(dock)
@@ -227,8 +221,8 @@ struct DockOverlayControllerTests {
         )
     }
 
-    @Test("functionKeyActivatesRunningApp")
-    func functionKeyActivatesRunningApp() async throws {
+    @Test("keyActivatesRunningApp")
+    func keyActivatesRunningApp() async throws {
         let finder = try #require(
             NSWorkspace.shared.runningApplications.first {
                 $0.bundleIdentifier == "com.apple.finder"
@@ -258,8 +252,8 @@ struct DockOverlayControllerTests {
         #expect(h.launched.value.isEmpty)
     }
 
-    @Test("functionKeyLaunchesNotRunningApp")
-    func functionKeyLaunchesNotRunningApp() async {
+    @Test("keyLaunchesNotRunningApp")
+    func keyLaunchesNotRunningApp() async {
         let h = makeAppStateOverlayHarness(entries: DockOverlayFixtures.manyEntries(5))
         defer { h.state.dockOverlayController.shutdown() }
         h.state.dockOverlayController.previewOverlay()
@@ -270,8 +264,8 @@ struct DockOverlayControllerTests {
         #expect(h.activated.value.isEmpty)
     }
 
-    @Test("functionKeyMapsToCorrectAppInDockOrder")
-    func functionKeyMapsToCorrectAppInDockOrder() async {
+    @Test("keyMapsToCorrectAppInDockOrder")
+    func keyMapsToCorrectAppInDockOrder() async {
         let h = makeAppStateOverlayHarness(entries: DockOverlayFixtures.manyEntries(5))
         defer { h.state.dockOverlayController.shutdown() }
         h.state.dockOverlayController.previewOverlay()
@@ -281,8 +275,8 @@ struct DockOverlayControllerTests {
         #expect(h.launched.value.first?.lastPathComponent == "A3.app")
     }
 
-    @Test("unmappedFunctionKeyIsIgnored")
-    func unmappedFunctionKeyIsIgnored() {
+    @Test("unmappedKeyIsIgnored")
+    func unmappedKeyIsIgnored() {
         let h = makeHarness(entries: DockOverlayFixtures.manyEntries(2))
         defer { h.controller.shutdown() }
         h.controller.apply(settings: .default, isPrimaryInstance: true)
@@ -319,15 +313,14 @@ struct DockOverlayControllerTests {
         dispatchFnTrigger(h.fnTrigger)
         #expect(h.controller.sessionIsActive)
         let sessionRefs = Array(h.registrar.registeredRefs)
-        dispatchSession(h.center, id: 13) // Esc ID; keyCode 53 asserted in KeySession tests
+        dispatchSession(h.center, id: 100) // Esc ID; keyCode 53 asserted in KeySession tests
         #expect(!h.controller.sessionIsActive)
         #expect(!h.presenter.isVisible)
         #expect(h.registrar.registerCalls.filter {
             $0.signature == HotKeyCenter.dockOverlaySessionSignature
-        }.count == 13)
+        }.count == 6)
         #expect(Set(sessionRefs).isSubset(of: Set(h.registrar.unregisteredRefs)))
-        #expect(h.registrar.unregisteredRefs.count == 13)
-        #expect(h.tap.installCount == h.tap.removeCount)
+        #expect(h.registrar.unregisteredRefs.count == 6)
     }
 
     @Test("timeoutAfterEightSecondsClosesAndStopsIntercepting")
@@ -357,7 +350,6 @@ struct DockOverlayControllerTests {
         #expect(!h.controller.sessionIsActive)
         #expect(Set(sessionRefs).isSubset(of: Set(h.registrar.unregisteredRefs)))
         #expect(h.registrar.unregisteredRefs.count == sessionRefs.count)
-        #expect(h.tap.installCount == h.tap.removeCount)
         let launchedBefore = h.launched.value.count
         dispatchSession(h.center, id: 1)
         await Task.yield()
@@ -370,7 +362,7 @@ struct DockOverlayControllerTests {
         defer { h.controller.shutdown() }
         h.controller.apply(settings: .default, isPrimaryInstance: true)
         dispatchFnTrigger(h.fnTrigger)
-        dispatchSession(h.center, id: 13)
+        dispatchSession(h.center, id: 100)
         dispatchSession(h.center, id: 1)
         await Task.yield()
         #expect(h.launched.value.isEmpty)
@@ -391,26 +383,11 @@ struct DockOverlayControllerTests {
         }
     }
 
-    @Test("missingAccessibilityInMediaRouteDoesNotOpen")
-    func missingAccessibilityInMediaRouteDoesNotOpen() {
-        let h = makeHarness(trusted: false)
-        defer { h.controller.shutdown() }
-        var settings = DockSettings.default
-        settings.overlayCapturesMediaKeys = true
-        settings.overlayHotKey = KeyChord(keyCode: 2, modifiers: [.control, .option, .shift])
-        h.controller.apply(settings: settings, isPrimaryInstance: true)
-        dispatchCarbonTrigger(h.center)
-        #expect(h.presenter.shown.isEmpty)
-        #expect(!h.controller.sessionIsActive)
-        #expect(h.notices.value == ["需要輔助使用權限（見 Dock 設定）"])
-    }
-
     @Test("carbonChordOpensWithoutAccessibility")
     func carbonChordOpensWithoutAccessibility() {
         let h = makeHarness(trusted: false)
         defer { h.controller.shutdown() }
         var settings = DockSettings.default
-        settings.overlayCapturesMediaKeys = false
         settings.overlayHotKey = KeyChord(keyCode: 2, modifiers: [.control, .option, .shift])
         h.controller.apply(settings: settings, isPrimaryInstance: true)
         #expect(h.controller.triggerStatus == .registered(settings.overlayHotKey))
@@ -562,41 +539,6 @@ struct DockOverlayControllerTests {
         await Task.yield()
         try? await Task.sleep(for: .milliseconds(20))
         #expect(h.launched.value.first?.lastPathComponent == "A1.app")
-    }
-
-    @Test("mediaTapCreationFailureDoesNotOpenAndFlagsInputMonitoring")
-    func mediaTapCreationFailureDoesNotOpenAndFlagsInputMonitoring() {
-        let h = makeHarness(failTap: true)
-        defer { h.controller.shutdown() }
-        var settings = DockSettings.default
-        settings.overlayCapturesMediaKeys = true
-        h.controller.apply(settings: settings, isPrimaryInstance: true)
-        dispatchFnTrigger(h.fnTrigger)
-        #expect(h.presenter.shown.isEmpty)
-        #expect(!h.controller.sessionIsActive)
-        #expect(h.controller.tapCreationFailed)
-        #expect(h.controller.missingPermissions.contains(.inputMonitoring))
-        #expect(h.registrar.unregisteredRefs.count >= 13)
-        #expect(h.notices.value.contains(where: { $0.contains("輸入監控") }))
-    }
-
-    @Test("mediaTapCreationRetriesAfterPriorFailure")
-    func mediaTapCreationRetriesAfterPriorFailure() {
-        let h = makeHarness(failTap: true)
-        defer { h.controller.shutdown() }
-        var settings = DockSettings.default
-        settings.overlayCapturesMediaKeys = true
-        h.controller.apply(settings: settings, isPrimaryInstance: true)
-        dispatchFnTrigger(h.fnTrigger)
-        #expect(h.presenter.shown.isEmpty)
-        #expect(h.controller.tapCreationFailed)
-        // Permission arrives — next trigger must retry install and open.
-        h.tap.failInstall = false
-        dispatchFnTrigger(h.fnTrigger)
-        #expect(h.presenter.shown.count == 1)
-        #expect(h.presenter.isVisible)
-        #expect(!h.controller.tapCreationFailed)
-        #expect(h.controller.sessionIsActive)
     }
 
     @Test("formalFnMonitorSwallowsOnlyFnPlusTriggerKey")
@@ -879,7 +821,6 @@ struct DockOverlayControllerTests {
             presenter: presenter,
             clock: ManualOverlayClock(),
             permissions: permissions,
-            tapInstaller: FakeEventTapInstalling(),
             fnTriggerInstaller: carbon,
             entriesProvider: { (entries, 1) },
             perform: { _ in .launched },
@@ -932,8 +873,8 @@ struct DockOverlayControllerTests {
         #expect(h.controller.triggerStatus == .registered(DockOverlayHotKeyPolicy.defaultChord))
     }
 
-    @Test("digitKeyActivatesThirteenthEntry")
-    func digitKeyActivatesThirteenthEntry() async {
+    @Test("qwertyKeyActivatesThirteenthEntry")
+    func qwertyKeyActivatesThirteenthEntry() async {
         let entries = DockOverlayFixtures.manyEntries(15)
         let h = makeHarness(entries: entries)
         defer { h.controller.shutdown() }
@@ -941,15 +882,16 @@ struct DockOverlayControllerTests {
         dispatchFnTrigger(h.fnTrigger)
         #expect(h.controller.sessionIsActive)
 
-        let digitCalls = h.registrar.registerCalls.filter {
+        let thirteenth = DockOverlayKeyboardOrder.keys[12]
+        #expect(thirteenth.label == "e")
+        let keyCalls = h.registrar.registerCalls.filter {
             $0.signature == HotKeyCenter.dockOverlaySessionSignature
-                && DockOverlayKeyCodes.digitKeyCodes.contains($0.keyCode)
+                && $0.keyCode == thirteenth.keyCode
         }
-        // Omitting digitCount (default 0) must fail this — digits must be registered.
-        #expect(digitCalls.count >= 1)
-        #expect(digitCalls.contains { $0.keyCode == DockOverlayKeyCodes.digitKeyCodes[0] })
+        #expect(keyCalls.count == 1)
+        #expect(keyCalls[0].id == 13)
 
-        dispatchSession(h.center, id: DockOverlayKeySession.digitIDBase)
+        dispatchSession(h.center, id: 13)
         for _ in 0..<50 {
             if !h.activated.value.isEmpty || !h.launched.value.isEmpty { break }
             await Task.yield()

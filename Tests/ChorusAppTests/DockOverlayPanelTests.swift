@@ -26,14 +26,14 @@ struct DockOverlayPanelTests {
         #expect(panel?.isVisible != true)
     }
 
-    @Test("rendersFunctionKeyBadgesAndOverflowCount")
-    func rendersFunctionKeyBadgesAndOverflowCount() {
+    @Test("rendersQWERTYBadgesAndOverflowCount")
+    func rendersQWERTYBadgesAndOverflowCount() {
         let layout = DockOverlayLayout(
-            entries: DockOverlayFixtures.manyEntries(25),
+            entries: DockOverlayFixtures.manyEntries(40),
             snapshotVersion: 1
         )
-        #expect(layout.labeled.count == 22)
-        #expect(layout.overflowCount == 3)
+        #expect(layout.labeled.count == 36)
+        #expect(layout.overflowCount == 4)
         let sink = ChorusRenderProbeSink()
         let host = NSHostingView(
             rootView: ChorusRenderProbeHost(
@@ -44,11 +44,35 @@ struct DockOverlayPanelTests {
         host.frame = CGRect(origin: .zero, size: DockOverlayPanelPresenter.fixedContentSize)
         host.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        #expect(sink.tokens.contains(where: { $0.hasPrefix("dock-overlay-tile-F1:") }))
-        #expect(sink.tokens.contains("dock-overlay-overflow:3"))
-        for n in 1...12 {
-            #expect(sink.tokens.contains("dock-overlay-badge-F\(n)"))
-        }
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("dock-overlay-tile-K1:") }))
+        #expect(sink.tokens.contains(where: { $0.hasPrefix("dock-overlay-tile-Kq:") }))
+        #expect(sink.tokens.contains("dock-overlay-overflow:4"))
+        #expect(sink.tokens.contains("dock-overlay-badge-1"))
+        #expect(sink.tokens.contains("dock-overlay-badge-q"))
+        #expect(sink.tokens.contains("dock-overlay-badge-a"))
+        #expect(sink.tokens.contains("dock-overlay-badge-z"))
+        #expect(sink.tokens.contains("dock-overlay-badge-m"))
+    }
+
+    @Test("badgesFollowQWERTYOnFormalPanel")
+    func badgesFollowQWERTYOnFormalPanel() {
+        let presenter = DockOverlayPanelPresenter()
+        defer { presenter.hide() }
+        let sink = ChorusRenderProbeSink()
+        DockOverlayPanelTesting.probeSink = sink
+        defer { DockOverlayPanelTesting.probeSink = nil }
+        let layout = DockOverlayLayout(
+            entries: DockOverlayFixtures.manyEntries(40),
+            snapshotVersion: 1
+        )
+        presenter.show(layout)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        #expect(sink.tokens.contains("dock-overlay-badge-q"))
+        #expect(sink.tokens.contains("dock-overlay-badge-a"))
+        #expect(sink.tokens.contains("dock-overlay-badge-z"))
+        #expect(!sink.tokens.contains(where: { $0.hasPrefix("dock-overlay-badge-F") }))
+        // 37th has no badge
+        #expect(sink.tokens.contains("dock-overlay-overflow-badge-0:"))
     }
 
     @Test("panelSizeAndCenterIndependentOfFrontmostApp")
@@ -58,7 +82,7 @@ struct DockOverlayPanelTests {
         let screen = try #require(DockOverlayPanelPresenter.screenUnderCursor())
         let visible = screen.visibleFrame
 
-        for count in [3, 25] {
+        for count in [1, 22, 36, 40] {
             let layout = DockOverlayLayout(
                 entries: DockOverlayFixtures.manyEntries(count),
                 snapshotVersion: UInt64(count)
@@ -70,6 +94,7 @@ struct DockOverlayPanelTests {
             #expect(abs(panel.frame.height - DockOverlayPanelPresenter.fixedContentSize.height) < 1.0)
             #expect(abs(panel.frame.midX - visible.midX) < 1.5)
             #expect(abs(panel.frame.midY - visible.midY) < 1.5)
+            #expect(DockOverlayPanelPresenter.fixedContentSize == CGSize(width: 888, height: 520))
         }
     }
 }

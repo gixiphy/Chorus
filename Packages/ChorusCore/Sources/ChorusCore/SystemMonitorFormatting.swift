@@ -35,6 +35,69 @@ public enum SystemMonitorFormatting {
         return bytes(UInt64(value.rounded())) + "/s"
     }
 
+    // Speed tiers and two-row layout adapted from exelban/stats
+    // (Kit/helpers.swift Units.getReadableTuple, Kit/Widgets/Speed.swift drawTwoRows)
+    // https://github.com/exelban/stats @ c5051a9abd6d62ab4ab49a358bbbdb8a44136f38
+    // SPDX-License-Identifier: MIT — Copyright (c) 2019 Serhiy Mytrovtsiy
+    /// Menu-bar NET rate: B/s, integer KB, one-decimal MB under 100, integer MB at 100+,
+    /// one-decimal GB/TB. Rounding that reaches the next tier promotes the unit.
+    public static func menuBarRate(_ bytesPerSecond: Double) -> String {
+        guard bytesPerSecond.isFinite, bytesPerSecond >= 0 else { return "—" }
+        let value = bytesPerSecond
+
+        if value < 1_000 {
+            return String(format: "%.0f B/s", value.rounded())
+        }
+
+        let kb = value / 1_000
+        let kbRounded = kb.rounded()
+        if kbRounded >= 1_000 {
+            return formatMenuBarMegabytes(value / 1_000_000)
+        }
+        if value < 1_000_000 {
+            return String(format: "%.0f KB/s", kbRounded)
+        }
+
+        return formatMenuBarMegabytes(value / 1_000_000)
+    }
+
+    private static func formatMenuBarMegabytes(_ mb: Double) -> String {
+        if mb < 100 {
+            let rounded = (mb * 10).rounded() / 10
+            if rounded >= 100 {
+                return String(format: "%.0f MB/s", rounded.rounded())
+            }
+            if rounded >= 1_000 {
+                return formatMenuBarGigabytes(rounded / 1_000)
+            }
+            return String(format: "%.1f MB/s", rounded)
+        }
+        if mb < 1_000 {
+            let rounded = mb.rounded()
+            if rounded >= 1_000 {
+                return formatMenuBarGigabytes(rounded / 1_000)
+            }
+            return String(format: "%.0f MB/s", rounded)
+        }
+        return formatMenuBarGigabytes(mb / 1_000)
+    }
+
+    private static func formatMenuBarGigabytes(_ gb: Double) -> String {
+        if gb < 1_000 {
+            let rounded = (gb * 10).rounded() / 10
+            if rounded >= 1_000 {
+                return formatMenuBarTerabytes(rounded / 1_000)
+            }
+            return String(format: "%.1f GB/s", rounded)
+        }
+        return formatMenuBarTerabytes(gb / 1_000)
+    }
+
+    private static func formatMenuBarTerabytes(_ tb: Double) -> String {
+        let clamped = min(999.9, (tb * 10).rounded() / 10)
+        return String(format: "%.1f TB/s", clamped)
+    }
+
     public static func minutes(_ value: Int) -> String {
         guard value >= 0 else { return "—" }
         let hours = value / 60

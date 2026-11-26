@@ -135,6 +135,8 @@ targets:
           copyFiles:
             destination: wrapper
             subpath: Contents/Library/LaunchDaemons
+    resources:
+      - path: ThirdPartyNotices.md
     info:
       path: Chorus/Support/Info.plist
       properties:

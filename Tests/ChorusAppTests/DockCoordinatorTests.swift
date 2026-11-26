@@ -104,7 +104,6 @@ struct DockCoordinatorTests {
             center: center,
             registrar: registrar.asRegistering,
             presenter: presenter,
-            tapInstaller: FakeEventTapInstalling(),
             fnTriggerInstaller: FakeFnTriggerInstalling(),
             entriesProvider: { ([], 0) },
             perform: { _ in .failed },
