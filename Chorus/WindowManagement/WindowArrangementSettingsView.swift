@@ -37,7 +37,7 @@ struct WindowArrangementSettingsView: View {
                         }
                     }
                 }
-                Text("預設關閉。啟用後可用選單與 ⌃⌥ 快捷鍵排列前景視窗；拖曳吸附可另外開啟。")
+                Text("預設關閉。啟用後可從選單列圖示與 ⌃⌥ 快捷鍵排列前景視窗；拖曳吸附可另外開啟。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

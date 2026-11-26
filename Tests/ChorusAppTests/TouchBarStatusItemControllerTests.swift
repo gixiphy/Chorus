@@ -155,10 +155,12 @@ struct MenuBarExtrasInstallerTests {
         let monitorHost = RecordingStatusHosting(label: "monitor") { _ in }
         let touchBarHost = RecordingStatusHosting(label: "touchBar") { _ in }
         let clockHost = RecordingStatusHosting(label: "clock") { _ in }
+        let windowHost = RecordingStatusHosting(label: "windowArrangement") { _ in }
         let installer = MenuBarExtrasInstaller(
             monitorHosting: monitorHost,
             touchBarHosting: touchBarHost,
-            clockHosting: clockHost
+            clockHosting: clockHost,
+            windowArrangementHosting: windowHost
         )
         let suite = "test-extras-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -173,6 +175,11 @@ struct MenuBarExtrasInstallerTests {
         var settings = coordinator.settings
         settings.touchBarEnabled = true
         coordinator.applySettings(settings)
+        let name = "extras-order-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        // Window arrangement stays off — makeOrder records only the three creates.
         installer.install(
             store: store,
             preferences: preferences,
@@ -181,7 +188,9 @@ struct MenuBarExtrasInstallerTests {
             isPrimaryInstance: true,
             onOpenDockSettings: {},
             onRediscover: {},
-            clockPreferences: clockPreferences
+            clockPreferences: clockPreferences,
+            appState: state,
+            settings: state.settings
         )
         #expect(installer.makeOrder == ["monitor", "touchBar", "clock"])
     }

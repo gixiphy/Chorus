@@ -6,9 +6,19 @@ struct WindowArrangementMenuSection: View {
     @Environment(AppState.self) private var appState
     @State private var isExpanded: Bool
     @State private var hoverTask: Task<Void, Never>?
+    /// Dedicated status-item popover — no disclosure chrome; full panel content.
+    var showsAsStandalonePanel: Bool
+    /// Formal settings deep link (status-item path). `nil` keeps SettingsLink fallback.
+    var onOpenSettings: (() -> Void)?
 
-    init(startExpanded: Bool = false) {
-        _isExpanded = State(initialValue: startExpanded)
+    init(
+        startExpanded: Bool = false,
+        showsAsStandalonePanel: Bool = false,
+        onOpenSettings: (() -> Void)? = nil
+    ) {
+        _isExpanded = State(initialValue: startExpanded || showsAsStandalonePanel)
+        self.showsAsStandalonePanel = showsAsStandalonePanel
+        self.onOpenSettings = onOpenSettings
     }
 
     /// 所有排列操作共用四欄格線，未滿一列時仍保留相同欄寬。
@@ -33,99 +43,118 @@ struct WindowArrangementMenuSection: View {
     private var manager: WindowManager { appState.windowManager }
 
     var body: some View {
-        if appState.settings.windowArrangementEnabled {
-            RowDisclosure(isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let name = manager.targetAppName {
-                        Text("目標：\(name)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text(manager.statusMessage ?? String(localized: "沒有可排列的視窗"))
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
+        // Standalone status-item popover always paints (item exists only when enabled).
+        // Legacy disclosure path still gates on the preference.
+        Group {
+            if showsAsStandalonePanel {
+                VStack(alignment: .leading, spacing: 0) {
+                    Label("視窗排列", systemImage: "rectangle.split.3x1")
+                        .font(.headline)
+                        .padding(.bottom, 8)
+                        .accessibilityIdentifier("window-arrangement-panel-title")
+                    panelBody
+                }
+                .padding(12)
+                .frame(width: 300)
+                .accessibilityIdentifier("window-arrangement-panel")
+            } else if appState.settings.windowArrangementEnabled {
+                RowDisclosure(isExpanded: $isExpanded) {
+                    panelBody
+                        .padding(.top, 4)
+                } label: {
+                    Label("排列目前視窗", systemImage: "rectangle.split.3x1")
+                        .font(.callout)
+                }
+            }
+        }
+        .onAppear { manager.captureMenuTarget() }
+        .onDisappear {
+            hoverTask?.cancel()
+            hoverTask = nil
+            manager.hideArrangementPreview()
+        }
+    }
 
-                    let screens = ScreenTopology.capture(generation: 0).screens
+    private var panelBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let name = manager.targetAppName {
+                Text("目標：\(name)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(manager.statusMessage ?? String(localized: "沒有可排列的視窗"))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
 
-                    commandGrid(Self.quickActions, screenCount: screens.count)
+            let screens = ScreenTopology.capture(generation: 0).screens
 
-                    sectionHeader("移動與調整大小")
-                    commandGrid(Self.singleWindowCommands, screenCount: screens.count)
+            commandGrid(Self.quickActions, screenCount: screens.count)
 
-                    Divider()
-                    sectionHeader("填滿與排列")
-                    commandGrid(Self.arrangeRow, screenCount: screens.count)
-                    Text("目前視窗放主要位置，這台螢幕上其餘視窗依最近使用的順序填入。")
+            sectionHeader("移動與調整大小")
+            commandGrid(Self.singleWindowCommands, screenCount: screens.count)
+
+            Divider()
+            sectionHeader("填滿與排列")
+            commandGrid(Self.arrangeRow, screenCount: screens.count)
+            Text("目前視窗放主要位置，這台螢幕上其餘視窗依最近使用的順序填入。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let report = manager.lastReport, manager.targetAppName != nil {
+                Text(report.summaryText)
+                    .font(.caption2)
+                    .foregroundStyle(report.isComplete ? Color.secondary : Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(report.issueLines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let report = manager.lastReport, manager.targetAppName != nil {
-                        Text(report.summaryText)
-                            .font(.caption2)
-                            .foregroundStyle(report.isComplete ? Color.secondary : Color.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                        ForEach(Array(report.issueLines.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        if !report.retryable.isEmpty {
-                            Button(String(localized: "重試")) {
-                                manager.retryLastArrangement()
-                            }
-                            .buttonStyle(.borderless)
-                            .controlSize(.small)
-                            .font(.caption)
-                        }
-                    } else if let message = manager.statusMessage, manager.targetAppName != nil {
-                        Text(message)
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-
-                    if let screen = currentScreen() {
-                        Divider()
-                        Text(screen.supportsZoneTemplates
-                            ? WindowCommand.Group.advanced.title
-                            : String(localized: "直立螢幕"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        advancedSection(screen)
-                    }
-
-                    let destinations = screens.filter { $0.displayUUID != manager.targetDisplayUUID }
-                    if screens.count > 1, !destinations.isEmpty {
-                        Divider()
-                        ForEach(destinations, id: \.displayUUID) { screen in
-                            Button {
-                                manager.moveToDisplay(uuid: screen.displayUUID)
-                            } label: {
-                                Label("移到「\(screen.name)」", systemImage: "display")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.callout)
-                            .disabled(manager.targetAppName == nil)
-                        }
-                    }
-
-                    Divider()
-                    managementRow
+                        .lineLimit(1)
                 }
-                .padding(.top, 4)
-            } label: {
-                Label("排列目前視窗", systemImage: "rectangle.split.3x1")
+                if !report.retryable.isEmpty {
+                    Button(String(localized: "重試")) {
+                        manager.retryLastArrangement()
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .font(.caption)
+                }
+            } else if let message = manager.statusMessage, manager.targetAppName != nil {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+
+            if let screen = currentScreen() {
+                Divider()
+                Text(screen.supportsZoneTemplates
+                    ? WindowCommand.Group.advanced.title
+                    : String(localized: "直立螢幕"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                advancedSection(screen)
+            }
+
+            let destinations = screens.filter { $0.displayUUID != manager.targetDisplayUUID }
+            if screens.count > 1, !destinations.isEmpty {
+                Divider()
+                ForEach(destinations, id: \.displayUUID) { screen in
+                    Button {
+                        manager.moveToDisplay(uuid: screen.displayUUID)
+                    } label: {
+                        Label("移到「\(screen.name)」", systemImage: "display")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
                     .font(.callout)
+                    .disabled(manager.targetAppName == nil)
+                }
             }
-            .onAppear { manager.captureMenuTarget() }
-            .onDisappear {
-                hoverTask?.cancel()
-                hoverTask = nil
-                manager.hideArrangementPreview()
-            }
+
+            Divider()
+            managementRow
         }
     }
 
@@ -246,8 +275,15 @@ struct WindowArrangementMenuSection: View {
 
     private var managementRow: some View {
         HStack {
-            SettingsLink {
-                Text("視窗排列設定…")
+            if let onOpenSettings {
+                Button("視窗排列設定…") {
+                    onOpenSettings()
+                }
+                .accessibilityIdentifier("window-arrangement-open-settings")
+            } else {
+                SettingsLink {
+                    Text("視窗排列設定…")
+                }
             }
             Spacer()
             if let app = manager.menuApp {

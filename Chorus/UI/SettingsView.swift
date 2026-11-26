@@ -23,6 +23,7 @@ struct SettingsView: View {
             consumeGeneralSettingsRequest()
             consumeDateTimeSettingsRequest()
             consumeSystemMonitorSettingsRequest()
+            consumeWindowArrangementSettingsRequest()
         }
         .onChange(of: appState.openDockSettingsRequested) { _, requested in
             if requested { consumeDockSettingsRequest() }
@@ -35,6 +36,9 @@ struct SettingsView: View {
         }
         .onChange(of: appState.openSystemMonitorSettingsRequested) { _, requested in
             if requested { consumeSystemMonitorSettingsRequest() }
+        }
+        .onChange(of: appState.openWindowArrangementSettingsRequested) { _, requested in
+            if requested { consumeWindowArrangementSettingsRequest() }
         }
     }
 
@@ -60,6 +64,12 @@ struct SettingsView: View {
         guard appState.openSystemMonitorSettingsRequested else { return }
         appState.settingsSelectedTab = .systemMonitor
         appState.openSystemMonitorSettingsRequested = false
+    }
+
+    private func consumeWindowArrangementSettingsRequest() {
+        guard appState.openWindowArrangementSettingsRequested else { return }
+        appState.settingsSelectedTab = .windowArrangement
+        appState.openWindowArrangementSettingsRequested = false
     }
 }
 

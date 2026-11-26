@@ -57,6 +57,7 @@ final class AppState {
     let touchBarStatusItem: TouchBarStatusItemController
     let menuBarClockPreferences: MenuBarClockPreferences
     let menuBarClockStatusItem: MenuBarClockStatusItemController
+    let windowArrangementStatusItem: WindowArrangementStatusItemController
     let menuBarExtrasInstaller: MenuBarExtrasInstaller
     let systemSummaryResponder: SystemSummaryResponder
     let peerSystemSummaries: PeerSystemSummaryStore
@@ -73,6 +74,7 @@ final class AppState {
     var openGeneralSettingsRequested = false
     var openDateTimeSettingsRequested = false
     var openSystemMonitorSettingsRequested = false
+    var openWindowArrangementSettingsRequested = false
     /// Formal settings TabView selection — deep links write here before showSettingsWindow.
     var settingsSelectedTab: SettingsTab = .general
     /// Tab observed at the moment `presentSettingsWindow()` starts — write-after-present fails tests.
@@ -125,6 +127,13 @@ final class AppState {
     func openDateTimeSettings() {
         settingsSelectedTab = .dateTime
         openDateTimeSettingsRequested = true
+        presentSettingsWindow()
+    }
+
+    /// Open Settings and select 視窗排列 (dedicated status-item settings link).
+    func openWindowArrangementSettings() {
+        settingsSelectedTab = .windowArrangement
+        openWindowArrangementSettingsRequested = true
         presentSettingsWindow()
     }
 
@@ -409,6 +418,7 @@ final class AppState {
         touchBarStatusItem = extras.touchBarController
         menuBarClockPreferences = MenuBarClockPreferences(defaults: instance.defaults)
         menuBarClockStatusItem = extras.clockController
+        windowArrangementStatusItem = extras.windowArrangementController
         #if DEBUG
         if underTestHost {
             // Never present a real EventKit TCC sheet from the XCTest host.
@@ -571,7 +581,8 @@ final class AppState {
         }
         timeline.mark("cloudBackup.start")
 
-        // Menu-bar extras: monitor (2nd), Touch Bar (3rd), clock (4th). Chorus MenuBarExtra stays 1st.
+        // Menu-bar extras: monitor, Touch Bar, clock, window arrangement.
+        // Chorus MenuBarExtra stays 1st (no window-arrangement section there).
         menuBarExtrasInstaller.install(
             store: systemMonitor,
             preferences: systemMonitorPreferences,
@@ -603,6 +614,11 @@ final class AppState {
             clockPreferences: menuBarClockPreferences,
             onOpenGeneralSettings: { [weak self] in
                 self?.openDateTimeSettings()
+            },
+            appState: self,
+            settings: settings,
+            onOpenWindowArrangementSettings: { [weak self] in
+                self?.openWindowArrangementSettings()
             }
         )
         // Desktop widget (default off) — view-only NSPanel, no WidgetKit.

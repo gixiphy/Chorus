@@ -36,8 +36,8 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     displaySection
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    WindowArrangementMenuSection()
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // Window arrangement lives on its own status-item popover
+                    // (`WindowArrangementStatusItemController`) — not this menu.
                     audioSection
                         .frame(maxWidth: .infinity, alignment: .leading)
                     AlertVolumeRow()
