@@ -216,6 +216,8 @@ struct SystemMonitorPopoverHeightTests {
         )
 
         await StatusBarTestGate.acquire()
+        // Let prior status-item scenes finish disconnecting before creating a new one.
+        try? await Task.sleep(for: .milliseconds(50))
         let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         statusItem.attach(store: store, preferences: preferences)
         statusItem.preferencesChanged()

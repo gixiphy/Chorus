@@ -370,7 +370,11 @@ struct WindowArrangementStatusItemTests {
             }
             button.window?.orderFrontRegardless()
             NSApp.activate(ignoringOtherApps: true)
-            button.performClick(nil)
+            if attempt % 2 == 0 {
+                button.performClick(nil)
+            } else {
+                controller.performClickForTesting()
+            }
             for _ in 0..<50 {
                 if controller.popoverIsShownForTesting() {
                     shown = true

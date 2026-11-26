@@ -23,9 +23,10 @@ final class PowerSourceMonitor: PowerSourceObserving {
 
     @ObservationIgnored var onChange: (() -> Void)?
 
-    @ObservationIgnored private var powerLoopSource: CFRunLoopSource?
+    /// Cleared in `stop` / `deinit`; nonisolated so deinit can remove the source.
+    nonisolated(unsafe) private var powerLoopSource: CFRunLoopSource?
     /// Weak bridge so IOPS callbacks never retain or UAF a freed monitor.
-    nonisolated(unsafe) private let powerBridge = PowerSourceBridge()
+    private let powerBridge = PowerSourceBridge()
     @ObservationIgnored private var thermalObserver: NSObjectProtocol?
     @ObservationIgnored private var running = false
     @ObservationIgnored private let readSnapshot: () -> PowerSnapshot

@@ -58,8 +58,8 @@ struct ChorusPanelChromeTests {
     private func fillNSColor(appearance: NSAppearance) -> NSColor {
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return dark
-            ? NSColor(calibratedWhite: 0.13, alpha: 0.96)
-            : NSColor(calibratedWhite: 0.98, alpha: 0.96)
+            ? NSColor(calibratedWhite: 0.13, alpha: 1)
+            : NSColor(calibratedWhite: 0.98, alpha: 1)
     }
 
     private func secondaryNSColor(appearance: NSAppearance) -> NSColor {
