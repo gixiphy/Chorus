@@ -361,7 +361,7 @@ struct MenuBarClockStatusItemControllerTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(
+        try #require(
             AccessibilityRenderProbe.containsIdentifier(
                 "menubar-clock-month-icon-preview",
                 in: host
@@ -390,22 +390,22 @@ struct MenuBarClockStatusItemControllerTests {
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
-            #expect(state.menuBarClockPreferences.settings.monthIconStyle == style)
+            try #require(state.menuBarClockPreferences.settings.monthIconStyle == style)
             controller.preferencesChanged()
             let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
-            var shown: NSButton?
+            var matched: NSImage?
             for _ in 0..<80 {
-                shown = controller.statusItemButtonForTesting()
-                if let image = shown?.image, MenuBarMonthIconBitmap.equals(image, expected) {
+                if let image = controller.statusItemButtonForTesting()?.image,
+                   MenuBarMonthIconBitmap.equals(image, expected)
+                {
+                    matched = image
                     break
                 }
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
-            let button = try #require(shown)
-            let image = try #require(button.image)
-            #expect(MenuBarMonthIconBitmap.equals(image, expected))
-            #expect(image.isTemplate == (style != .calendarPage))
+            let image = try #require(matched)
+            try #require(image.isTemplate == (style != .calendarPage))
             images[style] = image
         }
         // Each style already matched its renderer expected on the formal button.

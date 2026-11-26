@@ -565,8 +565,10 @@ private struct MenuBarClockMonthIconPreview: View {
         let icon = settings.showMonthIcon
             ? MenuBarMonthIconRenderer.image(month: month, style: settings.monthIconStyle)
             : nil
-        // Identifier must sit on a real AX element — `Group` often drops it.
         VStack(alignment: .leading, spacing: 0) {
+            // AppKit anchor — SwiftUI Group/Label identifiers are not reliable in AX.
+            MenuBarClockMonthIconPreviewAXAnchor()
+                .frame(width: 1, height: 1)
             if settings.layout == .twoLine {
                 let lines = MenuBarClockFormat.renderTwoLine(
                     Date(),
@@ -583,8 +585,20 @@ private struct MenuBarClockMonthIconPreview: View {
                 MenuBarClockLabelView(icon: icon, top: title, bottom: "")
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("menubar-clock-month-icon-preview")
+    }
+}
+
+private struct MenuBarClockMonthIconPreviewAXAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        view.setAccessibilityElement(true)
+        view.setAccessibilityIdentifier("menubar-clock-month-icon-preview")
+        view.setAccessibilityLabel("月份圖示預覽")
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        nsView.setAccessibilityIdentifier("menubar-clock-month-icon-preview")
     }
 }
 
