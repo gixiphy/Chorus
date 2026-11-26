@@ -90,6 +90,7 @@ final class SettingsStore {
         static let uiTranslationLanguage = "chorus.ui.translationLanguage"
         static let builtinLanguage = "chorus.ui.builtinLanguage"
         static let windowArrangementEnabled = "chorus.windowArrangement.enabled"
+        static let windowArrangementStatusItemVisible = "chorus.windowArrangement.statusItemVisible"
         static let windowArrangementGap = "chorus.windowArrangement.gap"
         static let windowArrangementDragEnabled = "chorus.windowArrangement.dragEnabled"
         static let windowArrangementExcludedBundleIDs = "chorus.windowArrangement.excludedBundleIDs"
@@ -248,6 +249,16 @@ final class SettingsStore {
     /// 視窗排列總開關（預設關；需輔助使用權限）。
     var windowArrangementEnabled: Bool {
         didSet { defaults.set(windowArrangementEnabled, forKey: Key.windowArrangementEnabled) }
+    }
+
+    /// 是否在選單列顯示視窗排列圖示（預設顯示）。
+    var windowArrangementStatusItemVisible: Bool {
+        didSet {
+            defaults.set(
+                windowArrangementStatusItemVisible,
+                forKey: Key.windowArrangementStatusItemVisible
+            )
+        }
     }
 
     /// 版型間距（pt），預設 8，允許 0–24。
@@ -741,6 +752,8 @@ final class SettingsStore {
         showHeadsetBatteryInMenuBar =
             defaults.object(forKey: Key.showHeadsetBatteryInMenuBar) as? Bool ?? true
         windowArrangementEnabled = defaults.bool(forKey: Key.windowArrangementEnabled)
+        windowArrangementStatusItemVisible =
+            defaults.object(forKey: Key.windowArrangementStatusItemVisible) as? Bool ?? true
         if defaults.object(forKey: Key.windowArrangementGap) != nil {
             windowArrangementGap = min(24, max(0, defaults.double(forKey: Key.windowArrangementGap)))
         } else {

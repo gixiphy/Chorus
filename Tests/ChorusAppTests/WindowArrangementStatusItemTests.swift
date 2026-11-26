@@ -240,4 +240,312 @@ struct WindowArrangementStatusItemTests {
         #expect(controller.statusItemButtonForTesting() == nil)
         #expect(installer.recordingWindowArrangementHosting == nil)
     }
+
+    @Test("defaultVisible")
+    func defaultVisible() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+
+        let installer = MenuBarExtrasInstaller(sharedSystemBar: true)
+        let name = "win-arr-default-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        let suite = "win-arr-default-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(defaults.object(forKey: "chorus.windowArrangement.statusItemVisible") == nil)
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.windowArrangementStatusItemVisible == true)
+        settings.windowArrangementEnabled = true
+
+        let controller = installer.windowArrangementController
+        controller.attach(appState: state, settings: settings)
+        defer {
+            settings.windowArrangementEnabled = false
+            controller.preferencesChanged()
+        }
+        controller.preferencesChanged()
+        var button: NSButton?
+        for _ in 0..<80 {
+            button = controller.statusItemButtonForTesting()
+            if button?.window != nil, button?.image != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let shown = try #require(button)
+        #expect(shown.window != nil)
+        #expect(shown.image != nil)
+    }
+
+    @Test("toggleOffRemovesItemAndOnRestores")
+    func toggleOffRemovesItemAndOnRestores() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+
+        let installer = MenuBarExtrasInstaller(sharedSystemBar: true)
+        let name = "win-arr-toggle-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        let suite = "win-arr-toggle-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.windowArrangementEnabled = true
+        settings.windowArrangementStatusItemVisible = true
+        state.settings.windowArrangementEnabled = true
+        state.settings.windowArrangementStatusItemVisible = true
+
+        let controller = installer.windowArrangementController
+        controller.attach(appState: state, settings: settings)
+        defer {
+            settings.windowArrangementEnabled = false
+            controller.preferencesChanged()
+        }
+        controller.preferencesChanged()
+        for _ in 0..<80 {
+            if controller.statusItemButtonForTesting()?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(controller.statusHandleForTesting != nil)
+
+        let host = NSHostingView(
+            rootView: WindowArrangementSettingsView().environment(state)
+        )
+        // Drive formal settings store used by the Binding.
+        state.settings.windowArrangementEnabled = true
+        state.settings.windowArrangementStatusItemVisible = true
+        // Re-bind controller to AppState's settings so the Toggle writes the same store.
+        state.windowArrangementStatusItem.attach(
+            appState: state,
+            settings: state.settings
+        )
+        state.settings.windowArrangementEnabled = true
+        state.settings.windowArrangementStatusItemVisible = true
+        state.windowArrangementStatusItem.preferencesChanged()
+
+        let window = AccessibilityRenderProbe.attachToWindow(
+            host,
+            size: CGSize(width: 560, height: 800)
+        )
+        defer { window.close() }
+        for _ in 0..<80 {
+            host.layoutSubtreeIfNeeded()
+            if AccessibilityRenderProbe.visibleButton(
+                forIdentifier: "window-arrangement-status-item-toggle",
+                in: host
+            ) != nil
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "window-arrangement-status-item-toggle",
+                in: host
+            )
+        )
+        for _ in 0..<80 {
+            if state.windowArrangementStatusItem.statusHandleForTesting == nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(state.windowArrangementStatusItem.statusHandleForTesting == nil)
+        #expect(state.windowArrangementStatusItem.statusItemButtonForTesting() == nil)
+        #expect(state.settings.windowArrangementStatusItemVisible == false)
+
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "window-arrangement-status-item-toggle",
+                in: host
+            )
+        )
+        var restored: NSButton?
+        for _ in 0..<80 {
+            restored = state.windowArrangementStatusItem.statusItemButtonForTesting()
+            if restored?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let button = try #require(restored)
+        #expect(button.target === state.windowArrangementStatusItem)
+        #expect(
+            button.action == #selector(WindowArrangementStatusItemController.togglePopover)
+        )
+        button.window?.orderFrontRegardless()
+        button.performClick(nil)
+        var shown = false
+        for _ in 0..<40 {
+            if state.windowArrangementStatusItem.popoverIsShownForTesting() {
+                shown = true
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(shown)
+    }
+
+    @Test("persistsAcrossRelaunch")
+    func persistsAcrossRelaunch() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+
+        let suite = "win-arr-persist-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        do {
+            let settings = SettingsStore(defaults: defaults)
+            settings.windowArrangementEnabled = true
+            settings.windowArrangementStatusItemVisible = false
+            let installer = MenuBarExtrasInstaller(sharedSystemBar: true)
+            let name = "win-arr-persist-a-\(UUID().uuidString)"
+            let state = AppState(
+                instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+            )
+            let controller = installer.windowArrangementController
+            controller.attach(appState: state, settings: settings)
+            controller.preferencesChanged()
+            #expect(controller.statusHandleForTesting == nil)
+            settings.windowArrangementEnabled = false
+            controller.preferencesChanged()
+        }
+
+        do {
+            let settings = SettingsStore(defaults: defaults)
+            #expect(settings.windowArrangementStatusItemVisible == false)
+            let installer = MenuBarExtrasInstaller(sharedSystemBar: true)
+            let name = "win-arr-persist-b-\(UUID().uuidString)"
+            let state = AppState(
+                instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+            )
+            let controller = installer.windowArrangementController
+            controller.attach(appState: state, settings: settings)
+            settings.windowArrangementEnabled = true
+            controller.preferencesChanged()
+            #expect(controller.statusHandleForTesting == nil)
+
+            settings.windowArrangementStatusItemVisible = true
+            controller.preferencesChanged()
+            for _ in 0..<80 {
+                if controller.statusItemButtonForTesting()?.window != nil { break }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(controller.statusItemButtonForTesting()?.window != nil)
+            settings.windowArrangementEnabled = false
+            controller.preferencesChanged()
+        }
+    }
+
+    @Test("otherStatusItemsUnaffected")
+    func otherStatusItemsUnaffected() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+
+        let name = "win-arr-others-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.settings.windowArrangementEnabled = true
+        state.settings.windowArrangementStatusItemVisible = true
+        state.menuBarClockPreferences.settings.enabled = true
+        state.systemMonitorPreferences.enabled = true
+        state.windowArrangementStatusItem.preferencesChanged()
+        state.menuBarClockStatusItem.preferencesChanged()
+        state.systemMonitorStatusItem.preferencesChanged()
+
+        for _ in 0..<40 {
+            if state.windowArrangementStatusItem.statusHandleForTesting != nil,
+               state.menuBarClockStatusItem.statusHandleForTesting != nil,
+               state.systemMonitorStatusItem.statusHandleForTesting != nil
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let clockBefore = state.menuBarClockStatusItem.statusHandleForTesting
+        let monitorBefore = state.systemMonitorStatusItem.statusHandleForTesting
+        #expect(clockBefore != nil)
+        #expect(monitorBefore != nil)
+
+        state.settings.windowArrangementStatusItemVisible = false
+        state.windowArrangementStatusItem.preferencesChanged()
+        for _ in 0..<40 {
+            if state.windowArrangementStatusItem.statusHandleForTesting == nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(state.windowArrangementStatusItem.statusHandleForTesting == nil)
+        #expect(state.menuBarClockStatusItem.statusHandleForTesting === clockBefore)
+        #expect(state.systemMonitorStatusItem.statusHandleForTesting === monitorBefore)
+
+        state.settings.windowArrangementEnabled = false
+        state.windowArrangementStatusItem.preferencesChanged()
+        state.menuBarClockPreferences.settings.enabled = false
+        state.menuBarClockStatusItem.preferencesChanged()
+        state.systemMonitorPreferences.enabled = false
+        state.systemMonitorStatusItem.preferencesChanged()
+    }
+
+    @Test("arrangementStillWorksWhenHidden")
+    func arrangementStillWorksWhenHidden() {
+        let suite = "win-arr-hidden-arrange-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.windowArrangementEnabled = true
+        settings.windowArrangementStatusItemVisible = false
+
+        let ref = WindowRef(
+            token: "w1",
+            pid: 101,
+            bundleID: "com.example.w1",
+            appName: "Safari"
+        )
+        let fake = FakeWindowBackend(
+            windows: [
+                "w1": .init(
+                    ref: ref,
+                    frame: LayoutRect(x: 100, y: 100, width: 700, height: 600)
+                ),
+            ],
+            focusedToken: "w1",
+            zOrder: []
+        )
+        let visible = LayoutRect(x: 0, y: 0, width: 1_600, height: 900)
+        let manager = WindowManager(
+            settings: settings,
+            worker: fake,
+            captureTopology: { generation in
+                ScreenTopology(
+                    generation: generation,
+                    screens: [
+                        .init(
+                            displayUUID: "A",
+                            displayID: 1,
+                            name: "Main",
+                            frame: visible,
+                            visibleFrame: visible,
+                            isLandscape: true
+                        ),
+                    ],
+                    primaryHeight: 900
+                )
+            }
+        )
+        manager.arrange(.leftHalf, source: .shortcut)
+        #expect(manager.lastReport != nil)
+        #expect(settings.windowArrangementStatusItemVisible == false)
+        #expect(settings.windowArrangementEnabled == true)
+        #expect(!fake.setFrameLog.isEmpty)
+    }
 }

@@ -17,6 +17,30 @@ struct WindowArrangementSettingsView: View {
                         appState.windowManager.updateActivation(promptIfNeeded: enabled)
                     }
                 ))
+                Toggle(
+                    "在選單列顯示視窗排列圖示",
+                    isOn: Binding(
+                        get: { appState.settings.windowArrangementStatusItemVisible },
+                        set: { visible in
+                            appState.settings.windowArrangementStatusItemVisible = visible
+                            appState.windowArrangementStatusItem.preferencesChanged()
+                        }
+                    )
+                )
+                .accessibilityIdentifier("window-arrangement-status-item-toggle")
+                .accessibilityValue(
+                    appState.settings.windowArrangementStatusItemVisible ? "on" : "off"
+                )
+                .chorusEnabledStateProbe(
+                    "window-arrangement-status-item-toggle:\(appState.settings.windowArrangementStatusItemVisible ? "on" : "off")"
+                )
+                .disabled(!appState.settings.windowArrangementEnabled)
+                .id(
+                    "window-arrangement-status-item-\(appState.settings.windowArrangementStatusItemVisible)-\(appState.settings.windowArrangementEnabled)"
+                )
+                Text("關閉後選單列不顯示這個圖示；排列仍可用 ⌃⌥ 快捷鍵與拖曳吸附。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 if appState.settings.windowArrangementEnabled {
                     if appState.windowManager.lastTrusted {
                         Label("輔助使用權限已授予", systemImage: "checkmark.circle")
@@ -37,7 +61,11 @@ struct WindowArrangementSettingsView: View {
                         }
                     }
                 }
-                Text("預設關閉。啟用後可從選單列圖示與 ⌃⌥ 快捷鍵排列前景視窗；拖曳吸附可另外開啟。")
+                Text(
+                    appState.settings.windowArrangementStatusItemVisible
+                        ? "預設關閉。啟用後可從選單列圖示與 ⌃⌥ 快捷鍵排列前景視窗；拖曳吸附可另外開啟。"
+                        : "預設關閉。啟用後可用 ⌃⌥ 快捷鍵與拖曳吸附排列前景視窗（選單列圖示已關閉）。"
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

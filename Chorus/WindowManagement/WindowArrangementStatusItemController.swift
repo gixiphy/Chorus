@@ -74,6 +74,7 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
         isObserving = true
         withObservationTracking {
             _ = settings.windowArrangementEnabled
+            _ = settings.windowArrangementStatusItemVisible
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.isObserving else { return }
@@ -85,12 +86,17 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
 
     private func reevaluate() {
         guard let settings else { return }
-        if settings.windowArrangementEnabled {
+        let shouldShow = settings.windowArrangementEnabled
+            && settings.windowArrangementStatusItemVisible
+        if shouldShow {
             if handle == nil {
                 let created = hosting.make()
                 created.autosaveName = Self.autosaveName
                 handle = created
                 configureButton(created)
+            }
+            if let real = handle as? NSStatusItemHandle, !real.item.isVisible {
+                real.item.isVisible = true
             }
             refreshButtonAppearance()
         } else {
