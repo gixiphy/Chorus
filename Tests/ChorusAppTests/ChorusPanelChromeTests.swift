@@ -1,4 +1,5 @@
 import AppKit
+import ChorusCore
 import SwiftUI
 import Testing
 @testable import Chorus
@@ -33,11 +34,11 @@ struct ChorusPanelChromeTests {
     @Test("formalMenuSurfaceUsesOpaqueTokenFill")
     @MainActor
     func formalMenuSurfaceUsesOpaqueTokenFill() async throws {
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
-            let appearance = NSAppearance(named: name)!
-            let name = "chrome-menu-\(UUID().uuidString)"
+        for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = NSAppearance(named: appearanceName)!
+            let instance = "chrome-menu-\(UUID().uuidString)"
             let state = AppState(
-                instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+                instance: InstanceConfig(arguments: ["/Chorus", "--instance", instance, "--fake-taps"])
             )
             let host = NSHostingView(rootView: MenuBarView().environment(state))
             host.appearance = appearance
@@ -72,14 +73,14 @@ struct ChorusPanelChromeTests {
             // must drop below the opaque floor even when fillNSColor helper stays 1.
             let color = bitmap.colorAt(x: 4, y: 4)?.usingColorSpace(.deviceRGB)
             let alpha = color?.alphaComponent ?? 0
-            #expect(alpha >= 0.99, "\(name) formal MenuBarView surface alpha \(alpha)")
+            #expect(alpha >= 0.99, "\(appearanceName) formal MenuBarView surface alpha \(alpha)")
 
             // Sample a secondary caption against the rendered fill; blending
             // secondaryText with 98% fill must fail AA on the formal surface.
             let fill = color ?? ChorusPanelChrome.fillNSColor(for: appearance)
             let secondary = ChorusPanelChrome.secondaryTextNSColor(for: appearance)
             let ratio = contrastRatio(text: secondary, background: fill)
-            #expect(ratio + 0.01 >= 4.5, "\(name) formal secondary contrast \(ratio)")
+            #expect(ratio + 0.01 >= 4.5, "\(appearanceName) formal secondary contrast \(ratio)")
         }
     }
 
