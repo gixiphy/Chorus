@@ -283,49 +283,31 @@ struct WindowArrangementStatusItemTests {
         await StatusBarTestGate.acquire()
         defer { StatusBarTestGate.release() }
 
-        let installer = MenuBarExtrasInstaller(sharedSystemBar: true)
         let name = "win-arr-toggle-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
-        let suite = "win-arr-toggle-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = SettingsStore(defaults: defaults)
-        settings.windowArrangementEnabled = true
-        settings.windowArrangementStatusItemVisible = true
+        // AppState under test uses NSStatusBarHosting for window arrangement.
+        let controller = state.windowArrangementStatusItem
+        #expect(state.menuBarExtrasInstaller.recordingWindowArrangementHosting == nil)
+
         state.settings.windowArrangementEnabled = true
         state.settings.windowArrangementStatusItemVisible = true
-
-        let controller = installer.windowArrangementController
-        controller.attach(appState: state, settings: settings)
+        controller.preferencesChanged()
         defer {
-            settings.windowArrangementEnabled = false
+            state.settings.windowArrangementEnabled = false
             controller.preferencesChanged()
         }
-        controller.preferencesChanged()
         for _ in 0..<80 {
             if controller.statusItemButtonForTesting()?.window != nil { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(controller.statusHandleForTesting != nil)
+        #expect(controller.statusHandleForTesting as? NSStatusItemHandle != nil)
 
         let host = NSHostingView(
             rootView: WindowArrangementSettingsView().environment(state)
         )
-        // Drive formal settings store used by the Binding.
-        state.settings.windowArrangementEnabled = true
-        state.settings.windowArrangementStatusItemVisible = true
-        // Re-bind controller to AppState's settings so the Toggle writes the same store.
-        state.windowArrangementStatusItem.attach(
-            appState: state,
-            settings: state.settings
-        )
-        state.settings.windowArrangementEnabled = true
-        state.settings.windowArrangementStatusItemVisible = true
-        state.windowArrangementStatusItem.preferencesChanged()
-
         let window = AccessibilityRenderProbe.attachToWindow(
             host,
             size: CGSize(width: 560, height: 800)
@@ -351,13 +333,13 @@ struct WindowArrangementStatusItemTests {
             )
         )
         for _ in 0..<80 {
-            if state.windowArrangementStatusItem.statusHandleForTesting == nil { break }
+            if controller.statusHandleForTesting == nil { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
             host.layoutSubtreeIfNeeded()
         }
-        #expect(state.windowArrangementStatusItem.statusHandleForTesting == nil)
-        #expect(state.windowArrangementStatusItem.statusItemButtonForTesting() == nil)
+        #expect(controller.statusHandleForTesting == nil)
+        #expect(controller.statusItemButtonForTesting() == nil)
         #expect(state.settings.windowArrangementStatusItemVisible == false)
 
         #expect(
@@ -368,13 +350,13 @@ struct WindowArrangementStatusItemTests {
         )
         var restored: NSButton?
         for _ in 0..<80 {
-            restored = state.windowArrangementStatusItem.statusItemButtonForTesting()
+            restored = controller.statusItemButtonForTesting()
             if restored?.window != nil { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
         let button = try #require(restored)
-        #expect(button.target === state.windowArrangementStatusItem)
+        #expect(button.target === controller)
         #expect(
             button.action == #selector(WindowArrangementStatusItemController.togglePopover)
         )
@@ -382,7 +364,7 @@ struct WindowArrangementStatusItemTests {
         button.performClick(nil)
         var shown = false
         for _ in 0..<40 {
-            if state.windowArrangementStatusItem.popoverIsShownForTesting() {
+            if controller.popoverIsShownForTesting() {
                 shown = true
                 break
             }

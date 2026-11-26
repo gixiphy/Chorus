@@ -26,7 +26,7 @@ struct MenuBarClockLabelView: View {
             .multilineTextAlignment(.center)
         }
         .frame(maxHeight: 22)
-        .accessibilityElement(children: .combine)
+        // Keep child ids (month icon + lines) visible for AX probes.
         .accessibilityIdentifier("menubar-clock-two-line")
     }
 }

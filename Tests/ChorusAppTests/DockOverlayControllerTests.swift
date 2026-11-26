@@ -1071,7 +1071,7 @@ struct DockOverlayControllerTests {
     }
 
     @Test("chordHeldVariantsAndModifiers")
-    func chordHeldVariantsAndModifiers() {
+    func chordHeldVariantsAndModifiers() async {
         let h = makeCarbonHoldHarness()
         defer {
             h.controller.shutdown()
@@ -1092,10 +1092,27 @@ struct DockOverlayControllerTests {
                 )
             )
         }
+        for _ in 0..<40 where h.performed.value.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect(h.performed.value.count == 1)
+
+        // Clear swallow + hold before re-opening session keys.
+        _ = h.carbon.processThroughFormalTapCallbackForTesting(
+            type: .keyUp,
+            keyCode: Int64(q.keyCode),
+            flags: fnControlFlags
+        )
+        _ = h.carbon.processThroughFormalTapCallbackForTesting(
+            type: .flagsChanged,
+            keyCode: 63,
+            flags: []
+        )
 
         // Re-open for modifier pass-through checks.
         openOverlayViaHold(h.carbon)
+        #expect(h.carbon.sessionKeysActive)
         let before = h.performed.value.count
         for extra in [CGEventFlags.maskCommand, .maskAlternate, .maskShift] {
             let flags = CGEventFlags(rawValue: fnControlFlags.rawValue | extra.rawValue)

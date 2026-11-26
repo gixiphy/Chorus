@@ -17,19 +17,15 @@ struct WindowArrangementSettingsView: View {
                         appState.windowManager.updateActivation(promptIfNeeded: enabled)
                     }
                 ))
-                Toggle(
-                    "在選單列顯示視窗排列圖示",
+                WindowArrangementStatusItemToggle(
                     isOn: Binding(
                         get: { appState.settings.windowArrangementStatusItemVisible },
                         set: { visible in
                             appState.settings.windowArrangementStatusItemVisible = visible
                             appState.windowArrangementStatusItem.preferencesChanged()
                         }
-                    )
-                )
-                .accessibilityIdentifier("window-arrangement-status-item-toggle")
-                .accessibilityValue(
-                    appState.settings.windowArrangementStatusItemVisible ? "on" : "off"
+                    ),
+                    isEnabled: appState.settings.windowArrangementEnabled
                 )
                 .chorusEnabledStateProbe(
                     "window-arrangement-status-item-toggle:\(appState.settings.windowArrangementStatusItemVisible ? "on" : "off")"
@@ -203,4 +199,45 @@ struct WindowArrangementSettingsView: View {
         return String(format: "%@（%.0f×%.0f）", screen.name, screen.frame.width, screen.frame.height)
     }
 
+}
+
+/// Formal status-item checkbox — clicks write through the Binding setter.
+private struct WindowArrangementStatusItemToggle: NSViewRepresentable {
+    var isOn: Binding<Bool>
+    var isEnabled: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(isOn: isOn) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            checkboxWithTitle: "在選單列顯示視窗排列圖示",
+            target: context.coordinator,
+            action: #selector(Coordinator.toggled(_:))
+        )
+        button.state = isOn.wrappedValue ? .on : .off
+        button.isEnabled = isEnabled
+        button.setAccessibilityIdentifier("window-arrangement-status-item-toggle")
+        button.setAccessibilityValue(isOn.wrappedValue ? "on" : "off")
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.isOn = isOn
+        let desired: NSControl.StateValue = isOn.wrappedValue ? .on : .off
+        if nsView.state != desired {
+            nsView.state = desired
+        }
+        nsView.isEnabled = isEnabled
+        nsView.setAccessibilityIdentifier("window-arrangement-status-item-toggle")
+        nsView.setAccessibilityValue(isOn.wrappedValue ? "on" : "off")
+    }
+
+    final class Coordinator: NSObject {
+        var isOn: Binding<Bool>
+        init(isOn: Binding<Bool>) { self.isOn = isOn }
+
+        @objc func toggled(_ sender: NSButton) {
+            isOn.wrappedValue = sender.state == .on
+        }
+    }
 }

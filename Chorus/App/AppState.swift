@@ -403,7 +403,12 @@ final class AppState {
         let extras: MenuBarExtrasInstaller
         #if DEBUG
         if underTestHost {
-            extras = MenuBarExtrasInstaller()
+            // Recording hosts for monitor/clock/Touch Bar (offline Toggle locks).
+            // Window arrangement uses a real NSStatusBarHosting so §O visibility
+            // tests can assert button create/remove on the formal system bar.
+            extras = MenuBarExtrasInstaller(
+                windowArrangementHosting: NSStatusBarHosting()
+            )
         } else {
             extras = MenuBarExtrasInstaller(sharedSystemBar: true)
         }

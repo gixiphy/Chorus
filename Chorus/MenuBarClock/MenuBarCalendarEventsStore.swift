@@ -85,17 +85,21 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
     }
 
     static func makeEvent(from event: EKEvent) -> MenuBarUpcomingEvent {
-        MenuBarUpcomingEvent(
+        let calendar = event.calendar
+        // `EKCalendar.source` is an IUO that can trap when access is denied or
+        // the calendar was never saved into a store.
+        let sourceTitle = (calendar?.value(forKey: "source") as? EKSource)?.title
+        return MenuBarUpcomingEvent(
             id: event.eventIdentifier ?? UUID().uuidString,
             title: event.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
                 ?? String(localized: "（無標題）"),
             start: event.startDate,
             end: event.endDate,
             isAllDay: event.isAllDay,
-            calendarTitle: event.calendar?.title ?? "",
-            calendarIdentifier: event.calendar?.calendarIdentifier ?? "",
-            calendarSourceTitle: event.calendar?.source.title,
-            isBirthdayCalendar: event.calendar?.type == .birthday
+            calendarTitle: calendar?.title ?? "",
+            calendarIdentifier: calendar?.calendarIdentifier ?? "",
+            calendarSourceTitle: sourceTitle,
+            isBirthdayCalendar: calendar?.type == .birthday
         )
     }
 

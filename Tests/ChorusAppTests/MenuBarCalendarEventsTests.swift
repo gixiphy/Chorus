@@ -446,9 +446,27 @@ struct MenuBarCalendarEventsTests {
         defer { window.close() }
         content.layoutSubtreeIfNeeded()
 
-        let texts = AccessibilityRenderProbe.texts(in: content)
-        #expect(texts.allSatisfy { !$0.contains("@") })
-        let cindyCount = texts.filter { $0.contains("Cindy Yan的生日") }.count
+        // Count title NSTextFields only — AX label+value would double-count one row.
+        let titleValues = [
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "menubar-calendar-upcoming-row-b-birth",
+                in: content
+            ),
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "menubar-calendar-upcoming-row-b-email",
+                in: content
+            ),
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "menubar-calendar-upcoming-row-c1",
+                in: content
+            ),
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "menubar-calendar-upcoming-row-c2",
+                in: content
+            ),
+        ].compactMap { $0 }
+        #expect(titleValues.allSatisfy { !$0.contains("@") })
+        let cindyCount = titleValues.filter { $0.contains("Cindy Yan的生日") }.count
         #expect(cindyCount == 1)
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-day-2026-11-29",

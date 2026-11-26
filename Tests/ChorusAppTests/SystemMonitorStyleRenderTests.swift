@@ -710,7 +710,23 @@ struct SystemMonitorStyleRenderTests {
         }
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
-        content.layoutSubtreeIfNeeded()
+        let fixture = SystemMonitorSnapshot(
+            cpu: 22,
+            gpu: .percent(9),
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 8_000_000_000,
+                compressedBytes: 1_000_000_000,
+                swapUsedBytes: 0,
+                cachedBytes: 2_000_000_000
+            )
+        )
+        for _ in 0..<40 {
+            store.replaceSnapshotForTesting(fixture)
+            content.layoutSubtreeIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
 
         let expected: [(String, String)] = [
             ("monitor-headline-cpu", SystemMonitorFormatting.percent(22)),
@@ -797,12 +813,19 @@ struct SystemMonitorStyleRenderTests {
         }
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
-        content.layoutSubtreeIfNeeded()
+        for _ in 0..<40 {
+            content.layoutSubtreeIfNeeded()
+            if content.bounds.width > 10, content.bounds.height > 10 { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(content.bounds.width > 10)
+        #expect(content.bounds.height > 10)
 
-        let bitmap = NSBitmapImageRep(
+        let bitmap = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil,
-            pixelsWide: Int(content.bounds.width * 2),
-            pixelsHigh: Int(content.bounds.height * 2),
+            pixelsWide: max(1, Int(content.bounds.width * 2)),
+            pixelsHigh: max(1, Int(content.bounds.height * 2)),
             bitsPerSample: 8,
             samplesPerPixel: 4,
             hasAlpha: true,
@@ -810,7 +833,7 @@ struct SystemMonitorStyleRenderTests {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        )!
+        ))
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         let scale = CGAffineTransform(scaleX: 2, y: 2)

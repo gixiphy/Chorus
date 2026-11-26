@@ -229,7 +229,20 @@ struct SystemMonitorPopoverHeightTests {
         }
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
+        let fixture = SystemMonitorSnapshot(
+            cpu: 22,
+            gpu: .percent(9),
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 8_000_000_000,
+                compressedBytes: 0,
+                swapUsedBytes: 0,
+                cachedBytes: 0
+            ),
+            network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500)
+        )
         for _ in 0..<40 {
+            store.replaceSnapshotForTesting(fixture)
             content.layoutSubtreeIfNeeded()
             if (statusItem.popoverContentSizeForTesting()?.height ?? 0) > 40 { break }
             await Task.yield()

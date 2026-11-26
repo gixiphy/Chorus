@@ -114,6 +114,7 @@ struct SystemMonitorDetailView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.never)
+            // Concrete height so NSHostingController.preferredContentSize is not 1pt.
             .frame(height: scrollHeight)
 
             if showsFooter {
@@ -122,14 +123,15 @@ struct SystemMonitorDetailView: View {
             }
         }
         .frame(width: SystemMonitorPanelDesign.panelWidth)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: true, vertical: true)
         .clipped()
     }
 
     /// Scroll area height tracks content, capped by `maxScrollHeight`.
-    private var scrollHeight: CGFloat? {
-        guard contentHeight > 0 else { return nil }
-        return min(contentHeight, max(200, maxScrollHeight))
+    /// Provisional 80pt until the first geometry pass so the popover can show.
+    private var scrollHeight: CGFloat {
+        let measured = contentHeight > 0 ? contentHeight : 80
+        return min(measured, maxScrollHeight)
     }
 
     private func separator(before index: Int) -> some View {
@@ -186,8 +188,8 @@ struct SystemMonitorDetailView: View {
                         value: headline(for: module),
                         identifier: "monitor-headline-\(module.rawValue)"
                     )
+                    .frame(maxWidth: SystemMonitorPanelDesign.headlineMaxWidth, alignment: .trailing)
                     .fixedSize(horizontal: true, vertical: false)
-                    .frame(maxWidth: SystemMonitorPanelDesign.headlineMaxWidth)
                     .layoutPriority(1)
                 }
                 .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
@@ -555,7 +557,13 @@ extension SystemMonitorDetailView {
                     return "↓\(down) ↑\(up)"
                 }
                 return SystemMonitorPlainText.text(for: state, metric: module)
-            case .gpu, .battery, .memory:
+            case .gpu:
+                // Long unavailable copy belongs in the detail row, not the headline.
+                if case .unavailable = state {
+                    return "無法讀取"
+                }
+                return SystemMonitorPlainText.text(for: state, metric: module)
+            case .battery, .memory:
                 return SystemMonitorPlainText.text(for: state, metric: module)
             default:
                 break

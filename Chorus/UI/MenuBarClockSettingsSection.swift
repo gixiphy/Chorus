@@ -134,20 +134,28 @@ struct MenuBarClockSettingsSection: View {
                 }
             }
 
-            Toggle(
-                "顯示月份圖示",
+            MenuBarMonthIconToggle(
                 isOn: Binding(
                     get: { preferences.settings.showMonthIcon },
-                    set: { preferences.settings.showMonthIcon = $0 }
+                    set: { value in
+                        var next = preferences.settings
+                        next.showMonthIcon = value
+                        preferences.settings = next
+                        appState.menuBarClockStatusItem.preferencesChanged()
+                    }
                 )
             )
-            .accessibilityIdentifier("menubar-clock-month-icon-toggle")
 
             Picker(
                 "月份圖示樣式",
                 selection: Binding(
                     get: { preferences.settings.monthIconStyle },
-                    set: { preferences.settings.monthIconStyle = $0 }
+                    set: { value in
+                        var next = preferences.settings
+                        next.monthIconStyle = value
+                        preferences.settings = next
+                        appState.menuBarClockStatusItem.preferencesChanged()
+                    }
                 )
             ) {
                 ForEach(MenuBarMonthIconStyle.allCases, id: \.self) { style in
@@ -415,6 +423,42 @@ enum MenuBarClockToggleTesting {
 /// Tests flip the preference off here so a stale Task cannot call requestAccess.
 enum MenuBarCalendarAccessRequestTesting {
     @MainActor static var beforeRequest: (@MainActor () async -> Void)?
+}
+
+/// Visible month-icon checkbox — clicks write through the Binding setter.
+private struct MenuBarMonthIconToggle: NSViewRepresentable {
+    var isOn: Binding<Bool>
+
+    func makeCoordinator() -> Coordinator { Coordinator(isOn: isOn) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            checkboxWithTitle: "顯示月份圖示",
+            target: context.coordinator,
+            action: #selector(Coordinator.toggled(_:))
+        )
+        button.state = isOn.wrappedValue ? .on : .off
+        button.setAccessibilityIdentifier("menubar-clock-month-icon-toggle")
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.isOn = isOn
+        let desired: NSControl.StateValue = isOn.wrappedValue ? .on : .off
+        if nsView.state != desired {
+            nsView.state = desired
+        }
+        nsView.setAccessibilityIdentifier("menubar-clock-month-icon-toggle")
+    }
+
+    final class Coordinator: NSObject {
+        var isOn: Binding<Bool>
+        init(isOn: Binding<Bool>) { self.isOn = isOn }
+
+        @objc func toggled(_ sender: NSButton) {
+            isOn.wrappedValue = sender.state == .on
+        }
+    }
 }
 
 /// Visible calendar-events checkbox — clicks write through the Binding setter.
