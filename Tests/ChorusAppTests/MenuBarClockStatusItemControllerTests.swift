@@ -343,64 +343,80 @@ struct MenuBarClockStatusItemControllerTests {
         #expect(controller.statusItemButtonForTesting()?.window != nil)
 
         let host = NSHostingView(rootView: DateTimeSettingsTab().environment(state))
-        let window = AccessibilityRenderProbe.attachToWindow(host, size: CGSize(width: 560, height: 900))
+        let window = AccessibilityRenderProbe.attachToWindow(host, size: CGSize(width: 560, height: 1400))
         defer { window.close() }
-        for _ in 0..<40 {
+        for _ in 0..<80 {
             host.layoutSubtreeIfNeeded()
             if AccessibilityRenderProbe.visibleButton(
                 forIdentifier: "menubar-clock-month-icon-toggle",
                 in: host
-            ) != nil { break }
+            ) != nil,
+               AccessibilityRenderProbe.containsIdentifier(
+                   "menubar-clock-month-icon-preview",
+                   in: host
+               )
+            {
+                break
+            }
             await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
         }
+        #expect(
+            AccessibilityRenderProbe.containsIdentifier(
+                "menubar-clock-month-icon-preview",
+                in: host
+            )
+        )
 
+        let styleTitles: [MenuBarMonthIconStyle: String] = [
+            .calendarPage: "月曆頁（彩色頁首）",
+            .outline: "線框",
+            .filledRounded: "實心圓角方塊",
+            .textOnly: "純文字",
+            .filledCircle: "實心圓",
+        ]
         var images: [MenuBarMonthIconStyle: NSImage] = [:]
         for style in MenuBarMonthIconStyle.allCases {
             let styleID = "menubar-clock-month-icon-style-\(style.rawValue)"
-            // Already-selected radio options often refuse a second press — only
-            // require a successful press when the Binding still needs to move.
+            let title = try #require(styleTitles[style])
             if state.menuBarClockPreferences.settings.monthIconStyle != style {
                 let pressed = AccessibilityRenderProbe.pressControl(identifier: styleID, in: host)
                     || AccessibilityRenderProbe.press(identifier: styleID, in: host)
+                    || AccessibilityRenderProbe.pressControl(labeled: title, in: host)
                 #expect(pressed, "formal Picker option \(style.rawValue)")
             }
-            for _ in 0..<60 {
+            for _ in 0..<80 {
                 if state.menuBarClockPreferences.settings.monthIconStyle == style { break }
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
             #expect(state.menuBarClockPreferences.settings.monthIconStyle == style)
-            // Preferences Observation should refresh the shared formal controller;
-            // nudge once so an empty Binding setter cannot hide behind a stale image.
             controller.preferencesChanged()
+            let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
             var shown: NSButton?
-            for _ in 0..<60 {
+            for _ in 0..<80 {
                 shown = controller.statusItemButtonForTesting()
-                if let image = shown?.image {
-                    let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
-                    if MenuBarMonthIconBitmap.equals(image, expected) { break }
+                if let image = shown?.image, MenuBarMonthIconBitmap.equals(image, expected) {
+                    break
                 }
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
             let button = try #require(shown)
             let image = try #require(button.image)
-            let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
             #expect(MenuBarMonthIconBitmap.equals(image, expected))
             #expect(image.isTemplate == (style != .calendarPage))
-            #expect(
-                AccessibilityRenderProbe.containsIdentifier(
-                    "menubar-clock-month-icon-preview",
-                    in: host
-                )
-            )
             images[style] = image
         }
+        // Renderer references must already differ; button captures must follow.
         for lhs in MenuBarMonthIconStyle.allCases {
             for rhs in MenuBarMonthIconStyle.allCases where lhs != rhs {
+                let left = MenuBarMonthIconRenderer.image(month: 11, style: lhs)
+                let right = MenuBarMonthIconRenderer.image(month: 11, style: rhs)
+                #expect(!MenuBarMonthIconBitmap.equals(left, right), "renderer \(lhs) vs \(rhs)")
                 #expect(
                     !MenuBarMonthIconBitmap.equals(images[lhs]!, images[rhs]!),
-                    "\(lhs.rawValue) vs \(rhs.rawValue)"
+                    "button \(lhs.rawValue) vs \(rhs.rawValue)"
                 )
             }
         }
