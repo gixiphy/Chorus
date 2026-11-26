@@ -22,6 +22,8 @@ struct SystemMonitorDetailView: View {
     var showsFooter: Bool = false
     /// Max ScrollView height before scrolling. Legacy menu chrome keeps 420.
     var maxScrollHeight: CGFloat = 420
+    /// Popover host syncs `NSPopover.contentSize` from the measured ideal height.
+    var onIdealHeightChange: ((CGFloat) -> Void)? = nil
 
     @State private var localExpanded: Set<SystemMonitorMetric> = [.cpu, .memory]
     @State private var smcCollapsed = true
@@ -125,6 +127,12 @@ struct SystemMonitorDetailView: View {
         .frame(width: SystemMonitorPanelDesign.panelWidth)
         .fixedSize(horizontal: true, vertical: true)
         .clipped()
+        .onChange(of: contentHeight) { _, newHeight in
+            reportIdealHeight(scrollContent: newHeight)
+        }
+        .onAppear {
+            reportIdealHeight(scrollContent: contentHeight)
+        }
     }
 
     /// Scroll area height tracks content, capped by `maxScrollHeight`.
@@ -132,6 +140,15 @@ struct SystemMonitorDetailView: View {
     private var scrollHeight: CGFloat {
         let measured = contentHeight > 0 ? contentHeight : 80
         return min(measured, maxScrollHeight)
+    }
+
+    private func reportIdealHeight(scrollContent: CGFloat) {
+        guard showsFooter || onIdealHeightChange != nil else { return }
+        let scroll = scrollContent > 0 ? min(scrollContent, maxScrollHeight) : 80
+        // Footer row (~36) + separator + outer vertical padding (4×2 from popover root).
+        let footerBand: CGFloat = showsFooter ? 40 : 0
+        let padding: CGFloat = showsFooter ? 8 : 0
+        onIdealHeightChange?(scroll + footerBand + padding)
     }
 
     private func separator(before index: Int) -> some View {

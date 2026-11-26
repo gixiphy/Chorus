@@ -234,15 +234,21 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             onOpenSettings: { [weak self] in
                 self?.openSettings()
             },
-            maxScrollHeight: maxScrollHeight
+            maxScrollHeight: maxScrollHeight,
+            onIdealHeightChange: { [weak self] height in
+                self?.applyPopoverHeight(height)
+            }
         )
         let controller = NSHostingController(rootView: root)
+        // Keep preferredContentSize so the hosting controller reports an ideal size;
+        // also sync NSPopover.contentSize from measured content (expand/collapse).
         controller.sizingOptions = [.preferredContentSize]
         let popover = NSPopover()
         popover.behavior = .transient
+        popover.animates = false
         popover.delegate = self
-        // Width stays 320; height follows preferredContentSize (no fixed 440).
-        popover.contentSize = NSSize(width: SystemMonitorPanelDesign.panelWidth, height: 1)
+        // Width stays 320; seed a usable height so show() is not a no-op at 1pt.
+        popover.contentSize = NSSize(width: SystemMonitorPanelDesign.panelWidth, height: 160)
         popover.contentViewController = controller
         self.popover = popover
         detailOpen = true
@@ -252,7 +258,17 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             // Status-item windows can sit behind other test windows; bring forward
             // so `show` actually presents (isShown == true) rather than no-oping.
             button.window?.orderFrontRegardless()
+            NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+
+    private func applyPopoverHeight(_ height: CGFloat) {
+        guard let popover, height > 1 else { return }
+        let clamped = max(80, height)
+        let next = NSSize(width: SystemMonitorPanelDesign.panelWidth, height: clamped)
+        if abs(popover.contentSize.height - next.height) > 0.5 {
+            popover.contentSize = next
         }
     }
 
@@ -404,6 +420,7 @@ struct SystemMonitorPopoverRoot: View {
     var peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?
     var onOpenSettings: () -> Void
     var maxScrollHeight: CGFloat = 420
+    var onIdealHeightChange: ((CGFloat) -> Void)? = nil
 
     var presentedSnapshot: SystemMonitorSnapshot? { store.snapshot }
 
@@ -428,7 +445,8 @@ struct SystemMonitorPopoverRoot: View {
             onToggleExpanded: nil,
             onOpenSettings: onOpenSettings,
             showsFooter: true,
-            maxScrollHeight: maxScrollHeight
+            maxScrollHeight: maxScrollHeight,
+            onIdealHeightChange: onIdealHeightChange
         )
     }
 

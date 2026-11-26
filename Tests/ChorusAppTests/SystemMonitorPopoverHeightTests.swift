@@ -222,10 +222,22 @@ struct SystemMonitorPopoverHeightTests {
         }
         let statusButton = try #require(button)
         statusButton.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
         statusItem.performClickForTesting()
-        for _ in 0..<40 where !statusItem.popoverIsShownForTesting() {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(15))
+        var shown = false
+        for _ in 0..<3 where !shown {
+            statusButton.window?.orderFrontRegardless()
+            for _ in 0..<40 {
+                if statusItem.popoverIsShownForTesting() {
+                    shown = true
+                    break
+                }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            if !shown {
+                statusItem.performClickForTesting()
+            }
         }
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
