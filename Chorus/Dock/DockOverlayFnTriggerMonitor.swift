@@ -38,11 +38,18 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     private(set) var isInstalled = false
     private(set) var installCount = 0
     private(set) var removeCount = 0
-    /// Mirror of the mask actually passed to `CGEvent.tapCreate` (same local).
+    /// Mirror of the mask actually passed to `CGEvent.tapCreate`.
     private(set) var lastEventsOfInterestForTesting: CGEventMask = 0
     /// Observes the exact `eventsOfInterest` argument handed to `CGEvent.tapCreate`.
     /// Tests must assert this probe — a separately mutated recording is not enough.
     static var tapCreateEventsOfInterestProbeForTesting: ((CGEventMask) -> Void)?
+    /// Test seam that replaces `CGEvent.tapCreate`. The mask argument here is what
+    /// the system API would receive — probes that fire earlier can still diverge.
+    static var tapCreateHookForTesting: ((
+        _ eventsOfInterest: CGEventMask,
+        _ callback: CGEventTapCallBack,
+        _ userInfo: UnsafeMutableRawPointer?
+    ) -> CFMachPort?)?
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var onTrigger: (() -> Void)?
@@ -105,21 +112,16 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         self.mode = mode
         self.onTrigger = onTrigger
         self.holdEngaged = false
-        // One local feeds both the test probe and tapCreate — they cannot diverge.
-        let maskForTap = eventsOfInterest
-        lastEventsOfInterestForTesting = maskForTap
-        Self.tapCreateEventsOfInterestProbeForTesting?(maskForTap)
         let selfPointer = Unmanaged.passUnretained(self).toOpaque()
-        guard let created = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: maskForTap,
-            callback: dockOverlayFnTriggerTapCallback,
+        // Record the mask at the tapCreate call boundary so a pre-call probe
+        // cannot claim keyDown while the system subscription only got flagsChanged.
+        guard let created = Self.createTap(
+            eventsOfInterest: eventsOfInterest,
             userInfo: selfPointer
         ) else {
             return false
         }
+        lastEventsOfInterestForTesting = eventsOfInterest
         tap = created
         let source = CFMachPortCreateRunLoopSource(nil, created, 0)
         runLoopSource = source
@@ -128,6 +130,26 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         isInstalled = true
         installCount += 1
         return true
+    }
+
+    /// Single call site for `CGEvent.tapCreate` / the test hook. The probe fires
+    /// with the same `eventsOfInterest` value that reaches the creator.
+    private static func createTap(
+        eventsOfInterest: CGEventMask,
+        userInfo: UnsafeMutableRawPointer?
+    ) -> CFMachPort? {
+        tapCreateEventsOfInterestProbeForTesting?(eventsOfInterest)
+        if let hook = tapCreateHookForTesting {
+            return hook(eventsOfInterest, dockOverlayFnTriggerTapCallback, userInfo)
+        }
+        return CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: eventsOfInterest,
+            callback: dockOverlayFnTriggerTapCallback,
+            userInfo: userInfo
+        )
     }
 
     func remove() {

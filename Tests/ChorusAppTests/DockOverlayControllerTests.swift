@@ -1283,15 +1283,30 @@ struct DockOverlayControllerTests {
     @Test("installHoldMaskIncludesKeyDownUp")
     func installHoldMaskIncludesKeyDownUp() throws {
         var probed: CGEventMask?
+        var hooked: CGEventMask?
         CarbonDockOverlayFnTriggerInstaller.tapCreateEventsOfInterestProbeForTesting = { probed = $0 }
-        defer { CarbonDockOverlayFnTriggerInstaller.tapCreateEventsOfInterestProbeForTesting = nil }
+        CarbonDockOverlayFnTriggerInstaller.tapCreateHookForTesting = { mask, callback, userInfo in
+            hooked = mask
+            return CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: mask,
+                callback: callback,
+                userInfo: userInfo
+            )
+        }
+        defer {
+            CarbonDockOverlayFnTriggerInstaller.tapCreateEventsOfInterestProbeForTesting = nil
+            CarbonDockOverlayFnTriggerInstaller.tapCreateHookForTesting = nil
+        }
         let installer = CarbonDockOverlayFnTriggerInstaller()
         _ = installer.installHold(modifiers: [.function, .control]) {}
         defer { installer.remove() }
-        // Must observe the mask actually passed to CGEvent.tapCreate — not a
-        // separately mutated recording that can claim keyDown while tapCreate
-        // only got flagsChanged.
-        let mask = try #require(probed)
+        // Must observe the mask actually passed into tapCreate/hook — a probe
+        // that fires earlier while tapCreate only got flagsChanged must fail.
+        let mask = try #require(hooked)
+        #expect(probed == mask)
         #expect(mask == installer.lastEventsOfInterestForTesting)
         #expect(mask & CGEventMask(1 << CGEventType.flagsChanged.rawValue) != 0)
         #expect(mask & CGEventMask(1 << CGEventType.keyDown.rawValue) != 0)
@@ -1308,6 +1323,11 @@ struct DockOverlayControllerTests {
         }
         openOverlayViaHold(h.carbon)
         #expect(h.carbon.sessionKeysActive)
+        // Overlay-open subscription must include keyDown/keyUp — calling the
+        // callback alone is not enough if the system mask omitted them.
+        let installedMask = h.carbon.lastEventsOfInterestForTesting
+        #expect(installedMask & CGEventMask(1 << CGEventType.keyDown.rawValue) != 0)
+        #expect(installedMask & CGEventMask(1 << CGEventType.keyUp.rawValue) != 0)
         let map = try #require(h.carbon.sessionSlotsForTesting)
         #expect(map.count == 36)
         for key in DockOverlayKeyboardOrder.keys {

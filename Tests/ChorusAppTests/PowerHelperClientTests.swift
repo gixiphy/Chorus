@@ -1772,10 +1772,10 @@ struct LidClosedSessionStorePERF1R5Tests {
         await store.awaitLoadedForTesting()
         let suite = "perf1-cleanup-controller-\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        // FakeLid defaults to .open; persistSession then clear()s on restore/reevaluate.
-        // While we await save.waitUntilEntered the MainActor yields, that clear advances
-        // revision and marks the in-flight save obsolete before writeSink.set — the gate
-        // never enters. Keep lid non-open so the controller cannot clear during the wedge.
+        // Keep lid non-open until the save gate is entered so persistSession cannot
+        // clear() and obsolete the in-flight save during await. After cleanup is
+        // wedged, flip to .open so measured updates call clear() and take the
+        // coordinator memory lock again — staying on .unknown would skip that lock.
         let lid = LidSleepGuardControllerTests.FakeLid()
         lid.reading = .unknown
         let controller = LidSleepGuardController(
@@ -1795,6 +1795,7 @@ struct LidClosedSessionStorePERF1R5Tests {
         store.clear()
         save.release()
         #expect(await cleanup.waitUntilEntered(timeoutSeconds: 2))
+        lid.reading = .open
         let start = ContinuousClock.now
         for _ in 0..<20 {
             controller.update(agentModeActive: false, busy: idle, power: power, existingFloor: .percent20)

@@ -368,6 +368,8 @@ struct MenuBarClockStatusItemControllerTests {
             )
         )
 
+        // Formal Picker must keep the shared Binding — a fixed Binding plus
+        // MenuBarMonthIconStyleTesting.set alone must fail radio/preview locks.
         var styleSetter: ((MenuBarMonthIconStyle) -> Void)?
         for _ in 0..<80 {
             styleSetter = MenuBarMonthIconStyleTesting.set
@@ -375,18 +377,36 @@ struct MenuBarClockStatusItemControllerTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        // Formal Picker Binding factory — emptying that setter fails here.
-        let setStyle = try #require(styleSetter)
+        #expect(styleSetter != nil)
 
+        let styleTitles: [MenuBarMonthIconStyle: String] = [
+            .calendarPage: "月曆頁（彩色頁首）",
+            .outline: "線框",
+            .filledRounded: "實心圓角方塊",
+            .textOnly: "純文字",
+            .filledCircle: "實心圓",
+        ]
         var images: [MenuBarMonthIconStyle: NSImage] = [:]
+        var previewImages: [MenuBarMonthIconStyle: NSImage] = [:]
         for style in MenuBarMonthIconStyle.allCases {
-            setStyle(style)
+            let styleID = "menubar-clock-month-icon-style-\(style.rawValue)"
+            let title = try #require(styleTitles[style])
+            if state.menuBarClockPreferences.settings.monthIconStyle != style {
+                let pressed = AccessibilityRenderProbe.pressControl(identifier: styleID, in: host)
+                    || AccessibilityRenderProbe.press(identifier: styleID, in: host)
+                    || AccessibilityRenderProbe.pressControl(labeled: title, in: host)
+                #expect(pressed, "formal Picker option \(style.rawValue)")
+            }
             for _ in 0..<80 {
                 if state.menuBarClockPreferences.settings.monthIconStyle == style { break }
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
             try #require(state.menuBarClockPreferences.settings.monthIconStyle == style)
+            // Radio selection must follow the shared Binding.
+            if let button = AccessibilityRenderProbe.visibleButton(forIdentifier: styleID, in: host) {
+                #expect(button.state == .on, "formal radio \(style.rawValue) must be selected")
+            }
             controller.preferencesChanged()
             let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
             var matched: NSImage?
@@ -402,26 +422,36 @@ struct MenuBarClockStatusItemControllerTests {
             }
             let image = try #require(matched)
             try #require(image.isTemplate == (style != .calendarPage))
-            #expect(
-                AccessibilityRenderProbe.containsIdentifier(
-                    "menubar-clock-month-icon-preview",
+            var preview: NSImage?
+            for _ in 0..<80 {
+                host.layoutSubtreeIfNeeded()
+                preview = AccessibilityRenderProbe.imageViewImage(
+                    forIdentifier: "menubar-clock-month-icon-preview",
                     in: host
                 )
-            )
+                if let preview, MenuBarMonthIconBitmap.equals(preview, expected) { break }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            let previewImage = try #require(preview)
+            #expect(MenuBarMonthIconBitmap.equals(previewImage, expected))
             images[style] = image
+            previewImages[style] = previewImage
         }
-        // Each style already matched its renderer expected on the formal button.
-        // Lock that the five renderer bitmaps differ so a single-style rename fails.
         for lhs in MenuBarMonthIconStyle.allCases {
             for rhs in MenuBarMonthIconStyle.allCases where lhs != rhs {
                 let left = MenuBarMonthIconRenderer.image(month: 11, style: lhs)
                 let right = MenuBarMonthIconRenderer.image(month: 11, style: rhs)
                 #expect(!MenuBarMonthIconBitmap.equals(left, right), "renderer \(lhs) vs \(rhs)")
-                #expect(images[lhs]!.isTemplate == (lhs != .calendarPage))
-                #expect(images[rhs]!.isTemplate == (rhs != .calendarPage))
+                #expect(!MenuBarMonthIconBitmap.equals(images[lhs]!, images[rhs]!), "button \(lhs) vs \(rhs)")
+                #expect(
+                    !MenuBarMonthIconBitmap.equals(previewImages[lhs]!, previewImages[rhs]!),
+                    "preview \(lhs) vs \(rhs)"
+                )
             }
         }
         #expect(Set(images.keys) == Set(MenuBarMonthIconStyle.allCases))
+        #expect(Set(previewImages.keys) == Set(MenuBarMonthIconStyle.allCases))
 
         #expect(
             AccessibilityRenderProbe.pressControl(

@@ -476,7 +476,7 @@ struct SystemMonitorStoreTests {
         // advances of 0.25s can stretch a true 1s sleep to ~1.5 in the hook times.
         let oneSecondGaps = zip(times, times.dropFirst()).map { $1 - $0 }
         #expect(
-            oneSecondGaps.contains { abs($0 - 1.0) < 0.55 },
+            oneSecondGaps.contains { abs($0 - 1.0) < 0.35 },
             "expected ~1s core sample gap; gaps=\(oneSecondGaps) sleeps=\(sleeps)"
         )
         #expect(!oneSecondGaps.contains { abs($0 - 5.0) < 0.3 })

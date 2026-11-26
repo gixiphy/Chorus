@@ -955,14 +955,14 @@ struct SystemMonitorStyleRenderTests {
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
             _ = label // AX presence of the module label is part of the formal row lock.
-            // Trailing gutter past the headline, plus the rightmost panelInset
-            // strip older probes skipped (corner backtick must fail). Only sample
-            // that strip when it sits strictly past the headline frame.
+            // Always sample the title-row right edge and corner — including when the
+            // headline sits flush with the inset. Threshold 40 rejects a gray stroke
+            // whose RGB deltas sum to ~60 (the raised floor of 80 would accept it).
             let inset = SystemMonitorPanelDesign.Space.panelInset
             let afterHeadline = NSRect(
                 x: headlineFrame.maxX + 2,
                 y: row.midY - 2,
-                width: max(0, row.maxX - inset - headlineFrame.maxX - 2),
+                width: max(0, row.maxX - headlineFrame.maxX - 2),
                 height: 4
             )
             if afterHeadline.width > 1 {
@@ -970,46 +970,43 @@ struct SystemMonitorStyleRenderTests {
                     SystemMonitorStyleFixtures.regionIsNearBackground(
                         bitmap,
                         rect: afterHeadline,
-                        contentBounds: content.bounds
+                        contentBounds: content.bounds,
+                        threshold: 40
                     ),
                     "stray stroke on \(module) after headline"
                 )
             }
-            let carvedStart = row.maxX - inset
-            if carvedStart > headlineFrame.maxX + 2 {
-                let rightEdgeBand = NSRect(
-                    x: carvedStart,
-                    y: row.midY - 2,
-                    width: max(1, inset - 1),
-                    height: 4
-                )
-                let cornerProbe = NSRect(
-                    x: carvedStart,
-                    y: row.minY + 2,
-                    width: max(1, inset - 1),
-                    height: 3
-                )
-                // Padding-band only: ignore soft panel/edge AA; a visible backtick
-                // stroke is still far above this floor.
-                #expect(
-                    SystemMonitorStyleFixtures.regionIsNearBackground(
-                        bitmap,
-                        rect: rightEdgeBand,
-                        contentBounds: content.bounds,
-                        threshold: 80
-                    ),
-                    "stray stroke on \(module) title-row right edge band"
-                )
-                #expect(
-                    SystemMonitorStyleFixtures.regionIsNearBackground(
-                        bitmap,
-                        rect: cornerProbe,
-                        contentBounds: content.bounds,
-                        threshold: 80
-                    ),
-                    "stray stroke on \(module) title-row right corner"
-                )
-            }
+            let carvedStart = max(headlineFrame.maxX + 1, row.maxX - inset)
+            let rightEdgeBand = NSRect(
+                x: carvedStart,
+                y: row.midY - 2,
+                width: max(1, row.maxX - carvedStart),
+                height: 4
+            )
+            let cornerProbe = NSRect(
+                x: carvedStart,
+                y: row.minY,
+                width: max(1, row.maxX - carvedStart),
+                height: max(3, min(6, row.height))
+            )
+            #expect(
+                SystemMonitorStyleFixtures.regionIsNearBackground(
+                    bitmap,
+                    rect: rightEdgeBand,
+                    contentBounds: content.bounds,
+                    threshold: 40
+                ),
+                "stray stroke on \(module) title-row right edge band"
+            )
+            #expect(
+                SystemMonitorStyleFixtures.regionIsNearBackground(
+                    bitmap,
+                    rect: cornerProbe,
+                    contentBounds: content.bounds,
+                    threshold: 40
+                ),
+                "stray stroke on \(module) title-row right corner"
+            )
         }
     }
 
@@ -1048,7 +1045,7 @@ struct SystemMonitorStyleRenderTests {
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.enabled = true
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu],
+            enabledMetrics: [.cpu, .memory, .gpu],
             interval: .five
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
@@ -1061,14 +1058,27 @@ struct SystemMonitorStyleRenderTests {
             preferences: preferences,
             sampler: SystemMonitorSampler(now: { 0 })
         )
-        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 22, gpu: .percent(9)))
-        var history = SystemMonitorHistory()
+        let snapshot = SystemMonitorSnapshot(
+            cpu: 22,
+            gpu: .percent(9),
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 8_000_000_000,
+                compressedBytes: 0,
+                swapUsedBytes: 0,
+                cachedBytes: 0
+            )
+        )
+        store.replaceSnapshotForTesting(snapshot)
+        var dense = SystemMonitorHistory()
         let start = Date(timeIntervalSince1970: 1_700_000_000)
-        history.append(.cpu, 10, at: start)
-        history.append(.cpu, 15, at: start.addingTimeInterval(5))
-        history.append(.cpu, 20, at: start.addingTimeInterval(10))
-        history.append(.cpu, 25, at: start.addingTimeInterval(15))
-        store.replaceHistoryForTesting(history)
+        for (i, v) in [10.0, 15.0, 20.0, 25.0, 30.0, 18.0].enumerated() {
+            let at = start.addingTimeInterval(Double(i) * 5)
+            dense.append(.cpu, v, at: at)
+            dense.append(.memoryUsed, v / 40.0, at: at)
+            dense.append(.gpu, v, at: at)
+        }
+        var empty = SystemMonitorHistory()
 
         await StatusBarTestGate.acquire()
         defer { StatusBarTestGate.release() }
@@ -1097,59 +1107,90 @@ struct SystemMonitorStyleRenderTests {
         }
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
-        store.replaceHistoryForTesting(history)
+
+        func captureBitmap() throws -> NSBitmapImageRep {
+            content.layoutSubtreeIfNeeded()
+            let bitmap = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: max(1, Int(content.bounds.width * 2)),
+                pixelsHigh: max(1, Int(content.bounds.height * 2)),
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            NSGraphicsContext.current?.cgContext.concatenate(CGAffineTransform(scaleX: 2, y: 2))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            NSGraphicsContext.restoreGraphicsState()
+            return bitmap
+        }
+
+        func sparkRect(module: String) throws -> NSRect {
+            let label = try #require(
+                AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-label-\(module)", in: content)
+            )
+            let headline = try #require(
+                AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-\(module)", in: content)
+            )
+            let labelFrame = label.convert(label.bounds, to: content)
+            let headlineFrame = headline.convert(headline.bounds, to: content)
+            let rect = NSRect(
+                x: labelFrame.maxX + 2,
+                y: min(labelFrame.minY, headlineFrame.minY),
+                width: max(8, headlineFrame.minX - labelFrame.maxX - 4),
+                height: max(labelFrame.height, headlineFrame.height)
+            )
+            #expect(rect.width > 4)
+            return rect
+        }
+
+        // Baseline: same formal panel region with no sparkline history.
+        store.replaceHistoryForTesting(empty)
+        store.replaceSnapshotForTesting(snapshot)
+        for _ in 0..<20 {
+            content.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        let baseline = try captureBitmap()
+        for module in ["cpu", "memory", "gpu"] {
+            let rect = try sparkRect(module: module)
+            #expect(
+                SystemMonitorStyleFixtures.regionIsNearBackground(
+                    baseline,
+                    rect: rect,
+                    contentBounds: content.bounds,
+                    threshold: 18
+                ),
+                "baseline \(module) spark region must stay near background"
+            )
+        }
+
+        // Dense: CPU, memory, and GPU must all paint — hiding memory/GPU alone fails.
+        store.replaceHistoryForTesting(dense)
+        store.replaceSnapshotForTesting(snapshot)
         for _ in 0..<40 {
             content.layoutSubtreeIfNeeded()
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-
-        let label = try #require(
-            AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-label-cpu", in: content)
-        )
-        let headline = try #require(
-            AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-cpu", in: content)
-        )
-        let labelFrame = label.convert(label.bounds, to: content)
-        let headlineFrame = headline.convert(headline.bounds, to: content)
-        // Sparkline sits between label and headline on the formal panel row.
-        let sparkRect = NSRect(
-            x: labelFrame.maxX + 2,
-            y: min(labelFrame.minY, headlineFrame.minY),
-            width: max(8, headlineFrame.minX - labelFrame.maxX - 4),
-            height: max(labelFrame.height, headlineFrame.height)
-        )
-        #expect(sparkRect.width > 4)
-
-        let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: max(1, Int(content.bounds.width * 2)),
-            pixelsHigh: max(1, Int(content.bounds.height * 2)),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        NSGraphicsContext.current?.cgContext.concatenate(CGAffineTransform(scaleX: 2, y: 2))
-        content.cacheDisplay(in: content.bounds, to: bitmap)
-        NSGraphicsContext.restoreGraphicsState()
-
-        // Opacity(0) on the formal sparkline(for:) call site must fail — this is
-        // not a separately hosted SystemMonitorSparkline unit render.
-        #expect(
-            !SystemMonitorStyleFixtures.regionIsNearBackground(
-                bitmap,
-                rect: sparkRect,
-                contentBounds: content.bounds,
-                threshold: 18
-            ),
-            "formal panel dense sparkline must paint visible strokes"
-        )
+        let denseBitmap = try captureBitmap()
+        for module in ["cpu", "memory", "gpu"] {
+            let rect = try sparkRect(module: module)
+            #expect(
+                !SystemMonitorStyleFixtures.regionIsNearBackground(
+                    denseBitmap,
+                    rect: rect,
+                    contentBounds: content.bounds,
+                    threshold: 18
+                ),
+                "formal panel dense \(module) sparkline must paint visible strokes"
+            )
+        }
     }
 }
 

@@ -148,7 +148,8 @@ struct SystemMonitorPopoverHeightTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         // Last detail row (not merely the network title control) must stay in view
-        // with visible content — empty clip shapes on the detail VStack must fail.
+        // with visible pixels — empty clip shapes on the detail VStack must fail
+        // even when stringValue and frame remain.
         let detailFrame = try #require(lastDetail)
         let text = try #require(detailText)
         #expect(!text.isEmpty)
@@ -164,6 +165,13 @@ struct SystemMonitorPopoverHeightTests {
         )
         // Detail must be a distinct row from the title control.
         #expect(abs(detailFrame.midY - title.midY) > 2)
+        #expect(
+            AccessibilityRenderProbe.regionHasVisiblePixels(
+                in: harness.content,
+                rect: detailFrame
+            ),
+            "network detail text must paint visible unclipped pixels"
+        )
     }
 
     @Test("panelWidthStays320")

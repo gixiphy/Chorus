@@ -468,6 +468,9 @@ struct MenuBarCalendarEventsTests {
         #expect(!calendarValues.isEmpty)
         #expect(calendarValues.allSatisfy { !$0.contains("@") })
         #expect(calendarValues.contains(where: { $0 == "生日" || $0 == "Google" }))
+        // Visible text that is an email must fail — dropping @ from the AX id alone
+        // while leaving the stringValue must not pass.
+        #expect(AccessibilityRenderProbe.texts(in: content).allSatisfy { !$0.contains("@") })
 
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-day-2026-11-29",
@@ -503,14 +506,16 @@ struct MenuBarCalendarEventsTests {
         let cindyFrame = try #require(frame(cindyID))
         let c1Frame = try #require(frame("menubar-calendar-upcoming-row-c1"))
         let c2Frame = try #require(frame("menubar-calendar-upcoming-row-c2"))
-        // Each event must be nearer its own day header than the other header.
-        // Listing all headers then a flat event list puts every event nearer the
-        // last header and fails the Cindy↔day29 pairing.
+        // c1 is 11/29 — must stay under the 11/29 header, not the 12/1 header.
+        // Document order is day header then that day's events; all headers first fails.
         #expect(c1Frame.width > 1 && c1Frame.height > 1)
         #expect(c2Frame.width > 1 && c2Frame.height > 1)
         #expect(abs(cindyFrame.midY - day29.midY) < abs(cindyFrame.midY - day01.midY))
-        #expect(abs(c1Frame.midY - day01.midY) < abs(c1Frame.midY - day29.midY))
+        #expect(abs(c1Frame.midY - day29.midY) < abs(c1Frame.midY - day01.midY))
         #expect(abs(c2Frame.midY - day01.midY) < abs(c2Frame.midY - day29.midY))
+        #expect((day29.midY - cindyFrame.midY) * (cindyFrame.midY - day01.midY) > 0)
+        #expect((day29.midY - c1Frame.midY) * (c1Frame.midY - day01.midY) > 0)
+        #expect((day01.midY - c2Frame.midY) * (day01.midY - day29.midY) > 0)
 
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-row-b-birth-time",

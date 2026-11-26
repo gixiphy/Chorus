@@ -585,9 +585,10 @@ private struct MenuBarClockMonthIconPreview: View {
             ? MenuBarMonthIconRenderer.image(month: month, style: settings.monthIconStyle)
             : nil
         VStack(alignment: .leading, spacing: 0) {
-            // AppKit anchor — SwiftUI Group/Label identifiers are not reliable in AX.
-            MenuBarClockMonthIconPreviewAXAnchor()
-                .frame(width: 1, height: 1)
+            // Formal preview bitmap lives on an NSImageView — a 1×1 AX-only anchor
+            // must not satisfy style-change checks.
+            MenuBarClockMonthIconPreviewImage(image: icon)
+                .frame(width: 18, height: 18)
             if settings.layout == .twoLine {
                 let lines = MenuBarClockFormat.renderTwoLine(
                     Date(),
@@ -607,16 +608,21 @@ private struct MenuBarClockMonthIconPreview: View {
     }
 }
 
-private struct MenuBarClockMonthIconPreviewAXAnchor: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+private struct MenuBarClockMonthIconPreviewImage: NSViewRepresentable {
+    var image: NSImage?
+
+    func makeNSView(context: Context) -> NSImageView {
+        let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        view.imageScaling = .scaleProportionallyUpOrDown
         view.setAccessibilityElement(true)
         view.setAccessibilityIdentifier("menubar-clock-month-icon-preview")
         view.setAccessibilityLabel("月份圖示預覽")
+        view.image = image
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: NSImageView, context: Context) {
+        nsView.image = image
         nsView.setAccessibilityIdentifier("menubar-clock-month-icon-preview")
     }
 }

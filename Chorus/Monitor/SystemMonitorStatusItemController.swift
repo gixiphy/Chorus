@@ -53,6 +53,9 @@ final class NSStatusBarHosting: StatusItemHosting {
 
     func remove(_ handle: StatusItemHandle) {
         guard let real = handle as? NSStatusItemHandle else { return }
+        // Collapse length before removal so soft-hide (clear icon/text, keep
+        // registered item) cannot pretend the prior item left the bar.
+        real.item.length = 0
         NSStatusBar.system.removeStatusItem(real.item)
     }
 }

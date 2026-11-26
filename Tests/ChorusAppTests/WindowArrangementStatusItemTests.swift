@@ -230,7 +230,9 @@ struct WindowArrangementStatusItemTests {
         #expect(installer.recordingWindowArrangementHosting == nil)
 
         let priorHandle = try #require(handle)
-        let priorButton = priorHandle.item.button
+        let priorItem = priorHandle.item
+        let priorButton = priorItem.button
+        let priorLength = priorItem.length
         settings.windowArrangementEnabled = false
         controller.preferencesChanged()
         for _ in 0..<80 {
@@ -240,11 +242,13 @@ struct WindowArrangementStatusItemTests {
         }
         #expect(controller.statusHandleForTesting == nil)
         #expect(controller.statusItemButtonForTesting() == nil)
-        // Soft-hide (alpha 0 / isHidden) while the pre-close item remains must fail.
+        // Soft-hide (clear icon/text, alpha 1, handle nil) while the item stays
+        // registered must fail — length must drop and the button leave the bar.
         #expect((priorButton?.alphaValue ?? 1) >= 0.99)
         #expect(priorButton?.isHidden != true)
+        #expect(priorItem.length == 0 || priorItem.length < priorLength)
+        #expect(priorButton?.window == nil)
         #expect(installer.recordingWindowArrangementHosting == nil)
-        _ = priorHandle
     }
 
     @Test("defaultVisible")
@@ -335,6 +339,7 @@ struct WindowArrangementStatusItemTests {
         let priorHandle = try #require(controller.statusHandleForTesting as? NSStatusItemHandle)
         let priorItem = priorHandle.item
         let priorButton = priorItem.button
+        let priorLength = priorItem.length
 
         #expect(
             AccessibilityRenderProbe.pressControl(
@@ -355,7 +360,8 @@ struct WindowArrangementStatusItemTests {
         // registered must fail — the pre-close NSStatusItem must leave the bar.
         #expect((priorButton?.alphaValue ?? 1) >= 0.99)
         #expect(priorButton?.isHidden != true)
-        #expect(priorItem.button === priorButton || priorItem.button == nil)
+        #expect(priorItem.length == 0 || priorItem.length < priorLength)
+        #expect(priorButton?.window == nil)
 
         #expect(
             AccessibilityRenderProbe.pressControl(
