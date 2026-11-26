@@ -17,6 +17,8 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
     private var detailOpen = false
     private var onOpenSettings: () -> Void = {}
     private var isObserving = false
+    /// Button the formal popover was last shown relative to (nil if never shown).
+    private weak var popoverAnchorButton: NSButton?
 
     var statusHandleForTesting: StatusItemHandle? { handle }
 
@@ -42,6 +44,7 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
     }
 
     /// Test seam: open/close via the formal button action.
+    /// Acceptance tests must click the real status-item button instead of this alone.
     func performClickForTesting() {
         guard handle != nil else { return }
         togglePopover()
@@ -49,6 +52,21 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
 
     func popoverContentViewForTesting() -> NSView? {
         popover?.contentViewController?.view
+    }
+
+    /// Formal `NSPopover.isShown` after `popover.show` on the status-item button.
+    func popoverIsShownForTesting() -> Bool {
+        popover?.isShown ?? false
+    }
+
+    /// The status-item button `popover.show` was anchored to (nil if show never ran).
+    func popoverAnchorButtonForTesting() -> NSButton? {
+        popoverAnchorButton
+    }
+
+    /// Real menu-bar button (nil for recording/fake handles).
+    func statusItemButtonForTesting() -> NSButton? {
+        (handle as? NSStatusItemHandle)?.item.button
     }
 
     private func observeSettings() {
@@ -134,7 +152,10 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
         detailOpen = true
         if let button = (handle as? NSStatusItemHandle)?.item.button {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popoverAnchorButton = button
         } else {
+            // Recording/fake handles: layout content only — never counts as shown.
+            popoverAnchorButton = nil
             _ = popover.contentViewController?.view
             hostingView.frame = NSRect(x: 0, y: 0, width: 300, height: 520)
             hostingView.layoutSubtreeIfNeeded()
@@ -144,11 +165,13 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
     private func closePopover() {
         popover?.performClose(nil)
         popover = nil
+        popoverAnchorButton = nil
         detailOpen = false
     }
 
     func popoverDidClose(_ notification: Notification) {
         popover = nil
+        popoverAnchorButton = nil
         detailOpen = false
     }
 }
