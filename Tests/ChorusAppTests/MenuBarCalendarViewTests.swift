@@ -198,8 +198,8 @@ struct MenuBarCalendarViewTests {
     }
 
     @Test func settingsLinkSelectsDateTimeTab() async throws {
-        // Lock formal openSettings + uncommented DateTimeSettingsTab (b147 style).
-        // Do not mount SettingsView here — that papered over a missing openSettings call.
+        // Lock formal openSettings() body + painted DateTimeSettingsTab.
+        // Do not register a test spy — that papered over an empty scene closure.
         try assertDateTimeOpenSettingsWiring()
 
         let name = "cal-settings-\(UUID().uuidString)"
@@ -209,10 +209,6 @@ struct MenuBarCalendarViewTests {
         state.settingsSelectedTab = .dock
         #expect(state.openSettingsAction == nil)
         #expect(state.openSettingsSource == .none)
-
-        var spyCalls = 0
-        state.registerOpenSettingsFromEnvironment { spyCalls += 1 }
-        let before = state.openSettingsInvocationCount
 
         // Open calendar through the formal status-item controller already attached by AppState.
         let controller = state.menuBarClockStatusItem
@@ -238,15 +234,19 @@ struct MenuBarCalendarViewTests {
             in: content
         ))
         for _ in 0..<80 {
-            if state.openSettingsInvocationCount > before { break }
+            if state.settingsSelectedTab == .dateTime,
+               state.settingsTabAtPresentForTesting == .dateTime
+            {
+                break
+            }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(state.openSettingsInvocationCount == before + 1)
-        #expect(spyCalls == 1)
         #expect(state.settingsTabAtPresentForTesting == .dateTime)
         #expect(state.settingsSelectedTab == .dateTime)
         #expect(state.openDateTimeSettingsRequested == true)
+        // Formal Tab content must be DateTimeSettingsTab — unused rootView case fails.
+        try await assertDateTimeSettingsTabRendered(state: state)
         // XCTest host typically cannot materialize a visible SwiftUI Settings window.
         let settingsVisible = NSApp.windows.contains {
             $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" && $0.isVisible

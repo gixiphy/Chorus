@@ -109,8 +109,9 @@ enum AccessibilityRenderProbe {
     /// The unique formal `NSTextField` with accessibility identifier `id`, or
     /// `nil` when zero / duplicate matches. Exposes drawn visibility fields so
     /// a clear / hidden impostor cannot satisfy string-only checks.
-    /// `isHidden` is true when the field **or any ancestor up to `root`** is hidden
-    /// or fully transparent — SwiftUI `.hidden()` on a wrapper must not pass.
+    /// `isHidden` is true when the field, **any ancestor including `root`**, or
+    /// `root`'s window (alpha / contentView) hides drawing — a status-item button
+    /// with `alphaValue == 0` must not pass.
     static func textField(
         forIdentifier id: String,
         in root: NSView
@@ -123,16 +124,56 @@ enum AccessibilityRenderProbe {
         }
         guard matches.count == 1, let field = matches.first else { return nil }
         var hidden = field.isHidden || field.alphaValue < 0.01
+        // Include `root` itself — stopping *before* the button left alpha 0 unchecked.
         var ancestor: NSView? = field.superview
         while let current = ancestor {
-            if current === root { break }
             if current.isHidden || current.alphaValue < 0.01 {
                 hidden = true
                 break
             }
+            if current === root { break }
             ancestor = current.superview
         }
+        if root.isHidden || root.alphaValue < 0.01 {
+            hidden = true
+        }
+        if let window = root.window {
+            if window.alphaValue < 0.01 {
+                hidden = true
+            } else if let content = window.contentView,
+                      content.isHidden || content.alphaValue < 0.01
+            {
+                hidden = true
+            }
+        }
         return (field.stringValue, field.textColor, hidden)
+    }
+
+    /// Unique visible `NSButton` for `id` inside `root`, or `nil` when missing,
+    /// duplicated, transparent, hidden, or alpha-zero (self or ancestors incl. root).
+    static func visibleButton(forIdentifier id: String, in root: NSView) -> NSButton? {
+        var matches: [NSButton] = []
+        walk(root) { element in
+            guard let button = element as? NSButton else { return }
+            guard identifier(of: button) == id else { return }
+            matches.append(button)
+        }
+        guard matches.count == 1, let button = matches.first else { return nil }
+        if button.isTransparent || button.isHidden || button.alphaValue < 0.01 {
+            return nil
+        }
+        var ancestor: NSView? = button.superview
+        while let current = ancestor {
+            if current.isHidden || current.alphaValue < 0.01 {
+                return nil
+            }
+            if current === root { break }
+            ancestor = current.superview
+        }
+        if root.isHidden || root.alphaValue < 0.01 {
+            return nil
+        }
+        return button
     }
 
     /// Drawn text for the identified control: only the matching `NSTextField`'s
@@ -156,14 +197,15 @@ enum AccessibilityRenderProbe {
             guard match == nil, identifier(of: element) == id else { return }
             if let view = element as? NSView {
                 if view.isHidden || view.alphaValue < 0.01 { return }
-                // Ancestor chain must also be visible — `.hidden()` on a parent
-                // leaves the child `isHidden == false` while nothing is drawn.
+                // Ancestor chain must also be visible — include `root` so a
+                // status-item button with alpha 0 cannot pass.
                 var ancestor: NSView? = view.superview
                 while let current = ancestor {
-                    if current === root { break }
                     if current.isHidden || current.alphaValue < 0.01 { return }
+                    if current === root { break }
                     ancestor = current.superview
                 }
+                if root.isHidden || root.alphaValue < 0.01 { return }
             } else {
                 let object = element as AnyObject
                 let hiddenSel = NSSelectorFromString("isAccessibilityHidden")

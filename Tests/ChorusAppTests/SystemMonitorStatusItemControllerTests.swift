@@ -586,6 +586,17 @@ struct SystemMonitorStatusItemNetPairTests {
         #expect(upField.isHidden == false)
         #expect(downField.textColor != nil && downField.textColor != .clear)
         #expect(upField.textColor != nil && upField.textColor != .clear)
+        // Formal status-item button itself must draw — alpha 0 / hidden / window
+        // content hide keep stringValue but must fail here.
+        #expect(button.isHidden == false)
+        #expect(button.alphaValue >= 0.01)
+        if let window = button.window {
+            #expect(window.alphaValue >= 0.01)
+            if let content = window.contentView {
+                #expect(content.isHidden == false)
+                #expect(content.alphaValue >= 0.01)
+            }
+        }
 
         #expect(downFrame.width > 1 && upFrame.width > 1)
         #expect(downFrame.height > 0.5 && upFrame.height > 0.5)

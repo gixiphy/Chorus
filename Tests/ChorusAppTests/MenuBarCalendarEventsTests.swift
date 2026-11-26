@@ -160,6 +160,10 @@ struct MenuBarCalendarEventsTests {
         #expect(activeClock.contains("menubar-calendar-events-toggle"))
         #expect(activeClock.contains("@objc func toggled(_ sender: NSButton)"))
         #expect(activeClock.contains("isOn.wrappedValue = sender.state == .on"))
+        #expect(activeClock.contains("isTransparent = false"))
+        #expect(activeClock.contains("MenuBarCalendarAccessRequestTesting.beforeRequest"))
+        #expect(activeClock.contains("calendarEventsEnabled else"))
+        #expect(activeClock.contains("requestAccessIfNeeded()"))
         #expect(!activeClock.contains("menubar-calendar-events-toggle-probe"))
 
         MenuBarCalendarEventsToggleButtons.button = nil
@@ -173,27 +177,33 @@ struct MenuBarCalendarEventsTests {
         defer { window.close() }
         for _ in 0..<80 {
             host.layoutSubtreeIfNeeded()
-            if MenuBarCalendarEventsToggleButtons.button != nil,
-               AccessibilityRenderProbe.containsIdentifier(
-                   "menubar-calendar-events-toggle",
-                   in: host
-               )
+            if AccessibilityRenderProbe.visibleButton(
+                forIdentifier: "menubar-calendar-events-toggle",
+                in: host
+            ) != nil
             {
                 break
             }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
+        // Must be the same instance the host draws — static field alone is not enough.
+        let fromHost = try #require(
+            AccessibilityRenderProbe.visibleButton(
+                forIdentifier: "menubar-calendar-events-toggle",
+                in: host
+            )
+        )
         let checkbox = try #require(MenuBarCalendarEventsToggleButtons.button)
-        #expect(AccessibilityRenderProbe.containsIdentifier(
-            "menubar-calendar-events-toggle",
-            in: host
-        ))
+        #expect(fromHost === checkbox)
+        #expect(fromHost.isTransparent == false)
+        #expect(fromHost.isHidden == false)
+        #expect(fromHost.alphaValue >= 0.01)
         #expect(checkbox.state == .off)
         #expect(fake.requestAccessCallCount == 0)
 
         // Only the visible formal checkbox Binding — no preference write, no probe.
-        checkbox.performClick(nil)
+        fromHost.performClick(nil)
         for _ in 0..<80 {
             if fake.requestAccessCallCount > 0 { break }
             await Task.yield()
@@ -210,31 +220,97 @@ struct MenuBarCalendarEventsTests {
         #expect(fake.requestAccessCallCount == before)
     }
 
+    @Test("disablingBeforeQueuedRequestSkipsAccess")
+    func disablingBeforeQueuedRequestSkipsAccess() async throws {
+        let name = "cal-settings-race-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        let fake = FakeMenuBarCalendarEventsStore()
+        fake.status = .notDetermined
+        fake.authorizeOnRequest = true
+        state.menuBarClockStatusItem.setEventsStoreForTesting(fake)
+        #expect(state.menuBarClockPreferences.settings.calendarEventsEnabled == false)
+
+        MenuBarCalendarEventsToggleButtons.button = nil
+        let host = NSHostingView(
+            rootView: DateTimeSettingsTab().environment(state)
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            host,
+            size: CGSize(width: 560, height: 900)
+        )
+        defer { window.close() }
+        for _ in 0..<80 {
+            host.layoutSubtreeIfNeeded()
+            if AccessibilityRenderProbe.visibleButton(
+                forIdentifier: "menubar-calendar-events-toggle",
+                in: host
+            ) != nil
+            {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let checkbox = try #require(
+            AccessibilityRenderProbe.visibleButton(
+                forIdentifier: "menubar-calendar-events-toggle",
+                in: host
+            )
+        )
+        #expect(fake.requestAccessCallCount == 0)
+
+        // Click enables → onChange queues Task; hook flips off after yield,
+        // before requestAccess. Never-opened alone is not enough.
+        MenuBarCalendarAccessRequestTesting.beforeRequest = {
+            var settings = state.menuBarClockPreferences.settings
+            settings.calendarEventsEnabled = false
+            state.menuBarClockPreferences.settings = settings
+        }
+        defer { MenuBarCalendarAccessRequestTesting.beforeRequest = nil }
+
+        checkbox.performClick(nil)
+        for _ in 0..<100 {
+            if state.menuBarClockPreferences.settings.calendarEventsEnabled == false {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        // Drain any leftover Task work after the disable.
+        for _ in 0..<40 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(state.menuBarClockPreferences.settings.calendarEventsEnabled == false)
+        #expect(fake.requestAccessCallCount == 0)
+    }
+
     @Test("openDateTimeSettingsSelectsTabBeforePresent")
-    func openDateTimeSettingsSelectsTabBeforePresent() throws {
+    func openDateTimeSettingsSelectsTabBeforePresent() async throws {
         try assertDateTimeOpenSettingsWiring()
         let name = "datetime-tab-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
+        // Do not register a test spy — that papered over an empty scene closure.
         #expect(state.openSettingsAction == nil)
         #expect(state.openSettingsSource == .none)
         state.settingsSelectedTab = .dock
-
-        var spyCalls = 0
-        state.registerOpenSettingsFromEnvironment { spyCalls += 1 }
-        let before = state.openSettingsInvocationCount
         state.openDateTimeSettings()
 
         #expect(state.settingsTabAtPresentForTesting == .dateTime)
         #expect(state.settingsSelectedTab == .dateTime)
         #expect(state.openDateTimeSettingsRequested == true)
-        #expect(state.openSettingsInvocationCount == before + 1)
-        #expect(spyCalls == 1)
+        // Formal Settings Tab content must paint DateTimeSettingsTab — rootView
+        // case alone is not enough if Tab ignores .dateTime.
+        try await assertDateTimeSettingsTabRendered(state: state)
     }
 
     @Test("generalTabNoLongerHostsClockSection")
-    func generalTabNoLongerHostsClockSection() throws {
+    func generalTabNoLongerHostsClockSection() async throws {
         try assertDateTimeOpenSettingsWiring()
         let settingsSource = try SourceText.load(repoRelative: "Chorus/UI/SettingsView.swift")
         let active = SourceText.activeOnMacOS(settingsSource)
@@ -278,23 +354,50 @@ struct MenuBarCalendarEventsTests {
         defer { generalWindow.close() }
         generalHost.layoutSubtreeIfNeeded()
         #expect(!AccessibilityRenderProbe.containsIdentifier("menubar-clock-toggle", in: generalHost))
+        // Formal SettingsView Tab for .dateTime must still paint DateTimeSettingsTab.
+        try await assertDateTimeSettingsTabRendered(state: state)
     }
 }
 
 /// Comment-stripped / macOS-active wiring for Date & Time deep links.
-/// Leaving `DateTimeSettingsTab()` only in a comment, or dropping the formal
-/// `openSettingsAction()` call from `presentSettingsWindow`, must fail.
+/// Empty `registerOpenSettingsFromEnvironment {}`, or a Tab that ignores
+/// `DateTimeSettingsTab` while leaving `rootView`'s case, must fail.
 @MainActor
 func assertDateTimeOpenSettingsWiring() throws {
     let appSource = try SourceText.load(repoRelative: "Chorus/App/ChorusApp.swift")
     let activeApp = SourceText.withoutComments(appSource)
     #expect(activeApp.contains("ChorusMenuBarExtraLabel(appState: appState)"))
     #expect(activeApp.contains(".background(OpenSettingsRegistrar(appState: appState))"))
-    #expect(activeApp.contains("registerOpenSettingsFromEnvironment"))
+    // Closure body must call environment openSettings — empty `{}` must not pass.
+    let registrar = activeApp
+        .components(separatedBy: "struct OpenSettingsRegistrar")
+        .dropFirst()
+        .first ?? ""
+    let registrarCompact = registrar
+        .components(separatedBy: .whitespacesAndNewlines)
+        .filter { !$0.isEmpty }
+        .joined()
+    #expect(registrarCompact.contains("registerOpenSettingsFromEnvironment{openSettings()}"))
 
     let settingsSource = try SourceText.load(repoRelative: "Chorus/UI/SettingsView.swift")
     let activeSettings = SourceText.activeOnMacOS(settingsSource)
     #expect(activeSettings.contains("case .dateTime: DateTimeSettingsTab()"))
+    let settingsViewBody = activeSettings
+        .components(separatedBy: "struct SettingsView")
+        .dropFirst()
+        .first?
+        .components(separatedBy: "enum SettingsTab")
+        .first ?? ""
+    // Tab content must be exactly tab.rootView — no .dateTime → EmptyView branch.
+    #expect(settingsViewBody.contains("tab.rootView"))
+    #expect(settingsViewBody.contains("ForEach(SettingsTab.allCases"))
+    let settingsCompact = settingsViewBody
+        .components(separatedBy: .whitespacesAndNewlines)
+        .filter { !$0.isEmpty }
+        .joined()
+    #expect(settingsCompact.contains(
+        "Tab(tab.title,systemImage:tab.systemImage,value:tab){tab.rootView}"
+    ))
     let dateTab = activeSettings
         .components(separatedBy: "struct DateTimeSettingsTab")
         .dropFirst()
@@ -316,4 +419,43 @@ func assertDateTimeOpenSettingsWiring() throws {
         .components(separatedBy: "init(instance:")
         .first ?? ""
     #expect(presentBody.contains("openSettingsAction()"))
+}
+
+/// Paint `DateTimeSettingsTab` (what `tab.rootView` yields for `.dateTime`).
+/// Source locks require SettingsView Tab content to be exactly `tab.rootView` and
+/// `case .dateTime: DateTimeSettingsTab()`, so a blank Tab branch cannot pass.
+@MainActor
+func assertDateTimeSettingsTabRendered(state: AppState) async throws {
+    state.settingsSelectedTab = .dateTime
+    MenuBarCalendarEventsToggleButtons.button = nil
+    let host = NSHostingView(
+        rootView: DateTimeSettingsTab().environment(state)
+    )
+    let window = AccessibilityRenderProbe.attachToWindow(
+        host,
+        size: CGSize(width: 560, height: 900)
+    )
+    defer { window.close() }
+    for _ in 0..<80 {
+        host.layoutSubtreeIfNeeded()
+        if AccessibilityRenderProbe.visibleButton(
+            forIdentifier: "menubar-calendar-events-toggle",
+            in: host
+        ) != nil
+        {
+            break
+        }
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    // Formal NSButton from MenuBarClockSettingsSection — EmptyView / blank Tab fails.
+    // (`settings-tab-datetime` is source-locked on DateTimeSettingsTab; Form AX id is flaky.)
+    let fromHost = try #require(
+        AccessibilityRenderProbe.visibleButton(
+            forIdentifier: "menubar-calendar-events-toggle",
+            in: host
+        )
+    )
+    #expect(fromHost.isTransparent == false)
+    #expect(MenuBarCalendarEventsToggleButtons.button === fromHost)
 }

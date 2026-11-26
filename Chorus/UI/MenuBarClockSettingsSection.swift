@@ -225,6 +225,8 @@ struct MenuBarClockSettingsSection: View {
         .onAppear { refreshCalendarSources() }
         .onChange(of: preferences.settings.calendarEventsEnabled) { _, enabled in
             if enabled {
+                // Queued work re-checks the live preference before requestAccess —
+                // flipping off before the Task runs must not call the provider.
                 Task { await requestCalendarAccessFromSettings() }
             } else {
                 calendarAccess = eventsStore.accessStatus()
@@ -272,6 +274,17 @@ struct MenuBarClockSettingsSection: View {
     }
 
     private func requestCalendarAccessFromSettings() async {
+        // Leave the onChange turn before any test hook / preference flip.
+        await Task.yield()
+        if let beforeRequest = MenuBarCalendarAccessRequestTesting.beforeRequest {
+            await beforeRequest()
+        }
+        // Re-read — a Task scheduled while enabled must not request after disable.
+        guard appState.menuBarClockPreferences.settings.calendarEventsEnabled else {
+            calendarAccess = eventsStore.accessStatus()
+            calendarSources = eventsStore.availableCalendars()
+            return
+        }
         calendarAccess = await eventsStore.requestAccessIfNeeded()
         calendarSources = eventsStore.availableCalendars()
     }
@@ -366,6 +379,12 @@ enum MenuBarClockToggleTesting {
     @MainActor static var set: ((Bool) -> Void)?
 }
 
+/// Runs after enable queues access work, before the live-preference re-check.
+/// Tests flip the preference off here so a stale Task cannot call requestAccess.
+enum MenuBarCalendarAccessRequestTesting {
+    @MainActor static var beforeRequest: (@MainActor () async -> Void)?
+}
+
 /// Visible calendar-events checkbox — clicks write through the Binding setter.
 enum MenuBarCalendarEventsToggleButtons {
     @MainActor static var button: NSButton?
@@ -383,6 +402,7 @@ private struct MenuBarCalendarEventsToggle: NSViewRepresentable {
             action: #selector(Coordinator.toggled(_:))
         )
         button.state = isOn.wrappedValue ? .on : .off
+        button.isTransparent = false
         button.setAccessibilityIdentifier("menubar-calendar-events-toggle")
         MenuBarCalendarEventsToggleButtons.button = button
         return button
@@ -394,6 +414,8 @@ private struct MenuBarCalendarEventsToggle: NSViewRepresentable {
         if nsView.state != desired {
             nsView.state = desired
         }
+        // Keep drawn — `isTransparent = true` still finds the subview but hides pixels.
+        nsView.isTransparent = false
         nsView.setAccessibilityIdentifier("menubar-calendar-events-toggle")
         MenuBarCalendarEventsToggleButtons.button = nsView
     }

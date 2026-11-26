@@ -20,6 +20,15 @@ struct SettingsDeepLinkTests {
         #expect(active.contains("ChorusMenuBarExtraLabel(appState: appState)"))
         #expect(active.contains(".background(OpenSettingsRegistrar(appState: appState))"))
         #expect(active.contains("registerOpenSettingsFromEnvironment"))
+        let registrar = active
+            .components(separatedBy: "struct OpenSettingsRegistrar")
+            .dropFirst()
+            .first ?? ""
+        let registrarCompact = registrar
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined()
+        #expect(registrarCompact.contains("registerOpenSettingsFromEnvironment{openSettings()}"))
 
         let labelBlock = active.components(separatedBy: "} label: {")
         #expect(labelBlock.count >= 2)
