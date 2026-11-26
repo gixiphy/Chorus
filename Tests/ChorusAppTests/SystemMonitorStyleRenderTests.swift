@@ -713,10 +713,22 @@ struct SystemMonitorStyleRenderTests {
         }
         let statusButton = try #require(button)
         statusButton.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
         statusItem.performClickForTesting()
-        for _ in 0..<40 where !statusItem.popoverIsShownForTesting() {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(15))
+        var shown = false
+        for _ in 0..<3 where !shown {
+            statusButton.window?.orderFrontRegardless()
+            for _ in 0..<40 {
+                if statusItem.popoverIsShownForTesting() {
+                    shown = true
+                    break
+                }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            if !shown {
+                statusItem.performClickForTesting()
+            }
         }
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
@@ -731,11 +743,18 @@ struct SystemMonitorStyleRenderTests {
                 cachedBytes: 2_000_000_000
             )
         )
-        for _ in 0..<40 {
+        for _ in 0..<80 {
             store.replaceSnapshotForTesting(fixture)
             content.layoutSubtreeIfNeeded()
+            content.window?.layoutIfNeeded()
+            if AccessibilityRenderProbe.nsTextField(
+                forIdentifier: "monitor-headline-cpu",
+                in: content
+            ) != nil {
+                break
+            }
             await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(15))
         }
 
         let expected: [(String, String)] = [
@@ -816,18 +835,38 @@ struct SystemMonitorStyleRenderTests {
         }
         let statusButton = try #require(button)
         statusButton.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
         statusItem.performClickForTesting()
-        for _ in 0..<40 where !statusItem.popoverIsShownForTesting() {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(15))
+        var shown = false
+        for _ in 0..<3 where !shown {
+            statusButton.window?.orderFrontRegardless()
+            for _ in 0..<40 {
+                if statusItem.popoverIsShownForTesting() {
+                    shown = true
+                    break
+                }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            if !shown {
+                statusItem.performClickForTesting()
+            }
         }
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
-        for _ in 0..<40 {
+        for _ in 0..<80 {
             content.layoutSubtreeIfNeeded()
-            if content.bounds.width > 10, content.bounds.height > 10 { break }
+            content.window?.layoutIfNeeded()
+            if content.bounds.width > 10, content.bounds.height > 10,
+               AccessibilityRenderProbe.nsTextField(
+                   forIdentifier: "monitor-headline-cpu",
+                   in: content
+               ) != nil
+            {
+                break
+            }
             await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(15))
         }
         #expect(content.bounds.width > 10)
         #expect(content.bounds.height > 10)

@@ -167,19 +167,25 @@ struct SystemMonitorDetailView: View {
     private func moduleRow(_ module: SystemMonitorMetric) -> some View {
         let expanded = expandedBinding.wrappedValue.contains(module)
         return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
-                    SystemMonitorPanelDesign.Motion.disclosure
-                )) {
-                    var next = expandedBinding.wrappedValue
-                    if expanded {
-                        next.remove(module)
-                    } else {
-                        next.insert(module)
+            // Formal NSButton hosts AX id so height / geometry tests can pressControl + frame.
+            ZStack(alignment: .leading) {
+                MonitorModuleDisclosureButton(
+                    identifier: "monitor-module-\(module.rawValue)",
+                    accessibilityLabel: label(for: module),
+                    action: {
+                        withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
+                            SystemMonitorPanelDesign.Motion.disclosure
+                        )) {
+                            var next = expandedBinding.wrappedValue
+                            if expanded {
+                                next.remove(module)
+                            } else {
+                                next.insert(module)
+                            }
+                            expandedBinding.wrappedValue = next
+                        }
                     }
-                    expandedBinding.wrappedValue = next
-                }
-            } label: {
+                )
                 HStack(spacing: SystemMonitorPanelDesign.Space.m) {
                     Image(systemName: "chevron.right")
                         .font(SystemMonitorPanelDesign.Text.micro.weight(.semibold))
@@ -208,10 +214,9 @@ struct SystemMonitorDetailView: View {
                 }
                 .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
                 .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
-                .contentShape(Rectangle())
+                .allowsHitTesting(false)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("monitor-module-\(module.rawValue)")
+            .contentShape(Rectangle())
             .chorusRenderProbe("monitor-module-\(module.rawValue)")
 
             if expanded {
@@ -363,6 +368,43 @@ private struct MonitorIdealHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// Formal module disclosure control — height tests pressControl / frame this NSButton.
+private struct MonitorModuleDisclosureButton: NSViewRepresentable {
+    var identifier: String
+    var accessibilityLabel: String
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked))
+        button.bezelStyle = .inline
+        button.isBordered = false
+        button.setButtonType(.momentaryChange)
+        button.imagePosition = .noImage
+        button.setAccessibilityIdentifier(identifier)
+        button.setAccessibilityLabel(accessibilityLabel)
+        button.setAccessibilityRole(.button)
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.setContentHuggingPriority(.defaultLow, for: .vertical)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        button.setAccessibilityIdentifier(identifier)
+        button.setAccessibilityLabel(accessibilityLabel)
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func clicked() { action() }
     }
 }
 

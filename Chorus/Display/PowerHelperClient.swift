@@ -1177,6 +1177,15 @@ enum SleepDisabledProbe {
         try checked(spawnError)
         try? pipe.fileHandleForWriting.close()
 
+        // Prefer the live pgid; never signal pgid ≤ 1 (would sweep session/system groups).
+        let processGroup = getpgid(pid)
+        let killGroup: () -> Void = {
+            let pgid = processGroup > 1 ? processGroup : (pid > 1 ? pid : 0)
+            guard pgid > 1 else { return }
+            kill(-pgid, SIGKILL)
+            if pid > 1 { kill(pid, SIGKILL) }
+        }
+
         let box = ProbeOutputBox(limit: maxStdoutBytes)
         var waitStatus: Int32 = 0
         var reaped = false
@@ -1190,7 +1199,7 @@ enum SleepDisabledProbe {
         }
         // The spawn attributes guarantee an isolated group. Always clean that group,
         // even when the direct child exits normally or closes stdout before descendants.
-        defer { kill(-pid, SIGKILL) }
+        defer { killGroup() }
         let runDeadline = ContinuousClock.now + .seconds(timeout)
         while !pollChild(), ContinuousClock.now < runDeadline {
             _ = drainAvailable(fd: outFD, box: box)
@@ -1198,14 +1207,15 @@ enum SleepDisabledProbe {
         }
         let timedOut = !pollChild()
         if timedOut {
-            kill(-pid, SIGTERM)
+            let pgid = processGroup > 1 ? processGroup : pid
+            if pgid > 1 { kill(-pgid, SIGTERM) }
             let termDeadline = ContinuousClock.now + .seconds(termGraceSeconds)
             while !pollChild(), ContinuousClock.now < termDeadline {
                 _ = drainAvailable(fd: outFD, box: box)
                 Thread.sleep(forTimeInterval: 0.01)
             }
             // A reaped parent does not prove its descendants respected TERM.
-            kill(-pid, SIGKILL)
+            killGroup()
             let reapDeadline = ContinuousClock.now + .seconds(drainGraceSeconds)
             while !pollChild(), ContinuousClock.now < reapDeadline {
                 _ = drainAvailable(fd: outFD, box: box)

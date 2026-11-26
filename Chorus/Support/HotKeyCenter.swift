@@ -23,11 +23,18 @@ final class HotKeyCenter {
     typealias Handler = (HotKeyCenterID) -> Void
 
     private var handlers: [OSType: Handler] = [:]
-    private var eventHandler: EventHandlerRef?
+    /// Carbon retains this across isolation; cleared in `deinit` / `removeHandler`.
+    nonisolated(unsafe) private var eventHandler: EventHandlerRef?
     private var installStatus: OSStatus = noErr
 
     var lastInstallStatus: OSStatus { installStatus }
     var isInstalled: Bool { eventHandler != nil }
+
+    deinit {
+        if let eventHandler {
+            RemoveEventHandler(eventHandler)
+        }
+    }
 
     func registerClient(signature: OSType, handler: @escaping Handler) {
         handlers[signature] = handler
@@ -57,6 +64,8 @@ final class HotKeyCenter {
             eventKind: UInt32(kEventHotKeyReleased)
         )
         var specs = [pressed, released]
+        // Carbon may deliver on the main thread without Swift MainActor isolation.
+        // Never MainActor.assumeIsolated here — that SIGTRAPs under Swift Testing.
         installStatus = InstallEventHandler(
             GetEventDispatcherTarget(),
             { _, event, userData in
@@ -78,11 +87,11 @@ final class HotKeyCenter {
                     id: hotKeyID.id,
                     eventKind: kind
                 )
-                return MainActor.assumeIsolated {
-                    Unmanaged<HotKeyCenter>.fromOpaque(userData)
-                        .takeUnretainedValue()
-                        .dispatch(centerID)
+                let center = Unmanaged<HotKeyCenter>.fromOpaque(userData).takeUnretainedValue()
+                Task { @MainActor in
+                    _ = center.dispatch(centerID)
                 }
+                return noErr
             },
             2,
             &specs,

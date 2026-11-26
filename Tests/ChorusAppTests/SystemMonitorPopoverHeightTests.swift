@@ -261,6 +261,10 @@ struct SystemMonitorPopoverHeightTests {
                 forIdentifier: "monitor-headline-cpu",
                 in: content
             ) != nil,
+               AccessibilityRenderProbe.frame(
+                   forIdentifier: "monitor-module-memory",
+                   in: content
+               ) != nil,
                (statusItem.popoverContentSizeForTesting()?.height ?? 0) > 40
             {
                 break
@@ -271,6 +275,12 @@ struct SystemMonitorPopoverHeightTests {
         #expect(
             AccessibilityRenderProbe.nsTextField(
                 forIdentifier: "monitor-headline-cpu",
+                in: content
+            ) != nil
+        )
+        #expect(
+            AccessibilityRenderProbe.frame(
+                forIdentifier: "monitor-module-memory",
                 in: content
             ) != nil
         )

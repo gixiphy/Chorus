@@ -58,6 +58,10 @@ final class DockOverlayKeySession {
         registeredIDs.removeAll()
         failedIDs.removeAll()
         isActive = false
+        if clientRegistered {
+            center.unregisterClient(signature: Self.signature)
+            clientRegistered = false
+        }
     }
 
     var sessionFailedFunctionKeys: [UInt32] {

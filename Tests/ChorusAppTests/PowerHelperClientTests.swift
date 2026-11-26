@@ -2186,12 +2186,18 @@ struct SleepDisabledProbeTests {
         defer { try? FileManager.default.removeItem(at: script) }
         let result = try SleepDisabledProbe.runSubprocess(executableURL: script, arguments: [], timeout: 1)
         let text = try #require(String(data: result.stdout, encoding: .utf8))
-        let child = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
-        defer { Darwin.kill(child, SIGKILL) } // Clean up even on the pre-fix failure.
-        let deadline = ContinuousClock.now + .seconds(1)
-        while Darwin.kill(child, 0) == 0, ContinuousClock.now < deadline {
-            Thread.sleep(forTimeInterval: 0.01)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only accept a positive pid — never signal 0/-1 (process-group / broadcast).
+        let child = try #require(Int32(trimmed))
+        #expect(child > 1)
+        defer {
+            if child > 1 { Darwin.kill(child, SIGKILL) }
         }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while child > 1, Darwin.kill(child, 0) == 0, ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        #expect(child > 1)
         #expect(Darwin.kill(child, 0) == -1 && errno == ESRCH)
         #expect(result.truncated)
     }
