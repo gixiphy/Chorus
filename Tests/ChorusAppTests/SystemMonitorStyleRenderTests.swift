@@ -492,14 +492,14 @@ struct SystemMonitorStyleRenderTests {
         #expect(abs(contentSize.width - 320) < 0.5)
         #expect(contentSize.width == 320 || abs(contentSize.width - 320) < 0.5)
 
-        // Explicit sizingOptions assignment must remain in product source (default
-        // .standardBounds already contains .intrinsicContentSize, so contains() alone
-        // is not enough). Geometry below is the acceptance criterion.
+        // preferredContentSize drives popover height; width stays 320.
         let controllerSource = try SourceText.load(
             repoRelative: "Chorus/Monitor/SystemMonitorStatusItemController.swift"
         )
         let activeController = SourceText.withoutComments(controllerSource)
-        #expect(activeController.contains("hostingView.sizingOptions = [.intrinsicContentSize]"))
+        #expect(activeController.contains("sizingOptions = [.preferredContentSize]"))
+        #expect(activeController.contains("preferredContentSize"))
+        #expect(!activeController.contains("height: 440"))
         #expect(activeController.contains("width: SystemMonitorPanelDesign.panelWidth")
             || activeController.contains("width: 320"))
         #expect(activeController.contains("popover.show(relativeTo:"))

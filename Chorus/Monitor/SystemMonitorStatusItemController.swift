@@ -138,10 +138,13 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
 
     /// Test seam: snapshot currently bound into the open popover root (nil if closed).
     func popoverBoundSnapshotForTesting() -> SystemMonitorSnapshot? {
-        guard let hosting = popover?.contentViewController?.view as? NSHostingView<SystemMonitorPopoverRoot> else {
-            return nil
+        if let hosting = popover?.contentViewController as? NSHostingController<SystemMonitorPopoverRoot> {
+            return hosting.rootView.presentedSnapshot
         }
-        return hosting.rootView.presentedSnapshot
+        if let hosting = popover?.contentViewController?.view as? NSHostingView<SystemMonitorPopoverRoot> {
+            return hosting.rootView.presentedSnapshot
+        }
+        return nil
     }
 
     /// Test seam: formal popover content view (SystemMonitorPopoverRoot hosting).
@@ -218,30 +221,34 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
 
     private func openPopover() {
         guard let preferences, let store, let handle else { return }
+        let button = (handle as? NSStatusItemHandle)?.item.button
+        let screenHeight = button?.window?.screen?.visibleFrame.height
+            ?? NSScreen.main?.visibleFrame.height
+            ?? 900
+        // Footer (~36) + vertical padding + 48pt margin from screen edge.
+        let maxScrollHeight = max(200, screenHeight - 36 - 48)
         let root = SystemMonitorPopoverRoot(
             store: store,
             preferences: preferences,
             peerProvider: peerProvider,
             onOpenSettings: { [weak self] in
                 self?.openSettings()
-            }
+            },
+            maxScrollHeight: maxScrollHeight
         )
-        let hostingView = NSHostingView(rootView: root)
+        let controller = NSHostingController(rootView: root)
+        controller.sizingOptions = [.preferredContentSize]
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentSize = NSSize(
-            width: SystemMonitorPanelDesign.panelWidth,
-            height: 440
-        )
-        hostingView.sizingOptions = [.intrinsicContentSize]
-        popover.contentViewController = NSViewController()
-        popover.contentViewController?.view = hostingView
+        // Width stays 320; height follows preferredContentSize (no fixed 440).
+        popover.contentSize = NSSize(width: SystemMonitorPanelDesign.panelWidth, height: 1)
+        popover.contentViewController = controller
         self.popover = popover
         detailOpen = true
         store.statusItemDetailChanged(open: true)
 
-        if let button = (handle as? NSStatusItemHandle)?.item.button {
+        if let button {
             // Status-item windows can sit behind other test windows; bring forward
             // so `show` actually presents (isShown == true) rather than no-oping.
             button.window?.orderFrontRegardless()
@@ -396,6 +403,7 @@ struct SystemMonitorPopoverRoot: View {
     var preferences: SystemMonitorPreferences
     var peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?
     var onOpenSettings: () -> Void
+    var maxScrollHeight: CGFloat = 420
 
     var presentedSnapshot: SystemMonitorSnapshot? { store.snapshot }
 
@@ -419,7 +427,8 @@ struct SystemMonitorPopoverRoot: View {
             peers: peerProvider?() ?? [],
             onToggleExpanded: nil,
             onOpenSettings: onOpenSettings,
-            showsFooter: true
+            showsFooter: true,
+            maxScrollHeight: maxScrollHeight
         )
     }
 

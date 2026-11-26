@@ -20,10 +20,13 @@ struct SystemMonitorDetailView: View {
     var onOpenSettings: (() -> Void)?
     /// When true, show the settings footer (popover). Menu section hides it.
     var showsFooter: Bool = false
+    /// Max ScrollView height before scrolling. Legacy menu chrome keeps 420.
+    var maxScrollHeight: CGFloat = 420
 
     @State private var localExpanded: Set<SystemMonitorMetric> = [.cpu, .memory]
     @State private var smcCollapsed = true
     @State private var peersCollapsed = true
+    @State private var contentHeight: CGFloat = 0
 
     private var expandedBinding: Binding<Set<SystemMonitorMetric>> {
         panelExpanded ?? $localExpanded
@@ -107,10 +110,11 @@ struct SystemMonitorDetailView: View {
                     }
                 }
                 .padding(.vertical, SystemMonitorPanelDesign.Space.xs)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.never)
-            .frame(maxHeight: 420)
+            .frame(height: scrollHeight)
 
             if showsFooter {
                 panelSeparator(visible: true)
@@ -120,6 +124,12 @@ struct SystemMonitorDetailView: View {
         .frame(width: SystemMonitorPanelDesign.panelWidth)
         .fixedSize(horizontal: true, vertical: false)
         .clipped()
+    }
+
+    /// Scroll area height tracks content, capped by `maxScrollHeight`.
+    private var scrollHeight: CGFloat? {
+        guard contentHeight > 0 else { return nil }
+        return min(contentHeight, max(200, maxScrollHeight))
     }
 
     private func separator(before index: Int) -> some View {

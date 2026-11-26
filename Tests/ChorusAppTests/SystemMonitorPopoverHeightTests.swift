@@ -1,0 +1,244 @@
+import AppKit
+import ChorusCore
+import Foundation
+import SwiftUI
+import Testing
+@testable import Chorus
+
+@Suite("SystemMonitorPopoverHeight", .serialized)
+@MainActor
+struct SystemMonitorPopoverHeightTests {
+    @Test("heightGrowsOnExpandShrinksOnCollapse")
+    func heightGrowsOnExpandShrinksOnCollapse() async throws {
+        let harness = try await openFormalPopover(
+            expanded: [.cpu],
+            metrics: [.cpu, .memory, .gpu, .network]
+        )
+        defer { harness.cleanup() }
+
+        let h0 = try #require(harness.statusItem.popoverContentSizeForTesting()?.height)
+        #expect(abs((harness.statusItem.popoverContentSizeForTesting()?.width ?? 0) - 320) < 0.5)
+
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "monitor-module-memory",
+                in: harness.content
+            )
+        )
+        var h1 = h0
+        for _ in 0..<40 {
+            harness.content.layoutSubtreeIfNeeded()
+            h1 = harness.statusItem.popoverContentSizeForTesting()?.height ?? h0
+            if h1 >= h0 + 20 { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(h1 >= h0 + 20)
+
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "monitor-module-memory",
+                in: harness.content
+            )
+        )
+        var h2 = h1
+        for _ in 0..<40 {
+            harness.content.layoutSubtreeIfNeeded()
+            h2 = harness.statusItem.popoverContentSizeForTesting()?.height ?? h1
+            if abs(h2 - h0) <= 2 { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(abs(h2 - h0) <= 2)
+
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "monitor-module-cpu",
+                in: harness.content
+            )
+        )
+        var h3 = h2
+        for _ in 0..<40 {
+            harness.content.layoutSubtreeIfNeeded()
+            h3 = harness.statusItem.popoverContentSizeForTesting()?.height ?? h2
+            if h3 < h0 - 1 { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(h3 < h0)
+    }
+
+    @Test("noLargeBlankAtBottom")
+    func noLargeBlankAtBottom() async throws {
+        let harness = try await openFormalPopover(
+            expanded: [.cpu],
+            metrics: [.cpu, .memory, .gpu]
+        )
+        defer { harness.cleanup() }
+
+        func assertFooterGap() throws {
+            harness.content.layoutSubtreeIfNeeded()
+            let contentHeight = harness.statusItem.popoverContentSizeForTesting()?.height
+                ?? harness.content.bounds.height
+            let footer = try #require(
+                AccessibilityRenderProbe.frame(
+                    forIdentifier: "monitor-open-settings",
+                    in: harness.content
+                ) ?? AccessibilityRenderProbe.frame(
+                    forIdentifier: "monitor-footer-interval",
+                    in: harness.content
+                )
+            )
+            #expect(footer.maxY <= contentHeight + 0.5)
+            #expect(contentHeight - footer.maxY <= 12)
+        }
+
+        try assertFooterGap()
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "monitor-module-memory",
+                in: harness.content
+            )
+        )
+        for _ in 0..<40 {
+            harness.content.layoutSubtreeIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try assertFooterGap()
+    }
+
+    @Test("lastRowNotClipped")
+    func lastRowNotClipped() async throws {
+        let harness = try await openFormalPopover(
+            expanded: [.cpu, .memory, .gpu, .network],
+            metrics: [.cpu, .memory, .gpu, .network]
+        )
+        defer { harness.cleanup() }
+
+        for _ in 0..<40 {
+            harness.content.layoutSubtreeIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let network = try #require(
+            AccessibilityRenderProbe.frame(
+                forIdentifier: "monitor-module-network",
+                in: harness.content
+            )
+        )
+        let contentHeight = harness.statusItem.popoverContentSizeForTesting()?.height
+            ?? harness.content.bounds.height
+        #expect(network.minY >= -0.5)
+        #expect(network.maxY <= contentHeight + 1)
+    }
+
+    @Test("panelWidthStays320")
+    func panelWidthStays320() async throws {
+        let harness = try await openFormalPopover(
+            expanded: [.cpu],
+            metrics: [.cpu, .memory]
+        )
+        defer { harness.cleanup() }
+        let w0 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
+        #expect(abs(w0 - 320) < 0.5)
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "monitor-module-memory",
+                in: harness.content
+            )
+        )
+        for _ in 0..<20 {
+            harness.content.layoutSubtreeIfNeeded()
+            await Task.yield()
+        }
+        let w1 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
+        #expect(abs(w1 - 320) < 0.5)
+    }
+
+    private struct Harness {
+        let statusItem: SystemMonitorStatusItemController
+        let preferences: SystemMonitorPreferences
+        let content: NSView
+        let suite: String
+
+        func cleanup() {
+            preferences.statusItem.enabled = false
+            statusItem.preferencesChanged()
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            StatusBarTestGate.release()
+        }
+    }
+
+    private func openFormalPopover(
+        expanded: Set<SystemMonitorMetric>,
+        metrics: Set<SystemMonitorMetric>
+    ) async throws -> Harness {
+        let suite = "popover-height-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: metrics,
+            interval: .five
+        )
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        preferences.panelExpanded = expanded
+
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: SystemMonitorSampler(now: { 0 })
+        )
+        store.replaceSnapshotForTesting(
+            SystemMonitorSnapshot(
+                cpu: 22,
+                gpu: .percent(9),
+                memory: MemoryUsage(
+                    totalBytes: 16_000_000_000,
+                    usedBytes: 8_000_000_000,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0,
+                    cachedBytes: 0
+                ),
+                network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500)
+            )
+        )
+
+        await StatusBarTestGate.acquire()
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: preferences)
+        statusItem.preferencesChanged()
+
+        var button: NSButton?
+        for _ in 0..<80 {
+            button = statusItem.statusItemButtonForTesting()
+            if button?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let statusButton = try #require(button)
+        statusButton.window?.orderFrontRegardless()
+        statusItem.performClickForTesting()
+        for _ in 0..<40 where !statusItem.popoverIsShownForTesting() {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(statusItem.popoverIsShownForTesting())
+        let content = try #require(statusItem.popoverContentViewForTesting())
+        for _ in 0..<40 {
+            content.layoutSubtreeIfNeeded()
+            if (statusItem.popoverContentSizeForTesting()?.height ?? 0) > 40 { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return Harness(
+            statusItem: statusItem,
+            preferences: preferences,
+            content: content,
+            suite: suite
+        )
+    }
+}
