@@ -871,6 +871,26 @@ struct SystemMonitorStyleRenderTests {
         #expect(content.bounds.width > 10)
         #expect(content.bounds.height > 10)
 
+        // Live sampling can append past the sparse 2-point fixture — re-freeze before capture.
+        store.replaceHistoryForTesting(history)
+        store.replaceSnapshotForTesting(
+            SystemMonitorSnapshot(
+                cpu: 22,
+                gpu: .percent(9),
+                memory: MemoryUsage(
+                    totalBytes: 16_000_000_000,
+                    usedBytes: 8_000_000_000,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0,
+                    cachedBytes: 0
+                )
+            )
+        )
+        content.layoutSubtreeIfNeeded()
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(20))
+        content.layoutSubtreeIfNeeded()
+
         let bitmap = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: max(1, Int(content.bounds.width * 2)),
@@ -926,16 +946,15 @@ struct SystemMonitorStyleRenderTests {
                     )
                 )
             }
-            // Between label trailing edge and sparkline leading edge (sparkline is 48pt).
-            let sparkleLeading = headlineFrame.minX - SystemMonitorPanelDesign.sparklineWidth
-                - SystemMonitorPanelDesign.Space.s
+            // Narrow strip immediately after the label — do not span into the sparkline slot
+            // (HStack is label → sparkline → Spacer → headline; a wide midProbe overlaps strokes).
             let midProbe = NSRect(
                 x: labelFrame.maxX + 1,
                 y: row.midY - 2,
-                width: max(0, sparkleLeading - labelFrame.maxX - 1),
+                width: 4,
                 height: 4
             )
-            if midProbe.width > 2 {
+            if midProbe.maxX + 1 < headlineFrame.minX - SystemMonitorPanelDesign.sparklineWidth {
                 #expect(
                     SystemMonitorStyleFixtures.regionIsNearBackground(
                         bitmap,
