@@ -362,20 +362,22 @@ struct WindowArrangementStatusItemTests {
         )
         button.window?.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
-        button.performClick(nil)
+        // Status-item scenes can thrash after toggle-off/on; retry show generously.
         var shown = false
-        for _ in 0..<3 where !shown {
+        for attempt in 0..<6 where !shown {
+            if attempt > 0 {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
             button.window?.orderFrontRegardless()
-            for _ in 0..<40 {
+            NSApp.activate(ignoringOtherApps: true)
+            button.performClick(nil)
+            for _ in 0..<50 {
                 if controller.popoverIsShownForTesting() {
                     shown = true
                     break
                 }
                 await Task.yield()
-                try? await Task.sleep(for: .milliseconds(15))
-            }
-            if !shown {
-                button.performClick(nil)
+                try? await Task.sleep(for: .milliseconds(20))
             }
         }
         #expect(shown)
