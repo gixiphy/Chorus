@@ -257,7 +257,10 @@ struct SystemMonitorPopoverHeightTests {
             store.replaceSnapshotForTesting(fixture)
             content.layoutSubtreeIfNeeded()
             content.window?.layoutIfNeeded()
-            if AccessibilityRenderProbe.containsIdentifier("monitor-module-cpu", in: content),
+            if AccessibilityRenderProbe.nsTextField(
+                forIdentifier: "monitor-headline-cpu",
+                in: content
+            ) != nil,
                (statusItem.popoverContentSizeForTesting()?.height ?? 0) > 40
             {
                 break
@@ -265,7 +268,12 @@ struct SystemMonitorPopoverHeightTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(15))
         }
-        #expect(AccessibilityRenderProbe.containsIdentifier("monitor-module-cpu", in: content))
+        #expect(
+            AccessibilityRenderProbe.nsTextField(
+                forIdentifier: "monitor-headline-cpu",
+                in: content
+            ) != nil
+        )
         return Harness(
             statusItem: statusItem,
             preferences: preferences,
