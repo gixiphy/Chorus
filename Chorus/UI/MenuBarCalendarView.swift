@@ -128,6 +128,7 @@ struct MenuBarCalendarView: View {
             height: settings.calendarEventsEnabled ? 460 : 300,
             alignment: .topLeading
         )
+        .chorusPanelSurface()
         .background {
             MenuBarCalendarKeyCatcher(
                 onLeft: { model.goPrev() },

@@ -170,7 +170,7 @@ struct DockOverlayView: View {
             height: DockOverlayPanelPresenter.fixedContentSize.height,
             alignment: .topLeading
         )
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .chorusPanelSurface(cornerRadius: ChorusPanelChrome.overlayCornerRadius)
         .scaleEffect(scale, anchor: .topLeading)
         .frame(
             width: DockOverlayPanelPresenter.fixedContentSize.width * scale,

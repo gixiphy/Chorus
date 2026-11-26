@@ -100,7 +100,7 @@ private struct KeyOSDView: View {
         }
         .padding(18)
         .frame(width: 190, height: 190)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+        .chorusPanelSurface(cornerRadius: 22)
     }
 }
 

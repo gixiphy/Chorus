@@ -41,15 +41,11 @@ struct SystemMonitorDesktopWidgetView: View {
         }
         .padding(12)
         .frame(width: 240)
-        .background(
+        .chorusPanelSurface(cornerRadius: 12)
+        .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(white: 0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                )
+                .stroke(ChorusPanelChrome.secondaryText.opacity(0.25), lineWidth: 1)
         )
-        .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder
@@ -108,15 +104,15 @@ struct SystemMonitorDesktopWidgetView: View {
             HStack {
                 Label(title, systemImage: symbol)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(ChorusPanelChrome.secondaryText)
                 Spacer()
                 Text(value)
                     .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ChorusPanelChrome.primaryText)
             }
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(ChorusPanelChrome.barTrack)
                     Capsule()
                         .fill(color)
                         .frame(width: geo.size.width * min(1, max(0, fraction)))
@@ -126,7 +122,7 @@ struct SystemMonitorDesktopWidgetView: View {
             if let caption {
                 Text(caption)
                     .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(ChorusPanelChrome.secondaryText)
             }
         }
     }

@@ -27,17 +27,14 @@ enum SystemMonitorPanelDesign {
     }
 
     enum Palette {
-        static let primaryText = Color(nsColor: .labelColor)
-        static let secondaryText = Color(nsColor: .secondaryLabelColor)
-        static let tertiaryText = Color(nsColor: .tertiaryLabelColor)
+        /// Aligned with `ChorusPanelChrome` so monitor text stays AA on opaque fills.
+        static var primaryText: Color { ChorusPanelChrome.primaryText }
+        static var secondaryText: Color { ChorusPanelChrome.secondaryText }
+        static var tertiaryText: Color { ChorusPanelChrome.secondaryText.opacity(0.85) }
         static let separator = Color(nsColor: .separatorColor)
         static var accent: Color { Color(nsColor: .controlAccentColor) }
-        /// Track behind bars — readable in light and dark.
-        static let track = Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(white: 1, alpha: 0.24)
-                : NSColor(white: 0, alpha: 0.25)
-        })
+        /// Track behind bars — readable in light and dark on opaque panels.
+        static var track: Color { ChorusPanelChrome.barTrack }
     }
 
     enum Radius {

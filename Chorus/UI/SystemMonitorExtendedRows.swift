@@ -56,11 +56,11 @@ struct SystemMonitorExtendedRows: View {
                 HStack(spacing: 2) {
                     ForEach(Array(values.enumerated()), id: \.offset) { _, value in
                         RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.accentColor.opacity(0.85))
+                            .fill(ChorusPanelChrome.barFill)
                             .frame(maxWidth: .infinity)
                             .frame(height: max(2, CGFloat(value ?? 0) / 100.0 * 14))
                             .frame(height: 14, alignment: .bottom)
-                            .background(Color.secondary.opacity(0.15))
+                            .background(ChorusPanelChrome.barTrack)
                     }
                 }
                 .frame(

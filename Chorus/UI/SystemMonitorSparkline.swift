@@ -45,8 +45,8 @@ struct SystemMonitorSparkline: View {
         }
         context.stroke(
             path,
-            with: .color(Color(nsColor: .secondaryLabelColor).opacity(opacity)),
-            style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)
+            with: .color(ChorusPanelChrome.primaryText.opacity(opacity * 0.9)),
+            style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
         )
     }
 }

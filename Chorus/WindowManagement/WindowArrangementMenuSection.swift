@@ -56,6 +56,7 @@ struct WindowArrangementMenuSection: View {
                 }
                 .padding(12)
                 .frame(width: 300)
+                .chorusPanelSurface()
                 .accessibilityIdentifier("window-arrangement-panel")
             } else if appState.settings.windowArrangementEnabled {
                 RowDisclosure(isExpanded: $isExpanded) {

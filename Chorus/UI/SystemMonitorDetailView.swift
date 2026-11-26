@@ -873,7 +873,7 @@ extension SystemMonitorDetailView {
                 RoundedRectangle(cornerRadius: SystemMonitorPanelDesign.Radius.bar, style: .continuous)
                     .fill(SystemMonitorPanelDesign.Palette.track)
                 RoundedRectangle(cornerRadius: SystemMonitorPanelDesign.Radius.bar, style: .continuous)
-                    .fill(SystemMonitorPanelDesign.Palette.primaryText.opacity(0.85))
+                    .fill(ChorusPanelChrome.barFill)
                     .frame(width: geo.size.width * clamped)
             }
         }

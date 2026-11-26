@@ -457,5 +457,6 @@ struct SystemMonitorPopoverRoot: View {
     var body: some View {
         detailView
             .padding(.vertical, 4)
+            .chorusPanelSurface()
     }
 }

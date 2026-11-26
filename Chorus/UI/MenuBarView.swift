@@ -67,6 +67,7 @@ struct MenuBarView: View {
             .padding(.bottom, 12)
         }
         .frame(width: 300)
+        .chorusPanelSurface()
         .onAppear {
             crashNotice = CrashReportCollector.shared.unacknowledged
             appState.headsetBattery.menuVisibilityChanged(true)
