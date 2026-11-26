@@ -236,9 +236,11 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             return
         }
 
-        // Remove prior label hosting if present.
+        // Remove prior label hosting / icon stack if present.
         button.subviews
-            .filter { $0 is NSHostingView<MenuBarClockLabelView> }
+            .filter {
+                $0 is NSHostingView<MenuBarClockLabelView> || $0 is NSStackView
+            }
             .forEach { $0.removeFromSuperview() }
 
         let month = Calendar.current.component(.month, from: clock.now())
@@ -254,12 +256,28 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             )
             button.title = ""
             button.image = nil
-            let hosting = NSHostingView(
-                rootView: MenuBarClockLabelView(icon: icon, top: lines.top, bottom: lines.bottom)
+            // AppKit icon + SwiftUI lines so AX probes see stable identifiers
+            // inside the status-item button (SwiftUI-only trees are often opaque).
+            let linesHost = NSHostingView(
+                rootView: MenuBarClockLabelView(icon: nil, top: lines.top, bottom: lines.bottom)
             )
-            let fitting = hosting.fittingSize
-            hosting.frame = CGRect(origin: .zero, size: fitting)
-            button.addSubview(hosting)
+            linesHost.setAccessibilityIdentifier("menubar-clock-two-line")
+            let stack = NSStackView()
+            stack.orientation = .horizontal
+            stack.spacing = 4
+            stack.alignment = .centerY
+            if let icon {
+                let iconView = NSImageView(image: icon)
+                iconView.imageScaling = .scaleProportionallyDown
+                iconView.setFrameSize(icon.size)
+                iconView.setAccessibilityElement(true)
+                iconView.setAccessibilityIdentifier("menubar-clock-month-icon")
+                stack.addArrangedSubview(iconView)
+            }
+            stack.addArrangedSubview(linesHost)
+            let fitting = stack.fittingSize
+            stack.frame = CGRect(origin: .zero, size: fitting)
+            button.addSubview(stack)
             item.length = fitting.width + 6
         } else {
             let title = MenuBarClockFormat.render(

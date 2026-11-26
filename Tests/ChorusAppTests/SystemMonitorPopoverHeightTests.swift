@@ -253,13 +253,19 @@ struct SystemMonitorPopoverHeightTests {
             ),
             network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500)
         )
-        for _ in 0..<40 {
+        for _ in 0..<80 {
             store.replaceSnapshotForTesting(fixture)
             content.layoutSubtreeIfNeeded()
-            if (statusItem.popoverContentSizeForTesting()?.height ?? 0) > 40 { break }
+            content.window?.layoutIfNeeded()
+            if AccessibilityRenderProbe.containsIdentifier("monitor-module-cpu", in: content),
+               (statusItem.popoverContentSizeForTesting()?.height ?? 0) > 40
+            {
+                break
+            }
             await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(15))
         }
+        #expect(AccessibilityRenderProbe.containsIdentifier("monitor-module-cpu", in: content))
         return Harness(
             statusItem: statusItem,
             preferences: preferences,

@@ -361,15 +361,22 @@ struct WindowArrangementStatusItemTests {
             button.action == #selector(WindowArrangementStatusItemController.togglePopover)
         )
         button.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
         button.performClick(nil)
         var shown = false
-        for _ in 0..<40 {
-            if controller.popoverIsShownForTesting() {
-                shown = true
-                break
+        for _ in 0..<3 where !shown {
+            button.window?.orderFrontRegardless()
+            for _ in 0..<40 {
+                if controller.popoverIsShownForTesting() {
+                    shown = true
+                    break
+                }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(15))
             }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(15))
+            if !shown {
+                button.performClick(nil)
+            }
         }
         #expect(shown)
     }

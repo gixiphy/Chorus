@@ -285,6 +285,7 @@ struct MenuBarClockStatusItemControllerTests {
             controller.preferencesChanged()
         }
         let button = try #require(controller.statusItemButtonForTesting())
+        button.layoutSubtreeIfNeeded()
         #expect(AccessibilityRenderProbe.containsIdentifier("menubar-clock-month-icon", in: button))
         #expect(AccessibilityRenderProbe.containsIdentifier("menubar-clock-two-line", in: button))
         let iconFrame = try #require(
@@ -295,7 +296,9 @@ struct MenuBarClockStatusItemControllerTests {
             settings: preferences.settings,
             timeZone: .current
         )
-        let hosted = button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockLabelView> }
+        let stacks = button.subviews.compactMap { $0 as? NSStackView }
+        let hosted = stacks.flatMap(\.arrangedSubviews)
+            .compactMap { $0 as? NSHostingView<MenuBarClockLabelView> }
         #expect(hosted.count == 1)
         #expect(hosted.first?.rootView.top == lines.top)
         #expect(hosted.first?.rootView.bottom == lines.bottom)

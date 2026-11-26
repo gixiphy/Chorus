@@ -511,7 +511,9 @@ struct MenuBarCalendarEventsTests {
         localEvent.calendar = local
         let localMapped = EventKitMenuBarCalendarEventsStore.makeEvent(from: localEvent)
         #expect(localMapped.calendarTitle == "工作")
-        #expect(localMapped.calendarSourceTitle == local.source.title)
+        // Never read EKCalendar.source directly — IUO traps when access is denied.
+        let localSourceTitle = (local.value(forKey: "source") as? EKSource)?.title
+        #expect(localMapped.calendarSourceTitle == localSourceTitle)
         #expect(localMapped.isBirthdayCalendar == (local.type == .birthday))
 
         guard let birthday = store.calendars(for: .event).first(where: { $0.type == .birthday }) else {
@@ -527,7 +529,8 @@ struct MenuBarCalendarEventsTests {
         let mapped = EventKitMenuBarCalendarEventsStore.makeEvent(from: event)
         #expect(mapped.isBirthdayCalendar == true)
         #expect(mapped.calendarTitle == birthday.title)
-        #expect(mapped.calendarSourceTitle == birthday.source.title)
+        let birthdaySourceTitle = (birthday.value(forKey: "source") as? EKSource)?.title
+        #expect(mapped.calendarSourceTitle == birthdaySourceTitle)
     }
 
     @Test("nextEventRemovedFromMenuBar")

@@ -301,6 +301,16 @@ struct SystemMonitorStyleRenderTests {
                             "headline battery want \(short)/\(expected) got \(String(describing: headline))"
                         )
                         #expect(drawn.contains(short) || drawn.contains(expected))
+                    } else if metric == .gpu, case .unavailable = state {
+                        // P: GPU unavailable uses short headline; long copy is the detail note.
+                        #expect(
+                            headline == "無法讀取",
+                            "headline gpu want 無法讀取 got \(String(describing: headline))"
+                        )
+                        #expect(
+                            drawn.contains(expected) || drawn.contains("無法讀取"),
+                            "missing gpu copy in \(drawn)"
+                        )
                     } else {
                         #expect(headline == expected, "headline \(metric) want \(expected) got \(String(describing: headline))")
                         #expect(drawn.contains(expected), "missing \(expected) in \(drawn)")

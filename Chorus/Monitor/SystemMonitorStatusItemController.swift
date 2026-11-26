@@ -267,7 +267,11 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         guard let popover, height > 1 else { return }
         let clamped = max(80, height)
         let next = NSSize(width: SystemMonitorPanelDesign.panelWidth, height: clamped)
-        if abs(popover.contentSize.height - next.height) > 0.5 {
+        // Ignore sub-point jitter so expand/collapse does not thrash layout / AX.
+        guard abs(popover.contentSize.height - next.height) > 2 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let popover = self.popover else { return }
+            guard abs(popover.contentSize.height - next.height) > 2 else { return }
             popover.contentSize = next
         }
     }
