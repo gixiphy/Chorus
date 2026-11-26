@@ -5,6 +5,49 @@ import SwiftUI
 import Testing
 @testable import Chorus
 
+enum MenuBarMonthIconBitmap {
+    static func equals(_ lhs: NSImage, _ rhs: NSImage) -> Bool {
+        guard let left = bitmap(lhs), let right = bitmap(rhs) else { return false }
+        guard left.pixelsWide == right.pixelsWide, left.pixelsHigh == right.pixelsHigh else {
+            return false
+        }
+        guard let leftData = left.bitmapData, let rightData = right.bitmapData else { return false }
+        let count = left.bytesPerRow * left.pixelsHigh
+        for i in 0..<count where leftData[i] != rightData[i] {
+            return false
+        }
+        return true
+    }
+
+    private static func bitmap(_ image: NSImage) -> NSBitmapImageRep? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * 2),
+            pixelsHigh: Int(size.height * 2),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+        guard let rep else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(
+            in: NSRect(origin: .zero, size: NSSize(width: size.width * 2, height: size.height * 2)),
+            from: .zero,
+            operation: .copy,
+            fraction: 1
+        )
+        NSGraphicsContext.restoreGraphicsState()
+        return rep
+    }
+}
+
 @Suite("MenuBarClockStatusItemController")
 @MainActor
 struct MenuBarClockStatusItemControllerTests {
@@ -188,6 +231,142 @@ struct MenuBarClockStatusItemControllerTests {
         let after = button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockTwoLineView> }
             .first?.rootView.bottom
         #expect(after != before)
+    }
+
+    @Test func singleLineShowsIconByDefault() throws {
+        let suite = "clock-month-icon-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = MenuBarClockPreferences(defaults: defaults)
+        #expect(preferences.settings.showMonthIcon == true)
+        #expect(preferences.settings.monthIconStyle == .calendarPage)
+        let clock = ManualMenuBarClockClock(now: sample)
+        let controller = MenuBarClockStatusItemController(
+            hosting: MenuBarClockHosting(),
+            clock: clock
+        )
+        controller.attach(preferences: preferences, clock: clock)
+        defer {
+            preferences.settings.enabled = false
+            controller.preferencesChanged()
+        }
+        let button = try #require(controller.statusItemButtonForTesting())
+        let image = try #require(button.image)
+        let expected = MenuBarMonthIconRenderer.image(month: 11, style: .calendarPage)
+        #expect(MenuBarMonthIconBitmap.equals(image, expected))
+        #expect(button.imagePosition == .imageLeading)
+        let title = MenuBarClockFormat.render(sample, settings: preferences.settings, timeZone: .current)
+        #expect(button.title == title)
+        let titleWidth = (title as NSString).size(withAttributes: [
+            .font: button.font ?? NSFont.menuBarFont(ofSize: 0),
+        ]).width
+        #expect(button.fittingSize.width + 0.5 >= image.size.width + titleWidth)
+    }
+
+    @Test func twoLineShowsIconBesideBothLines() throws {
+        let suite = "clock-month-twoline-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = MenuBarClockPreferences(defaults: defaults)
+        var settings = preferences.settings
+        settings.layout = .twoLine
+        settings.style = .custom
+        settings.topPattern = "M月d日"
+        settings.bottomPattern = "HH:mm"
+        preferences.settings = settings
+        let clock = ManualMenuBarClockClock(now: sample)
+        let controller = MenuBarClockStatusItemController(
+            hosting: MenuBarClockHosting(),
+            clock: clock
+        )
+        controller.attach(preferences: preferences, clock: clock)
+        defer {
+            preferences.settings.enabled = false
+            controller.preferencesChanged()
+        }
+        let button = try #require(controller.statusItemButtonForTesting())
+        #expect(AccessibilityRenderProbe.containsIdentifier("menubar-clock-month-icon", in: button))
+        #expect(AccessibilityRenderProbe.containsIdentifier("menubar-clock-two-line", in: button))
+        let iconFrame = try #require(
+            AccessibilityRenderProbe.frame(forIdentifier: "menubar-clock-month-icon", in: button)
+        )
+        let lines = MenuBarClockFormat.renderTwoLine(
+            sample,
+            settings: preferences.settings,
+            timeZone: .current
+        )
+        let hosted = button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockLabelView> }
+        #expect(hosted.count == 1)
+        #expect(hosted.first?.rootView.top == lines.top)
+        #expect(hosted.first?.rootView.bottom == lines.bottom)
+        #expect(iconFrame.maxX <= button.bounds.midX + 8)
+        #expect(button.bounds.contains(iconFrame.insetBy(dx: -0.5, dy: -0.5)))
+        #expect(button.bounds.height <= NSStatusBar.system.thickness + 1)
+    }
+
+    @Test func monthIconStylesDifferAndToggleOffRemoves() async throws {
+        let suite = "clock-month-styles-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = MenuBarClockPreferences(defaults: defaults)
+        let clock = ManualMenuBarClockClock(now: sample)
+        let controller = MenuBarClockStatusItemController(
+            hosting: MenuBarClockHosting(),
+            clock: clock
+        )
+        controller.attach(preferences: preferences, clock: clock)
+        defer {
+            preferences.settings.enabled = false
+            controller.preferencesChanged()
+        }
+
+        var images: [MenuBarMonthIconStyle: NSImage] = [:]
+        for style in MenuBarMonthIconStyle.allCases {
+            preferences.settings.monthIconStyle = style
+            controller.preferencesChanged()
+            let button = try #require(controller.statusItemButtonForTesting())
+            let image = try #require(button.image)
+            let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
+            #expect(MenuBarMonthIconBitmap.equals(image, expected))
+            #expect(image.isTemplate == (style != .calendarPage))
+            images[style] = image
+        }
+        for lhs in MenuBarMonthIconStyle.allCases {
+            for rhs in MenuBarMonthIconStyle.allCases where lhs != rhs {
+                #expect(!MenuBarMonthIconBitmap.equals(images[lhs]!, images[rhs]!))
+            }
+        }
+
+        let name = "clock-month-settings-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.menuBarClockPreferences.settings = preferences.settings
+        let host = NSHostingView(rootView: DateTimeSettingsTab().environment(state))
+        let window = AccessibilityRenderProbe.attachToWindow(host, size: CGSize(width: 560, height: 900))
+        defer { window.close() }
+        for _ in 0..<40 {
+            host.layoutSubtreeIfNeeded()
+            if AccessibilityRenderProbe.visibleButton(
+                forIdentifier: "menubar-clock-month-icon-toggle",
+                in: host
+            ) != nil { break }
+            await Task.yield()
+        }
+        #expect(
+            AccessibilityRenderProbe.pressControl(
+                identifier: "menubar-clock-month-icon-toggle",
+                in: host
+            )
+        )
+        for _ in 0..<40 {
+            if state.menuBarClockPreferences.settings.showMonthIcon == false { break }
+            await Task.yield()
+        }
+        #expect(state.menuBarClockPreferences.settings.showMonthIcon == false)
+        preferences.settings = state.menuBarClockPreferences.settings
+        controller.preferencesChanged()
+        #expect(controller.statusItemButtonForTesting()?.image == nil)
     }
 
     @Test func twoLineTopSecondsUsesOneSecondTicker() async throws {

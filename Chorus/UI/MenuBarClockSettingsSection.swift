@@ -134,9 +134,43 @@ struct MenuBarClockSettingsSection: View {
                 }
             }
 
+            Toggle(
+                "顯示月份圖示",
+                isOn: Binding(
+                    get: { preferences.settings.showMonthIcon },
+                    set: { preferences.settings.showMonthIcon = $0 }
+                )
+            )
+            .accessibilityIdentifier("menubar-clock-month-icon-toggle")
+
+            Picker(
+                "月份圖示樣式",
+                selection: Binding(
+                    get: { preferences.settings.monthIconStyle },
+                    set: { preferences.settings.monthIconStyle = $0 }
+                )
+            ) {
+                ForEach(MenuBarMonthIconStyle.allCases, id: \.self) { style in
+                    HStack {
+                        Image(nsImage: MenuBarMonthIconRenderer.image(
+                            month: Calendar.current.component(.month, from: Date()),
+                            style: style
+                        ))
+                        Text(Self.monthIconStyleTitle(style))
+                    }
+                    .tag(style)
+                    .accessibilityIdentifier("menubar-clock-month-icon-style-\(style.rawValue)")
+                }
+            }
+            .pickerStyle(.radioGroup)
+            .disabled(!preferences.settings.showMonthIcon)
+            .accessibilityIdentifier("menubar-clock-month-icon-style")
+
             Text("選單列實際會顯示：")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            MenuBarClockMonthIconPreview(settings: preferences.settings)
+                .frame(maxWidth: .infinity, alignment: .leading)
             MenuBarClockPreviewField(settings: preferences.settings)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -333,6 +367,16 @@ struct MenuBarClockSettingsSection: View {
         )
     }
 
+    private static func monthIconStyleTitle(_ style: MenuBarMonthIconStyle) -> String {
+        switch style {
+        case .calendarPage: return "月曆頁（彩色頁首）"
+        case .outline: return "線框"
+        case .filledRounded: return "實心圓角方塊"
+        case .textOnly: return "純文字"
+        case .filledCircle: return "實心圓"
+        }
+    }
+
     private enum StyleChoice: Hashable {
         case preset(MenuBarClockSettings.Preset)
         case components
@@ -466,6 +510,35 @@ private struct MenuBarClockPatternField: NSViewRepresentable {
         @objc func commit(_ sender: NSTextField) {
             text.wrappedValue = sender.stringValue
         }
+    }
+}
+
+private struct MenuBarClockMonthIconPreview: View {
+    var settings: MenuBarClockSettings
+
+    var body: some View {
+        let month = Calendar.current.component(.month, from: Date())
+        let icon = settings.showMonthIcon
+            ? MenuBarMonthIconRenderer.image(month: month, style: settings.monthIconStyle)
+            : nil
+        Group {
+            if settings.layout == .twoLine {
+                let lines = MenuBarClockFormat.renderTwoLine(
+                    Date(),
+                    settings: settings,
+                    timeZone: .current
+                )
+                MenuBarClockLabelView(icon: icon, top: lines.top, bottom: lines.bottom)
+            } else {
+                let title = MenuBarClockFormat.render(
+                    Date(),
+                    settings: settings,
+                    timeZone: .current
+                )
+                MenuBarClockLabelView(icon: icon, top: title, bottom: "")
+            }
+        }
+        .accessibilityIdentifier("menubar-clock-month-icon-preview")
     }
 }
 

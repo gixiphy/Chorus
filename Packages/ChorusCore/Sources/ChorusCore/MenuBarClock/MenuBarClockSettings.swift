@@ -53,6 +53,10 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
     public var upcomingEventLimit: Int
     /// EventKit calendar identifiers the user excluded on the Date & Time page.
     public var excludedCalendarIDs: [String]
+    /// Show a month glyph to the left of the menu-bar date (default on).
+    public var showMonthIcon: Bool
+    /// Glyph style when `showMonthIcon` is on.
+    public var monthIconStyle: MenuBarMonthIconStyle
 
     public static let `default` = MenuBarClockSettings(
         enabled: true,
@@ -71,7 +75,9 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         calendarEventsEnabled: false,
         upcomingEventDays: 7,
         upcomingEventLimit: 8,
-        excludedCalendarIDs: []
+        excludedCalendarIDs: [],
+        showMonthIcon: true,
+        monthIconStyle: .calendarPage
     )
 
     public init(
@@ -91,7 +97,9 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         calendarEventsEnabled: Bool = false,
         upcomingEventDays: Int = 7,
         upcomingEventLimit: Int = 8,
-        excludedCalendarIDs: [String] = []
+        excludedCalendarIDs: [String] = [],
+        showMonthIcon: Bool = true,
+        monthIconStyle: MenuBarMonthIconStyle = .calendarPage
     ) {
         self.enabled = enabled
         self.style = style
@@ -110,6 +118,8 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         self.upcomingEventDays = Self.clampDays(upcomingEventDays)
         self.upcomingEventLimit = Self.clampLimit(upcomingEventLimit)
         self.excludedCalendarIDs = excludedCalendarIDs
+        self.showMonthIcon = showMonthIcon
+        self.monthIconStyle = monthIconStyle
     }
 
     public static func clampDays(_ value: Int) -> Int {
@@ -126,6 +136,7 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         case layout, topPattern, bottomPattern
         case calendarEventsEnabled, upcomingEventDays, upcomingEventLimit
         case excludedCalendarIDs
+        case showMonthIcon, monthIconStyle
         case preset
     }
 
@@ -162,6 +173,10 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         // Legacy key showNextEventInMenuBar is intentionally ignored (feature removed).
         excludedCalendarIDs = try container.decodeIfPresent([String].self, forKey: .excludedCalendarIDs)
             ?? defaults.excludedCalendarIDs
+        showMonthIcon = try container.decodeIfPresent(Bool.self, forKey: .showMonthIcon)
+            ?? defaults.showMonthIcon
+        monthIconStyle = try container.decodeIfPresent(MenuBarMonthIconStyle.self, forKey: .monthIconStyle)
+            ?? defaults.monthIconStyle
 
         if let kind = try container.decodeIfPresent(StyleKind.self, forKey: .style) {
             switch kind {
@@ -203,6 +218,8 @@ public struct MenuBarClockSettings: Codable, Sendable, Equatable {
         try container.encode(upcomingEventDays, forKey: .upcomingEventDays)
         try container.encode(upcomingEventLimit, forKey: .upcomingEventLimit)
         try container.encode(excludedCalendarIDs, forKey: .excludedCalendarIDs)
+        try container.encode(showMonthIcon, forKey: .showMonthIcon)
+        try container.encode(monthIconStyle, forKey: .monthIconStyle)
         switch style {
         case .preset(let preset):
             try container.encode(StyleKind.preset, forKey: .style)

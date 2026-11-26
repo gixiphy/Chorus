@@ -236,10 +236,15 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             return
         }
 
-        // Remove prior two-line hosting if present.
+        // Remove prior label hosting if present.
         button.subviews
-            .filter { $0 is NSHostingView<MenuBarClockTwoLineView> }
+            .filter { $0 is NSHostingView<MenuBarClockLabelView> }
             .forEach { $0.removeFromSuperview() }
+
+        let month = Calendar.current.component(.month, from: clock.now())
+        let icon: NSImage? = settings.showMonthIcon
+            ? MenuBarMonthIconRenderer.image(month: month, style: settings.monthIconStyle)
+            : nil
 
         if settings.layout == .twoLine {
             let lines = MenuBarClockFormat.renderTwoLine(
@@ -248,19 +253,24 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
                 timeZone: .current
             )
             button.title = ""
+            button.image = nil
             let hosting = NSHostingView(
-                rootView: MenuBarClockTwoLineView(top: lines.top, bottom: lines.bottom)
+                rootView: MenuBarClockLabelView(icon: icon, top: lines.top, bottom: lines.bottom)
             )
             let fitting = hosting.fittingSize
             hosting.frame = CGRect(origin: .zero, size: fitting)
             button.addSubview(hosting)
             item.length = fitting.width + 6
         } else {
-            handle.title = MenuBarClockFormat.render(
+            let title = MenuBarClockFormat.render(
                 clock.now(),
                 settings: settings,
                 timeZone: .current
             )
+            handle.title = title
+            button.image = icon
+            button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
         }
     }
 

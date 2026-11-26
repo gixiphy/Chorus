@@ -16,7 +16,27 @@ struct MenuBarClockSettingsCodingTests {
         #expect(decoded.upcomingEventDays == 7)
         #expect(decoded.upcomingEventLimit == 8)
         #expect(decoded.excludedCalendarIDs.isEmpty)
+        #expect(decoded.showMonthIcon == true)
+        #expect(decoded.monthIconStyle == .calendarPage)
         #expect(decoded == .default)
+    }
+
+    @Test func monthIconDefaultsAndRoundTrip() throws {
+        let decoded = try JSONDecoder().decode(
+            MenuBarClockSettings.self,
+            from: Data("{}".utf8)
+        )
+        #expect(decoded.showMonthIcon == true)
+        #expect(decoded.monthIconStyle == .calendarPage)
+        for style in MenuBarMonthIconStyle.allCases {
+            var settings = MenuBarClockSettings.default
+            settings.monthIconStyle = style
+            settings.showMonthIcon = false
+            let data = try JSONEncoder().encode(settings)
+            let roundTrip = try JSONDecoder().decode(MenuBarClockSettings.self, from: data)
+            #expect(roundTrip.monthIconStyle == style)
+            #expect(roundTrip.showMonthIcon == false)
+        }
     }
 
     @Test func calendarDefaultsClamp() throws {
