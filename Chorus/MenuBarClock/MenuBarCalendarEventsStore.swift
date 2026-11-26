@@ -86,9 +86,16 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
 
     static func makeEvent(from event: EKEvent) -> MenuBarUpcomingEvent {
         let calendar = event.calendar
-        // `EKCalendar.source` is an IUO that can trap when access is denied or
-        // the calendar was never saved into a store.
+        // `EKCalendar.source` / `.type` are IUOs that can trap when access is
+        // denied or the calendar was never saved into a store.
         let sourceTitle = (calendar?.value(forKey: "source") as? EKSource)?.title
+        let isBirthday: Bool = {
+            guard let calendar else { return false }
+            if let raw = calendar.value(forKey: "type") as? UInt {
+                return EKCalendarType(rawValue: raw) == .birthday
+            }
+            return false
+        }()
         return MenuBarUpcomingEvent(
             id: event.eventIdentifier ?? UUID().uuidString,
             title: event.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -99,7 +106,7 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
             calendarTitle: calendar?.title ?? "",
             calendarIdentifier: calendar?.calendarIdentifier ?? "",
             calendarSourceTitle: sourceTitle,
-            isBirthdayCalendar: calendar?.type == .birthday
+            isBirthdayCalendar: isBirthday
         )
     }
 

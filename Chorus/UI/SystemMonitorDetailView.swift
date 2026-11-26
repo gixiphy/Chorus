@@ -127,11 +127,17 @@ struct SystemMonitorDetailView: View {
         .frame(width: SystemMonitorPanelDesign.panelWidth)
         .fixedSize(horizontal: true, vertical: true)
         .clipped()
-        .onChange(of: contentHeight) { _, newHeight in
-            reportIdealHeight(scrollContent: newHeight)
+        .background {
+            // Report after layout without feeding contentSize changes back into
+            // the same SwiftUI pass (that thrashed AX and hid module rows).
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(key: MonitorIdealHeightKey.self, value: proxy.size.height)
+            }
         }
-        .onAppear {
-            reportIdealHeight(scrollContent: contentHeight)
+        .onPreferenceChange(MonitorIdealHeightKey.self) { height in
+            guard height > 1 else { return }
+            onIdealHeightChange?(height)
         }
     }
 
@@ -140,15 +146,6 @@ struct SystemMonitorDetailView: View {
     private var scrollHeight: CGFloat {
         let measured = contentHeight > 0 ? contentHeight : 80
         return min(measured, maxScrollHeight)
-    }
-
-    private func reportIdealHeight(scrollContent: CGFloat) {
-        guard showsFooter || onIdealHeightChange != nil else { return }
-        let scroll = scrollContent > 0 ? min(scrollContent, maxScrollHeight) : 80
-        // Footer row (~36) + separator + outer vertical padding (4×2 from popover root).
-        let footerBand: CGFloat = showsFooter ? 40 : 0
-        let padding: CGFloat = showsFooter ? 8 : 0
-        onIdealHeightChange?(scroll + footerBand + padding)
     }
 
     private func separator(before index: Int) -> some View {
@@ -359,6 +356,13 @@ struct SystemMonitorDetailView: View {
     @ViewBuilder
     private var footerIntervalLabel: some View {
         FooterIntervalTextField(seconds: updateIntervalSeconds)
+    }
+}
+
+private struct MonitorIdealHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 

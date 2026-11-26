@@ -236,10 +236,11 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             return
         }
 
-        // Remove prior label hosting / icon stack if present.
+        // Remove prior label hosting / month-icon image view if present.
         button.subviews
             .filter {
-                $0 is NSHostingView<MenuBarClockLabelView> || $0 is NSStackView
+                $0 is NSHostingView<MenuBarClockLabelView>
+                    || ($0 is NSImageView && $0.accessibilityIdentifier() == "menubar-clock-month-icon")
             }
             .forEach { $0.removeFromSuperview() }
 
@@ -256,29 +257,34 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             )
             button.title = ""
             button.image = nil
-            // AppKit icon + SwiftUI lines so AX probes see stable identifiers
-            // inside the status-item button (SwiftUI-only trees are often opaque).
-            let linesHost = NSHostingView(
-                rootView: MenuBarClockLabelView(icon: nil, top: lines.top, bottom: lines.bottom)
-            )
-            linesHost.setAccessibilityIdentifier("menubar-clock-two-line")
-            let stack = NSStackView()
-            stack.orientation = .horizontal
-            stack.spacing = 4
-            stack.alignment = .centerY
+            // AppKit icon + SwiftUI lines as direct button subviews so existing
+            // hosted.count probes and AX identifiers both keep working.
+            let barHeight = NSStatusBar.system.thickness
+            var x: CGFloat = 0
             if let icon {
                 let iconView = NSImageView(image: icon)
                 iconView.imageScaling = .scaleProportionallyDown
-                iconView.setFrameSize(icon.size)
+                let iconY = max(0, (barHeight - icon.size.height) / 2)
+                iconView.frame = CGRect(
+                    x: 0,
+                    y: iconY,
+                    width: icon.size.width,
+                    height: icon.size.height
+                )
                 iconView.setAccessibilityElement(true)
                 iconView.setAccessibilityIdentifier("menubar-clock-month-icon")
-                stack.addArrangedSubview(iconView)
+                button.addSubview(iconView)
+                x = icon.size.width + 4
             }
-            stack.addArrangedSubview(linesHost)
-            let fitting = stack.fittingSize
-            stack.frame = CGRect(origin: .zero, size: fitting)
-            button.addSubview(stack)
-            item.length = fitting.width + 6
+            let hosting = NSHostingView(
+                rootView: MenuBarClockLabelView(icon: nil, top: lines.top, bottom: lines.bottom)
+            )
+            hosting.setAccessibilityIdentifier("menubar-clock-two-line")
+            let fitting = hosting.fittingSize
+            let hostY = max(0, (barHeight - fitting.height) / 2)
+            hosting.frame = CGRect(x: x, y: hostY, width: fitting.width, height: fitting.height)
+            button.addSubview(hosting)
+            item.length = x + fitting.width + 6
         } else {
             let title = MenuBarClockFormat.render(
                 clock.now(),

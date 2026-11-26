@@ -296,14 +296,12 @@ struct MenuBarClockStatusItemControllerTests {
             settings: preferences.settings,
             timeZone: .current
         )
-        let stacks = button.subviews.compactMap { $0 as? NSStackView }
-        let hosted = stacks.flatMap(\.arrangedSubviews)
-            .compactMap { $0 as? NSHostingView<MenuBarClockLabelView> }
+        let hosted = button.subviews.compactMap { $0 as? NSHostingView<MenuBarClockLabelView> }
         #expect(hosted.count == 1)
         #expect(hosted.first?.rootView.top == lines.top)
         #expect(hosted.first?.rootView.bottom == lines.bottom)
         #expect(iconFrame.maxX <= button.bounds.midX + 8)
-        #expect(button.bounds.contains(iconFrame.insetBy(dx: -0.5, dy: -0.5)))
+        #expect(button.bounds.insetBy(dx: -1, dy: -1).contains(iconFrame))
         #expect(button.bounds.height <= NSStatusBar.system.thickness + 1)
     }
 

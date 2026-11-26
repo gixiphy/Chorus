@@ -514,7 +514,9 @@ struct MenuBarCalendarEventsTests {
         // Never read EKCalendar.source directly — IUO traps when access is denied.
         let localSourceTitle = (local.value(forKey: "source") as? EKSource)?.title
         #expect(localMapped.calendarSourceTitle == localSourceTitle)
-        #expect(localMapped.isBirthdayCalendar == (local.type == .birthday))
+        let localTypeRaw = local.value(forKey: "type") as? UInt
+        let localIsBirthday = localTypeRaw.flatMap(EKCalendarType.init(rawValue:)) == .birthday
+        #expect(localMapped.isBirthdayCalendar == localIsBirthday)
 
         guard let birthday = store.calendars(for: .event).first(where: { $0.type == .birthday }) else {
             // Unconfirmed: no birthday calendar on this machine — sourceTitle path still locked above.
