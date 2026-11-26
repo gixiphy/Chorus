@@ -565,7 +565,8 @@ private struct MenuBarClockMonthIconPreview: View {
         let icon = settings.showMonthIcon
             ? MenuBarMonthIconRenderer.image(month: month, style: settings.monthIconStyle)
             : nil
-        Group {
+        // Identifier must sit on a real AX element — `Group` often drops it.
+        VStack(alignment: .leading, spacing: 0) {
             if settings.layout == .twoLine {
                 let lines = MenuBarClockFormat.renderTwoLine(
                     Date(),
@@ -582,6 +583,7 @@ private struct MenuBarClockMonthIconPreview: View {
                 MenuBarClockLabelView(icon: icon, top: title, bottom: "")
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menubar-clock-month-icon-preview")
     }
 }
