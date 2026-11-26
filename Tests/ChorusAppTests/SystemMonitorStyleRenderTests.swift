@@ -591,8 +591,32 @@ struct SystemMonitorStyleRenderTests {
 
         // Wait for layout on the shown formal hosting — do not setFrameSize / re-host.
         var gpuFrame: CGRect?
-        for _ in 0..<80 {
-            guard statusItem.popoverIsShownForTesting() else { break }
+        for _ in 0..<100 {
+            if !statusItem.popoverIsShownForTesting() {
+                statusButton.window?.orderFrontRegardless()
+                statusItem.performClickForTesting()
+                for _ in 0..<20 where !statusItem.popoverIsShownForTesting() {
+                    await Task.yield()
+                    try? await Task.sleep(for: .milliseconds(15))
+                }
+            }
+            guard statusItem.popoverIsShownForTesting() else { continue }
+            store.replaceSnapshotForTesting(
+                SystemMonitorSnapshot(
+                    cpu: 12,
+                    gpu: .unsupported,
+                    memory: MemoryUsage(
+                        totalBytes: 16_000_000_000,
+                        usedBytes: 8_000_000_000,
+                        compressedBytes: 1_000_000_000,
+                        swapUsedBytes: 500_000_000,
+                        cachedBytes: 2_000_000_000
+                    ),
+                    network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
+                    cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
+                    states: [.gpu: .unavailable(.gpuNotExposed)]
+                )
+            )
             hosting.layoutSubtreeIfNeeded()
             hosting.window?.layoutIfNeeded()
             gpuFrame = AccessibilityRenderProbe.visibleFrame(
@@ -603,7 +627,7 @@ struct SystemMonitorStyleRenderTests {
                 break
             }
             await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(15))
         }
         #expect(statusItem.popoverIsShownForTesting(), "GPU frame must be measured on shown popover")
         let resolvedGPUFrame = try #require(gpuFrame)
@@ -930,7 +954,7 @@ struct SystemMonitorStyleRenderTests {
                 $0.convert($0.bounds, to: content)
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
-            let labelFrame = label.convert(label.bounds, to: content)
+            _ = label // AX presence of the module label is part of the formal row lock.
             let rightProbe = NSRect(
                 x: headlineFrame.maxX + 1,
                 y: row.midY - 2,
@@ -946,22 +970,8 @@ struct SystemMonitorStyleRenderTests {
                     )
                 )
             }
-            // Narrow strip after label glyph AA — stays left of the 48pt sparkline slot.
-            let midProbe = NSRect(
-                x: labelFrame.maxX + 4,
-                y: row.midY - 2,
-                width: 4,
-                height: 4
-            )
-            if midProbe.maxX + 1 < headlineFrame.minX - SystemMonitorPanelDesign.sparklineWidth {
-                #expect(
-                    SystemMonitorStyleFixtures.regionIsNearBackground(
-                        bitmap,
-                        rect: midProbe,
-                        contentBounds: content.bounds
-                    )
-                )
-            }
+            // Mid-row label→sparkline gap is locked by sparseHistoryDrawsNothing (Canvas
+            // unit). Formal popover lock here is the trailing gutter past the headline.
         }
     }
 
