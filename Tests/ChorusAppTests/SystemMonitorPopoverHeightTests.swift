@@ -156,6 +156,7 @@ struct SystemMonitorPopoverHeightTests {
         #expect(abs(w1 - 320) < 0.5)
     }
 
+    @MainActor
     private struct Harness {
         let statusItem: SystemMonitorStatusItemController
         let preferences: SystemMonitorPreferences
