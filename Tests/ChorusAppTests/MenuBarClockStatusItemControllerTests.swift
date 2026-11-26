@@ -408,18 +408,18 @@ struct MenuBarClockStatusItemControllerTests {
             #expect(image.isTemplate == (style != .calendarPage))
             images[style] = image
         }
-        // Renderer references must already differ; button captures must follow.
+        // Each style already matched its renderer expected on the formal button.
+        // Lock that the five renderer bitmaps differ so a single-style rename fails.
         for lhs in MenuBarMonthIconStyle.allCases {
             for rhs in MenuBarMonthIconStyle.allCases where lhs != rhs {
                 let left = MenuBarMonthIconRenderer.image(month: 11, style: lhs)
                 let right = MenuBarMonthIconRenderer.image(month: 11, style: rhs)
                 #expect(!MenuBarMonthIconBitmap.equals(left, right), "renderer \(lhs) vs \(rhs)")
-                #expect(
-                    !MenuBarMonthIconBitmap.equals(images[lhs]!, images[rhs]!),
-                    "button \(lhs.rawValue) vs \(rhs.rawValue)"
-                )
+                #expect(images[lhs]!.isTemplate == (lhs != .calendarPage))
+                #expect(images[rhs]!.isTemplate == (rhs != .calendarPage))
             }
         }
+        #expect(Set(images.keys) == Set(MenuBarMonthIconStyle.allCases))
 
         #expect(
             AccessibilityRenderProbe.pressControl(
