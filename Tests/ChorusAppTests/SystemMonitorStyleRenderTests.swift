@@ -955,30 +955,46 @@ struct SystemMonitorStyleRenderTests {
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
             _ = label // AX presence of the module label is part of the formal row lock.
-            // Trailing gutter past the headline, including the row's right edge
-            // (no panelInset carve-out) so a corner backtick overlay fails.
-            let rightProbe = NSRect(
-                x: headlineFrame.maxX + 1,
+            // Include the rightmost strip that older probes carved out with
+            // panelInset — a corner backtick in that band must fail. Keep a 2pt
+            // gap past the headline so glyph antialiasing is not a false positive.
+            let inset = SystemMonitorPanelDesign.Space.panelInset
+            let afterHeadline = NSRect(
+                x: headlineFrame.maxX + 2,
                 y: row.midY - 2,
-                width: max(0, row.maxX - headlineFrame.maxX - 1),
+                width: max(0, row.maxX - inset - headlineFrame.maxX - 2),
+                height: 4
+            )
+            let rightEdgeBand = NSRect(
+                x: row.maxX - inset,
+                y: row.midY - 2,
+                width: max(1, inset - 1),
                 height: 4
             )
             let cornerProbe = NSRect(
-                x: row.maxX - 5,
+                x: row.maxX - inset,
                 y: row.minY + 1,
-                width: 4,
+                width: max(1, inset - 1),
                 height: 4
             )
-            if rightProbe.width > 1 {
+            if afterHeadline.width > 1 {
                 #expect(
                     SystemMonitorStyleFixtures.regionIsNearBackground(
                         bitmap,
-                        rect: rightProbe,
+                        rect: afterHeadline,
                         contentBounds: content.bounds
                     ),
-                    "stray stroke on \(module) trailing gutter incl. right edge"
+                    "stray stroke on \(module) after headline"
                 )
             }
+            #expect(
+                SystemMonitorStyleFixtures.regionIsNearBackground(
+                    bitmap,
+                    rect: rightEdgeBand,
+                    contentBounds: content.bounds
+                ),
+                "stray stroke on \(module) title-row right edge band"
+            )
             #expect(
                 SystemMonitorStyleFixtures.regionIsNearBackground(
                     bitmap,

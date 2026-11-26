@@ -503,13 +503,14 @@ struct MenuBarCalendarEventsTests {
         let cindyFrame = try #require(frame(cindyID))
         let c1Frame = try #require(frame("menubar-calendar-upcoming-row-c1"))
         let c2Frame = try #require(frame("menubar-calendar-upcoming-row-c2"))
-        // Cindy must sit between the two day headers on the Y axis; Dec1 concerts
-        // must sit on the day01 side of that header (not in a flat list after both
-        // headers). Works for flipped or unflipped hosting coordinates.
-        #expect((day29.midY - cindyFrame.midY) * (cindyFrame.midY - day01.midY) > 0)
-        let concertMid = min(c1Frame.midY, c2Frame.midY)
-        #expect((concertMid - day01.midY) * (day01.midY - day29.midY) > 0)
-        #expect((max(c1Frame.midY, c2Frame.midY) - day01.midY) * (day01.midY - day29.midY) > 0)
+        // Each event must be nearer its own day header than the other header.
+        // Listing all headers then a flat event list puts every event nearer the
+        // last header and fails the Cindy↔day29 pairing.
+        #expect(c1Frame.width > 1 && c1Frame.height > 1)
+        #expect(c2Frame.width > 1 && c2Frame.height > 1)
+        #expect(abs(cindyFrame.midY - day29.midY) < abs(cindyFrame.midY - day01.midY))
+        #expect(abs(c1Frame.midY - day01.midY) < abs(c1Frame.midY - day29.midY))
+        #expect(abs(c2Frame.midY - day01.midY) < abs(c2Frame.midY - day29.midY))
 
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-row-b-birth-time",
