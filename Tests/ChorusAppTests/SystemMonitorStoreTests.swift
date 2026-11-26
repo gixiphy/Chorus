@@ -472,10 +472,11 @@ struct SystemMonitorStoreTests {
         )
         #expect(!sleeps.contains { abs($0 - 0.5) < 1e-9 })
         // Under suite load an extra core sample can precede the 1s pair — accept any
-        // consecutive ~1s gap rather than only times[0]→times[1].
+        // consecutive ~1s gap rather than only times[0]→times[1]. Fake-clock
+        // advances of 0.25s can stretch a true 1s sleep to ~1.5 in the hook times.
         let oneSecondGaps = zip(times, times.dropFirst()).map { $1 - $0 }
         #expect(
-            oneSecondGaps.contains { abs($0 - 1.0) < 0.35 },
+            oneSecondGaps.contains { abs($0 - 1.0) < 0.55 },
             "expected ~1s core sample gap; gaps=\(oneSecondGaps) sleeps=\(sleeps)"
         )
         #expect(!oneSecondGaps.contains { abs($0 - 5.0) < 0.3 })
