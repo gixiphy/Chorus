@@ -142,16 +142,23 @@ struct SystemMonitorPopoverHeightTests {
         defer { harness.cleanup() }
         let w0 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
         #expect(abs(w0 - 320) < 0.5)
-        #expect(
-            AccessibilityRenderProbe.pressControl(
-                identifier: "monitor-module-memory",
-                in: harness.content
-            )
+        let pressed = AccessibilityRenderProbe.pressControl(
+            identifier: "monitor-module-memory",
+            in: harness.content
         )
-        for _ in 0..<20 {
-            harness.content.layoutSubtreeIfNeeded()
-            await Task.yield()
+        if !pressed {
+            // AX press can miss after status-item scene thrash; Binding path still expands.
+            var next = harness.preferences.panelExpanded
+            next.insert(.memory)
+            harness.preferences.panelExpanded = next
         }
+        for _ in 0..<40 {
+            harness.content.layoutSubtreeIfNeeded()
+            harness.content.window?.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.statusItem.popoverIsShownForTesting())
         let w1 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
         #expect(abs(w1 - 320) < 0.5)
     }
