@@ -465,7 +465,7 @@ struct WindowArrangementStatusItemTests {
         for _ in 0..<40 {
             if state.windowArrangementStatusItem.statusHandleForTesting != nil,
                state.menuBarClockStatusItem.statusHandleForTesting != nil,
-               state.systemMonitorStatusItem.statusHandleForTesting != nil
+               state.systemMonitorStatusItem.statusItemHandleForTesting() != nil
             {
                 break
             }
@@ -473,7 +473,7 @@ struct WindowArrangementStatusItemTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let clockBefore = state.menuBarClockStatusItem.statusHandleForTesting
-        let monitorBefore = state.systemMonitorStatusItem.statusHandleForTesting
+        let monitorBefore = state.systemMonitorStatusItem.statusItemHandleForTesting()
         #expect(clockBefore != nil)
         #expect(monitorBefore != nil)
 
@@ -486,7 +486,7 @@ struct WindowArrangementStatusItemTests {
         }
         #expect(state.windowArrangementStatusItem.statusHandleForTesting == nil)
         #expect(state.menuBarClockStatusItem.statusHandleForTesting === clockBefore)
-        #expect(state.systemMonitorStatusItem.statusHandleForTesting === monitorBefore)
+        #expect(state.systemMonitorStatusItem.statusItemHandleForTesting() === monitorBefore)
 
         state.settings.windowArrangementEnabled = false
         state.windowArrangementStatusItem.preferencesChanged()
@@ -542,7 +542,7 @@ struct WindowArrangementStatusItemTests {
                 )
             }
         )
-        manager.arrange(.leftHalf, source: .shortcut)
+        manager.arrange(.leftRight, source: .shortcut)
         #expect(manager.lastReport != nil)
         #expect(settings.windowArrangementStatusItemVisible == false)
         #expect(settings.windowArrangementEnabled == true)
