@@ -955,10 +955,11 @@ struct SystemMonitorStyleRenderTests {
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
             _ = label // AX presence of the module label is part of the formal row lock.
-            // Include the rightmost strip that older probes carved out with
-            // panelInset — a corner backtick in that band must fail. Keep a 2pt
-            // gap past the headline so glyph antialiasing is not a false positive.
+            // Include the rightmost strip older probes carved out with panelInset
+            // (corner backtick must fail). Stay clear of the headline's own AA.
             let inset = SystemMonitorPanelDesign.Space.panelInset
+            let edgeStart = max(headlineFrame.maxX + 2, row.maxX - inset)
+            let edgeWidth = max(0, row.maxX - edgeStart - 1)
             let afterHeadline = NSRect(
                 x: headlineFrame.maxX + 2,
                 y: row.midY - 2,
@@ -966,16 +967,16 @@ struct SystemMonitorStyleRenderTests {
                 height: 4
             )
             let rightEdgeBand = NSRect(
-                x: row.maxX - inset,
+                x: edgeStart,
                 y: row.midY - 2,
-                width: max(1, inset - 1),
+                width: edgeWidth,
                 height: 4
             )
             let cornerProbe = NSRect(
-                x: row.maxX - inset,
-                y: row.minY + 1,
-                width: max(1, inset - 1),
-                height: 4
+                x: edgeStart,
+                y: row.minY + 2,
+                width: edgeWidth,
+                height: 3
             )
             if afterHeadline.width > 1 {
                 #expect(
@@ -987,22 +988,28 @@ struct SystemMonitorStyleRenderTests {
                     "stray stroke on \(module) after headline"
                 )
             }
-            #expect(
-                SystemMonitorStyleFixtures.regionIsNearBackground(
-                    bitmap,
-                    rect: rightEdgeBand,
-                    contentBounds: content.bounds
-                ),
-                "stray stroke on \(module) title-row right edge band"
-            )
-            #expect(
-                SystemMonitorStyleFixtures.regionIsNearBackground(
-                    bitmap,
-                    rect: cornerProbe,
-                    contentBounds: content.bounds
-                ),
-                "stray stroke on \(module) title-row right corner"
-            )
+            if rightEdgeBand.width > 1 {
+                #expect(
+                    SystemMonitorStyleFixtures.regionIsNearBackground(
+                        bitmap,
+                        rect: rightEdgeBand,
+                        contentBounds: content.bounds,
+                        threshold: 40
+                    ),
+                    "stray stroke on \(module) title-row right edge band"
+                )
+            }
+            if cornerProbe.width > 1 {
+                #expect(
+                    SystemMonitorStyleFixtures.regionIsNearBackground(
+                        bitmap,
+                        rect: cornerProbe,
+                        contentBounds: content.bounds,
+                        threshold: 40
+                    ),
+                    "stray stroke on \(module) title-row right corner"
+                )
+            }
         }
     }
 

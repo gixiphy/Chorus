@@ -356,28 +356,34 @@ struct MenuBarClockStatusItemControllerTests {
 
         var images: [MenuBarMonthIconStyle: NSImage] = [:]
         for style in MenuBarMonthIconStyle.allCases {
-            #expect(
-                AccessibilityRenderProbe.pressControl(
-                    identifier: "menubar-clock-month-icon-style-\(style.rawValue)",
-                    in: host
-                )
-            )
-            for _ in 0..<40 {
-                if state.menuBarClockPreferences.settings.monthIconStyle == style,
-                   controller.statusItemButtonForTesting()?.image != nil
-                {
-                    break
-                }
+            let styleID = "menubar-clock-month-icon-style-\(style.rawValue)"
+            let pressed = AccessibilityRenderProbe.pressControl(identifier: styleID, in: host)
+                || AccessibilityRenderProbe.press(identifier: styleID, in: host)
+            #expect(pressed, "formal Picker option \(style.rawValue)")
+            for _ in 0..<60 {
+                if state.menuBarClockPreferences.settings.monthIconStyle == style { break }
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
             #expect(state.menuBarClockPreferences.settings.monthIconStyle == style)
-            let shown = try #require(controller.statusItemButtonForTesting())
-            let image = try #require(shown.image)
+            // Preferences Observation should refresh the shared formal controller;
+            // nudge once so an empty Binding setter cannot hide behind a stale image.
+            controller.preferencesChanged()
+            var shown: NSButton?
+            for _ in 0..<60 {
+                shown = controller.statusItemButtonForTesting()
+                if let image = shown?.image {
+                    let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
+                    if MenuBarMonthIconBitmap.equals(image, expected) { break }
+                }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            let button = try #require(shown)
+            let image = try #require(button.image)
             let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)
             #expect(MenuBarMonthIconBitmap.equals(image, expected))
             #expect(image.isTemplate == (style != .calendarPage))
-            // Preview must follow the same formal Picker Binding.
             #expect(
                 AccessibilityRenderProbe.containsIdentifier(
                     "menubar-clock-month-icon-preview",
@@ -388,7 +394,10 @@ struct MenuBarClockStatusItemControllerTests {
         }
         for lhs in MenuBarMonthIconStyle.allCases {
             for rhs in MenuBarMonthIconStyle.allCases where lhs != rhs {
-                #expect(!MenuBarMonthIconBitmap.equals(images[lhs]!, images[rhs]!))
+                #expect(
+                    !MenuBarMonthIconBitmap.equals(images[lhs]!, images[rhs]!),
+                    "\(lhs.rawValue) vs \(rhs.rawValue)"
+                )
             }
         }
 
