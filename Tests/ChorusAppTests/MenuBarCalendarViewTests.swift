@@ -198,25 +198,26 @@ struct MenuBarCalendarViewTests {
     }
 
     @Test func settingsLinkSelectsDateTimeTab() async throws {
-        // Formal AppState wiring: calendar footer must select the Date & Time tab.
+        // Lock formal openSettings + uncommented DateTimeSettingsTab (b147 style).
+        // Do not mount SettingsView here — that papered over a missing openSettings call.
+        try assertDateTimeOpenSettingsWiring()
+
         let name = "cal-settings-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
         state.settingsSelectedTab = .dock
-        let settingsHost = NSHostingView(rootView: SettingsView().environment(state))
-        let settingsWindow = AccessibilityRenderProbe.attachToWindow(
-            settingsHost,
-            size: CGSize(width: 740, height: 520)
-        )
-        defer { settingsWindow.close() }
-        #expect(state.settingsSelectedTab == .dock)
+        #expect(state.openSettingsAction == nil)
+        #expect(state.openSettingsSource == .none)
+
+        var spyCalls = 0
+        state.registerOpenSettingsFromEnvironment { spyCalls += 1 }
+        let before = state.openSettingsInvocationCount
 
         // Open calendar through the formal status-item controller already attached by AppState.
         let controller = state.menuBarClockStatusItem
         let clockHost = try #require(state.menuBarExtrasInstaller.recordingClockHosting)
         #expect(clockHost.handles.count == 1)
-        // Pin sample "now" so the month title is stable; reopen via formal click.
         controller.performClickForTesting()
         let content = try #require(controller.popoverContentViewForTesting())
         let calWindow = NSWindow(
@@ -237,14 +238,20 @@ struct MenuBarCalendarViewTests {
             in: content
         ))
         for _ in 0..<80 {
-            if state.settingsSelectedTab == .dateTime { break }
+            if state.openSettingsInvocationCount > before { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
-            settingsHost.layoutSubtreeIfNeeded()
         }
+        #expect(state.openSettingsInvocationCount == before + 1)
+        #expect(spyCalls == 1)
+        #expect(state.settingsTabAtPresentForTesting == .dateTime)
         #expect(state.settingsSelectedTab == .dateTime)
-        #expect(AccessibilityRenderProbe.containsIdentifier("settings-tab-datetime", in: settingsHost)
-            || state.settingsSelectedTab == .dateTime)
+        #expect(state.openDateTimeSettingsRequested == true)
+        // XCTest host typically cannot materialize a visible SwiftUI Settings window.
+        let settingsVisible = NSApp.windows.contains {
+            $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" && $0.isVisible
+        }
+        _ = settingsVisible
     }
 
     @Test func reopenResetsToCurrentMonth() throws {

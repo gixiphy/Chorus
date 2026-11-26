@@ -53,6 +53,45 @@ private struct StatusItemFramePreferenceKey: PreferenceKey {
     }
 }
 
+/// Drawn NET rate on the formal status-item button. `.hidden()` / clear textColor
+/// must fail visibility locks that read `stringValue` + `isHidden` + `textColor`.
+private struct NetRateValueField: NSViewRepresentable {
+    var value: String
+    var identifier: String
+    var reportToken: UUID
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(labelWithString: value)
+        field.font = NetPairMetrics.valueFont
+        field.textColor = .labelColor
+        field.alignment = .right
+        field.lineBreakMode = .byClipping
+        field.isEditable = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.setAccessibilityIdentifier(identifier)
+        reportIdealWidth(for: value)
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        if nsView.stringValue != value {
+            nsView.stringValue = value
+        }
+        nsView.font = NetPairMetrics.valueFont
+        nsView.setAccessibilityIdentifier(identifier)
+        reportIdealWidth(for: value)
+    }
+
+    private func reportIdealWidth(for value: String) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: NetPairMetrics.valueFont]
+        let width = ceil((value as NSString).size(withAttributes: attrs).width)
+        var map = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] ?? [:]
+        map[identifier] = width
+        SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] = map
+    }
+}
+
 struct SystemMonitorStatusItemView: View {
     var columns: [SystemMonitorStatusColumn]
     var barHeight: CGFloat
@@ -94,29 +133,11 @@ struct SystemMonitorStatusItemView: View {
             Text(arrow)
                 .font(.system(size: NetPairMetrics.fontSize))
                 .foregroundStyle(Color(nsColor: .labelColor))
-            Text(value)
-                .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
-                .foregroundStyle(Color(nsColor: .labelColor))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .background(
-                    GeometryReader { geo in
-                        Color.clear
-                            .onAppear {
-                                var map = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] ?? [:]
-                                map[id] = geo.size.width
-                                SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] = map
-                            }
-                            .onChange(of: value) { _, _ in
-                                var map = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] ?? [:]
-                                map[id] = geo.size.width
-                                SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] = map
-                            }
-                    }
-                )
+            // Formal NSTextField so tests can read drawn stringValue / isHidden /
+            // textColor on the status-item button (SwiftUI Text AX is unreliable there).
+            NetRateValueField(value: value, identifier: id, reportToken: reportToken)
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
                 .chorusRenderProbe("\(id):\(arrow)\(value)")
-                .accessibilityIdentifier(id)
         }
         .frame(height: barHeight / 2, alignment: .center)
         .background(StatusItemFrameReporter(id: id))

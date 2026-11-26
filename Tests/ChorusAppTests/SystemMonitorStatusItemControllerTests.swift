@@ -528,8 +528,23 @@ struct SystemMonitorStatusItemNetPairTests {
                 _ = hosting.fittingSize
                 hosting.layoutSubtreeIfNeeded()
                 let frames = SystemMonitorStatusItemTesting.reportedFramesByToken[hosting.rootView.reportToken] ?? [:]
+                let downField = AccessibilityRenderProbe.textField(
+                    forIdentifier: "status-item-net-down",
+                    in: button
+                )
+                let upField = AccessibilityRenderProbe.textField(
+                    forIdentifier: "status-item-net-up",
+                    in: button
+                )
                 if let d = frames["status-item-net-down"], let u = frames["status-item-net-up"],
                    d.width > 1, u.width > 1, d.height > 0.5, u.height > 0.5,
+                   let downField, let upField,
+                   downField.stringValue == netCase.expectedDown,
+                   upField.stringValue == netCase.expectedUp,
+                   downField.isHidden == false,
+                   upField.isHidden == false,
+                   downField.textColor != nil, downField.textColor != .clear,
+                   upField.textColor != nil, upField.textColor != .clear,
                    hosting.rootView.columns.contains(where: {
                        $0.header == "NET"
                            && $0.pair?.down == netCase.expectedDown
@@ -545,7 +560,7 @@ struct SystemMonitorStatusItemNetPairTests {
             try? await Task.sleep(for: .milliseconds(15))
         }
         let hosted = try #require(hosting)
-        try #require(sawPair, "NET pair frames never reported for \(netCase.name)")
+        try #require(sawPair, "NET pair visible rates never appeared for \(netCase.name)")
         return (button, hosted, downFrame, upFrame)
     }
 
@@ -556,6 +571,21 @@ struct SystemMonitorStatusItemNetPairTests {
         let hosted = result.hosting
         let downFrame = result.downFrame
         let upFrame = result.upFrame
+
+        // Formal NSTextField rates on the button — `.hidden()` / clear textColor
+        // keep frames / columns / ideal widths but must fail here.
+        let downField = try #require(
+            AccessibilityRenderProbe.textField(forIdentifier: "status-item-net-down", in: button)
+        )
+        let upField = try #require(
+            AccessibilityRenderProbe.textField(forIdentifier: "status-item-net-up", in: button)
+        )
+        #expect(downField.stringValue == netCase.expectedDown)
+        #expect(upField.stringValue == netCase.expectedUp)
+        #expect(downField.isHidden == false)
+        #expect(upField.isHidden == false)
+        #expect(downField.textColor != nil && downField.textColor != .clear)
+        #expect(upField.textColor != nil && upField.textColor != .clear)
 
         #expect(downFrame.width > 1 && upFrame.width > 1)
         #expect(downFrame.height > 0.5 && upFrame.height > 0.5)
@@ -575,12 +605,10 @@ struct SystemMonitorStatusItemNetPairTests {
         #expect(upInButton.maxY <= button.bounds.height + 0.5)
 
         let ideals = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[hosted.rootView.reportToken] ?? [:]
-        if let idealDown = ideals["status-item-net-down"] {
-            #expect(idealDown <= NetPairMetrics.valueWidth + 0.5)
-        }
-        if let idealUp = ideals["status-item-net-up"] {
-            #expect(idealUp <= NetPairMetrics.valueWidth + 0.5)
-        }
+        let idealDown = try #require(ideals["status-item-net-down"])
+        let idealUp = try #require(ideals["status-item-net-up"])
+        #expect(idealDown <= NetPairMetrics.valueWidth + 0.5)
+        #expect(idealUp <= NetPairMetrics.valueWidth + 0.5)
 
         #expect(hosted.frame.minY >= -0.5)
         #expect(hosted.frame.maxY <= button.bounds.height + 0.5)

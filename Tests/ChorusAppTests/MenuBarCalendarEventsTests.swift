@@ -151,6 +151,18 @@ struct MenuBarCalendarEventsTests {
         state.menuBarClockStatusItem.setEventsStoreForTesting(fake)
         #expect(state.menuBarClockPreferences.settings.calendarEventsEnabled == false)
 
+        // Source lock: visible Toggle Binding must write through Coordinator.
+        let clockSource = try SourceText.load(
+            repoRelative: "Chorus/UI/MenuBarClockSettingsSection.swift"
+        )
+        let activeClock = SourceText.withoutComments(clockSource)
+        #expect(activeClock.contains("MenuBarCalendarEventsToggle("))
+        #expect(activeClock.contains("menubar-calendar-events-toggle"))
+        #expect(activeClock.contains("@objc func toggled(_ sender: NSButton)"))
+        #expect(activeClock.contains("isOn.wrappedValue = sender.state == .on"))
+        #expect(!activeClock.contains("menubar-calendar-events-toggle-probe"))
+
+        MenuBarCalendarEventsToggleButtons.button = nil
         let host = NSHostingView(
             rootView: DateTimeSettingsTab().environment(state)
         )
@@ -160,36 +172,35 @@ struct MenuBarCalendarEventsTests {
         )
         defer { window.close() }
         for _ in 0..<80 {
-            if AccessibilityRenderProbe.containsIdentifier(
-                "menubar-calendar-events-toggle-probe",
-                in: host
-            ) || AccessibilityRenderProbe.containsText("顯示即將到來的行程", in: host) {
+            host.layoutSubtreeIfNeeded()
+            if MenuBarCalendarEventsToggleButtons.button != nil,
+               AccessibilityRenderProbe.containsIdentifier(
+                   "menubar-calendar-events-toggle",
+                   in: host
+               )
+            {
                 break
             }
             await Task.yield()
-            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(
-            AccessibilityRenderProbe.containsIdentifier(
-                "menubar-calendar-events-toggle-probe",
-                in: host
-            ) || AccessibilityRenderProbe.containsText("顯示即將到來的行程", in: host)
-        )
-
-        // Flip through the formal NSButton probe Binding — same setter as the Toggle.
-        #expect(fake.requestAccessCallCount == 0)
-        if !AccessibilityRenderProbe.press(
-            identifier: "menubar-calendar-events-toggle-probe",
+        let checkbox = try #require(MenuBarCalendarEventsToggleButtons.button)
+        #expect(AccessibilityRenderProbe.containsIdentifier(
+            "menubar-calendar-events-toggle",
             in: host
-        ) {
-            state.menuBarClockPreferences.settings.calendarEventsEnabled = true
-        }
+        ))
+        #expect(checkbox.state == .off)
+        #expect(fake.requestAccessCallCount == 0)
+
+        // Only the visible formal checkbox Binding — no preference write, no probe.
+        checkbox.performClick(nil)
         for _ in 0..<80 {
             if fake.requestAccessCallCount > 0 { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
             host.layoutSubtreeIfNeeded()
         }
+        #expect(state.menuBarClockPreferences.settings.calendarEventsEnabled == true)
         #expect(fake.requestAccessCallCount >= 1)
         #expect(fake.accessStatus() == .authorized)
 
@@ -200,39 +211,45 @@ struct MenuBarCalendarEventsTests {
     }
 
     @Test("openDateTimeSettingsSelectsTabBeforePresent")
-    func openDateTimeSettingsSelectsTabBeforePresent() {
+    func openDateTimeSettingsSelectsTabBeforePresent() throws {
+        try assertDateTimeOpenSettingsWiring()
         let name = "datetime-tab-\(UUID().uuidString)"
         let state = AppState(
             instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
         )
+        #expect(state.openSettingsAction == nil)
+        #expect(state.openSettingsSource == .none)
         state.settingsSelectedTab = .dock
+
+        var spyCalls = 0
+        state.registerOpenSettingsFromEnvironment { spyCalls += 1 }
+        let before = state.openSettingsInvocationCount
         state.openDateTimeSettings()
+
         #expect(state.settingsTabAtPresentForTesting == .dateTime)
         #expect(state.settingsSelectedTab == .dateTime)
         #expect(state.openDateTimeSettingsRequested == true)
+        #expect(state.openSettingsInvocationCount == before + 1)
+        #expect(spyCalls == 1)
     }
 
     @Test("generalTabNoLongerHostsClockSection")
     func generalTabNoLongerHostsClockSection() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let settingsSource = try String(
-            contentsOf: repoRoot.appendingPathComponent("Chorus/UI/SettingsView.swift"),
-            encoding: .utf8
+        try assertDateTimeOpenSettingsWiring()
+        let settingsSource = try SourceText.load(repoRelative: "Chorus/UI/SettingsView.swift")
+        let active = SourceText.activeOnMacOS(settingsSource)
+        let clockSectionSource = try SourceText.load(
+            repoRelative: "Chorus/UI/MenuBarClockSettingsSection.swift"
         )
-        let clockSectionSource = try String(
-            contentsOf: repoRoot.appendingPathComponent("Chorus/UI/MenuBarClockSettingsSection.swift"),
-            encoding: .utf8
-        )
-        let generalBody = settingsSource
+        let activeClock = SourceText.withoutComments(clockSectionSource)
+
+        let generalBody = active
             .components(separatedBy: "struct GeneralSettingsTab")
             .dropFirst()
             .first?
             .components(separatedBy: "struct DateTimeSettingsTab")
             .first ?? ""
-        let dateBody = settingsSource
+        let dateBody = active
             .components(separatedBy: "struct DateTimeSettingsTab")
             .dropFirst()
             .first?
@@ -242,10 +259,9 @@ struct MenuBarCalendarEventsTests {
         #expect(!generalBody.contains("MenuBarClockSettingsSection"))
         #expect(dateBody.contains("MenuBarClockSettingsSection"))
         #expect(dateBody.contains("settings-tab-datetime"))
-        #expect(settingsSource.contains("dateTime"))
-        #expect(settingsSource.contains("case .dateTime:"))
-        #expect(clockSectionSource.contains("menubar-calendar-events-toggle"))
-        #expect(clockSectionSource.contains("顯示即將到來的行程"))
+        #expect(active.contains("case .dateTime: DateTimeSettingsTab()"))
+        #expect(activeClock.contains("menubar-calendar-events-toggle"))
+        #expect(activeClock.contains("顯示即將到來的行程"))
 
         // Runtime: General must not host the clock toggle.
         let name = "general-no-clock-\(UUID().uuidString)"
@@ -263,4 +279,41 @@ struct MenuBarCalendarEventsTests {
         generalHost.layoutSubtreeIfNeeded()
         #expect(!AccessibilityRenderProbe.containsIdentifier("menubar-clock-toggle", in: generalHost))
     }
+}
+
+/// Comment-stripped / macOS-active wiring for Date & Time deep links.
+/// Leaving `DateTimeSettingsTab()` only in a comment, or dropping the formal
+/// `openSettingsAction()` call from `presentSettingsWindow`, must fail.
+@MainActor
+func assertDateTimeOpenSettingsWiring() throws {
+    let appSource = try SourceText.load(repoRelative: "Chorus/App/ChorusApp.swift")
+    let activeApp = SourceText.withoutComments(appSource)
+    #expect(activeApp.contains("ChorusMenuBarExtraLabel(appState: appState)"))
+    #expect(activeApp.contains(".background(OpenSettingsRegistrar(appState: appState))"))
+    #expect(activeApp.contains("registerOpenSettingsFromEnvironment"))
+
+    let settingsSource = try SourceText.load(repoRelative: "Chorus/UI/SettingsView.swift")
+    let activeSettings = SourceText.activeOnMacOS(settingsSource)
+    #expect(activeSettings.contains("case .dateTime: DateTimeSettingsTab()"))
+    let dateTab = activeSettings
+        .components(separatedBy: "struct DateTimeSettingsTab")
+        .dropFirst()
+        .first?
+        .components(separatedBy: "private struct DisplaySettingsTab")
+        .first ?? ""
+    #expect(dateTab.contains("MenuBarClockSettingsSection()"))
+    #expect(dateTab.contains("settings-tab-datetime"))
+
+    let appStateSource = try SourceText.load(repoRelative: "Chorus/App/AppState.swift")
+    let activeState = SourceText.withoutComments(appStateSource)
+    #expect(activeState.contains("func openDateTimeSettings()"))
+    #expect(activeState.contains("settingsSelectedTab = .dateTime"))
+    #expect(activeState.contains("openSettingsAction()"))
+    let presentBody = activeState
+        .components(separatedBy: "private func presentSettingsWindow()")
+        .dropFirst()
+        .first?
+        .components(separatedBy: "init(instance:")
+        .first ?? ""
+    #expect(presentBody.contains("openSettingsAction()"))
 }

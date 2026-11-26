@@ -846,6 +846,93 @@ struct DockOverlayControllerTests {
         #expect(presenter.panelForTesting?.isVisible == true)
     }
 
+    /// Formal flagsChanged → formal panel, and while visible the real Carbon
+    /// registrar must already hold all 36 QWERTY keys + Esc. Skipping
+    /// `session.begin` in `open(layout:)` leaves those free and fails here.
+    /// Does not use a recording registrar as a stand-in for RegisterEventHotKey.
+    @Test("formalFlagsChangedRegistersCarbon36AndEscWhilePanelVisible")
+    func formalFlagsChangedRegistersCarbon36AndEscWhilePanelVisible() throws {
+        DockOverlaySettingsTesting.accessibilityTrustedOverride = true
+        defer { DockOverlaySettingsTesting.accessibilityTrustedOverride = nil }
+
+        let center = HotKeyCenter()
+        let presenter = DockOverlayPanelPresenter()
+        let carbon = CarbonDockOverlayFnTriggerInstaller()
+        let permissions = SystemDockOverlayPermissionChecking()
+        let entries = DockOverlayFixtures.manyEntries(36)
+        let controller = DockOverlayController(
+            center: center,
+            registrar: .carbon,
+            presenter: presenter,
+            clock: ManualOverlayClock(),
+            permissions: permissions,
+            fnTriggerInstaller: carbon,
+            entriesProvider: { (entries, 1) },
+            perform: { _ in .launched },
+            notice: { _ in }
+        )
+        defer { controller.shutdown() }
+        var settings = DockSettings.default
+        settings.overlayEnabled = true
+        controller.apply(settings: settings, isPrimaryInstance: true)
+
+        let fnControl = CGEventFlags(
+            rawValue: CGEventFlags.maskSecondaryFn.rawValue | CGEventFlags.maskControl.rawValue
+        )
+        #expect(
+            carbon.processThroughFormalTapCallbackForTesting(
+                type: .flagsChanged,
+                keyCode: 63,
+                flags: fnControl
+            )
+        )
+        #expect(presenter.panelForTesting?.isVisible == true)
+        #expect(controller.sessionIsActive)
+
+        // Probe occupancy with a foreign signature: session.begin must have
+        // claimed every keyCode+modifiers=0 slot already.
+        var leaked: [EventHotKeyRef] = []
+        defer {
+            for ref in leaked { UnregisterEventHotKey(ref) }
+        }
+        for key in DockOverlayKeyboardOrder.keys {
+            var ref: EventHotKeyRef?
+            let id = EventHotKeyID(signature: 0x5445_5354, id: UInt32(key.slot + 1))
+            let status = RegisterEventHotKey(
+                key.keyCode,
+                0,
+                id,
+                GetEventDispatcherTarget(),
+                0,
+                &ref
+            )
+            if status == noErr, let ref {
+                leaked.append(ref)
+            }
+            #expect(
+                status == OSStatus(eventHotKeyExistsErr),
+                "key \(key.label) must be held by formal session; status=\(status)"
+            )
+        }
+        var escRef: EventHotKeyRef?
+        let escID = EventHotKeyID(signature: 0x5445_5354, id: DockOverlayKeySession.escapeID)
+        let escStatus = RegisterEventHotKey(
+            DockOverlayKeySession.escapeKeyCode,
+            0,
+            escID,
+            GetEventDispatcherTarget(),
+            0,
+            &escRef
+        )
+        if escStatus == noErr, let escRef {
+            leaked.append(escRef)
+        }
+        #expect(
+            escStatus == OSStatus(eventHotKeyExistsErr),
+            "Esc must be held by formal session; status=\(escStatus)"
+        )
+    }
+
     @Test("axGrantedAfterLaunchRetriesRegistration")
     func axGrantedAfterLaunchRetriesRegistration() async {
         let h = makeHarness(trusted: false)

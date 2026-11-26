@@ -109,6 +109,8 @@ enum AccessibilityRenderProbe {
     /// The unique formal `NSTextField` with accessibility identifier `id`, or
     /// `nil` when zero / duplicate matches. Exposes drawn visibility fields so
     /// a clear / hidden impostor cannot satisfy string-only checks.
+    /// `isHidden` is true when the field **or any ancestor up to `root`** is hidden
+    /// or fully transparent — SwiftUI `.hidden()` on a wrapper must not pass.
     static func textField(
         forIdentifier id: String,
         in root: NSView
@@ -120,13 +122,64 @@ enum AccessibilityRenderProbe {
             matches.append(field)
         }
         guard matches.count == 1, let field = matches.first else { return nil }
-        return (field.stringValue, field.textColor, field.isHidden)
+        var hidden = field.isHidden || field.alphaValue < 0.01
+        var ancestor: NSView? = field.superview
+        while let current = ancestor {
+            if current === root { break }
+            if current.isHidden || current.alphaValue < 0.01 {
+                hidden = true
+                break
+            }
+            ancestor = current.superview
+        }
+        return (field.stringValue, field.textColor, hidden)
     }
 
     /// Drawn text for the identified control: only the matching `NSTextField`'s
     /// own `stringValue` (same rules as `textFieldStringValue`).
     static func displayedString(forIdentifier id: String, in root: NSView) -> String? {
         textFieldStringValue(forIdentifier: id, in: root)
+    }
+
+    /// Accessibility value/label/title for `id` only when the matching element is
+    /// actually visible (`NSView.isHidden == false`, alpha > 0, not AX-hidden).
+    /// SwiftUI `.hidden()` on a formal `Text` must return `nil` here — frames,
+    /// `rootView` data, and ideal-width reporters alone must not satisfy callers.
+    static func visibleValue(forIdentifier id: String, in root: NSView) -> String? {
+        if let field = textField(forIdentifier: id, in: root) {
+            guard !field.isHidden else { return nil }
+            if let color = field.textColor, color == .clear { return nil }
+            return field.stringValue.isEmpty ? nil : field.stringValue
+        }
+        var match: String?
+        walk(root) { element in
+            guard match == nil, identifier(of: element) == id else { return }
+            if let view = element as? NSView {
+                if view.isHidden || view.alphaValue < 0.01 { return }
+                // Ancestor chain must also be visible — `.hidden()` on a parent
+                // leaves the child `isHidden == false` while nothing is drawn.
+                var ancestor: NSView? = view.superview
+                while let current = ancestor {
+                    if current === root { break }
+                    if current.isHidden || current.alphaValue < 0.01 { return }
+                    ancestor = current.superview
+                }
+            } else {
+                let object = element as AnyObject
+                let hiddenSel = NSSelectorFromString("isAccessibilityHidden")
+                if object.responds(to: hiddenSel),
+                   let unmanaged = object.perform(hiddenSel),
+                   let number = unmanaged.takeUnretainedValue() as? NSNumber,
+                   number.boolValue
+                {
+                    return
+                }
+            }
+            let cand = [value(of: element), label(of: element), title(of: element)]
+                .first { !$0.isEmpty }
+            if let cand { match = cand }
+        }
+        return match
     }
 
     static func containsIdentifier(_ id: String, in root: NSView) -> Bool {

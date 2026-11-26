@@ -147,17 +147,12 @@ struct MenuBarClockSettingsSection: View {
         }
 
         Section("行事曆") {
-            Toggle(
-                "顯示即將到來的行程",
+            // Visible formal checkbox — the only Binding writers for this preference.
+            // Tests must click this control; a background probe or direct preference
+            // write must not be enough to satisfy the settings-toggle lock.
+            MenuBarCalendarEventsToggle(
                 isOn: calendarEventsEnabledBinding(preferences: preferences)
             )
-            .accessibilityIdentifier("menubar-calendar-events-toggle")
-            .background {
-                // Formal NSButton so AX probes lock the same Binding as the Toggle.
-                MenuBarCalendarEventsToggleProbe(
-                    isOn: calendarEventsEnabledBinding(preferences: preferences)
-                )
-            }
             Text("預設關閉。開啟時才會向系統請求行事曆權限；只讀取本機行程，不會寫入或修改，也不會送到外部。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -371,23 +366,42 @@ enum MenuBarClockToggleTesting {
     @MainActor static var set: ((Bool) -> Void)?
 }
 
-/// NSButton probe for the calendar-events Toggle Binding (same setter as the SwiftUI Toggle).
-private struct MenuBarCalendarEventsToggleProbe: NSViewRepresentable {
+/// Visible calendar-events checkbox — clicks write through the Binding setter.
+enum MenuBarCalendarEventsToggleButtons {
+    @MainActor static var button: NSButton?
+}
+
+private struct MenuBarCalendarEventsToggle: NSViewRepresentable {
     var isOn: Binding<Bool>
 
     func makeCoordinator() -> Coordinator { Coordinator(isOn: isOn) }
 
     func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(checkboxWithTitle: "顯示即將到來的行程", target: context.coordinator, action: #selector(Coordinator.toggled(_:)))
+        let button = NSButton(
+            checkboxWithTitle: "顯示即將到來的行程",
+            target: context.coordinator,
+            action: #selector(Coordinator.toggled(_:))
+        )
         button.state = isOn.wrappedValue ? .on : .off
-        button.setAccessibilityIdentifier("menubar-calendar-events-toggle-probe")
+        button.setAccessibilityIdentifier("menubar-calendar-events-toggle")
+        MenuBarCalendarEventsToggleButtons.button = button
         return button
     }
 
     func updateNSView(_ nsView: NSButton, context: Context) {
         context.coordinator.isOn = isOn
-        nsView.state = isOn.wrappedValue ? .on : .off
-        nsView.setAccessibilityIdentifier("menubar-calendar-events-toggle-probe")
+        let desired: NSControl.StateValue = isOn.wrappedValue ? .on : .off
+        if nsView.state != desired {
+            nsView.state = desired
+        }
+        nsView.setAccessibilityIdentifier("menubar-calendar-events-toggle")
+        MenuBarCalendarEventsToggleButtons.button = nsView
+    }
+
+    static func dismantleNSView(_ nsView: NSButton, coordinator: Coordinator) {
+        if MenuBarCalendarEventsToggleButtons.button === nsView {
+            MenuBarCalendarEventsToggleButtons.button = nil
+        }
     }
 
     final class Coordinator: NSObject {
