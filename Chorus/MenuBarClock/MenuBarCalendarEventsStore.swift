@@ -44,8 +44,16 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
 
     func availableCalendars() -> [MenuBarCalendarSource] {
         guard accessStatus() == .authorized else { return [] }
-        return store.calendars(for: .event).map {
-            MenuBarCalendarSource(identifier: $0.calendarIdentifier, title: $0.title)
+        return store.calendars(for: .event).map { calendar in
+            let label = MenuBarUpcomingList.calendarLabel(
+                title: calendar.title,
+                sourceTitle: calendar.source.title,
+                isBirthday: calendar.type == .birthday
+            )
+            return MenuBarCalendarSource(
+                identifier: calendar.calendarIdentifier,
+                title: label.isEmpty ? calendar.title : label
+            )
         }
         .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
@@ -59,6 +67,7 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
         guard accessStatus() == .authorized else { return [] }
         let horizon = MenuBarClockSettings.clampDays(days)
         let cap = MenuBarClockSettings.clampLimit(limit)
+        let fetchCap = min(60, max(cap * 3, cap))
         let end = Calendar.current.date(byAdding: .day, value: horizon, to: now) ?? now
         let calendars = store.calendars(for: .event).filter {
             !excludedCalendarIDs.contains($0.calendarIdentifier)
@@ -71,19 +80,23 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
                 if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
                 return (lhs.title ?? "") < (rhs.title ?? "")
             }
-            .prefix(cap)
-        return events.map { event in
-            MenuBarUpcomingEvent(
-                id: event.eventIdentifier ?? UUID().uuidString,
-                title: event.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                    ?? String(localized: "（無標題）"),
-                start: event.startDate,
-                end: event.endDate,
-                isAllDay: event.isAllDay,
-                calendarTitle: event.calendar?.title ?? "",
-                calendarIdentifier: event.calendar?.calendarIdentifier ?? ""
-            )
-        }
+            .prefix(fetchCap)
+        return events.map(Self.makeEvent(from:))
+    }
+
+    static func makeEvent(from event: EKEvent) -> MenuBarUpcomingEvent {
+        MenuBarUpcomingEvent(
+            id: event.eventIdentifier ?? UUID().uuidString,
+            title: event.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                ?? String(localized: "（無標題）"),
+            start: event.startDate,
+            end: event.endDate,
+            isAllDay: event.isAllDay,
+            calendarTitle: event.calendar?.title ?? "",
+            calendarIdentifier: event.calendar?.calendarIdentifier ?? "",
+            calendarSourceTitle: event.calendar?.source.title,
+            isBirthdayCalendar: event.calendar?.type == .birthday
+        )
     }
 
     private static func map(_ status: EKAuthorizationStatus) -> MenuBarCalendarAccess {
@@ -141,12 +154,16 @@ final class FakeMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
             value: MenuBarClockSettings.clampDays(days),
             to: now
         ) ?? now
-        return events
-            .filter { !excludedCalendarIDs.contains($0.calendarIdentifier) }
-            .filter { $0.start >= now && $0.start <= end }
-            .sorted { $0.start < $1.start }
-            .prefix(MenuBarClockSettings.clampLimit(limit))
-            .map { $0 }
+        let cap = MenuBarClockSettings.clampLimit(limit)
+        let fetchCap = min(60, max(cap * 3, cap))
+        // No dedupe here — MenuBarUpcomingList.build is the shared path.
+        return Array(
+            events
+                .filter { !excludedCalendarIDs.contains($0.calendarIdentifier) }
+                .filter { ($0.start >= now || $0.isAllDay) && $0.start <= end }
+                .sorted { $0.start < $1.start }
+                .prefix(fetchCap)
+        )
     }
 }
 

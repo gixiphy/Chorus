@@ -9,6 +9,8 @@ public struct MenuBarUpcomingEvent: Sendable, Equatable, Identifiable {
     public var isAllDay: Bool
     public var calendarTitle: String
     public var calendarIdentifier: String
+    public var calendarSourceTitle: String?
+    public var isBirthdayCalendar: Bool
 
     public init(
         id: String,
@@ -17,7 +19,9 @@ public struct MenuBarUpcomingEvent: Sendable, Equatable, Identifiable {
         end: Date,
         isAllDay: Bool,
         calendarTitle: String,
-        calendarIdentifier: String
+        calendarIdentifier: String,
+        calendarSourceTitle: String? = nil,
+        isBirthdayCalendar: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -26,6 +30,8 @@ public struct MenuBarUpcomingEvent: Sendable, Equatable, Identifiable {
         self.isAllDay = isAllDay
         self.calendarTitle = calendarTitle
         self.calendarIdentifier = calendarIdentifier
+        self.calendarSourceTitle = calendarSourceTitle
+        self.isBirthdayCalendar = isBirthdayCalendar
     }
 }
 

@@ -108,7 +108,7 @@ final class MenuBarCalendarModel {
 struct MenuBarCalendarView: View {
     @Bindable var model: MenuBarCalendarModel
     var settings: MenuBarClockSettings
-    var upcomingEvents: [MenuBarUpcomingEvent] = []
+    var upcomingSections: [MenuBarUpcomingDaySection] = []
     var calendarAccess: MenuBarCalendarAccess = .notDetermined
     var onOpenSettings: () -> Void
 
@@ -146,15 +146,22 @@ struct MenuBarCalendarView: View {
             )
             switch calendarAccess {
             case .authorized:
-                if upcomingEvents.isEmpty {
+                if upcomingSections.isEmpty {
                     MenuBarCalendarMessageField(
                         text: "這段期間沒有行程",
                         identifier: "menubar-calendar-upcoming-empty",
                         emphasis: .secondary
                     )
                 } else {
-                    ForEach(upcomingEvents) { event in
-                        MenuBarCalendarUpcomingRow(event: event)
+                    ForEach(upcomingSections) { section in
+                        MenuBarCalendarMessageField(
+                            text: section.header,
+                            identifier: Self.dayIdentifier(for: section.dayStart),
+                            emphasis: .secondary
+                        )
+                        ForEach(section.rows) { row in
+                            MenuBarCalendarUpcomingRow(row: row)
+                        }
                     }
                 }
             case .denied, .restricted:
@@ -172,6 +179,15 @@ struct MenuBarCalendarView: View {
             }
         }
         .accessibilityIdentifier("menubar-calendar-upcoming")
+    }
+
+    private static func dayIdentifier(for dayStart: Date) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let y = cal.component(.year, from: dayStart)
+        let m = cal.component(.month, from: dayStart)
+        let d = cal.component(.day, from: dayStart)
+        return String(format: "menubar-calendar-upcoming-day-%04d-%02d-%02d", y, m, d)
     }
 
     private var header: some View {
@@ -313,36 +329,32 @@ private struct MenuBarCalendarKeyCatcher: NSViewRepresentable {
 }
 
 private struct MenuBarCalendarUpcomingRow: View {
-    var event: MenuBarUpcomingEvent
+    var row: MenuBarUpcomingRow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .top, spacing: 6) {
             MenuBarCalendarMessageField(
-                text: event.title,
-                identifier: "menubar-calendar-upcoming-row-\(event.id)",
-                emphasis: .primary
+                text: row.timeText,
+                identifier: "menubar-calendar-upcoming-row-\(row.id)-time",
+                emphasis: .secondary,
+                preferredWidth: 44
             )
-            MenuBarCalendarMessageField(
-                text: timeLabel,
-                identifier: "menubar-calendar-upcoming-row-\(event.id)-time",
-                emphasis: .secondary
-            )
+            VStack(alignment: .leading, spacing: 1) {
+                MenuBarCalendarMessageField(
+                    text: row.title,
+                    identifier: "menubar-calendar-upcoming-row-\(row.id)",
+                    emphasis: .primary
+                )
+                if !row.calendarLabel.isEmpty {
+                    MenuBarCalendarMessageField(
+                        text: row.calendarLabel,
+                        identifier: "menubar-calendar-upcoming-row-\(row.id)-calendar",
+                        emphasis: .secondary
+                    )
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var timeLabel: String {
-        if event.isAllDay {
-            return String(localized: "整天 · \(event.calendarTitle)")
-        }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_Hant_TW")
-        formatter.dateFormat = "M/d HH:mm"
-        let start = formatter.string(from: event.start)
-        if event.calendarTitle.isEmpty {
-            return start
-        }
-        return "\(start) · \(event.calendarTitle)"
     }
 }
 
@@ -354,14 +366,23 @@ private struct MenuBarCalendarMessageField: NSViewRepresentable {
     var text: String
     var identifier: String
     var emphasis: Emphasis
+    var preferredWidth: CGFloat?
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text)
         field.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         apply(emphasis, to: field)
         field.setAccessibilityIdentifier(identifier)
-        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        field.preferredMaxLayoutWidth = 250
+        if let preferredWidth {
+            field.setContentHuggingPriority(.required, for: .horizontal)
+            field.setContentCompressionResistancePriority(.required, for: .horizontal)
+            field.preferredMaxLayoutWidth = preferredWidth
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: preferredWidth).isActive = true
+        } else {
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.preferredMaxLayoutWidth = 250
+        }
         return field
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import ChorusCore
+import EventKit
 import Foundation
 import SwiftUI
 import Testing
@@ -356,6 +357,138 @@ struct MenuBarCalendarEventsTests {
         #expect(!AccessibilityRenderProbe.containsIdentifier("menubar-clock-toggle", in: generalHost))
         // Formal SettingsView Tab for .dateTime must still paint DateTimeSettingsTab.
         try await assertDateTimeSettingsTabRendered(state: state)
+    }
+
+    @Test("upcomingListDedupesAndGroupsInFormalPopover")
+    func upcomingListDedupesAndGroupsInFormalPopover() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Taipei")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 12))!
+        let nov29 = calendar.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 19))!
+        let nov29AllDay = calendar.date(from: DateComponents(year: 2026, month: 11, day: 29))!
+        let dec1 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 20))!
+
+        let fake = FakeMenuBarCalendarEventsStore()
+        fake.status = .authorized
+        fake.events = [
+            MenuBarUpcomingEvent(
+                id: "c1",
+                title: "X-ReCHORD 2026",
+                start: nov29,
+                end: nov29.addingTimeInterval(7_200),
+                isAllDay: false,
+                calendarTitle: "gix94749@gmail.com",
+                calendarIdentifier: "email-cal",
+                calendarSourceTitle: "Google"
+            ),
+            MenuBarUpcomingEvent(
+                id: "c2",
+                title: "X-ReCHORD 2026",
+                start: dec1,
+                end: dec1.addingTimeInterval(7_200),
+                isAllDay: false,
+                calendarTitle: "gix94749@gmail.com",
+                calendarIdentifier: "email-cal",
+                calendarSourceTitle: "Google"
+            ),
+            MenuBarUpcomingEvent(
+                id: "b-email",
+                title: "Cindy Yan的生日",
+                start: nov29AllDay,
+                end: nov29AllDay.addingTimeInterval(86_400),
+                isAllDay: true,
+                calendarTitle: "gix94749@gmail.com",
+                calendarIdentifier: "email-cal",
+                calendarSourceTitle: "Google"
+            ),
+            MenuBarUpcomingEvent(
+                id: "b-birth",
+                title: "Cindy Yan的生日",
+                start: nov29AllDay,
+                end: nov29AllDay.addingTimeInterval(86_400),
+                isAllDay: true,
+                calendarTitle: "生日",
+                calendarIdentifier: "birth-cal",
+                isBirthdayCalendar: true
+            ),
+        ]
+
+        let suite = "cal-upcoming-ui-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = MenuBarClockPreferences(defaults: defaults)
+        preferences.settings.calendarEventsEnabled = true
+        preferences.settings.upcomingEventDays = 14
+        preferences.settings.upcomingEventLimit = 8
+
+        let controller = MenuBarClockStatusItemController(
+            hosting: MenuBarClockHosting(),
+            clock: ManualMenuBarClockClock(now: now),
+            eventsStore: fake
+        )
+        controller.attach(preferences: preferences, eventsStore: fake)
+        defer {
+            preferences.settings.enabled = false
+            controller.preferencesChanged()
+        }
+        controller.performClickForTesting()
+        let content = try #require(controller.popoverContentViewForTesting())
+        let window = AccessibilityRenderProbe.attachToWindow(
+            content,
+            size: CGSize(width: 300, height: 560)
+        )
+        defer { window.close() }
+        content.layoutSubtreeIfNeeded()
+
+        let texts = AccessibilityRenderProbe.texts(in: content)
+        #expect(texts.allSatisfy { !$0.contains("@") })
+        let cindyCount = texts.filter { $0.contains("Cindy Yan的生日") }.count
+        #expect(cindyCount == 1)
+        #expect(AccessibilityRenderProbe.containsIdentifier(
+            "menubar-calendar-upcoming-day-2026-11-29",
+            in: content
+        ))
+        #expect(AccessibilityRenderProbe.containsIdentifier(
+            "menubar-calendar-upcoming-day-2026-12-01",
+            in: content
+        ))
+        let day29 = try #require(
+            AccessibilityRenderProbe.frame(
+                forIdentifier: "menubar-calendar-upcoming-day-2026-11-29",
+                in: content
+            )
+        )
+        #expect(content.bounds.contains(day29))
+        #expect(AccessibilityRenderProbe.containsIdentifier(
+            "menubar-calendar-upcoming-row-b-birth-time",
+            in: content
+        ) || AccessibilityRenderProbe.containsIdentifier(
+            "menubar-calendar-upcoming-row-b-email-time",
+            in: content
+        ))
+        #expect(AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "menubar-calendar-upcoming-row-c1-time",
+            in: content
+        ) != nil)
+    }
+
+    @Test("makeEventMapsBirthdayAndSource")
+    func makeEventMapsBirthdayAndSource() throws {
+        let store = EKEventStore()
+        let birthday = EKCalendar(for: .event, eventStore: store)
+        birthday.title = "生日"
+        birthday.type = .birthday
+        // Do not save — unit mapping only.
+        let event = EKEvent(eventStore: store)
+        event.title = "測試生日"
+        event.startDate = sample
+        event.endDate = sample.addingTimeInterval(86_400)
+        event.isAllDay = true
+        event.calendar = birthday
+        let mapped = EventKitMenuBarCalendarEventsStore.makeEvent(from: event)
+        #expect(mapped.isBirthdayCalendar == true)
+        #expect(mapped.calendarTitle == "生日")
+        #expect(mapped.calendarSourceTitle == birthday.source.title)
     }
 
     @Test("nextEventRemovedFromMenuBar")

@@ -38,11 +38,13 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
     private var onOpenGeneralSettings: () -> Void = {}
     private(set) var eventsStore: any MenuBarCalendarEventsProviding
     private var upcomingEvents: [MenuBarUpcomingEvent] = []
+    private var upcomingSections: [MenuBarUpcomingDaySection] = []
     private var calendarAccess: MenuBarCalendarAccess = .notDetermined
 
     var statusHandleForTesting: StatusItemHandle? { handle }
     var eventsStoreForTesting: any MenuBarCalendarEventsProviding { eventsStore }
     var upcomingEventsForTesting: [MenuBarUpcomingEvent] { upcomingEvents }
+    var upcomingSectionsForTesting: [MenuBarUpcomingDaySection] { upcomingSections }
     var calendarAccessForTesting: MenuBarCalendarAccess { calendarAccess }
 
     init(
@@ -162,7 +164,7 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         let root = MenuBarCalendarView(
             model: calendarModel,
             settings: settings,
-            upcomingEvents: upcomingEvents,
+            upcomingSections: upcomingSections,
             calendarAccess: calendarAccess,
             onOpenSettings: { [weak self] in
                 self?.closePopover()
@@ -194,6 +196,7 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
         calendarAccess = eventsStore.accessStatus()
         guard settings.calendarEventsEnabled else {
             upcomingEvents = []
+            upcomingSections = []
             return
         }
         // Never request access from the popover path — only the settings toggle does.
@@ -202,6 +205,14 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             days: settings.upcomingEventDays,
             limit: settings.upcomingEventLimit,
             excludedCalendarIDs: Set(settings.excludedCalendarIDs)
+        )
+        upcomingSections = MenuBarUpcomingList.build(
+            events: upcomingEvents,
+            now: now,
+            calendar: .current,
+            limit: settings.upcomingEventLimit,
+            locale: Locale(identifier: "zh_Hant_TW"),
+            use24Hour: settings.use24Hour
         )
     }
 
