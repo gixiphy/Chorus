@@ -11,7 +11,7 @@ struct ChorusPanelChromeTests {
             let appearance = NSAppearance(named: name)!
             let fill = fillNSColor(appearance: appearance)
             let resolved = fill.usingColorSpace(.deviceRGB) ?? fill
-            #expect(resolved.alphaComponent >= 0.94, "\(name) alpha \(resolved.alphaComponent)")
+            #expect(resolved.alphaComponent >= 0.99, "\(name) alpha \(resolved.alphaComponent)")
         }
     }
 
@@ -49,7 +49,10 @@ struct ChorusPanelChromeTests {
             #expect(!active.contains(".ultraThinMaterial"), "\(label) still uses ultraThinMaterial")
         }
         let chrome = try SourceText.load(repoRelative: "Chorus/UI/ChorusPanelChrome.swift")
-        #expect(SourceText.withoutComments(chrome).contains("0.96"))
+        #expect(
+            SourceText.withoutComments(chrome).contains("alpha: 1")
+                || SourceText.withoutComments(chrome).contains("alpha:1")
+        )
     }
 
     private func fillNSColor(appearance: NSAppearance) -> NSColor {

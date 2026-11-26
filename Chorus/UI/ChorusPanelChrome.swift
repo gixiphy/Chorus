@@ -4,13 +4,13 @@ import SwiftUI
 /// Shared floating-panel surface: opaque enough that content behind the panel
 /// does not read through, with light/dark fills and AA-minded text tokens.
 enum ChorusPanelChrome {
-    /// Panel fill (~96% opaque) — follows light / dark aqua.
+    /// Panel fill (fully opaque) — follows light / dark aqua so content behind never reads through.
     static var fill: Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return dark
-                ? NSColor(calibratedWhite: 0.13, alpha: 0.96)
-                : NSColor(calibratedWhite: 0.98, alpha: 0.96)
+                ? NSColor(calibratedWhite: 0.13, alpha: 1)
+                : NSColor(calibratedWhite: 0.98, alpha: 1)
         })
     }
 

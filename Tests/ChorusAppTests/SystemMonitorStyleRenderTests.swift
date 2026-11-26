@@ -946,10 +946,9 @@ struct SystemMonitorStyleRenderTests {
                     )
                 )
             }
-            // Narrow strip immediately after the label — do not span into the sparkline slot
-            // (HStack is label → sparkline → Spacer → headline; a wide midProbe overlaps strokes).
+            // Narrow strip after label glyph AA — stays left of the 48pt sparkline slot.
             let midProbe = NSRect(
-                x: labelFrame.maxX + 1,
+                x: labelFrame.maxX + 4,
                 y: row.midY - 2,
                 width: 4,
                 height: 4

@@ -8,6 +8,12 @@ struct SystemMonitorSparkline: View {
 
     var body: some View {
         Canvas { context, size in
+            // Paint opaque panel fill first so empty / sparse canvases match row chrome
+            // under bitmap probes (clear Canvas pixels otherwise disagree with fill).
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .color(ChorusPanelChrome.fill)
+            )
             draw(values: values, in: context, size: size, opacity: 1)
             if !secondaryValues.isEmpty {
                 draw(values: secondaryValues, in: context, size: size, opacity: 0.45)
