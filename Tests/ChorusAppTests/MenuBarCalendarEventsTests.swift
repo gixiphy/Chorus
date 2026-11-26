@@ -433,10 +433,16 @@ struct MenuBarCalendarEventsTests {
         }
         controller.performClickForTesting()
         let content = try #require(controller.popoverContentViewForTesting())
-        let window = AccessibilityRenderProbe.attachToWindow(
-            content,
-            size: CGSize(width: 300, height: 560)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 560),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
         )
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentView = content
+        window.orderFrontRegardless()
         defer { window.close() }
         content.layoutSubtreeIfNeeded()
 
@@ -475,10 +481,25 @@ struct MenuBarCalendarEventsTests {
     @Test("makeEventMapsBirthdayAndSource")
     func makeEventMapsBirthdayAndSource() throws {
         let store = EKEventStore()
-        let birthday = EKCalendar(for: .event, eventStore: store)
-        birthday.title = "生日"
-        birthday.type = .birthday
-        // Do not save — unit mapping only.
+        // EKCalendar.type is get-only; map a non-persisted calendar for sourceTitle,
+        // and use a real birthday calendar when the machine has one.
+        let local = EKCalendar(for: .event, eventStore: store)
+        local.title = "工作"
+        let localEvent = EKEvent(eventStore: store)
+        localEvent.title = "設計審查"
+        localEvent.startDate = sample
+        localEvent.endDate = sample.addingTimeInterval(3_600)
+        localEvent.isAllDay = false
+        localEvent.calendar = local
+        let localMapped = EventKitMenuBarCalendarEventsStore.makeEvent(from: localEvent)
+        #expect(localMapped.calendarTitle == "工作")
+        #expect(localMapped.calendarSourceTitle == local.source.title)
+        #expect(localMapped.isBirthdayCalendar == (local.type == .birthday))
+
+        guard let birthday = store.calendars(for: .event).first(where: { $0.type == .birthday }) else {
+            // Unconfirmed: no birthday calendar on this machine — sourceTitle path still locked above.
+            return
+        }
         let event = EKEvent(eventStore: store)
         event.title = "測試生日"
         event.startDate = sample
@@ -487,7 +508,7 @@ struct MenuBarCalendarEventsTests {
         event.calendar = birthday
         let mapped = EventKitMenuBarCalendarEventsStore.makeEvent(from: event)
         #expect(mapped.isBirthdayCalendar == true)
-        #expect(mapped.calendarTitle == "生日")
+        #expect(mapped.calendarTitle == birthday.title)
         #expect(mapped.calendarSourceTitle == birthday.source.title)
     }
 
