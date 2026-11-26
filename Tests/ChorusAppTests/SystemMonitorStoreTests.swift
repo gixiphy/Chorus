@@ -347,22 +347,27 @@ struct SystemMonitorStoreTests {
             now: clock.value
         )
         store.statusItemVisibilityChanged(visible: true, occluded: false)
-        for _ in 0..<500 {
+        for _ in 0..<200 {
             if store.snapshot != nil { break }
-            try? await Task.sleep(for: .milliseconds(1))
+            ticker.releaseOne()
+            try? await Task.sleep(for: .milliseconds(5))
         }
-        clock.now = 2
-        ticker.releaseOne()
-        for _ in 0..<500 {
+        // ControllableTicker no-ops if releaseOne races ahead of sleep registration —
+        // keep releasing while advancing the clock until CPU resolves.
+        for step in 0..<200 {
             if store.snapshot?.cpu != nil { break }
-            try? await Task.sleep(for: .milliseconds(1))
+            clock.now = Double(step + 1)
+            ticker.releaseOne()
+            try? await Task.sleep(for: .milliseconds(5))
         }
         let beforeCPU = store.snapshot?.cpu
         #expect(beforeCPU != nil)
         store.statusItemDetailChanged(open: true)
-        for _ in 0..<500 {
+        for step in 0..<200 {
             if store.snapshot?.cpu != nil { break }
-            try? await Task.sleep(for: .milliseconds(1))
+            clock.now = Double(200 + step + 1)
+            ticker.releaseOne()
+            try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(store.snapshot?.cpu != nil)
         #expect(store.snapshot?.cpu == beforeCPU)

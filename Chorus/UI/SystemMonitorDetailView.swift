@@ -371,7 +371,7 @@ private struct MonitorIdealHeightKey: PreferenceKey {
     }
 }
 
-/// Formal module disclosure control — height tests pressControl / frame this NSButton.
+/// Formal module disclosure control — clear NSView so pressControl/frame work without painting strokes.
 private struct MonitorModuleDisclosureButton: NSViewRepresentable {
     var identifier: String
     var accessibilityLabel: String
@@ -379,32 +379,56 @@ private struct MonitorModuleDisclosureButton: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }
 
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked))
-        button.bezelStyle = .inline
-        button.isBordered = false
-        button.setButtonType(.momentaryChange)
-        button.imagePosition = .noImage
-        button.setAccessibilityIdentifier(identifier)
-        button.setAccessibilityLabel(accessibilityLabel)
-        button.setAccessibilityRole(.button)
-        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        button.setContentHuggingPriority(.defaultLow, for: .vertical)
-        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        button.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        return button
+    func makeNSView(context: Context) -> MonitorModuleAXView {
+        let view = MonitorModuleAXView()
+        view.onActivate = { [coordinator = context.coordinator] in coordinator.action() }
+        view.setAccessibilityIdentifier(identifier)
+        view.setAccessibilityLabel(accessibilityLabel)
+        return view
     }
 
-    func updateNSView(_ button: NSButton, context: Context) {
+    func updateNSView(_ view: MonitorModuleAXView, context: Context) {
         context.coordinator.action = action
-        button.setAccessibilityIdentifier(identifier)
-        button.setAccessibilityLabel(accessibilityLabel)
+        view.onActivate = { [coordinator = context.coordinator] in coordinator.action() }
+        view.setAccessibilityIdentifier(identifier)
+        view.setAccessibilityLabel(accessibilityLabel)
     }
 
-    final class Coordinator: NSObject {
+    final class Coordinator {
         var action: () -> Void
         init(action: @escaping () -> Void) { self.action = action }
-        @objc func clicked() { action() }
+    }
+}
+
+/// Non-drawing AX + hit target for module rows (NSButton fills painted into stray-stroke probes).
+final class MonitorModuleAXView: NSView {
+    var onActivate: (() -> Void)?
+
+    override init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {}
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onActivate?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onActivate?()
+        return true
     }
 }
 

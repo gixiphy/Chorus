@@ -909,10 +909,12 @@ struct SystemMonitorStyleRenderTests {
             ) ?? headline.superview.map {
                 $0.convert($0.bounds, to: content)
             } ?? .zero
+            let headlineFrame = headline.convert(headline.bounds, to: content)
+            let labelFrame = label.convert(label.bounds, to: content)
             let rightProbe = NSRect(
-                x: headline.frame.maxX + 1,
+                x: headlineFrame.maxX + 1,
                 y: row.midY - 2,
-                width: max(0, row.maxX - SystemMonitorPanelDesign.Space.panelInset - headline.frame.maxX - 1),
+                width: max(0, row.maxX - SystemMonitorPanelDesign.Space.panelInset - headlineFrame.maxX - 1),
                 height: 4
             )
             if rightProbe.width > 1 {
@@ -925,12 +927,12 @@ struct SystemMonitorStyleRenderTests {
                 )
             }
             // Between label trailing edge and sparkline leading edge (sparkline is 48pt).
-            let sparkleLeading = headline.frame.minX - SystemMonitorPanelDesign.sparklineWidth
+            let sparkleLeading = headlineFrame.minX - SystemMonitorPanelDesign.sparklineWidth
                 - SystemMonitorPanelDesign.Space.s
             let midProbe = NSRect(
-                x: label.frame.maxX + 1,
+                x: labelFrame.maxX + 1,
                 y: row.midY - 2,
-                width: max(0, sparkleLeading - label.frame.maxX - 1),
+                width: max(0, sparkleLeading - labelFrame.maxX - 1),
                 height: 4
             )
             if midProbe.width > 2 {
