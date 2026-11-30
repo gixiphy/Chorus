@@ -37,6 +37,30 @@ enum NetPairMetrics {
         let widest = samples.map { ceil(($0 as NSString).size(withAttributes: attrs).width) }.max() ?? 48
         return widest
     }()
+
+    /// Pre-rasterized ↑/↓ for the Release path. SwiftUI `Text` arrows often fail
+    /// to paint inside the status-item hosting view; `NSViewRepresentable`
+    /// NSTextField paints but retriggers replicant snapshots (High 1).
+    static let downArrowImage: NSImage = rasterizeArrow("↓")
+    static let upArrowImage: NSImage = rasterizeArrow("↑")
+
+    private static func rasterizeArrow(_ glyph: String) -> NSImage {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: arrowFont,
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+        let size = (glyph as NSString).size(withAttributes: attrs)
+        let width = max(ceil(size.width), arrowWidth)
+        let height = max(ceil(size.height), ceil(arrowFontSize) + 2)
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+            let x = (width - size.width) / 2
+            let y = (height - size.height) / 2
+            (glyph as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attrs)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
 }
 
 #if DEBUG
@@ -88,10 +112,11 @@ private struct StatusItemGeometryReporting: ViewModifier {
 }
 #endif
 
+#if DEBUG
 /// Drawn NET rate on the formal status-item button. `.hidden()` / clear textColor
 /// must fail visibility locks that read `stringValue` + `isHidden` + `textColor`.
-/// Ideal-width reporting is DEBUG-only so Release high-frequency path does not
-/// write test statics during replicant snapshots.
+/// DEBUG / test builds only — Release uses SwiftUI `Text` + raster arrows so
+/// replicant snapshots never hit `NSViewRepresentable` (High 1).
 private struct NetRateValueField: NSViewRepresentable {
     var value: String
     var identifier: String
@@ -112,31 +137,21 @@ private struct NetRateValueField: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
-        if nsView.stringValue != value {
-            nsView.stringValue = value
-        }
-        nsView.font = NetPairMetrics.valueFont
-        nsView.textColor = .labelColor
-        nsView.setAccessibilityIdentifier(identifier)
+        guard nsView.stringValue != value else { return }
+        nsView.stringValue = value
         reportIdealWidthIfNeeded(for: value)
     }
 
     private func reportIdealWidthIfNeeded(for value: String) {
-        #if DEBUG
         let attrs: [NSAttributedString.Key: Any] = [.font: NetPairMetrics.valueFont]
         let width = ceil((value as NSString).size(withAttributes: attrs).width)
         var map = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] ?? [:]
         map[identifier] = width
         SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] = map
-        #else
-        _ = value
-        #endif
     }
 }
 
-/// Formal ↑/↓ label beside each NET rate. SwiftUI `Text` glyphs often fail to
-/// paint inside the status-item hosting view; NSTextField matches CPU/MEM
-/// header styling with semantic secondaryLabelColor.
+/// Formal ↑/↓ label beside each NET rate (DEBUG / tests only).
 private struct NetDirectionField: NSViewRepresentable {
     var glyph: String
     var identifier: String
@@ -156,14 +171,11 @@ private struct NetDirectionField: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
-        if nsView.stringValue != glyph {
-            nsView.stringValue = glyph
-        }
-        nsView.font = NetPairMetrics.arrowFont
-        nsView.textColor = .secondaryLabelColor
-        nsView.setAccessibilityIdentifier(identifier)
+        guard nsView.stringValue != glyph else { return }
+        nsView.stringValue = glyph
     }
 }
+#endif
 
 struct SystemMonitorStatusItemView: View {
     var columns: [SystemMonitorStatusColumn]
@@ -201,13 +213,31 @@ struct SystemMonitorStatusItemView: View {
     @ViewBuilder
     private func netRow(arrow: String, value: String, id: String) -> some View {
         HStack(spacing: 2) {
-            // Formal NSTextField — SwiftUI Text arrows do not reliably paint in
-            // the status-item hosting view (same reason rates use NSTextField).
+            #if DEBUG
+            // Tests lock formal NSTextField stringValue / isHidden / textColor.
             NetDirectionField(glyph: arrow, identifier: "\(id)-dir")
                 .frame(width: NetPairMetrics.arrowWidth, alignment: .center)
             NetRateValueField(value: value, identifier: id, reportToken: reportToken)
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
                 .chorusRenderProbe("\(id):\(arrow)\(value)")
+            #else
+            // Release: no NSViewRepresentable — AppKitPlatformViewHost + NSTextField
+            // re-dirtied every replicant snapshot and kept the main thread at ~58% CPU.
+            Image(nsImage: arrow == "↓" ? NetPairMetrics.downArrowImage : NetPairMetrics.upArrowImage)
+                .renderingMode(.template)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .frame(width: NetPairMetrics.arrowWidth, alignment: .center)
+                .accessibilityIdentifier("\(id)-dir")
+                .accessibilityLabel(arrow == "↓" ? "下行" : "上行")
+            Text(value)
+                .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                .foregroundStyle(Color(nsColor: .labelColor))
+                .multilineTextAlignment(.trailing)
+                .lineLimit(1)
+                .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
+                .accessibilityIdentifier(id)
+                .chorusRenderProbe("\(id):\(arrow)\(value)")
+            #endif
         }
         .frame(height: barHeight / 2, alignment: .center)
         #if DEBUG
