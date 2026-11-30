@@ -16,6 +16,8 @@ struct DockSettingsCodingTests {
         let settings = DockSettingsCoding.load(from: defaults)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+        #expect(settings.menuBarIconEnabled == false)
+        #expect(DockSettings.default.menuBarIconEnabled == false)
     }
 
     @Test("overlayDefaultsWhenKeysMissing")
@@ -25,6 +27,7 @@ struct DockSettingsCodingTests {
         let settings = DockSettingsCoding.load(from: defaults)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
+        #expect(settings.menuBarIconEnabled == false)
     }
 
     @Test("overlayHotKeyRoundTrips")
@@ -34,10 +37,12 @@ struct DockSettingsCodingTests {
         var settings = DockSettings.default
         settings.overlayHotKey = KeyChord(keyCode: 38, modifiers: [.control, .option, .shift]) // J
         settings.overlayEnabled = false
+        settings.menuBarIconEnabled = true
         DockSettingsCoding.save(settings, to: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
         #expect(loaded.overlayHotKey == settings.overlayHotKey)
         #expect(loaded.overlayEnabled == false)
+        #expect(loaded.menuBarIconEnabled == true)
     }
 
     /// H3: 🌐D must survive restart — must not fall back to ⌃⌥⇧D.
@@ -133,6 +138,7 @@ struct DockSettingsCodingTests {
         #expect(!json.contains("hardwareOverride"))
         #expect(!json.contains("statusItemEnabled"))
         #expect(json.contains("overlayEnabled"))
+        #expect(json.contains("menuBarIconEnabled"))
     }
 
     @Test("legacyMediaKeysIgnoredAndCleared")
@@ -180,6 +186,8 @@ struct DockSettingsCodingTests {
         #expect(DockSettingsCoding.allKeys == [
             DockSettingsCoding.overlayEnabledKey,
             DockSettingsCoding.overlayHotKeyKey,
+            DockSettingsCoding.menuBarIconEnabledKey,
         ])
+        #expect(DockSettingsCoding.menuBarIconEnabledKey != DockSettingsCoding.statusItemEnabledKey)
     }
 }

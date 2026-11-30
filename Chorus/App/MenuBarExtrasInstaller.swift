@@ -7,9 +7,11 @@ final class MenuBarExtrasInstaller {
     private let monitorHosting: StatusItemHosting
     private let clockHosting: StatusItemHosting
     private let windowArrangementHosting: StatusItemHosting
+    private let dockHosting: StatusItemHosting
     private(set) var monitorController: SystemMonitorStatusItemController
     private(set) var clockController: MenuBarClockStatusItemController
     private(set) var windowArrangementController: WindowArrangementStatusItemController
+    private(set) var dockController: DockStatusItemController
     private(set) var makeOrder: [String] = []
 
     /// Recording hosts used under the test runner — nil in production (real status bar).
@@ -22,22 +24,29 @@ final class MenuBarExtrasInstaller {
     var recordingWindowArrangementHosting: RecordingStatusHosting? {
         windowArrangementHosting as? RecordingStatusHosting
     }
+    var recordingDockHosting: RecordingStatusHosting? {
+        dockHosting as? RecordingStatusHosting
+    }
 
     init(
         monitorHosting: StatusItemHosting? = nil,
         clockHosting: StatusItemHosting? = nil,
-        windowArrangementHosting: StatusItemHosting? = nil
+        windowArrangementHosting: StatusItemHosting? = nil,
+        dockHosting: StatusItemHosting? = nil
     ) {
         let monitorHost = monitorHosting ?? RecordingStatusHosting(label: "monitor") { _ in }
         let clockHost = clockHosting ?? RecordingStatusHosting(label: "clock") { _ in }
         let windowHost = windowArrangementHosting
             ?? RecordingStatusHosting(label: "windowArrangement") { _ in }
+        let dockHost = dockHosting ?? RecordingStatusHosting(label: "dock") { _ in }
         self.monitorHosting = monitorHost
         self.clockHosting = clockHost
         self.windowArrangementHosting = windowHost
+        self.dockHosting = dockHost
         self.monitorController = SystemMonitorStatusItemController(hosting: monitorHost)
         self.clockController = MenuBarClockStatusItemController(hosting: clockHost)
         self.windowArrangementController = WindowArrangementStatusItemController(hosting: windowHost)
+        self.dockController = DockStatusItemController(hosting: dockHost)
 
         if let recording = monitorHost as? RecordingStatusHosting {
             recording.onMake = { [weak self] label in
@@ -54,18 +63,25 @@ final class MenuBarExtrasInstaller {
                 self?.makeOrder.append(label)
             }
         }
+        if let recording = dockHost as? RecordingStatusHosting {
+            recording.onMake = { [weak self] label in
+                self?.makeOrder.append(label)
+            }
+        }
     }
 
-    /// Production path: shared system status bar, monitor then clock then window.
+    /// Production path: shared system status bar, monitor then clock then window then dock.
     convenience init(sharedSystemBar: Bool) {
         precondition(sharedSystemBar)
         let monitorHost = NSStatusBarHosting()
         let clockHost = MenuBarClockHosting()
         let windowHost = NSStatusBarHosting()
+        let dockHost = NSStatusBarHosting()
         self.init(
             monitorHosting: monitorHost,
             clockHosting: clockHost,
-            windowArrangementHosting: windowHost
+            windowArrangementHosting: windowHost,
+            dockHosting: dockHost
         )
     }
 
@@ -95,6 +111,7 @@ final class MenuBarExtrasInstaller {
             settings: settings,
             onOpenSettings: onOpenWindowArrangementSettings
         )
+        dockController.attach(coordinator: appState.dockCoordinator)
     }
 
     /// Synchronous re-evaluation for settings bindings and tests.
@@ -102,6 +119,7 @@ final class MenuBarExtrasInstaller {
         monitorController.preferencesChanged()
         clockController.preferencesChanged()
         windowArrangementController.preferencesChanged()
+        dockController.preferencesChanged()
     }
 }
 

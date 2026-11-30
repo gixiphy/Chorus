@@ -10,6 +10,23 @@ struct DockSettingsView: View {
         Form {
             DockOverlaySettingsSection()
 
+            Section {
+                Toggle("在選單列顯示 Dock 圖示", isOn: Binding(
+                    get: { settings.dock.menuBarIconEnabled },
+                    set: { enabled in
+                        var dock = settings.dock
+                        dock.menuBarIconEnabled = enabled
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                        appState.dockStatusItem.preferencesChanged()
+                    }
+                ))
+                .accessibilityIdentifier("dock-menu-bar-icon-toggle")
+                Text("預設關閉。開啟後，點選單列圖示會叫出與快捷鍵相同的 Dock 疊層。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("對應預覽") {
                 let layout = DockOverlayLayout(
                     entries: appState.dockCoordinator.overlayEntries,

@@ -57,6 +57,7 @@ final class AppState {
     let menuBarClockPreferences: MenuBarClockPreferences
     let menuBarClockStatusItem: MenuBarClockStatusItemController
     let windowArrangementStatusItem: WindowArrangementStatusItemController
+    let dockStatusItem: DockStatusItemController
     let menuBarExtrasInstaller: MenuBarExtrasInstaller
     let systemSummaryResponder: SystemSummaryResponder
     let peerSystemSummaries: PeerSystemSummaryStore
@@ -396,6 +397,7 @@ final class AppState {
         menuBarClockPreferences = MenuBarClockPreferences(defaults: instance.defaults)
         menuBarClockStatusItem = extras.clockController
         windowArrangementStatusItem = extras.windowArrangementController
+        dockStatusItem = extras.dockController
         #if DEBUG
         if underTestHost {
             // Never present a real EventKit TCC sheet from the XCTest host.

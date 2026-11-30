@@ -6,19 +6,23 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
     /// Hotkey Dock overlay. Default true when key missing (no TCC on carbon path).
     public var overlayEnabled: Bool
     public var overlayHotKey: KeyChord
+    /// Menu-bar Dock icon that opens the same overlay as the hotkey. Default off.
+    public var menuBarIconEnabled: Bool
 
     public init(
         overlayEnabled: Bool = true,
-        overlayHotKey: KeyChord = DockOverlayHotKeyPolicy.defaultChord
+        overlayHotKey: KeyChord = DockOverlayHotKeyPolicy.defaultChord,
+        menuBarIconEnabled: Bool = false
     ) {
         self.overlayEnabled = overlayEnabled
         self.overlayHotKey = overlayHotKey
+        self.menuBarIconEnabled = menuBarIconEnabled
     }
 
     public static let `default` = DockSettings()
 
     private enum CodingKeys: String, CodingKey {
-        case overlayEnabled, overlayHotKey
+        case overlayEnabled, overlayHotKey, menuBarIconEnabled
         // Legacy keys — ignored on decode (Touch Bar removed in b150).
         case touchBarEnabled, includeRunningApps, hardwareOverride, statusItemEnabled
         // Legacy keys — ignored on decode (media-key capture removed in b148).
@@ -35,6 +39,7 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         } else {
             overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
         }
+        menuBarIconEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarIconEnabled) ?? false
         // Intentionally ignore legacy Touch Bar keys (try? so wrong types don't fail decode).
         _ = try? container.decodeIfPresent(Bool.self, forKey: .touchBarEnabled)
         _ = try? container.decodeIfPresent(Bool.self, forKey: .includeRunningApps)
@@ -50,6 +55,7 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(overlayEnabled, forKey: .overlayEnabled)
         try container.encode(overlayHotKey, forKey: .overlayHotKey)
+        try container.encode(menuBarIconEnabled, forKey: .menuBarIconEnabled)
     }
 }
 
@@ -63,6 +69,8 @@ public enum DockSettingsCoding {
 
     public static let overlayEnabledKey = DockSettings.keyPrefix + "overlayEnabled"
     public static let overlayHotKeyKey = DockSettings.keyPrefix + "overlayHotKey"
+    /// Menu-bar Dock overlay icon (b152). Distinct from legacy Touch Bar statusItemEnabled.
+    public static let menuBarIconEnabledKey = DockSettings.keyPrefix + "menuBarIconEnabled"
     /// Legacy media-key capture (removed in b148).
     public static let overlayCapturesMediaKeysKey = DockSettings.keyPrefix + "overlayCapturesMediaKeys"
     public static let overlayMediaKeysRemovedKey = DockSettings.keyPrefix + "overlayMediaKeysRemoved"
@@ -78,11 +86,13 @@ public enum DockSettingsCoding {
         [
             overlayEnabledKey,
             overlayHotKeyKey,
+            menuBarIconEnabledKey,
         ]
     }
 
     public static func load(from defaults: UserDefaults) -> DockSettings {
         let overlayEnabled = defaults.object(forKey: overlayEnabledKey) as? Bool ?? true
+        let menuBarIconEnabled = defaults.object(forKey: menuBarIconEnabledKey) as? Bool ?? false
 
         let overlayHotKey: KeyChord
         if let data = defaults.data(forKey: overlayHotKeyKey),
@@ -95,12 +105,14 @@ public enum DockSettingsCoding {
 
         return DockSettings(
             overlayEnabled: overlayEnabled,
-            overlayHotKey: overlayHotKey
+            overlayHotKey: overlayHotKey,
+            menuBarIconEnabled: menuBarIconEnabled
         )
     }
 
     public static func save(_ settings: DockSettings, to defaults: UserDefaults) {
         defaults.set(settings.overlayEnabled, forKey: overlayEnabledKey)
+        defaults.set(settings.menuBarIconEnabled, forKey: menuBarIconEnabledKey)
         if let data = try? JSONEncoder().encode(settings.overlayHotKey) {
             defaults.set(data, forKey: overlayHotKeyKey)
         }
