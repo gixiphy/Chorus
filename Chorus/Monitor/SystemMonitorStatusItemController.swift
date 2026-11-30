@@ -98,6 +98,18 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var isObserving = false
     /// Stable across refreshes so geometry reporters keep one token.
     private var statusItemReportToken = UUID()
+    /// Reused across refreshes — never tear down / recreate on the 500 ms tick.
+    private var hostedStatusView: NSHostingView<SystemMonitorStatusItemView>?
+    private var lastDisplayedColumns: [SystemMonitorStatusColumn]?
+    private var lastAppliedLength: CGFloat?
+
+    /// Menu-bar title refresh cadence (tests lock this; do not slow for energy).
+    static let statusItemRefreshMilliseconds: Int = 500
+
+    /// Test seam: times an `NSHostingView` was created for the status-item button.
+    private(set) var hostingViewCreateCountForTesting = 0
+    /// Test seam: times `item.length` was assigned a new value.
+    private(set) var itemLengthSetCountForTesting = 0
 
     init(hosting: StatusItemHosting = NSStatusBarHosting()) {
         self.hosting = hosting
@@ -205,6 +217,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         } else {
             closePopover()
             stopRefreshLoop()
+            clearHostedStatusView()
             if let handle {
                 observation?.invalidate()
                 observation = nil
@@ -216,12 +229,21 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
+    private func clearHostedStatusView() {
+        // Drop the reuse pointer only. Leave the view in the button hierarchy
+        // until `hosting.remove` tears down the status item — NetPair effect
+        // tests still read NSTextFields off that button after runCase returns.
+        hostedStatusView = nil
+        lastDisplayedColumns = nil
+        lastAppliedLength = nil
+    }
+
     private func startRefreshLoop() {
         guard snapshotTask == nil else { return }
         snapshotTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.refreshTitle()
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .milliseconds(Self.statusItemRefreshMilliseconds))
             }
         }
     }
@@ -376,31 +398,51 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         let title = columns.map { "\($0.header) \($0.value)" }.joined(separator: " · ")
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             handle.title = ""
+            // Unchanged content: keep the existing hosting view and length.
+            if columns == lastDisplayedColumns, hostedStatusView != nil {
+                return
+            }
             let barHeight = max(
                 button.bounds.height > 0 ? button.bounds.height : NSStatusBar.system.thickness,
                 NSStatusBar.system.thickness
             )
-            let hosting = NSHostingView(
-                rootView: SystemMonitorStatusItemView(
-                    columns: columns,
-                    barHeight: barHeight,
-                    reportToken: statusItemReportToken
-                )
+            let root = SystemMonitorStatusItemView(
+                columns: columns,
+                barHeight: barHeight,
+                reportToken: statusItemReportToken
             )
+            let hosting: NSHostingView<SystemMonitorStatusItemView>
+            if let existing = hostedStatusView, existing.superview === button {
+                existing.rootView = root
+                hosting = existing
+            } else {
+                hostedStatusView?.removeFromSuperview()
+                let created = NSHostingView(rootView: root)
+                hostingViewCreateCountForTesting += 1
+                button.addSubview(created)
+                hostedStatusView = created
+                hosting = created
+            }
             let fitting = hosting.fittingSize
             let buttonHeight = max(button.bounds.height, barHeight)
             let height = min(fitting.height, buttonHeight)
-            button.subviews.filter { $0 is NSHostingView<SystemMonitorStatusItemView> }.forEach {
-                $0.removeFromSuperview()
-            }
-            button.addSubview(hosting)
             let originY = button.bounds.height > 0
                 ? (button.bounds.height - height) / 2
                 : 0
-            hosting.frame = CGRect(x: 0, y: originY, width: fitting.width, height: height)
-            real.item.length = max(fitting.width + 8, NSStatusItem.variableLength)
+            let nextFrame = CGRect(x: 0, y: originY, width: fitting.width, height: height)
+            if hosting.frame != nextFrame {
+                hosting.frame = nextFrame
+            }
+            let nextLength = max(fitting.width + 8, NSStatusItem.variableLength)
+            if lastAppliedLength != nextLength {
+                real.item.length = nextLength
+                lastAppliedLength = nextLength
+                itemLengthSetCountForTesting += 1
+            }
+            lastDisplayedColumns = columns
         } else {
             handle.title = title
+            lastDisplayedColumns = columns
         }
     }
 

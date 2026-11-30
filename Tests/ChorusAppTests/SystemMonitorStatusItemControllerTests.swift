@@ -240,6 +240,86 @@ struct SystemMonitorStatusItemControllerTests {
         #expect(hosted.rootView.columns.contains { $0.header == "TEMP" && $0.value == "正常" })
     }
 
+    @Test("unchangedContentDoesNotRecreateHostingViewOrResetLength")
+    func unchangedContentDoesNotRecreateHostingViewOrResetLength() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let hosting = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-status-reuse-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .memory]
+        )
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(
+            cpu: 12,
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 8_000_000_000,
+                compressedBytes: 0,
+                swapUsedBytes: 0
+            )
+        ))
+        controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
+            controller.preferencesChanged()
+        }
+
+        let button = try #require(controller.statusItemButtonForTesting())
+        for _ in 0..<80 {
+            if button.subviews.contains(where: { $0 is NSHostingView<SystemMonitorStatusItemView> }) {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(button.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> })
+        let createsAfterFirst = controller.hostingViewCreateCountForTesting
+        let lengthSetsAfterFirst = controller.itemLengthSetCountForTesting
+        #expect(createsAfterFirst >= 1)
+        #expect(lengthSetsAfterFirst >= 1)
+
+        // Hold the same snapshot steady across several 500 ms ticks.
+        try await Task.sleep(for: .milliseconds(1_600))
+        #expect(controller.hostingViewCreateCountForTesting == createsAfterFirst)
+        #expect(controller.itemLengthSetCountForTesting == lengthSetsAfterFirst)
+
+        // Content change must still update (one more length set is fine; create stays 1).
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(
+            cpu: 77,
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 9_000_000_000,
+                compressedBytes: 0,
+                swapUsedBytes: 0
+            )
+        ))
+        for _ in 0..<80 {
+            if controller.displayedTitleForTesting().contains("77") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            button.layoutSubtreeIfNeeded()
+        }
+        #expect(controller.displayedTitleForTesting().contains("77"))
+        #expect(controller.hostingViewCreateCountForTesting == createsAfterFirst)
+        #expect(controller.itemLengthSetCountForTesting >= lengthSetsAfterFirst)
+        await sampler.releaseSample()
+    }
+
+    @Test("statusItemRefreshIntervalStays500Milliseconds")
+    func statusItemRefreshIntervalStays500Milliseconds() {
+        #expect(SystemMonitorStatusItemController.statusItemRefreshMilliseconds == 500)
+    }
+
     @Test func statusItemVisibleKeepsSamplingWhenMenuClosed() async throws {
         let suite = "test-status-sample-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

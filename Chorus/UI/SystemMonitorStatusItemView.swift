@@ -39,6 +39,7 @@ enum NetPairMetrics {
     }()
 }
 
+#if DEBUG
 /// Optional frame sink for formal status-item geometry tests (panel-local coordinates).
 @MainActor
 enum SystemMonitorStatusItemTesting {
@@ -66,8 +67,31 @@ private struct StatusItemFramePreferenceKey: PreferenceKey {
     }
 }
 
+private struct StatusItemGeometryReporting: ViewModifier {
+    var reportToken: UUID
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: "status-item-root")
+            .onPreferenceChange(StatusItemFramePreferenceKey.self) { frames in
+                SystemMonitorStatusItemTesting.reportedFramesByToken[reportToken] = frames
+            }
+    }
+}
+#else
+private struct StatusItemGeometryReporting: ViewModifier {
+    var reportToken: UUID
+
+    func body(content: Content) -> some View {
+        content
+    }
+}
+#endif
+
 /// Drawn NET rate on the formal status-item button. `.hidden()` / clear textColor
 /// must fail visibility locks that read `stringValue` + `isHidden` + `textColor`.
+/// Ideal-width reporting is DEBUG-only so Release high-frequency path does not
+/// write test statics during replicant snapshots.
 private struct NetRateValueField: NSViewRepresentable {
     var value: String
     var identifier: String
@@ -83,7 +107,7 @@ private struct NetRateValueField: NSViewRepresentable {
         field.isBezeled = false
         field.drawsBackground = false
         field.setAccessibilityIdentifier(identifier)
-        reportIdealWidth(for: value)
+        reportIdealWidthIfNeeded(for: value)
         return field
     }
 
@@ -94,15 +118,19 @@ private struct NetRateValueField: NSViewRepresentable {
         nsView.font = NetPairMetrics.valueFont
         nsView.textColor = .labelColor
         nsView.setAccessibilityIdentifier(identifier)
-        reportIdealWidth(for: value)
+        reportIdealWidthIfNeeded(for: value)
     }
 
-    private func reportIdealWidth(for value: String) {
+    private func reportIdealWidthIfNeeded(for value: String) {
+        #if DEBUG
         let attrs: [NSAttributedString.Key: Any] = [.font: NetPairMetrics.valueFont]
         let width = ceil((value as NSString).size(withAttributes: attrs).width)
         var map = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] ?? [:]
         map[identifier] = width
         SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] = map
+        #else
+        _ = value
+        #endif
     }
 }
 
@@ -158,10 +186,7 @@ struct SystemMonitorStatusItemView: View {
         }
         .padding(.horizontal, 4)
         .frame(height: barHeight)
-        .coordinateSpace(name: "status-item-root")
-        .onPreferenceChange(StatusItemFramePreferenceKey.self) { frames in
-            SystemMonitorStatusItemTesting.reportedFramesByToken[reportToken] = frames
-        }
+        .modifier(StatusItemGeometryReporting(reportToken: reportToken))
     }
 
     @ViewBuilder
@@ -173,6 +198,7 @@ struct SystemMonitorStatusItemView: View {
         .frame(height: barHeight)
     }
 
+    @ViewBuilder
     private func netRow(arrow: String, value: String, id: String) -> some View {
         HStack(spacing: 2) {
             // Formal NSTextField — SwiftUI Text arrows do not reliably paint in
@@ -184,7 +210,9 @@ struct SystemMonitorStatusItemView: View {
                 .chorusRenderProbe("\(id):\(arrow)\(value)")
         }
         .frame(height: barHeight / 2, alignment: .center)
+        #if DEBUG
         .background(StatusItemFrameReporter(id: id))
+        #endif
     }
 
     private func standardColumn(_ column: SystemMonitorStatusColumn) -> some View {
