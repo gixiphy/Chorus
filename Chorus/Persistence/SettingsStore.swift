@@ -98,9 +98,6 @@ final class SettingsStore {
         static let windowArrangementShortcuts = "chorus.windowArrangement.shortcuts"
         static let windowArrangementShortcutsBuild = "chorus.windowArrangement.shortcutsBuild"
         static let volumeModes = "chorus.audio.volumeModes"
-        static let dockTouchBarEnabled = DockSettingsCoding.touchBarEnabledKey
-        static let dockIncludeRunningApps = DockSettingsCoding.includeRunningAppsKey
-        static let dockHardwareOverride = DockSettingsCoding.hardwareOverrideKey
         static let dockOverlayEnabled = DockSettingsCoding.overlayEnabledKey
         static let dockOverlayHotKey = DockSettingsCoding.overlayHotKeyKey
         static let dockOverlayCapturesMediaKeys = DockSettingsCoding.overlayCapturesMediaKeysKey
@@ -684,7 +681,7 @@ final class SettingsStore {
         didSet { defaults.set(cloudBackupEnabled, forKey: Key.cloudBackup) }
     }
 
-    /// Dock / Touch Bar / 快捷鍵備援（本機 only；不進 CloudBackup）。
+    /// Dock 快捷鍵 overlay（本機 only；不進 CloudBackup）。
     var dock: DockSettings {
         didSet { DockSettingsCoding.save(dock, to: defaults) }
     }
@@ -870,6 +867,7 @@ final class SettingsStore {
         cloudBackupEnabled = defaults.bool(forKey: Key.cloudBackup)
         DockSettingsCoding.clearLegacyKeyboardFallbackKeys(from: defaults)
         DockSettingsCoding.clearLegacyOverlayMediaKeys(from: defaults)
+        DockSettingsCoding.clearLegacyTouchBarKeys(from: defaults)
         dock = DockSettingsCoding.load(from: defaults)
         focusLastDuration = defaults.object(forKey: Key.focusLastDuration) as? Double ?? 1_500
         focusPendingPeerRestores = (defaults.data(forKey: Key.focusPendingRestores)

@@ -14,21 +14,8 @@ struct DockSettingsCodingTests {
         let (defaults, name) = suite()
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = DockSettingsCoding.load(from: defaults)
-        #expect(settings.touchBarEnabled == false)
-        #expect(settings.includeRunningApps == true)
-        #expect(settings.hardwareOverride == .automatic)
-        #expect(settings.statusItemEnabled == true)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
-    }
-
-    @Test("statusItemEnabledDefaultsTrueWhenMissing")
-    func statusItemEnabledDefaultsTrueWhenMissing() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
-        #expect(defaults.object(forKey: DockSettingsCoding.statusItemEnabledKey) == nil)
-        let settings = DockSettingsCoding.load(from: defaults)
-        #expect(settings.statusItemEnabled == true)
     }
 
     @Test("overlayDefaultsWhenKeysMissing")
@@ -90,27 +77,62 @@ struct DockSettingsCodingTests {
         #expect(loaded.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
     }
 
-    @Test("statusItemEnabledRoundTrips")
-    func statusItemEnabledRoundTrips() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
-        var settings = DockSettings.default
-        settings.statusItemEnabled = false
-        DockSettingsCoding.save(settings, to: defaults)
-        let loaded = DockSettingsCoding.load(from: defaults)
-        #expect(loaded.statusItemEnabled == false)
-    }
-
     @Test("roundTrip")
     func roundTrip() {
         let (defaults, name) = suite()
         defer { defaults.removePersistentDomain(forName: name) }
         var settings = DockSettings.default
-        settings.touchBarEnabled = true
-        settings.includeRunningApps = false
+        settings.overlayEnabled = false
+        settings.overlayHotKey = KeyChord(keyCode: 38, modifiers: [.control, .option, .shift])
         DockSettingsCoding.save(settings, to: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
         #expect(loaded == settings)
+    }
+
+    @Test("legacyTouchBarJSONDecodesWithoutThrowing")
+    func legacyTouchBarJSONDecodesWithoutThrowing() throws {
+        let json = """
+        {"touchBarEnabled":true,"includeRunningApps":false,"hardwareOverride":"treatAsPresent",\
+        "statusItemEnabled":false,"overlayEnabled":false,"overlayHotKey":{"keyCode":38,\
+        "modifiers":7}}
+        """.replacingOccurrences(of: "\\\n", with: "")
+        let data = Data(json.utf8)
+        let decoded = try JSONDecoder().decode(DockSettings.self, from: data)
+        #expect(decoded.overlayEnabled == false)
+        #expect(decoded.overlayHotKey == KeyChord(keyCode: 38, modifiers: [.control, .option, .shift]))
+    }
+
+    @Test("clearLegacyTouchBarKeysRemovesFourKeysAndIsIdempotent")
+    func clearLegacyTouchBarKeysRemovesFourKeysAndIsIdempotent() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: DockSettingsCoding.touchBarEnabledKey)
+        defaults.set(false, forKey: DockSettingsCoding.includeRunningAppsKey)
+        defaults.set("treatAsPresent", forKey: DockSettingsCoding.hardwareOverrideKey)
+        defaults.set(false, forKey: DockSettingsCoding.statusItemEnabledKey)
+
+        DockSettingsCoding.clearLegacyTouchBarKeys(from: defaults)
+        #expect(defaults.object(forKey: DockSettingsCoding.touchBarEnabledKey) == nil)
+        #expect(defaults.object(forKey: DockSettingsCoding.includeRunningAppsKey) == nil)
+        #expect(defaults.object(forKey: DockSettingsCoding.hardwareOverrideKey) == nil)
+        #expect(defaults.object(forKey: DockSettingsCoding.statusItemEnabledKey) == nil)
+        #expect(defaults.bool(forKey: DockSettingsCoding.touchBarRemovedKey) == true)
+
+        defaults.set(true, forKey: DockSettingsCoding.touchBarEnabledKey)
+        DockSettingsCoding.clearLegacyTouchBarKeys(from: defaults)
+        #expect(defaults.object(forKey: DockSettingsCoding.touchBarEnabledKey) as? Bool == true)
+    }
+
+    @Test("encodeOmitsLegacyTouchBarKeys")
+    func encodeOmitsLegacyTouchBarKeys() throws {
+        let settings = DockSettings.default
+        let data = try JSONEncoder().encode(settings)
+        let json = String(data: data, encoding: .utf8) ?? ""
+        #expect(!json.contains("touchBarEnabled"))
+        #expect(!json.contains("includeRunningApps"))
+        #expect(!json.contains("hardwareOverride"))
+        #expect(!json.contains("statusItemEnabled"))
+        #expect(json.contains("overlayEnabled"))
     }
 
     @Test("legacyMediaKeysIgnoredAndCleared")
@@ -142,7 +164,7 @@ struct DockSettingsCodingTests {
 
         DockSettingsCoding.clearLegacyKeyboardFallbackKeys(from: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
-        #expect(loaded.touchBarEnabled == false)
+        #expect(loaded.overlayEnabled == true)
         #expect(defaults.object(forKey: DockSettingsCoding.shortcutsEnabledKey) == nil)
         #expect(defaults.object(forKey: DockSettingsCoding.shortcutModifiersKey) == nil)
         #expect(defaults.object(forKey: DockSettingsCoding.shortcutSnapshotKey) == nil)
@@ -155,5 +177,9 @@ struct DockSettingsCodingTests {
         for key in DockSettingsCoding.allKeys {
             #expect(key.hasPrefix("chorus.dock."))
         }
+        #expect(DockSettingsCoding.allKeys == [
+            DockSettingsCoding.overlayEnabledKey,
+            DockSettingsCoding.overlayHotKeyKey,
+        ])
     }
 }

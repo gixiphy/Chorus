@@ -54,7 +54,6 @@ final class AppState {
     let systemMonitorOneShot: SystemMonitorOneShot
     let systemMonitorStatusItem: SystemMonitorStatusItemController
     let systemMonitorDesktopWidget: SystemMonitorDesktopWidgetController
-    let touchBarStatusItem: TouchBarStatusItemController
     let menuBarClockPreferences: MenuBarClockPreferences
     let menuBarClockStatusItem: MenuBarClockStatusItemController
     let windowArrangementStatusItem: WindowArrangementStatusItemController
@@ -65,7 +64,7 @@ final class AppState {
     let hotKeyCenter: HotKeyCenter
     /// Shared on-screen display for media keys and Dock shortcuts.
     let keyOSD: KeyOSDController
-    /// Dock catalog + Touch Bar / shortcut entries.
+    /// Dock catalog + hotkey overlay entries.
     let dockCoordinator: DockCoordinator
     /// Hotkey Dock overlay (⌃⌥⇧D by default).
     let dockOverlayController: DockOverlayController
@@ -102,7 +101,7 @@ final class AppState {
         openSettingsSource = .swiftUIEnvironment
     }
 
-    /// Open Settings and select the Dock tab (Touch Bar menu, Dock entry points).
+    /// Open Settings and select the Dock tab (Dock entry points).
     func openDockSettings() {
         settingsSelectedTab = .dock
         openDockSettingsRequested = true
@@ -266,14 +265,6 @@ final class AppState {
         let dockCoordinator = DockCoordinator(settings: settings.dock)
         self.dockCoordinator = dockCoordinator
         let sharedKeyOSD = keyOSD
-        // Production bridge keeps abiRoute nil — M1 physical Touch Bar presentation unproven.
-        let dockTouchBar = DockTouchBarController(
-            bridge: TouchBarPrivateBridge(abiRoute: nil)
-        ) { [weak dockCoordinator] identity in
-            Task { @MainActor in
-                _ = await dockCoordinator?.actionExecutor.perform(identity, availability: .available)
-            }
-        }
         let overlayPresenter = DockOverlayPanelPresenter()
         let dockOverlay = DockOverlayController(
             center: hotKeyCenter,
@@ -294,10 +285,7 @@ final class AppState {
             resultLabel: { Self.dockResultLabel($0) }
         )
         self.dockOverlayController = dockOverlay
-        dockCoordinator.attach(
-            touchBarController: dockTouchBar,
-            overlayController: dockOverlay
-        )
+        dockCoordinator.attach(overlayController: dockOverlay)
         dockCoordinator.onSettingsChange = { newSettings in
             settings.dock = newSettings
         }
@@ -308,19 +296,7 @@ final class AppState {
             settings: dockCoordinator.settings,
             isPrimaryInstance: dockCoordinator.isPrimaryInstance
         )
-        do {
-            let environment = TouchBarSystemEnvironment()
-            let bridge = TouchBarPrivateBridge(abiRoute: nil)
-            defer { bridge.shutdown() }
-            let report = TouchBarCapability.probe(
-                environment: environment,
-                runtime: bridge,
-                route: nil
-            )
-            dockCoordinator.reconcile(probe: report)
-            let conflicts = TouchBarConflictDetector.detectFromWorkspace()
-            dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
-        }
+        dockCoordinator.reconcile()
 
         timeline.mark("mediaKeys")
         virtualDriver = VirtualAudioDriverController()
@@ -403,7 +379,7 @@ final class AppState {
         let extras: MenuBarExtrasInstaller
         #if DEBUG
         if underTestHost {
-            // Recording hosts for monitor/clock/Touch Bar (offline Toggle locks).
+            // Recording hosts for monitor/clock (offline Toggle locks).
             // Window arrangement uses a real NSStatusBarHosting so §O visibility
             // tests can assert button create/remove on the formal system bar.
             extras = MenuBarExtrasInstaller(
@@ -417,7 +393,6 @@ final class AppState {
         #endif
         menuBarExtrasInstaller = extras
         systemMonitorStatusItem = extras.monitorController
-        touchBarStatusItem = extras.touchBarController
         menuBarClockPreferences = MenuBarClockPreferences(defaults: instance.defaults)
         menuBarClockStatusItem = extras.clockController
         windowArrangementStatusItem = extras.windowArrangementController
@@ -583,7 +558,7 @@ final class AppState {
         }
         timeline.mark("cloudBackup.start")
 
-        // Menu-bar extras: monitor, Touch Bar, clock, window arrangement.
+        // Menu-bar extras: monitor, clock, window arrangement.
         // Chorus MenuBarExtra stays 1st (no window-arrangement section there).
         menuBarExtrasInstaller.install(
             store: systemMonitor,
@@ -602,16 +577,8 @@ final class AppState {
                     )
                 }
             },
-            dockCoordinator: dockCoordinator,
-            isPrimaryInstance: instance.name == nil,
-            onOpenDockSettings: { [weak self] in
-                self?.openDockSettings()
-            },
             onOpenSystemMonitorSettings: { [weak self] in
                 self?.openSystemMonitorSettings()
-            },
-            onRediscover: { [weak self] in
-                self?.refreshDockCapabilityProbe()
             },
             clockPreferences: menuBarClockPreferences,
             onOpenGeneralSettings: { [weak self] in
@@ -641,22 +608,6 @@ final class AppState {
             + "instance=\(instance.name ?? "default") macOS \(ProcessInfo.processInfo.operatingSystemVersionString) "
             + "log=\(DiagnosticLog.shared.fileURL.path)"
         )
-    }
-
-    func refreshDockCapabilityProbe() {
-        let environment = TouchBarSystemEnvironment()
-        let bridge = TouchBarPrivateBridge(abiRoute: nil)
-        defer { bridge.shutdown() }
-        let report = TouchBarCapability.probe(
-            environment: environment,
-            runtime: bridge,
-            route: nil,
-            hardwareOverride: dockCoordinator.settings.hardwareOverride
-        )
-        dockCoordinator.reconcile(probe: report)
-        let conflicts = TouchBarConflictDetector.detectFromWorkspace()
-        dockCoordinator.noteConflictDetected(!conflicts.isEmpty)
-        touchBarStatusItem.refreshMenu()
     }
 
     private static func dockResultLabel(_ result: DockActionResult) -> String {

@@ -107,39 +107,6 @@ struct SettingsDeepLinkTests {
         _ = settingsVisible
     }
 
-    @Test("touchBarDockSettingsMenuSelectsDockTab")
-    func touchBarDockSettingsMenuSelectsDockTab() async throws {
-        try assertChorusAppSceneRegistersOpenSettings()
-        let name = "tb-settings-\(UUID().uuidString)"
-        let state = AppState(
-            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
-        )
-        #expect(state.openSettingsAction == nil)
-
-        state.settingsSelectedTab = .general
-        state.dockCoordinator.isPrimaryInstance = true
-        state.touchBarStatusItem.setPrimaryInstanceForTesting(true)
-        var settings = state.dockCoordinator.settings
-        settings.touchBarEnabled = true
-        state.dockCoordinator.applySettings(settings)
-        state.touchBarStatusItem.preferencesChanged()
-
-        let tbHosting = try #require(state.menuBarExtrasInstaller.recordingTouchBarHosting)
-        state.touchBarStatusItem.refreshMenu()
-        let menu = try #require(tbHosting.handles.first?.menu)
-        let item = try #require(menu.items.first { $0.title == "Dock 設定…" })
-        state.touchBarStatusItem.perform(item.action!, with: item)
-
-        #expect(state.settingsTabAtPresentForTesting == .dock)
-        #expect(state.settingsSelectedTab == .dock)
-        #expect(state.openDockSettingsRequested == true)
-        // Visible Settings window not confirmed under XCTest host (see b147-fix-r3.md).
-        let settingsVisible = NSApp.windows.contains {
-            $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" && $0.isVisible
-        }
-        _ = settingsVisible
-    }
-
     @Test("monitorPanelFooterSettingsSelectsMonitorTab")
     func monitorPanelFooterSettingsSelectsMonitorTab() async throws {
         try assertChorusAppSceneRegistersOpenSettings()

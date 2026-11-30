@@ -24,82 +24,6 @@ struct MenuBarExtrasVisibilityTests {
         return (preferences, store, controller, hosting)
     }
 
-    private func makeDock(
-    ) -> (DockCoordinator, TouchBarStatusItemController, RecordingStatusHosting) {
-        let hosting = RecordingStatusHosting(label: "touchBar") { _ in }
-        let controller = TouchBarStatusItemController(hosting: hosting)
-        let coordinator = DockCoordinator()
-        controller.attach(
-            coordinator: coordinator,
-            isPrimaryInstance: true,
-            onOpenSettings: {},
-            onRediscover: {}
-        )
-        return (coordinator, controller, hosting)
-    }
-
-    private struct FormalDockToggleHost: View {
-        var sink: ChorusRenderProbeSink
-        var state: AppState
-        var body: some View {
-            ChorusRenderProbeHost(
-                sink: sink,
-                content: DockSettingsView().environment(state)
-            )
-        }
-    }
-
-    private func hostFormalDockSettings() throws -> (
-        state: AppState,
-        hosting: NSHostingView<FormalDockToggleHost>,
-        window: NSWindow,
-        dockHost: RecordingStatusHosting,
-        monitorHost: RecordingStatusHosting,
-        sink: ChorusRenderProbeSink
-    ) {
-        let name = "b145-dockicon-\(UUID().uuidString)"
-        let state = AppState(
-            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
-        )
-        // --instance marks AppState non-primary; re-attach so item-3 create/remove works.
-        state.dockCoordinator.isPrimaryInstance = true
-        state.touchBarStatusItem.attach(
-            coordinator: state.dockCoordinator,
-            isPrimaryInstance: true,
-            onOpenSettings: {},
-            onRediscover: {}
-        )
-        let dockHost = try #require(state.menuBarExtrasInstaller.recordingTouchBarHosting)
-        let monitorHost = try #require(state.menuBarExtrasInstaller.recordingMonitorHosting)
-        state.systemMonitorPreferences.enabled = true
-        state.systemMonitorStatusItem.preferencesChanged()
-        let sink = ChorusRenderProbeSink()
-        let hosting = NSHostingView(
-            rootView: FormalDockToggleHost(sink: sink, state: state)
-        )
-        let window = AccessibilityRenderProbe.attachToWindow(
-            hosting,
-            size: CGSize(width: 560, height: 900)
-        )
-        return (state, hosting, window, dockHost, monitorHost, sink)
-    }
-
-    private func waitForStatusItemToggle(
-        sink: ChorusRenderProbeSink,
-        hosting: NSView
-    ) async {
-        for _ in 0..<80 {
-            if DockStatusItemToggleTesting.set != nil,
-               sink.tokens.contains(where: { $0.hasPrefix("dock-status-item-toggle:") })
-            {
-                break
-            }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            hosting.layoutSubtreeIfNeeded()
-        }
-    }
-
     @Test("monitorMasterToggleCreatesAndRemovesItem2")
     func monitorMasterToggleCreatesAndRemovesItem2() async {
         let suite = "vis-monitor-master-\(UUID().uuidString)"
@@ -144,158 +68,6 @@ struct MenuBarExtrasVisibilityTests {
         #expect(hosting.handles.count == 1)
     }
 
-    @Test("dockToggleCreatesAndRemovesItem3")
-    func dockToggleCreatesAndRemovesItem3() async {
-        let (coordinator, controller, hosting) = makeDock()
-        #expect(hosting.created == 0)
-
-        var settings = coordinator.settings
-        settings.touchBarEnabled = true
-        coordinator.applySettings(settings)
-        controller.preferencesChanged()
-        #expect(hosting.created == 1)
-        #expect(hosting.handles.count == 1)
-
-        settings.touchBarEnabled = false
-        coordinator.applySettings(settings)
-        controller.preferencesChanged()
-        #expect(hosting.handles.isEmpty)
-        #expect(hosting.removed == 1)
-
-        settings.touchBarEnabled = true
-        coordinator.applySettings(settings)
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(hosting.handles.count == 1)
-
-        settings.touchBarEnabled = false
-        coordinator.applySettings(settings)
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(hosting.handles.isEmpty)
-    }
-
-    @Test("dockIconToggleOffRemovesOnlyDockItem")
-    func dockIconToggleOffRemovesOnlyDockItem() async throws {
-        let harness = try hostFormalDockSettings()
-        defer { harness.window.close() }
-        var dock = harness.state.settings.dock
-        dock.touchBarEnabled = true
-        dock.statusItemEnabled = true
-        harness.state.settings.dock = dock
-        harness.state.dockCoordinator.applySettings(dock)
-        harness.state.touchBarStatusItem.preferencesChanged()
-        #expect(harness.dockHost.handles.count == 1)
-        let monitorBefore = harness.monitorHost.handles.count
-        #expect(monitorBefore >= 1)
-
-        await waitForStatusItemToggle(sink: harness.sink, hosting: harness.hosting)
-        let setToggle = try #require(DockStatusItemToggleTesting.set)
-        let removedBefore = harness.dockHost.removed
-        // Binding alone must sync — no reevaluateAll / preferencesChanged after the hook.
-        setToggle(false)
-        for _ in 0..<80 {
-            if harness.state.settings.dock.statusItemEnabled == false,
-               harness.dockHost.handles.isEmpty,
-               harness.sink.tokens.contains(where: { $0.hasPrefix("dock-status-item-toggle:off:") })
-            {
-                break
-            }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            harness.hosting.layoutSubtreeIfNeeded()
-        }
-        #expect(harness.state.settings.dock.statusItemEnabled == false)
-        #expect(harness.dockHost.handles.isEmpty)
-        #expect(harness.dockHost.removed > removedBefore)
-        #expect(harness.monitorHost.handles.count == monitorBefore)
-        #expect(harness.state.systemMonitorPreferences.enabled)
-        #expect(
-            harness.sink.tokens.contains(where: { $0.hasPrefix("dock-status-item-toggle:off:") })
-                || harness.sink.tokens.contains(where: { $0 == "dock-status-item-toggle:off:disabled=false" })
-        )
-    }
-
-    @Test("dockIconToggleOnRestoresDockItemImmediately")
-    func dockIconToggleOnRestoresDockItemImmediately() async throws {
-        let harness = try hostFormalDockSettings()
-        defer { harness.window.close() }
-        var dock = harness.state.settings.dock
-        dock.touchBarEnabled = true
-        dock.statusItemEnabled = false
-        harness.state.settings.dock = dock
-        harness.state.dockCoordinator.applySettings(dock)
-        harness.state.touchBarStatusItem.preferencesChanged()
-        #expect(harness.dockHost.handles.isEmpty)
-
-        await waitForStatusItemToggle(sink: harness.sink, hosting: harness.hosting)
-        let setToggle = try #require(DockStatusItemToggleTesting.set)
-        // Binding alone must restore — no reevaluateAll after the hook.
-        setToggle(true)
-        for _ in 0..<60 where harness.dockHost.handles.isEmpty {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(harness.dockHost.handles.count == 1)
-        #expect(harness.state.settings.dock.statusItemEnabled == true)
-        let name = harness.dockHost.handles.first?.autosaveName
-        #expect(name == TouchBarStatusItemController.autosaveName)
-    }
-
-    @Test("dockIconDefaultMatchesB144")
-    func dockIconDefaultMatchesB144() {
-        let suite = "vis-dock-default-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        #expect(defaults.object(forKey: DockSettingsCoding.statusItemEnabledKey) == nil)
-        var settings = DockSettingsCoding.load(from: defaults)
-        #expect(settings.statusItemEnabled == true)
-
-        let (coordinator, controller, hosting) = makeDock()
-        settings.touchBarEnabled = true
-        coordinator.applySettings(settings)
-        controller.preferencesChanged()
-        #expect(hosting.handles.count == 1)
-
-        settings.touchBarEnabled = false
-        coordinator.applySettings(settings)
-        controller.preferencesChanged()
-        #expect(hosting.handles.isEmpty)
-    }
-
-    @Test("dockIconToggleDisabledWhenDockOff")
-    func dockIconToggleDisabledWhenDockOff() async throws {
-        let harness = try hostFormalDockSettings()
-        defer { harness.window.close() }
-        var dock = harness.state.settings.dock
-        dock.touchBarEnabled = false
-        dock.statusItemEnabled = true
-        harness.state.settings.dock = dock
-        harness.state.dockCoordinator.applySettings(dock)
-
-        await waitForStatusItemToggle(sink: harness.sink, hosting: harness.hosting)
-        for _ in 0..<60 {
-            if harness.sink.tokens.contains(where: {
-                $0.hasPrefix("dock-status-item-toggle:on:disabled=true")
-            }) {
-                break
-            }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            harness.hosting.layoutSubtreeIfNeeded()
-        }
-        #expect(DockStatusItemToggleTesting.set != nil)
-        // Probe must track Environment.isEnabled on the Toggle (after .disabled) —
-        // a settings-derived disabled= string must not satisfy this.
-        #expect(
-            harness.sink.tokens.contains(where: {
-                $0.hasPrefix("dock-status-item-toggle:on:disabled=true")
-            })
-        )
-        #expect(harness.state.settings.dock.statusItemEnabled == true)
-        #expect(harness.state.settings.dock.touchBarEnabled == false)
-    }
-
     private struct FormalClockSettingsHost: View {
         var sink: ChorusRenderProbeSink
         var state: AppState
@@ -315,7 +87,6 @@ struct MenuBarExtrasVisibilityTests {
         window: NSWindow,
         clockHost: RecordingStatusHosting,
         monitorHost: RecordingStatusHosting,
-        touchBarHost: RecordingStatusHosting,
         sink: ChorusRenderProbeSink
     ) {
         let name = "b146-clock-\(UUID().uuidString)"
@@ -325,7 +96,6 @@ struct MenuBarExtrasVisibilityTests {
         state.dockCoordinator.isPrimaryInstance = true
         let clockHost = try #require(state.menuBarExtrasInstaller.recordingClockHosting)
         let monitorHost = try #require(state.menuBarExtrasInstaller.recordingMonitorHosting)
-        let touchBarHost = try #require(state.menuBarExtrasInstaller.recordingTouchBarHosting)
         state.systemMonitorPreferences.enabled = true
         state.systemMonitorStatusItem.preferencesChanged()
         #expect(clockHost.handles.count == 1)
@@ -337,7 +107,7 @@ struct MenuBarExtrasVisibilityTests {
             hosting,
             size: CGSize(width: 560, height: 700)
         )
-        return (state, hosting, window, clockHost, monitorHost, touchBarHost, sink)
+        return (state, hosting, window, clockHost, monitorHost, sink)
     }
 
     private func waitForClockToggle(hosting: NSView) async {
@@ -354,9 +124,7 @@ struct MenuBarExtrasVisibilityTests {
         let harness = try hostFormalClockSettings()
         defer { harness.window.close() }
         let monitorBefore = harness.monitorHost.handles.count
-        let touchBarBefore = harness.touchBarHost.handles.count
         let monitorEnabled = harness.state.systemMonitorPreferences.enabled
-        let dockEnabled = harness.state.settings.dock.statusItemEnabled
 
         await waitForClockToggle(hosting: harness.hosting)
         let setToggle = try #require(MenuBarClockToggleTesting.set)
@@ -370,9 +138,7 @@ struct MenuBarExtrasVisibilityTests {
         #expect(harness.clockHost.handles.isEmpty)
         #expect(harness.clockHost.removed == removedBefore + 1)
         #expect(harness.monitorHost.handles.count == monitorBefore)
-        #expect(harness.touchBarHost.handles.count == touchBarBefore)
         #expect(harness.state.systemMonitorPreferences.enabled == monitorEnabled)
-        #expect(harness.state.settings.dock.statusItemEnabled == dockEnabled)
     }
 
     @Test("clockToggleOnRestoresImmediately")
@@ -441,7 +207,6 @@ struct MenuBarExtrasVisibilityTests {
         let harness = try hostFormalClockSettings()
         defer { harness.window.close() }
         let monitorBefore = harness.monitorHost.handles.count
-        let touchBarBefore = harness.touchBarHost.handles.count
         await waitForClockToggle(hosting: harness.hosting)
         let setToggle = try #require(MenuBarClockToggleTesting.set)
         let extrasBefore = harness.state.menuBarExtrasInstaller
@@ -454,7 +219,6 @@ struct MenuBarExtrasVisibilityTests {
         #expect(harness.clockHost.handles.isEmpty)
         // Other extras keep their handles — not vacuously >= 0.
         #expect(harness.monitorHost.handles.count == monitorBefore)
-        #expect(harness.touchBarHost.handles.count == touchBarBefore)
         #expect(harness.state.menuBarExtrasInstaller === extrasBefore)
         #expect(harness.state.systemMonitorPreferences.enabled)
         // Do not mount a spare MenuBarLabel as stand-in for the formal MenuBarExtra —

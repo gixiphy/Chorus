@@ -5,11 +5,9 @@ import Foundation
 @MainActor
 final class MenuBarExtrasInstaller {
     private let monitorHosting: StatusItemHosting
-    private let touchBarHosting: StatusItemHosting
     private let clockHosting: StatusItemHosting
     private let windowArrangementHosting: StatusItemHosting
     private(set) var monitorController: SystemMonitorStatusItemController
-    private(set) var touchBarController: TouchBarStatusItemController
     private(set) var clockController: MenuBarClockStatusItemController
     private(set) var windowArrangementController: WindowArrangementStatusItemController
     private(set) var makeOrder: [String] = []
@@ -17,9 +15,6 @@ final class MenuBarExtrasInstaller {
     /// Recording hosts used under the test runner — nil in production (real status bar).
     var recordingMonitorHosting: RecordingStatusHosting? {
         monitorHosting as? RecordingStatusHosting
-    }
-    var recordingTouchBarHosting: RecordingStatusHosting? {
-        touchBarHosting as? RecordingStatusHosting
     }
     var recordingClockHosting: RecordingStatusHosting? {
         clockHosting as? RecordingStatusHosting
@@ -30,30 +25,21 @@ final class MenuBarExtrasInstaller {
 
     init(
         monitorHosting: StatusItemHosting? = nil,
-        touchBarHosting: StatusItemHosting? = nil,
         clockHosting: StatusItemHosting? = nil,
         windowArrangementHosting: StatusItemHosting? = nil
     ) {
         let monitorHost = monitorHosting ?? RecordingStatusHosting(label: "monitor") { _ in }
-        let touchBarHost = touchBarHosting ?? RecordingStatusHosting(label: "touchBar") { _ in }
         let clockHost = clockHosting ?? RecordingStatusHosting(label: "clock") { _ in }
         let windowHost = windowArrangementHosting
             ?? RecordingStatusHosting(label: "windowArrangement") { _ in }
         self.monitorHosting = monitorHost
-        self.touchBarHosting = touchBarHost
         self.clockHosting = clockHost
         self.windowArrangementHosting = windowHost
         self.monitorController = SystemMonitorStatusItemController(hosting: monitorHost)
-        self.touchBarController = TouchBarStatusItemController(hosting: touchBarHost)
         self.clockController = MenuBarClockStatusItemController(hosting: clockHost)
         self.windowArrangementController = WindowArrangementStatusItemController(hosting: windowHost)
 
         if let recording = monitorHost as? RecordingStatusHosting {
-            recording.onMake = { [weak self] label in
-                self?.makeOrder.append(label)
-            }
-        }
-        if let recording = touchBarHost as? RecordingStatusHosting {
             recording.onMake = { [weak self] label in
                 self?.makeOrder.append(label)
             }
@@ -70,16 +56,14 @@ final class MenuBarExtrasInstaller {
         }
     }
 
-    /// Production path: shared system status bar, monitor then Touch Bar then clock then window.
+    /// Production path: shared system status bar, monitor then clock then window.
     convenience init(sharedSystemBar: Bool) {
         precondition(sharedSystemBar)
         let monitorHost = NSStatusBarHosting()
-        let touchBarHost = NSStatusBarHosting()
         let clockHost = MenuBarClockHosting()
         let windowHost = NSStatusBarHosting()
         self.init(
             monitorHosting: monitorHost,
-            touchBarHosting: touchBarHost,
             clockHosting: clockHost,
             windowArrangementHosting: windowHost
         )
@@ -89,11 +73,7 @@ final class MenuBarExtrasInstaller {
         store: SystemMonitorStore,
         preferences: SystemMonitorPreferences,
         peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?,
-        dockCoordinator: DockCoordinator,
-        isPrimaryInstance: Bool,
-        onOpenDockSettings: @escaping () -> Void,
         onOpenSystemMonitorSettings: @escaping () -> Void = {},
-        onRediscover: @escaping () -> Void,
         clockPreferences: MenuBarClockPreferences,
         onOpenGeneralSettings: @escaping () -> Void = {},
         appState: AppState,
@@ -105,12 +85,6 @@ final class MenuBarExtrasInstaller {
             preferences: preferences,
             peerProvider: peerProvider,
             onOpenSettings: onOpenSystemMonitorSettings
-        )
-        touchBarController.attach(
-            coordinator: dockCoordinator,
-            isPrimaryInstance: isPrimaryInstance,
-            onOpenSettings: onOpenDockSettings,
-            onRediscover: onRediscover
         )
         clockController.attach(
             preferences: clockPreferences,
@@ -126,7 +100,6 @@ final class MenuBarExtrasInstaller {
     /// Synchronous re-evaluation for settings bindings and tests.
     func reevaluateAll() {
         monitorController.preferencesChanged()
-        touchBarController.preferencesChanged()
         clockController.preferencesChanged()
         windowArrangementController.preferencesChanged()
     }

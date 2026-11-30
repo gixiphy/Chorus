@@ -114,7 +114,7 @@ public struct DockSnapshot: Hashable, Codable, Sendable, Equatable {
         menuBarOnly = try container.decodeIfPresent([DockAppEntry].self, forKey: .menuBarOnly) ?? []
     }
 
-    /// Touch Bar continues to use pinned＋running only.
+    /// Pinned＋running (no menu-bar-only).
     public var allEntries: [DockAppEntry] { pinned + running }
 }
 

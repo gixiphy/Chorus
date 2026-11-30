@@ -242,10 +242,7 @@ struct DockOverlaySettingsSectionTests {
             notice: { _ in }
         )
         defer { controller.shutdown() }
-        state.dockCoordinator.attach(
-            touchBarController: nil,
-            overlayController: controller
-        )
+        state.dockCoordinator.attach(overlayController: controller)
         var dock = state.settings.dock
         dock.overlayEnabled = true
         dock.overlayHotKey = DockOverlayHotKeyPolicy.defaultChord

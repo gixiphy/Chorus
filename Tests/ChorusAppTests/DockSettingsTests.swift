@@ -18,20 +18,16 @@ struct DockSettingsTests {
         }
 
         let storeA = SettingsStore(defaults: a)
-        #expect(storeA.dock.touchBarEnabled == false)
         #expect(storeA.dock.overlayEnabled == true)
 
         var dock = storeA.dock
-        dock.touchBarEnabled = true
         dock.overlayEnabled = false
         storeA.dock = dock
 
         let storeB = SettingsStore(defaults: b)
-        #expect(storeB.dock.touchBarEnabled == false)
         #expect(storeB.dock.overlayEnabled == true)
 
         let reloadedA = SettingsStore(defaults: a)
-        #expect(reloadedA.dock.touchBarEnabled == true)
         #expect(reloadedA.dock.overlayEnabled == false)
     }
 
@@ -42,7 +38,7 @@ struct DockSettingsTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         var dock = settings.dock
-        dock.touchBarEnabled = true
+        dock.overlayEnabled = false
         settings.dock = dock
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)

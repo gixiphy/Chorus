@@ -29,45 +29,8 @@ enum DoctorInputsCollector {
             peers: sync.doctorPeers(policy: appState.pairedPeers.policy(for:)),
             lidKeepAwake: lidKeepAwakeSnapshot(from: appState.keepAwake)
         )
-        var checks = DoctorRules.evaluate(inputs)
-        checks.append(contentsOf: touchBarChecks(from: appState.dockCoordinator.lastProbe))
+        let checks = DoctorRules.evaluate(inputs)
         return DoctorReport(generatedAt: Date(), checks: checks)
-    }
-
-    /// Touch Bar capability only — never lists user app paths.
-    @MainActor
-    static func touchBarChecks(from probe: TouchBarProbeReport?) -> [DoctorCheck] {
-        guard let probe else {
-            return [
-                DoctorCheck(
-                    id: "touchbar.capability",
-                    status: .info,
-                    title: String(localized: "Touch Bar 尚未探測")
-                )
-            ]
-        }
-        let abiNote = probe.presentationAllowed
-            ? String(localized: "呈現條件已滿足")
-            : String(localized: "ABI 未驗證或條件不足；呈現停用")
-        let presentationOK = probe.presentationAllowed
-        return [
-            DoctorCheck(
-                id: "touchbar.capability",
-                status: .info,
-                title: String(
-                    localized: "Touch Bar 硬體 \(probe.hardware.rawValue)，服務 \(probe.service.rawValue)"
-                ),
-                detail: "\(abiNote)；reasons=\(probe.reasons.joined(separator: ","))"
-            ),
-            DoctorCheck(
-                id: "touchbar.presentation",
-                status: presentationOK ? .ok : .info,
-                title: String(localized: "Touch Bar 呈現"),
-                detail: presentationOK
-                    ? String(localized: "允許")
-                    : TouchBarPrivateBridge.presentationDisabledReason
-            ),
-        ]
     }
 
     // MARK: - Lid keep-awake（spec §8.4／V-C10-*）

@@ -323,10 +323,10 @@ struct DockOverlayControllerTests {
         #expect(h.registrar.unregisteredRefs.count == 6)
     }
 
-    @Test("timeoutAfterEightSecondsClosesAndStopsIntercepting")
-    func timeoutAfterEightSecondsClosesAndStopsIntercepting() async {
-        #expect(DockOverlayHotKeyPolicy.timeout == .seconds(8))
-        #expect(DockOverlayHotKeyPolicy.timeout != .milliseconds(8050))
+    @Test("timeoutAfterThreeSecondsClosesAndStopsIntercepting")
+    func timeoutAfterThreeSecondsClosesAndStopsIntercepting() async {
+        #expect(DockOverlayHotKeyPolicy.timeout == .seconds(3))
+        #expect(DockOverlayHotKeyPolicy.timeout != .milliseconds(3050))
         let h = makeHarness()
         defer { h.controller.shutdown() }
         h.controller.apply(settings: .default, isPrimaryInstance: true)
@@ -337,8 +337,8 @@ struct DockOverlayControllerTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(h.clock.hasWaiters)
-        #expect(h.clock.lastSleepDuration == .seconds(8))
-        h.clock.advance(by: .milliseconds(7990))
+        #expect(h.clock.lastSleepDuration == .seconds(3))
+        h.clock.advance(by: .milliseconds(2990))
         await Task.yield()
         #expect(h.presenter.isVisible)
         h.clock.advance(by: .milliseconds(20))
@@ -470,75 +470,6 @@ struct DockOverlayControllerTests {
         }
         #expect(chord.keyCode == 38)
         #expect(!chord.isFunctionOnly)
-    }
-
-    @Test("hidingDockIconKeepsOverlayHotKey")
-    func hidingDockIconKeepsOverlayHotKey() async throws {
-        // Drive the formal status-item Binding — do not stuff settings into the controller alone.
-        let name = "b145-h1-hotkey-\(UUID().uuidString)"
-        let state = AppState(
-            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
-        )
-        state.dockCoordinator.isPrimaryInstance = true
-        state.touchBarStatusItem.attach(
-            coordinator: state.dockCoordinator,
-            isPrimaryInstance: true,
-            onOpenSettings: {},
-            onRediscover: {}
-        )
-        let h = makeHarness()
-        defer {
-            h.controller.shutdown()
-            state.dockOverlayController.shutdown()
-        }
-        state.dockCoordinator.attach(
-            touchBarController: nil,
-            overlayController: h.controller
-        )
-        var dock = DockSettings.default
-        dock.touchBarEnabled = true
-        dock.statusItemEnabled = true
-        dock.overlayEnabled = true
-        state.settings.dock = dock
-        state.dockCoordinator.applySettings(dock)
-        #expect(h.controller.triggerStatus == .registered(DockOverlayHotKeyPolicy.defaultChord))
-        let unregisterBefore = h.registrar.unregisterCount
-        let fnInstalls = h.fnTrigger.installCount
-
-        let sink = ChorusRenderProbeSink()
-        let hosting = NSHostingView(
-            rootView: ChorusRenderProbeHost(
-                sink: sink,
-                content: DockSettingsView().environment(state)
-            )
-        )
-        let window = AccessibilityRenderProbe.attachToWindow(
-            hosting,
-            size: CGSize(width: 560, height: 900)
-        )
-        defer { window.close() }
-        for _ in 0..<80 where DockStatusItemToggleTesting.set == nil {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            hosting.layoutSubtreeIfNeeded()
-        }
-        let setToggle = try #require(DockStatusItemToggleTesting.set)
-        setToggle(false)
-        for _ in 0..<40 where state.settings.dock.statusItemEnabled {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(state.settings.dock.statusItemEnabled == false)
-        #expect(h.controller.triggerStatus == .registered(DockOverlayHotKeyPolicy.defaultChord))
-        #expect(h.registrar.unregisterCount == unregisterBefore)
-        #expect(h.fnTrigger.isInstalled)
-        #expect(h.fnTrigger.installCount == fnInstalls)
-        dispatchFnTrigger(h.fnTrigger)
-        #expect(h.presenter.shown.count == 1)
-        dispatchSession(h.center, id: 1)
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(20))
-        #expect(h.launched.value.first?.lastPathComponent == "A1.app")
     }
 
     @Test("formalFnMonitorSwallowsOnlyFnPlusTriggerKey")

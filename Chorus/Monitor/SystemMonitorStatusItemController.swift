@@ -60,6 +60,27 @@ final class NSStatusBarHosting: StatusItemHosting {
     }
 }
 
+/// Test-only handle that stores an NSMenu for assertions.
+@MainActor
+final class FakeMenuStatusHandle: StatusItemHandle {
+    var title: String = ""
+    var buttonWindow: NSWindow? { nil }
+    var autosaveName: String?
+    var menu: NSMenu?
+    private var target: AnyObject?
+    private var action: Selector?
+
+    func setButtonAction(target: AnyObject?, action: Selector?) {
+        self.target = target
+        self.action = action
+    }
+
+    func performClick() {
+        guard let target, let action else { return }
+        _ = target.perform(action)
+    }
+}
+
 @MainActor
 final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     static let autosaveName = "chorus.statusItem.monitor"

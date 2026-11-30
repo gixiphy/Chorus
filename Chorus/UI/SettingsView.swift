@@ -1609,7 +1609,7 @@ private struct BackupSettingsTab: View {
             Section("不會備份的") {
                 Text("""
                 配對資訊與自動化介面的 token（存在鑰匙串，備份是明文 JSON）、\
-                亮度與音量的當下值、Dock／Touch Bar／快捷鍵備援的本機偏好\
+                亮度與音量的當下值、Dock 快捷鍵的本機偏好\
                 （chorus.dock.*）。換機器後配對要重做一次。
                 """)
                 .font(.caption2)
