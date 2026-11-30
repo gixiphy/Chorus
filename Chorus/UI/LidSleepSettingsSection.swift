@@ -41,6 +41,20 @@ enum LidSleepSettingsPresentation {
         default: return false
         }
     }
+    /// Feature off: never show timedOut／connecting／install／repair — those belong to enable/repair.
+    /// Advanced options (remove) stay available separately when SM still looks registered.
+    static func showsHelperStatusRow(featureEnabled: Bool, availability: LidHelperAvailability) -> Bool {
+        _ = availability
+        return featureEnabled
+    }
+    /// Stale SM registration (spawn failed / timedOut) and missing/mismatched binaries need
+    /// unregister-then-register; plain register() leaves the broken registration in place.
+    static func repairRequiresReplace(availability: LidHelperAvailability) -> Bool {
+        switch availability {
+        case .error, .notFound, .versionMismatch: return true
+        default: return false
+        }
+    }
     @MainActor
     static func performRepair(
         replaceRegisteredHelper: Bool,
@@ -178,15 +192,21 @@ struct LidSleepSettingsSection: View {
 
     private var helperControls: some View {
         let row = LidSleepSettingsPresentation.helper(availability: availability, build: guardController.helperStatus?.helperBuild)
+        let featureEnabled = guardController.settings.enabled
         return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label(row.text, systemImage: row.symbol).font(.caption)
-                Spacer()
-                switch row.action {
-                case .install: Button("安裝輔助程序…") { enableAfterHelperOp = false; explanation = .enable }
-                case .allow: Button("打開「登入項目與延伸功能」") { guardController.openHelperApprovalSettings() }
-                case .repair: Button("修復…") { enableAfterHelperOp = false; explanation = .repair }
-                case nil: EmptyView()
+            if LidSleepSettingsPresentation.showsHelperStatusRow(
+                featureEnabled: featureEnabled,
+                availability: availability
+            ) {
+                HStack {
+                    Label(row.text, systemImage: row.symbol).font(.caption)
+                    Spacer()
+                    switch row.action {
+                    case .install: Button("安裝輔助程序…") { enableAfterHelperOp = false; explanation = .enable }
+                    case .allow: Button("打開「登入項目與延伸功能」") { guardController.openHelperApprovalSettings() }
+                    case .repair: Button("修復…") { enableAfterHelperOp = false; explanation = .repair }
+                    case nil: EmptyView()
+                    }
                 }
             }
             if availability != .notRegistered {
@@ -365,8 +385,7 @@ struct LidSleepSettingsSection: View {
                 let wasEnabled = guardController.settings.enabled
                 // User's sheet confirmation authorizes this action; no installation on appearance.
                 if intent == .repair {
-                    let replace: Bool
-                    if case .versionMismatch = availability { replace = true } else { replace = false }
+                    let replace = LidSleepSettingsPresentation.repairRequiresReplace(availability: availability)
                     if replace { guardController.settings.enabled = false }
                     try await LidSleepSettingsPresentation.performRepair(
                         replaceRegisteredHelper: replace,

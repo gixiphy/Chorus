@@ -92,4 +92,37 @@ struct LidSleepSettingsPresentationTests {
             availability: .versionMismatch(helper: "1", app: "2")
         ))
     }
+
+    @Test("b152 feature off hides timedOut and repair")
+    func featureOffHidesTimedOutAndRepair() {
+        let timedOut = LidHelperAvailability.error("timedOut")
+        #expect(!LidSleepSettingsPresentation.showsHelperStatusRow(
+            featureEnabled: false, availability: timedOut
+        ))
+        #expect(!LidSleepSettingsPresentation.showsHelperStatusRow(
+            featureEnabled: false, availability: .connecting
+        ))
+        #expect(!LidSleepSettingsPresentation.showsHelperStatusRow(
+            featureEnabled: false, availability: .notFound
+        ))
+        #expect(LidSleepSettingsPresentation.showsHelperStatusRow(
+            featureEnabled: true, availability: timedOut
+        ))
+        let row = LidSleepSettingsPresentation.helper(availability: timedOut, build: nil)
+        #expect(row.action == .repair)
+        #expect(row.text.contains("timedOut"))
+        // Off → no row; on → same row would show timedOut + 修復…
+    }
+
+    @Test("b152 repair of timedOut replaces registered helper")
+    func repairOfTimedOutReplacesRegisteredHelper() {
+        #expect(LidSleepSettingsPresentation.repairRequiresReplace(availability: .error("timedOut")))
+        #expect(LidSleepSettingsPresentation.repairRequiresReplace(availability: .notFound))
+        #expect(LidSleepSettingsPresentation.repairRequiresReplace(
+            availability: .versionMismatch(helper: "1", app: "2")
+        ))
+        #expect(!LidSleepSettingsPresentation.repairRequiresReplace(availability: .notRegistered))
+        #expect(!LidSleepSettingsPresentation.repairRequiresReplace(availability: .ready))
+        #expect(!LidSleepSettingsPresentation.repairRequiresReplace(availability: .connecting))
+    }
 }
