@@ -33,11 +33,12 @@ enum LidSleepSettingsPresentation {
         default: return false
         }
     }
-    /// Toggle-ON while SM-registered-but-unhealthy must repair, not ask to install again.
+    /// Toggle-ON while broken (error/notFound/mismatch) must repair, not ask to install again.
+    /// `.connecting` / `.requiresApproval` keep the normal enable/explain flow (M1).
     static func prefersRepairOverInstall(availability: LidHelperAvailability) -> Bool {
         switch availability {
-        case .notRegistered, .ready: return false
-        default: return true
+        case .error, .notFound, .versionMismatch: return true
+        default: return false
         }
     }
     @MainActor
@@ -86,6 +87,8 @@ struct LidSleepSettingsSection: View {
     @State private var showingAutomation = false
     @State private var showingRestoreCommand = false
     @State private var activeLeaseCount = 0
+    /// Toggle-ON armed the sheet; after a successful helper op, turn the feature on (M1).
+    @State private var enableAfterHelperOp = false
 
     private enum Explanation: String, Identifiable {
         case enable, repair
@@ -145,7 +148,8 @@ struct LidSleepSettingsSection: View {
                     switch LidSleepSettingsPresentation.enableDecision(value, confirmedNoLid: guardController.isConfirmedNoLid) {
                     case .explain:
                         // Feature stays off until the sheet confirms — never auto-install.
-                        // Registered-but-broken helpers get repair, not a fresh install prompt.
+                        // Broken helpers (.error/.notFound/mismatch) repair; connecting/approval enable.
+                        enableAfterHelperOp = true
                         explanation = LidSleepSettingsPresentation.prefersRepairOverInstall(availability: availability)
                             ? .repair : .enable
                     case .disable: guardController.settings.enabled = false
@@ -179,9 +183,9 @@ struct LidSleepSettingsSection: View {
                 Label(row.text, systemImage: row.symbol).font(.caption)
                 Spacer()
                 switch row.action {
-                case .install: Button("安裝輔助程序…") { explanation = .enable }
+                case .install: Button("安裝輔助程序…") { enableAfterHelperOp = false; explanation = .enable }
                 case .allow: Button("打開「登入項目與延伸功能」") { guardController.openHelperApprovalSettings() }
-                case .repair: Button("修復…") { explanation = .repair }
+                case .repair: Button("修復…") { enableAfterHelperOp = false; explanation = .repair }
                 case nil: EmptyView()
                 }
             }
@@ -372,12 +376,16 @@ struct LidSleepSettingsSection: View {
                 } else if availability != .ready {
                     try await guardController.registerHelper()
                 }
-                if !guardController.isConfirmedNoLid, intent == .enable || wasEnabled {
+                if !guardController.isConfirmedNoLid, intent == .enable || wasEnabled || enableAfterHelperOp {
                     guardController.settings.enabled = true
                 }
+                enableAfterHelperOp = false
                 await guardController.refreshHelperAvailabilityAsync(reason: .userAction)
                 serviceAvailability = guardController.helperAvailability
-            } catch { operationError = String(localized: "輔助程序操作失敗：\(String(describing: error))") }
+            } catch {
+                enableAfterHelperOp = false
+                operationError = String(localized: "輔助程序操作失敗：\(String(describing: error))")
+            }
         }
     }
     private func removeHelper() {

@@ -213,6 +213,13 @@ final class LidSleepGuardController {
                 status.callerIsHolder = false
                 self.helperStatus = status
             }
+            // M2: SM left "enabled but handshake failed" — drop sticky timedOut overlay.
+            switch next {
+            case .notRegistered, .requiresApproval, .notFound:
+                self.transientHelperError = nil
+            default:
+                break
+            }
             // PERF1-R3: policy on every publish; handshake/backoff only on drop→connecting
             // (or via explicit refreshHelper entry points — not every callback).
             self.scheduleReevaluate()
@@ -657,9 +664,26 @@ final class LidSleepGuardController {
         switch helper.availability {
         case .requiresApproval:
             // Approval: SM-only retries; never XPC/acquire until enabled.
+            transientHelperError = nil
             scheduleEvidenceRetry()
             scheduleReevaluate()
-        case .connecting:
+        case .connecting, .error:
+            // H1: handshake-failure `.error` must re-attempt status() on retry/wake/settings
+            // (and connecting always handshakes). Temporary timeouts can recover to `.ready`.
+            let shouldHandshake: Bool = {
+                if case .connecting = helper.availability { return true }
+                switch reason {
+                case .retry, .wake, .settingsOpened, .userAction, .connectionInvalidated:
+                    return true
+                case .launch:
+                    return false
+                }
+            }()
+            guard shouldHandshake else {
+                scheduleEvidenceRetry()
+                scheduleReevaluate()
+                return
+            }
             guard helper.hasEnabledServiceEvidence else {
                 scheduleEvidenceRetry()
                 scheduleReevaluate()
@@ -670,6 +694,8 @@ final class LidSleepGuardController {
             if hasRecoveryHealthBlock || awaitingForcedOffEvidence {
                 scheduleEvidenceRetry()
             } else if case .connecting = helper.availability {
+                scheduleEvidenceRetry()
+            } else if case .error = helper.availability {
                 scheduleEvidenceRetry()
             } else if case .ready = helper.availability {
                 cancelArmedEvidenceRetry(resetBackoff: true)
@@ -736,8 +762,9 @@ final class LidSleepGuardController {
             scheduleReevaluate()
         case .notRegistered, .notFound:
             // No automatic SM backoff for absent registration — user action / approval path only.
+            transientHelperError = nil
             scheduleReevaluate()
-        case .error, .versionMismatch:
+        case .versionMismatch:
             scheduleEvidenceRetry()
             scheduleReevaluate()
         }
@@ -746,7 +773,10 @@ final class LidSleepGuardController {
     /// Bounded status() handshake so production can leave `.connecting` (C8-1).
     private func ensureHelperHandshake() {
         guard !e2eNamedInstance, !shutDown else { return }
-        guard case .connecting = helper.availability else { return }
+        switch helper.availability {
+        case .connecting, .error: break
+        default: return
+        }
         guard handshakeTask == nil else { return }
         let coord = evidenceCoordinatorGeneration
         handshakeTask = Task { @MainActor [weak self] in
@@ -759,7 +789,10 @@ final class LidSleepGuardController {
 
     private func runHelperHandshake(coordinatorGeneration coord: UInt64) async {
         guard !e2eNamedInstance, !shutDown else { return }
-        guard case .connecting = helper.availability else { return }
+        switch helper.availability {
+        case .connecting, .error: break
+        default: return
+        }
         // Single-flight: suppressAcquire marks an in-progress handshake from refreshHelper.
         if suppressAcquireForHandshake { return }
         suppressAcquireForHandshake = true

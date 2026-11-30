@@ -84,7 +84,8 @@ struct LidSleepSettingsPresentationTests {
     @Test func enableWhileRegisteredUnhealthyPrefersRepairNotInstall() {
         #expect(!LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .notRegistered))
         #expect(!LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .ready))
-        #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .connecting))
+        #expect(!LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .connecting))
+        #expect(!LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .requiresApproval))
         #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .error("timedOut")))
         #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .notFound))
         #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(

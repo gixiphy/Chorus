@@ -127,7 +127,13 @@ struct LidSleepGuardControllerTests {
 
     final class FakeHelper: PowerHelperClienting {
         var availability: LidHelperAvailability = .ready
-        var hasEnabledServiceEvidence: Bool { availability == .ready || availability == .connecting }
+        /// Match real client: SM still enabled after a handshake failure (`.error`).
+        var hasEnabledServiceEvidence: Bool {
+            switch availability {
+            case .ready, .connecting, .error: return true
+            default: return false
+            }
+        }
         var onAvailabilityChange: (() -> Void)?
         var sleepDisabled = false
         var setByHelper = false
@@ -229,9 +235,14 @@ struct LidSleepGuardControllerTests {
                 injectInterferenceOnStatus = false
                 injectExternalInterference()
             }
-            if promoteOnStatus, case .connecting = availability {
-                availability = .ready
-                onAvailabilityChange?()
+            if promoteOnStatus {
+                switch availability {
+                case .connecting, .error:
+                    availability = .ready
+                    onAvailabilityChange?()
+                default:
+                    break
+                }
             }
             return makeStatus()
         }
@@ -2094,6 +2105,45 @@ struct LidSleepGuardControllerTests {
         #expect(probed)
         #expect(helper.unregisterUnreachableCalls == 1)
         #expect(helper.availability == .notRegistered)
+    }
+
+    @Test("b151 handshake error then retry recovers to ready", .timeLimit(.minutes(1)))
+    func handshakeErrorThenRetryRecovers() async throws {
+        let helper = FakeHelper()
+        helper.availability = .error("timedOut")
+        helper.promoteOnStatus = true
+        let (controller, _, _, _) = makeController(helper: helper, heartbeat: 3_600)
+        defer { controller.shutdown() }
+        await controller.refreshHelperAvailabilityAsync(reason: .retry)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while helper.availability != .ready, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(helper.availability == .ready)
+        #expect(controller.helperAvailability == .ready)
+        #expect(helper.statusCalls >= 1)
+    }
+
+    @Test("b151 transientHelperError clears when SM leaves enabled", .timeLimit(.minutes(1)))
+    func transientErrorClearsWhenSMNotRegistered() async throws {
+        let helper = FakeHelper()
+        helper.availability = .connecting
+        helper.statusHandler = { throw PowerHelperClientError.timedOut }
+        let settings = makeSettings()
+        settings.keepAwakeLidGuard = LidSleepSettings(enabled: false)
+        let (controller, _, _, _) = makeController(helper: helper, settings: settings, heartbeat: 3_600)
+        defer { controller.shutdown() }
+        await controller.refreshHelperAvailabilityAsync(reason: .settingsOpened)
+        let failDeadline = ContinuousClock.now + .seconds(2)
+        while controller.helperAvailability == .connecting, ContinuousClock.now < failDeadline {
+            await Task.yield()
+        }
+        #expect(controller.helperAvailability == .error("timedOut"))
+        helper.statusHandler = nil
+        helper.availability = .notRegistered
+        helper.onAvailabilityChange?()
+        await controller.refreshHelperAvailabilityAsync(reason: .settingsOpened)
+        #expect(controller.helperAvailability == .notRegistered)
     }
 
     @Test("PERF1-R3 connection drop starts one coordinator handshake", .timeLimit(.minutes(1)))

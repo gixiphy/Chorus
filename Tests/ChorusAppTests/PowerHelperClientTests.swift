@@ -198,9 +198,38 @@ struct PowerHelperClientTimeoutTests {
             Issue.record("unexpected \(error)")
         }
         #expect(client.availability == .error("timedOut"))
-        // SM refresh must not wipe the failure back to connecting.
-        await client.refreshAvailability(reason: .settingsOpened)
+    }
+
+    @Test("b151 status timeout then successful status recovers to ready")
+    func statusTimeoutThenRecover() async throws {
+        let proxy = FakePowerHelperProxy()
+        var hangStatus = true
+        proxy.statusHandler = { reply in
+            if hangStatus { return }
+            reply((try? JSONEncoder().encode(proxy.makeStatus())) ?? Data())
+        }
+        let client = PowerHelperClient(
+            appBuild: "136",
+            callTimeout: 0.15,
+            makeProxy: { proxy },
+            serviceStatus: { .enabled },
+            registerService: {},
+            unregisterService: {},
+            openSettings: {}
+        )
+        await client.refreshAvailability(reason: .launch)
+        do {
+            _ = try await client.status()
+            Issue.record("expected timeout")
+        } catch let error as PowerHelperClientError {
+            #expect(error == .timedOut)
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
         #expect(client.availability == .error("timedOut"))
+        hangStatus = false
+        _ = try await client.status()
+        #expect(client.availability == .ready)
     }
 
     @Test("b151 unreachable unregister only when SleepDisabled false")
