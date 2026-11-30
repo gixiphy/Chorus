@@ -736,24 +736,7 @@ struct SystemMonitorStyleRenderTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let statusButton = try #require(button)
-        statusButton.window?.orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
-        statusItem.performClickForTesting()
-        var shown = false
-        for _ in 0..<3 where !shown {
-            statusButton.window?.orderFrontRegardless()
-            for _ in 0..<40 {
-                if statusItem.popoverIsShownForTesting() {
-                    shown = true
-                    break
-                }
-                await Task.yield()
-                try? await Task.sleep(for: .milliseconds(15))
-            }
-            if !shown {
-                statusItem.performClickForTesting()
-            }
-        }
+        await openFormalMonitorPopover(statusItem: statusItem, statusButton: statusButton)
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
         let fixture = SystemMonitorSnapshot(
@@ -809,7 +792,7 @@ struct SystemMonitorStyleRenderTests {
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
-            metrics: [.cpu]
+            metrics: [.cpu, .memory, .gpu]
         )
         preferences.panelExpanded = []
 
@@ -817,20 +800,18 @@ struct SystemMonitorStyleRenderTests {
             preferences: preferences,
             sampler: SystemMonitorSampler(now: { 0 })
         )
-        // Sparse short history (2 samples) — H2 must not paint stubs.
-        store.replaceSnapshotForTesting(
-            SystemMonitorSnapshot(
-                cpu: 22,
-                gpu: .percent(9),
-                memory: MemoryUsage(
-                    totalBytes: 16_000_000_000,
-                    usedBytes: 8_000_000_000,
-                    compressedBytes: 0,
-                    swapUsedBytes: 0,
-                    cachedBytes: 0
-                )
+        let snapshot = SystemMonitorSnapshot(
+            cpu: 22,
+            gpu: .percent(9),
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 8_000_000_000,
+                compressedBytes: 0,
+                swapUsedBytes: 0,
+                cachedBytes: 0
             )
         )
+        store.replaceSnapshotForTesting(snapshot)
         var history = SystemMonitorHistory()
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         history.append(.cpu, 22, at: start)
@@ -839,14 +820,16 @@ struct SystemMonitorStyleRenderTests {
         history.append(.gpu, 11, at: start.addingTimeInterval(5))
         history.append(.memoryUsed, 0.5, at: start)
         history.append(.memoryUsed, 0.55, at: start.addingTimeInterval(5))
-        store.replaceHistoryForTesting(history)
 
         await StatusBarTestGate.acquire()
         defer { StatusBarTestGate.release() }
         let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
         statusItem.attach(store: store, preferences: preferences)
         defer {
-            preferences.statusItem.enabled = false
+            preferences.statusItem = SystemMonitorStatusItemConfiguration(
+                enabled: false,
+                metrics: preferences.statusItem.metrics
+            )
             statusItem.preferencesChanged()
         }
         statusItem.preferencesChanged()
@@ -858,24 +841,7 @@ struct SystemMonitorStyleRenderTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let statusButton = try #require(button)
-        statusButton.window?.orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
-        statusItem.performClickForTesting()
-        var shown = false
-        for _ in 0..<3 where !shown {
-            statusButton.window?.orderFrontRegardless()
-            for _ in 0..<40 {
-                if statusItem.popoverIsShownForTesting() {
-                    shown = true
-                    break
-                }
-                await Task.yield()
-                try? await Task.sleep(for: .milliseconds(15))
-            }
-            if !shown {
-                statusItem.performClickForTesting()
-            }
-        }
+        await openFormalMonitorPopover(statusItem: statusItem, statusButton: statusButton)
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
         for _ in 0..<80 {
@@ -895,44 +861,15 @@ struct SystemMonitorStyleRenderTests {
         #expect(content.bounds.width > 10)
         #expect(content.bounds.height > 10)
 
-        // Live sampling can append past the sparse 2-point fixture — re-freeze before capture.
+        // Sparse short history (2 samples) — H2 must not paint stubs. Freeze after open.
         store.replaceHistoryForTesting(history)
-        store.replaceSnapshotForTesting(
-            SystemMonitorSnapshot(
-                cpu: 22,
-                gpu: .percent(9),
-                memory: MemoryUsage(
-                    totalBytes: 16_000_000_000,
-                    usedBytes: 8_000_000_000,
-                    compressedBytes: 0,
-                    swapUsedBytes: 0,
-                    cachedBytes: 0
-                )
-            )
-        )
+        store.replaceSnapshotForTesting(snapshot)
         content.layoutSubtreeIfNeeded()
         await Task.yield()
         try? await Task.sleep(for: .milliseconds(20))
         content.layoutSubtreeIfNeeded()
 
-        let bitmap = try #require(NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: max(1, Int(content.bounds.width * 2)),
-            pixelsHigh: max(1, Int(content.bounds.height * 2)),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        let scale = CGAffineTransform(scaleX: 2, y: 2)
-        NSGraphicsContext.current?.cgContext.concatenate(scale)
-        content.cacheDisplay(in: content.bounds, to: bitmap)
-        NSGraphicsContext.restoreGraphicsState()
+        let bitmap = try #require(SystemMonitorStyleFixtures.captureFormal(content))
 
         for module in ["cpu", "memory", "gpu"] {
             let headline = try #require(
@@ -954,59 +891,32 @@ struct SystemMonitorStyleRenderTests {
                 $0.convert($0.bounds, to: content)
             } ?? .zero
             let headlineFrame = headline.convert(headline.bounds, to: content)
-            _ = label // AX presence of the module label is part of the formal row lock.
-            // Always sample the title-row right edge and corner — including when the
-            // headline sits flush with the inset. Threshold 40 rejects a gray stroke
-            // whose RGB deltas sum to ~60 (the raised floor of 80 would accept it).
-            let inset = SystemMonitorPanelDesign.Space.panelInset
-            let afterHeadline = NSRect(
-                x: headlineFrame.maxX + 2,
-                y: row.midY - 2,
-                width: max(0, row.maxX - headlineFrame.maxX - 2),
-                height: 4
-            )
-            if afterHeadline.width > 1 {
-                #expect(
-                    SystemMonitorStyleFixtures.regionIsNearBackground(
-                        bitmap,
-                        rect: afterHeadline,
-                        contentBounds: content.bounds,
-                        threshold: 40
-                    ),
-                    "stray stroke on \(module) after headline"
-                )
-            }
-            let carvedStart = max(headlineFrame.maxX + 1, row.maxX - inset)
+            _ = label
+            // Full-height right-edge band, every pixel — threshold 40 (not 80).
+            let rightStart = headlineFrame.maxX + 1
+            let rightWidth = max(1, row.maxX - rightStart)
             let rightEdgeBand = NSRect(
-                x: carvedStart,
-                y: row.midY - 2,
-                width: max(1, row.maxX - carvedStart),
-                height: 4
-            )
-            let cornerProbe = NSRect(
-                x: carvedStart,
+                x: rightStart,
                 y: row.minY,
-                width: max(1, row.maxX - carvedStart),
-                height: max(3, min(6, row.height))
+                width: rightWidth,
+                height: max(1, row.height)
             )
-            #expect(
-                SystemMonitorStyleFixtures.regionIsNearBackground(
+            let bg = try #require(
+                SystemMonitorStyleFixtures.averageColor(
                     bitmap,
-                    rect: rightEdgeBand,
+                    atContent: CGPoint(x: row.minX + 2, y: row.midY),
                     contentBounds: content.bounds,
-                    threshold: 40
-                ),
-                "stray stroke on \(module) title-row right edge band"
+                    isFlipped: content.isFlipped
+                )
             )
-            #expect(
-                SystemMonitorStyleFixtures.regionIsNearBackground(
-                    bitmap,
-                    rect: cornerProbe,
-                    contentBounds: content.bounds,
-                    threshold: 40
-                ),
-                "stray stroke on \(module) title-row right corner"
+            let delta = SystemMonitorStyleFixtures.maxChannelDeltaSum(
+                bitmap,
+                rect: rightEdgeBand,
+                contentBounds: content.bounds,
+                bg: bg,
+                isFlipped: content.isFlipped
             )
+            #expect(delta <= 40, "stray stroke on \(module) right edge delta \(delta)")
         }
     }
 
@@ -1050,7 +960,7 @@ struct SystemMonitorStyleRenderTests {
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
-            metrics: [.cpu]
+            metrics: [.cpu, .memory, .gpu]
         )
         preferences.panelExpanded = []
 
@@ -1078,7 +988,7 @@ struct SystemMonitorStyleRenderTests {
             dense.append(.memoryUsed, v / 40.0, at: at)
             dense.append(.gpu, v, at: at)
         }
-        var empty = SystemMonitorHistory()
+        let empty = SystemMonitorHistory()
 
         await StatusBarTestGate.acquire()
         defer { StatusBarTestGate.release() }
@@ -1097,40 +1007,16 @@ struct SystemMonitorStyleRenderTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let statusButton = try #require(button)
-        statusButton.window?.orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
-        statusItem.performClickForTesting()
-        for _ in 0..<80 where !statusItem.popoverIsShownForTesting() {
-            statusItem.performClickForTesting()
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(15))
-        }
+        await openFormalMonitorPopover(statusItem: statusItem, statusButton: statusButton)
         #expect(statusItem.popoverIsShownForTesting())
         let content = try #require(statusItem.popoverContentViewForTesting())
 
         func captureBitmap() throws -> NSBitmapImageRep {
             content.layoutSubtreeIfNeeded()
-            let bitmap = try #require(NSBitmapImageRep(
-                bitmapDataPlanes: nil,
-                pixelsWide: max(1, Int(content.bounds.width * 2)),
-                pixelsHigh: max(1, Int(content.bounds.height * 2)),
-                bitsPerSample: 8,
-                samplesPerPixel: 4,
-                hasAlpha: true,
-                isPlanar: false,
-                colorSpaceName: .deviceRGB,
-                bytesPerRow: 0,
-                bitsPerPixel: 0
-            ))
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            NSGraphicsContext.current?.cgContext.concatenate(CGAffineTransform(scaleX: 2, y: 2))
-            content.cacheDisplay(in: content.bounds, to: bitmap)
-            NSGraphicsContext.restoreGraphicsState()
-            return bitmap
+            return try #require(SystemMonitorStyleFixtures.captureFormal(content))
         }
 
-        func sparkRect(module: String) throws -> NSRect {
+        func gapRect(module: String) throws -> (gap: NSRect, label: NSRect, headline: NSRect, row: NSRect) {
             let label = try #require(
                 AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-label-\(module)", in: content)
             )
@@ -1139,17 +1025,39 @@ struct SystemMonitorStyleRenderTests {
             )
             let labelFrame = label.convert(label.bounds, to: content)
             let headlineFrame = headline.convert(headline.bounds, to: content)
-            let rect = NSRect(
-                x: labelFrame.maxX + 2,
+            let row = AccessibilityRenderProbe.frame(
+                forIdentifier: "monitor-module-\(module)",
+                in: content
+            ) ?? NSRect(
+                x: labelFrame.minX,
                 y: min(labelFrame.minY, headlineFrame.minY),
-                width: max(8, headlineFrame.minX - labelFrame.maxX - 4),
+                width: headlineFrame.maxX - labelFrame.minX,
                 height: max(labelFrame.height, headlineFrame.height)
             )
-            #expect(rect.width > 4)
-            return rect
+            let gap = NSRect(
+                x: labelFrame.maxX,
+                y: row.minY,
+                width: max(1, headlineFrame.minX - labelFrame.maxX),
+                height: max(1, row.height)
+            )
+            return (gap, labelFrame, headlineFrame, row)
         }
 
-        // Baseline: same formal panel region with no sparkline history.
+        func channelDeltaSum(
+            _ a: NSBitmapImageRep,
+            _ b: NSBitmapImageRep,
+            x: Int,
+            y: Int
+        ) -> Double {
+            let ca = a.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
+            let cb = b.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
+            guard let ca, let cb else { return 0 }
+            return abs(Double(ca.redComponent - cb.redComponent) * 255)
+                + abs(Double(ca.greenComponent - cb.greenComponent) * 255)
+                + abs(Double(ca.blueComponent - cb.blueComponent) * 255)
+        }
+
+        // Baseline: empty history — gap near background.
         store.replaceHistoryForTesting(empty)
         store.replaceSnapshotForTesting(snapshot)
         for _ in 0..<20 {
@@ -1158,19 +1066,20 @@ struct SystemMonitorStyleRenderTests {
         }
         let baseline = try captureBitmap()
         for module in ["cpu", "memory", "gpu"] {
-            let rect = try sparkRect(module: module)
+            let geometry = try gapRect(module: module)
             #expect(
                 SystemMonitorStyleFixtures.regionIsNearBackground(
                     baseline,
-                    rect: rect,
+                    rect: geometry.gap,
                     contentBounds: content.bounds,
-                    threshold: 18
+                    threshold: 18,
+                    isFlipped: content.isFlipped
                 ),
                 "baseline \(module) spark region must stay near background"
             )
         }
 
-        // Dense: CPU, memory, and GPU must all paint — hiding memory/GPU alone fails.
+        // Dense: differences must land inside monitor-sparkline-* frames.
         store.replaceHistoryForTesting(dense)
         store.replaceSnapshotForTesting(snapshot)
         for _ in 0..<40 {
@@ -1179,17 +1088,84 @@ struct SystemMonitorStyleRenderTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let denseBitmap = try captureBitmap()
+        let scaleX = CGFloat(denseBitmap.pixelsWide) / max(content.bounds.width, 1)
+        let scaleY = CGFloat(denseBitmap.pixelsHigh) / max(content.bounds.height, 1)
         for module in ["cpu", "memory", "gpu"] {
-            let rect = try sparkRect(module: module)
-            #expect(
-                !SystemMonitorStyleFixtures.regionIsNearBackground(
-                    denseBitmap,
-                    rect: rect,
-                    contentBounds: content.bounds,
-                    threshold: 18
-                ),
-                "formal panel dense \(module) sparkline must paint visible strokes"
+            let id = "monitor-sparkline-\(module)"
+            let anchor = try #require(
+                AccessibilityRenderProbe.firstView(withIdentifier: id, in: content)
             )
+            #expect(anchor.isAccessibilityElement())
+            #expect(anchor.accessibilityIdentifier() == id)
+            let s = anchor.convert(anchor.bounds, to: content)
+            let geometry = try gapRect(module: module)
+            #expect(s.minX + 0.01 >= geometry.label.maxX)
+            #expect(s.maxX - 0.01 <= geometry.headline.minX)
+            #expect(s.midY >= geometry.row.minY && s.midY <= geometry.row.maxY)
+            #expect(s.width <= SystemMonitorPanelDesign.sparklineWidth + 0.5)
+
+            let sMinX = max(0, Int(floor(s.minX * scaleX)))
+            let sMaxX = min(denseBitmap.pixelsWide - 1, Int(ceil(s.maxX * scaleX)))
+            let sMinY = max(0, Int(floor(s.minY * scaleY)))
+            let sMaxY = min(denseBitmap.pixelsHigh - 1, Int(ceil(s.maxY * scaleY)))
+            var differingInside = 0
+            for x in sMinX...sMaxX {
+                for y in sMinY...sMaxY {
+                    if channelDeltaSum(denseBitmap, baseline, x: x, y: y) > 18 {
+                        differingInside += 1
+                    }
+                }
+            }
+            #expect(differingInside >= 6, "\(module) spark S must differ in ≥6 pixels (got \(differingInside))")
+
+            let gMinX = max(0, Int(floor(geometry.gap.minX * scaleX)))
+            let gMaxX = min(denseBitmap.pixelsWide - 1, Int(ceil(geometry.gap.maxX * scaleX)))
+            let gMinY = max(0, Int(floor(geometry.gap.minY * scaleY)))
+            let gMaxY = min(denseBitmap.pixelsHigh - 1, Int(ceil(geometry.gap.maxY * scaleY)))
+            for x in gMinX...gMaxX {
+                for y in gMinY...gMaxY {
+                    let px = CGFloat(x) + 0.5
+                    let py = CGFloat(y) + 0.5
+                    let inS = px >= CGFloat(sMinX) && px <= CGFloat(sMaxX)
+                        && py >= CGFloat(sMinY) && py <= CGFloat(sMaxY)
+                    if inS { continue }
+                    let delta = channelDeltaSum(denseBitmap, baseline, x: x, y: y)
+                    #expect(delta <= 18, "\(module) gap\\S delta \(delta) at \(x),\(y)")
+                }
+            }
+        }
+    }
+
+    /// Open the formal monitor popover via the real status-item button.
+    /// `performClickForTesting` alone can leave transient `NSPopover.isShown`
+    /// false under suite load; recover stuck detailOpen with a double click.
+    private func openFormalMonitorPopover(
+        statusItem: SystemMonitorStatusItemController,
+        statusButton: NSButton
+    ) async {
+        statusButton.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        statusButton.performClick(nil)
+        var shown = false
+        for _ in 0..<4 where !shown {
+            statusButton.window?.orderFrontRegardless()
+            NSApp.activate(ignoringOtherApps: true)
+            for _ in 0..<40 {
+                if statusItem.popoverIsShownForTesting() {
+                    shown = true
+                    break
+                }
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            if !shown {
+                statusButton.performClick(nil)
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(30))
+                if !statusItem.popoverIsShownForTesting() {
+                    statusButton.performClick(nil)
+                }
+            }
         }
     }
 }

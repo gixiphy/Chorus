@@ -154,6 +154,9 @@ struct MenuBarCalendarView: View {
                         emphasis: .secondary
                     )
                 } else {
+                    // Document order: day header, then that day's rows (interleaved
+                    // per day). A flat "all headers then all events" list fails
+                    // formal midY pairing.
                     ForEach(upcomingSections) { section in
                         MenuBarCalendarMessageField(
                             text: section.header,

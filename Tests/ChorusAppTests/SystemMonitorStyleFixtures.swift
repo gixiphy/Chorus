@@ -185,30 +185,143 @@ enum SystemMonitorStyleFixtures {
         return false
     }
 
+    /// Fixed 2× capture: `rep.size = view.bounds.size`, pixels = 2×.
+    /// Does not use `NSGraphicsContext.current` (that path only paints one quadrant).
+    @MainActor
+    static func captureFormal(_ view: NSView, scale: CGFloat = 2) -> NSBitmapImageRep? {
+        let bounds = view.bounds
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: max(1, Int(bounds.width * scale)),
+            pixelsHigh: max(1, Int(bounds.height * scale)),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+        rep.size = bounds.size
+        view.layoutSubtreeIfNeeded()
+        view.cacheDisplay(in: bounds, to: rep)
+        return rep
+    }
+
+    /// Max R+G+B channel delta sum vs `bg` over every pixel in `rect` (content coords).
+    static func maxChannelDeltaSum(
+        _ bitmap: NSBitmapImageRep,
+        rect: NSRect,
+        contentBounds: NSRect,
+        bg: NSColor,
+        isFlipped: Bool = true
+    ) -> Double {
+        guard rect.width > 0, rect.height > 0, contentBounds.width > 0, contentBounds.height > 0 else {
+            return 0
+        }
+        let scaleX = CGFloat(bitmap.pixelsWide) / contentBounds.width
+        let scaleY = CGFloat(bitmap.pixelsHigh) / contentBounds.height
+        let bgRGB = bg.usingColorSpace(.deviceRGB) ?? bg
+        let minX = Int(floor(rect.minX * scaleX))
+        let maxX = Int(ceil(rect.maxX * scaleX))
+        let minY: Int
+        let maxY: Int
+        if isFlipped {
+            minY = Int(floor(rect.minY * scaleY))
+            maxY = Int(ceil(rect.maxY * scaleY))
+        } else {
+            minY = Int(floor((contentBounds.height - rect.maxY) * scaleY))
+            maxY = Int(ceil((contentBounds.height - rect.minY) * scaleY))
+        }
+        var maxDelta = 0.0
+        for x in minX...maxX {
+            for y in minY...maxY {
+                let px = min(max(x, 0), bitmap.pixelsWide - 1)
+                let py = min(max(y, 0), bitmap.pixelsHigh - 1)
+                guard let color = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { continue }
+                let delta =
+                    abs(Double(color.redComponent - bgRGB.redComponent) * 255)
+                    + abs(Double(color.greenComponent - bgRGB.greenComponent) * 255)
+                    + abs(Double(color.blueComponent - bgRGB.blueComponent) * 255)
+                maxDelta = max(maxDelta, delta)
+            }
+        }
+        return maxDelta
+    }
+
+    /// 3×3 average color around a content-space point (flipped = y down from top).
+    static func averageColor(
+        _ bitmap: NSBitmapImageRep,
+        atContent point: CGPoint,
+        contentBounds: NSRect,
+        isFlipped: Bool = true
+    ) -> NSColor? {
+        guard contentBounds.width > 0, contentBounds.height > 0 else { return nil }
+        let scaleX = CGFloat(bitmap.pixelsWide) / contentBounds.width
+        let scaleY = CGFloat(bitmap.pixelsHigh) / contentBounds.height
+        let cx = Int(point.x * scaleX)
+        let cy: Int
+        if isFlipped {
+            cy = Int(point.y * scaleY)
+        } else {
+            cy = Int((contentBounds.height - point.y) * scaleY)
+        }
+        var r = 0.0, g = 0.0, b = 0.0, a = 0.0, n = 0.0
+        for dx in -1...1 {
+            for dy in -1...1 {
+                let x = min(max(cx + dx, 0), bitmap.pixelsWide - 1)
+                let y = min(max(cy + dy, 0), bitmap.pixelsHigh - 1)
+                guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                r += c.redComponent
+                g += c.greenComponent
+                b += c.blueComponent
+                a += c.alphaComponent
+                n += 1
+            }
+        }
+        guard n > 0 else { return nil }
+        return NSColor(deviceRed: r / n, green: g / n, blue: b / n, alpha: a / n)
+    }
+
     /// True when every sampled pixel in `rect` (content coordinates) is near the
     /// mean background of the bitmap — used to catch stray headline/sparkline strokes.
+    ///
+    /// `isFlipped` must match the captured view (`NSHostingView` is flipped). A
+    /// y-up mapping samples the footer when module rows sit at the top and makes
+    /// baseline / stray-stroke locks latch onto「設定」ink instead of the mid-band.
     static func regionIsNearBackground(
         _ bitmap: NSBitmapImageRep,
         rect: NSRect,
         contentBounds: NSRect,
-        threshold: Double = 28
+        threshold: Double = 28,
+        isFlipped: Bool = true,
+        bgPoint: CGPoint? = nil
     ) -> Bool {
         guard rect.width > 0, rect.height > 0, contentBounds.width > 0, contentBounds.height > 0 else {
             return true
         }
         let scaleX = CGFloat(bitmap.pixelsWide) / contentBounds.width
         let scaleY = CGFloat(bitmap.pixelsHigh) / contentBounds.height
-        // Sample a few background pixels from the left inset as reference.
-        let bgX = Int(4 * scaleX)
-        let bgY = Int((contentBounds.height - 4) * scaleY)
-        let bg = bitmap.colorAt(x: min(max(bgX, 0), bitmap.pixelsWide - 1),
-                                y: min(max(bgY, 0), bitmap.pixelsHigh - 1))
+        let samplePoint = bgPoint ?? CGPoint(x: 4, y: isFlipped ? 4 : contentBounds.height - 4)
+        let bg = averageColor(
+            bitmap,
+            atContent: samplePoint,
+            contentBounds: contentBounds,
+            isFlipped: isFlipped
+        )
         let bgComponents = bg?.usingColorSpace(.deviceRGB)?.cgColor.components ?? [0, 0, 0, 1]
 
         let minX = Int(rect.minX * scaleX)
         let maxX = Int(rect.maxX * scaleX)
-        let minY = Int((contentBounds.height - rect.maxY) * scaleY)
-        let maxY = Int((contentBounds.height - rect.minY) * scaleY)
+        let minY: Int
+        let maxY: Int
+        if isFlipped {
+            minY = Int(rect.minY * scaleY)
+            maxY = Int(rect.maxY * scaleY)
+        } else {
+            minY = Int((contentBounds.height - rect.maxY) * scaleY)
+            maxY = Int((contentBounds.height - rect.minY) * scaleY)
+        }
         var checked = 0
         for x in stride(from: minX, through: maxX, by: max(1, (maxX - minX) / 8)) {
             for y in stride(from: minY, through: maxY, by: max(1, (maxY - minY) / 4)) {

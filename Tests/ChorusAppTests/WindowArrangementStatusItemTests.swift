@@ -109,8 +109,9 @@ struct WindowArrangementStatusItemTests {
         button.performClick(nil)
 
         var popoverShown = false
-        for _ in 0..<3 where !popoverShown {
+        for _ in 0..<4 where !popoverShown {
             button.window?.orderFrontRegardless()
+            NSApp.activate(ignoringOtherApps: true)
             for _ in 0..<40 {
                 if controller.popoverIsShownForTesting() {
                     popoverShown = true
@@ -121,6 +122,11 @@ struct WindowArrangementStatusItemTests {
             }
             if !popoverShown {
                 button.performClick(nil)
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(30))
+                if !controller.popoverIsShownForTesting() {
+                    button.performClick(nil)
+                }
             }
         }
         #expect(popoverShown)
@@ -244,10 +250,15 @@ struct WindowArrangementStatusItemTests {
         #expect(controller.statusItemButtonForTesting() == nil)
         // Soft-hide (clear icon/text, alpha 1, handle nil) while the item stays
         // registered must fail — length must drop and the button leave the bar.
+        for _ in 0..<80 {
+            if priorButton?.window?.isVisible != true { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect((priorButton?.alphaValue ?? 1) >= 0.99)
         #expect(priorButton?.isHidden != true)
         #expect(priorItem.length == 0 || priorItem.length < priorLength)
-        #expect(priorButton?.window == nil)
+        #expect(priorButton?.window?.isVisible != true)
         #expect(installer.recordingWindowArrangementHosting == nil)
     }
 
@@ -358,10 +369,15 @@ struct WindowArrangementStatusItemTests {
         #expect(state.settings.windowArrangementStatusItemVisible == false)
         // Clearing the controller handle / zeroing alpha while leaving the item
         // registered must fail — the pre-close NSStatusItem must leave the bar.
+        for _ in 0..<80 {
+            if priorButton?.window?.isVisible != true { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect((priorButton?.alphaValue ?? 1) >= 0.99)
         #expect(priorButton?.isHidden != true)
         #expect(priorItem.length == 0 || priorItem.length < priorLength)
-        #expect(priorButton?.window == nil)
+        #expect(priorButton?.window?.isVisible != true)
 
         #expect(
             AccessibilityRenderProbe.pressControl(

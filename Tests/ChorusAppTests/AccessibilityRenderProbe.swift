@@ -173,6 +173,18 @@ enum AccessibilityRenderProbe {
         return matches.first?.image
     }
 
+    /// First `NSView` whose `accessibilityIdentifier()` equals `id` (subview walk;
+    /// does not require the view to be an AX element).
+    static func firstView(withIdentifier id: String, in root: NSView) -> NSView? {
+        var match: NSView?
+        walk(root) { element in
+            guard match == nil, let view = element as? NSView else { return }
+            guard identifier(of: view) == id else { return }
+            match = view
+        }
+        return match
+    }
+
     /// Unique visible `NSButton` for `id` inside `root`, or `nil` when missing,
     /// duplicated, transparent, hidden, or alpha-zero (self or ancestors incl. root).
     static func visibleButton(forIdentifier id: String, in root: NSView) -> NSButton? {
@@ -289,28 +301,13 @@ enum AccessibilityRenderProbe {
         guard rect.width > 1, rect.height > 1, root.bounds.width > 1, root.bounds.height > 1 else {
             return false
         }
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: max(1, Int(root.bounds.width * 2)),
-            pixelsHigh: max(1, Int(root.bounds.height * 2)),
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else { return false }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        NSGraphicsContext.current?.cgContext.concatenate(CGAffineTransform(scaleX: 2, y: 2))
-        root.cacheDisplay(in: root.bounds, to: bitmap)
-        NSGraphicsContext.restoreGraphicsState()
+        guard let bitmap = SystemMonitorStyleFixtures.captureFormal(root) else { return false }
         return !SystemMonitorStyleFixtures.regionIsNearBackground(
             bitmap,
             rect: NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
             contentBounds: root.bounds,
-            threshold: threshold
+            threshold: threshold,
+            isFlipped: root.isFlipped
         )
     }
 

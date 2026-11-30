@@ -992,15 +992,35 @@ struct DockOverlayControllerTests {
 
     // MARK: - L: hold fn＋control session keys
 
+    private final class TapFactoryRecorder: @unchecked Sendable {
+        var callCount = 0
+        var lastMask: CGEventMask = 0
+        var lastCallback: CGEventTapCallBack?
+    }
+
+    /// Fake tap factory that records the mask/callback and returns a real
+    /// `CFMachPort` so install can finish without Accessibility TCC.
+    private func installFakeTapFactory(recorder: TapFactoryRecorder) {
+        CarbonDockOverlayFnTriggerInstaller.tapFactory = { _, _, _, mask, callback, _ in
+            recorder.callCount += 1
+            recorder.lastMask = mask
+            recorder.lastCallback = callback
+            return CFMachPortCreate(kCFAllocatorDefault, { _, _, _, _ in }, nil, nil)
+        }
+    }
+
     private func makeCarbonHoldHarness(
-        entries: [DockAppEntry] = DockOverlayFixtures.manyEntries(36)
+        entries: [DockAppEntry] = DockOverlayFixtures.manyEntries(36),
+        recorder: TapFactoryRecorder = TapFactoryRecorder()
     ) -> (
         controller: DockOverlayController,
         carbon: CarbonDockOverlayFnTriggerInstaller,
         performed: Box<[DockAppEntry]>,
-        presenter: DockOverlayPanelPresenter
+        presenter: DockOverlayPanelPresenter,
+        recorder: TapFactoryRecorder
     ) {
         DockOverlaySettingsTesting.accessibilityTrustedOverride = true
+        installFakeTapFactory(recorder: recorder)
         let center = HotKeyCenter()
         let presenter = DockOverlayPanelPresenter()
         let carbon = CarbonDockOverlayFnTriggerInstaller()
@@ -1022,7 +1042,12 @@ struct DockOverlayControllerTests {
         var settings = DockSettings.default
         settings.overlayEnabled = true
         controller.apply(settings: settings, isPrimaryInstance: true)
-        return (controller, carbon, performed, presenter)
+        return (controller, carbon, performed, presenter, recorder)
+    }
+
+    private func restoreTapFactory() {
+        CarbonDockOverlayFnTriggerInstaller.tapFactory =
+            CGEvent.tapCreate(tap:place:options:eventsOfInterest:callback:userInfo:)
     }
 
     private var fnControlFlags: CGEventFlags {
@@ -1041,12 +1066,13 @@ struct DockOverlayControllerTests {
         )
     }
 
-    @Test(arguments: [0, 1, 9, 10, 19, 20, 28, 29, 35])
+    @Test(arguments: Array(0..<36))
     func chordStillHeldSelectsSlot(slot: Int) async {
         let entries = DockOverlayFixtures.manyEntries(36)
         let h = makeCarbonHoldHarness(entries: entries)
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
@@ -1075,6 +1101,7 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness()
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
@@ -1133,6 +1160,7 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness()
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
@@ -1179,6 +1207,7 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness()
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
@@ -1202,6 +1231,7 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness(entries: DockOverlayFixtures.manyEntries(5))
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
@@ -1223,6 +1253,7 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness()
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
@@ -1241,6 +1272,7 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness()
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         #expect(!h.carbon.sessionKeysActive)
@@ -1267,6 +1299,7 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness()
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
@@ -1282,35 +1315,28 @@ struct DockOverlayControllerTests {
 
     @Test("installHoldMaskIncludesKeyDownUp")
     func installHoldMaskIncludesKeyDownUp() throws {
-        var probed: CGEventMask?
-        var hooked: CGEventMask?
-        CarbonDockOverlayFnTriggerInstaller.tapCreateEventsOfInterestProbeForTesting = { probed = $0 }
-        CarbonDockOverlayFnTriggerInstaller.tapCreateHookForTesting = { mask, callback, userInfo in
-            hooked = mask
-            return CGEvent.tapCreate(
-                tap: .cgSessionEventTap,
-                place: .headInsertEventTap,
-                options: .defaultTap,
-                eventsOfInterest: mask,
-                callback: callback,
-                userInfo: userInfo
-            )
-        }
-        defer {
-            CarbonDockOverlayFnTriggerInstaller.tapCreateEventsOfInterestProbeForTesting = nil
-            CarbonDockOverlayFnTriggerInstaller.tapCreateHookForTesting = nil
-        }
+        let recorder = TapFactoryRecorder()
+        installFakeTapFactory(recorder: recorder)
+        defer { restoreTapFactory() }
         let installer = CarbonDockOverlayFnTriggerInstaller()
-        _ = installer.installHold(modifiers: [.function, .control]) {}
+        let installed = installer.installHold(modifiers: [.function, .control]) {}
         defer { installer.remove() }
-        // Must observe the mask actually passed into tapCreate/hook — a probe
-        // that fires earlier while tapCreate only got flagsChanged must fail.
-        let mask = try #require(hooked)
-        #expect(probed == mask)
+        #expect(installed)
+        #expect(recorder.callCount == 1)
+        let mask = recorder.lastMask
         #expect(mask == installer.lastEventsOfInterestForTesting)
         #expect(mask & CGEventMask(1 << CGEventType.flagsChanged.rawValue) != 0)
         #expect(mask & CGEventMask(1 << CGEventType.keyDown.rawValue) != 0)
         #expect(mask & CGEventMask(1 << CGEventType.keyUp.rawValue) != 0)
+        let expectedBitPattern = unsafeBitCast(
+            dockOverlayFnTriggerTapCallbackRef,
+            to: UInt.self
+        )
+        let actualBitPattern = unsafeBitCast(
+            try #require(recorder.lastCallback),
+            to: UInt.self
+        )
+        #expect(actualBitPattern == expectedBitPattern)
     }
 
     @Test("openSessionMapIncludesAll36KeysIncludingSlot1")
@@ -1319,13 +1345,15 @@ struct DockOverlayControllerTests {
         let h = makeCarbonHoldHarness(entries: entries)
         defer {
             h.controller.shutdown()
+            restoreTapFactory()
             DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
         }
         openOverlayViaHold(h.carbon)
         #expect(h.carbon.sessionKeysActive)
         // Overlay-open subscription must include keyDown/keyUp — calling the
         // callback alone is not enough if the system mask omitted them.
-        let installedMask = h.carbon.lastEventsOfInterestForTesting
+        let installedMask = h.recorder.lastMask
+        #expect(installedMask == h.carbon.lastEventsOfInterestForTesting)
         #expect(installedMask & CGEventMask(1 << CGEventType.keyDown.rawValue) != 0)
         #expect(installedMask & CGEventMask(1 << CGEventType.keyUp.rawValue) != 0)
         let map = try #require(h.carbon.sessionSlotsForTesting)
@@ -1350,6 +1378,18 @@ struct DockOverlayControllerTests {
         }
         #expect(h.performed.value.count == 1)
         #expect(h.performed.value.first?.identity == entries[1].identity)
+    }
+
+    @Test("tapFactoryIsSoleCGEventTapCreateCallSite")
+    func tapFactoryIsSoleCGEventTapCreateCallSite() throws {
+        let source = try SourceText.load(
+            repoRelative: "Chorus/Dock/DockOverlayFnTriggerMonitor.swift"
+        )
+        let active = SourceText.withoutComments(source)
+        let needle = "CGEvent.tapCreate("
+        let count = active.components(separatedBy: needle).count - 1
+        #expect(count == 1)
+        #expect(active.contains("static var tapFactory"))
     }
 
     @Test("formalAppStateProviderSelectsMenuBarOnlyFixture")

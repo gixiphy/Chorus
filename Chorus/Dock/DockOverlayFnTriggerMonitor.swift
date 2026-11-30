@@ -38,18 +38,19 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
     private(set) var isInstalled = false
     private(set) var installCount = 0
     private(set) var removeCount = 0
-    /// Mirror of the mask actually passed to `CGEvent.tapCreate`.
+    /// Mirror of the mask actually passed to `CGEvent.tapCreate` (recorded after success).
     private(set) var lastEventsOfInterestForTesting: CGEventMask = 0
-    /// Observes the exact `eventsOfInterest` argument handed to `CGEvent.tapCreate`.
-    /// Tests must assert this probe — a separately mutated recording is not enough.
-    static var tapCreateEventsOfInterestProbeForTesting: ((CGEventMask) -> Void)?
-    /// Test seam that replaces `CGEvent.tapCreate`. The mask argument here is what
-    /// the system API would receive — probes that fire earlier can still diverge.
-    static var tapCreateHookForTesting: ((
-        _ eventsOfInterest: CGEventMask,
-        _ callback: CGEventTapCallBack,
-        _ userInfo: UnsafeMutableRawPointer?
-    ) -> CFMachPort?)?
+    /// Single factory for creating the event tap. Default is the system API; tests
+    /// replace this so install can succeed without Accessibility TCC.
+    typealias TapFactory = (
+        CGEventTapLocation,
+        CGEventTapPlacement,
+        CGEventTapOptions,
+        CGEventMask,
+        CGEventTapCallBack,
+        UnsafeMutableRawPointer?
+    ) -> CFMachPort?
+    static var tapFactory: TapFactory = CGEvent.tapCreate(tap:place:options:eventsOfInterest:callback:userInfo:)
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var onTrigger: (() -> Void)?
@@ -132,23 +133,18 @@ final class CarbonDockOverlayFnTriggerInstaller: DockOverlayFnTriggerInstalling 
         return true
     }
 
-    /// Single call site for `CGEvent.tapCreate` / the test hook. The probe fires
-    /// with the same `eventsOfInterest` value that reaches the creator.
+    /// Sole call site for the tap factory — there must be no second `CGEvent.tapCreate(`.
     private static func createTap(
         eventsOfInterest: CGEventMask,
         userInfo: UnsafeMutableRawPointer?
     ) -> CFMachPort? {
-        tapCreateEventsOfInterestProbeForTesting?(eventsOfInterest)
-        if let hook = tapCreateHookForTesting {
-            return hook(eventsOfInterest, dockOverlayFnTriggerTapCallback, userInfo)
-        }
-        return CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: eventsOfInterest,
-            callback: dockOverlayFnTriggerTapCallback,
-            userInfo: userInfo
+        tapFactory(
+            .cgSessionEventTap,
+            .headInsertEventTap,
+            .defaultTap,
+            eventsOfInterest,
+            dockOverlayFnTriggerTapCallbackRef,
+            userInfo
         )
     }
 
@@ -392,6 +388,10 @@ func dockOverlayFnTriggerTapCallback(
     _ = proxy
     return swallowed ? nil : Unmanaged.passUnretained(event)
 }
+
+/// Single @convention(c) entry used by `createTap` and by tests that bit-cast
+/// the factory callback — avoids a fresh Swift→C thunk per `as CGEventTapCallBack`.
+let dockOverlayFnTriggerTapCallbackRef: CGEventTapCallBack = dockOverlayFnTriggerTapCallback
 
 extension CarbonDockOverlayFnTriggerInstaller {
     /// Re-enable the tap if the system disabled it without a callback.

@@ -203,6 +203,12 @@ struct SystemMonitorDetailView: View {
                     sparkline(for: module)
                         .frame(width: SystemMonitorPanelDesign.sparklineWidth)
                         .clipped()
+                        .background {
+                            MonitorSparklineFrameAnchor(
+                                identifier: "monitor-sparkline-\(module.rawValue)",
+                                label: "\(label(for: module)) 趨勢"
+                            )
+                        }
                     Spacer(minLength: SystemMonitorPanelDesign.Space.s)
                     MonitorHeadlineTextField(
                         value: headline(for: module),
@@ -994,6 +1000,40 @@ extension SystemMonitorDetailView {
                 .replacingOccurrences(of: "/", with: "-")
         }
     }
+}
+
+/// Non-drawing AX frame anchor for sparkline bounds. Must not paint pixels.
+private struct MonitorSparklineFrameAnchor: NSViewRepresentable {
+    var identifier: String
+    var label: String
+
+    func makeNSView(context: Context) -> MonitorSparklineFrameAnchorView {
+        let view = MonitorSparklineFrameAnchorView()
+        view.setAccessibilityIdentifier(identifier)
+        view.setAccessibilityLabel(label)
+        return view
+    }
+
+    func updateNSView(_ nsView: MonitorSparklineFrameAnchorView, context: Context) {
+        nsView.setAccessibilityIdentifier(identifier)
+        nsView.setAccessibilityLabel(label)
+    }
+}
+
+final class MonitorSparklineFrameAnchorView: NSView {
+    override init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect)
+        wantsLayer = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {}
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 #if DEBUG

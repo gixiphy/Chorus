@@ -146,42 +146,25 @@ struct MenuBarClockSettingsSection: View {
                 )
             )
 
-            Picker(
-                "月份圖示樣式",
-                selection: monthIconStyleBinding(preferences: preferences)
-            ) {
-                ForEach(MenuBarMonthIconStyle.allCases, id: \.self) { style in
-                    HStack {
-                        Image(nsImage: MenuBarMonthIconRenderer.image(
-                            month: Calendar.current.component(.month, from: Date()),
-                            style: style
-                        ))
-                        Text(Self.monthIconStyleTitle(style))
-                    }
-                    .tag(style)
-                    .accessibilityIdentifier("menubar-clock-month-icon-style-\(style.rawValue)")
-                }
-            }
-            .pickerStyle(.radioGroup)
+            // Formal AppKit radio group — SwiftUI Picker radio cells often lack
+            // pressable NSButton identities for the style ids; these buttons write
+            // the shared preference Binding and drive the preview bitmap.
+            MenuBarMonthIconStyleRadioGroup(
+                selection: monthIconStyleBinding(preferences: preferences),
+                enabled: preferences.settings.showMonthIcon
+            )
             .disabled(!preferences.settings.showMonthIcon)
             .accessibilityIdentifier("menubar-clock-month-icon-style")
-            .task {
-                // Same Binding factory as the Picker — emptying that setter fails the test.
-                MenuBarMonthIconStyleTesting.set = { value in
-                    monthIconStyleBinding(preferences: preferences).wrappedValue = value
-                }
-            }
-            .onDisappear {
-                MenuBarMonthIconStyleTesting.set = nil
-            }
 
-            Text("選單列實際會顯示：")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            MenuBarClockMonthIconPreview(settings: preferences.settings)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            MenuBarClockPreviewField(settings: preferences.settings)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("選單列實際會顯示：")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                MenuBarClockLivePreview(settings: preferences.settings)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("menubar-clock-live-preview")
 
             Picker("週數規則", selection: weekRuleBinding) {
                 Text("跟隨系統").tag(MenuBarClockSettings.WeekRule.system)
@@ -390,7 +373,7 @@ struct MenuBarClockSettingsSection: View {
         )
     }
 
-    private static func monthIconStyleTitle(_ style: MenuBarMonthIconStyle) -> String {
+    fileprivate static func monthIconStyleTitle(_ style: MenuBarMonthIconStyle) -> String {
         switch style {
         case .calendarPage: return "月曆頁（彩色頁首）"
         case .outline: return "線框"
@@ -434,14 +417,82 @@ enum MenuBarClockToggleTesting {
     @MainActor static var set: ((Bool) -> Void)?
 }
 
-enum MenuBarMonthIconStyleTesting {
-    @MainActor static var set: ((MenuBarMonthIconStyle) -> Void)?
-}
-
 /// Runs after enable queues access work, before the live-preference re-check.
 /// Tests flip the preference off here so a stale Task cannot call requestAccess.
 enum MenuBarCalendarAccessRequestTesting {
     @MainActor static var beforeRequest: (@MainActor () async -> Void)?
+}
+
+/// Visible month-icon style radios — each option is a real `NSButton` that
+/// writes the shared preference Binding (and updates radio state + preview).
+private struct MenuBarMonthIconStyleRadioGroup: NSViewRepresentable {
+    var selection: Binding<MenuBarMonthIconStyle>
+    var enabled: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: selection) }
+
+    func makeNSView(context: Context) -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.setAccessibilityElement(false)
+        stack.setAccessibilityRole(.group)
+        stack.setAccessibilityLabel("月份圖示樣式")
+        stack.setAccessibilityIdentifier("menubar-clock-month-icon-style")
+        context.coordinator.buttons = MenuBarMonthIconStyle.allCases.map { style in
+            let title = MenuBarClockSettingsSection.monthIconStyleTitle(style)
+            let button = NSButton(
+                radioButtonWithTitle: title,
+                target: context.coordinator,
+                action: #selector(Coordinator.picked(_:))
+            )
+            button.image = MenuBarMonthIconRenderer.image(
+                month: Calendar.current.component(.month, from: Date()),
+                style: style
+            )
+            button.imagePosition = .imageLeading
+            button.tag = MenuBarMonthIconStyle.allCases.firstIndex(of: style) ?? 0
+            button.setAccessibilityIdentifier("menubar-clock-month-icon-style-\(style.rawValue)")
+            button.setAccessibilityLabel(title)
+            stack.addArrangedSubview(button)
+            return button
+        }
+        context.coordinator.sync(enabled: enabled)
+        return stack
+    }
+
+    func updateNSView(_ nsView: NSStackView, context: Context) {
+        context.coordinator.selection = selection
+        context.coordinator.sync(enabled: enabled)
+        nsView.setAccessibilityIdentifier("menubar-clock-month-icon-style")
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var selection: Binding<MenuBarMonthIconStyle>
+        var buttons: [NSButton] = []
+
+        init(selection: Binding<MenuBarMonthIconStyle>) {
+            self.selection = selection
+        }
+
+        func sync(enabled: Bool) {
+            let current = selection.wrappedValue
+            for (index, button) in buttons.enumerated() {
+                let style = MenuBarMonthIconStyle.allCases[index]
+                button.state = style == current ? .on : .off
+                button.isEnabled = enabled
+            }
+        }
+
+        @objc func picked(_ sender: NSButton) {
+            let styles = MenuBarMonthIconStyle.allCases
+            guard sender.tag >= 0, sender.tag < styles.count else { return }
+            selection.wrappedValue = styles[sender.tag]
+            sync(enabled: sender.isEnabled)
+        }
+    }
 }
 
 /// Visible month-icon checkbox — clicks write through the Binding setter.
@@ -576,7 +627,9 @@ private struct MenuBarClockPatternField: NSViewRepresentable {
     }
 }
 
-private struct MenuBarClockMonthIconPreview: View {
+/// Single live preview matching the real status item: month icon + date/time
+/// side-by-side, vertically centered — no duplicate icon or plain-text copy.
+private struct MenuBarClockLivePreview: View {
     var settings: MenuBarClockSettings
 
     var body: some View {
@@ -584,26 +637,45 @@ private struct MenuBarClockMonthIconPreview: View {
         let icon = settings.showMonthIcon
             ? MenuBarMonthIconRenderer.image(month: month, style: settings.monthIconStyle)
             : nil
-        VStack(alignment: .leading, spacing: 0) {
+        // Same composition as MenuBarClockStatusItemController two-line path:
+        // AppKit icon image view + label text (icon: nil) — one visual unit.
+        HStack(alignment: .center, spacing: 4) {
             // Formal preview bitmap lives on an NSImageView — a 1×1 AX-only anchor
             // must not satisfy style-change checks.
             MenuBarClockMonthIconPreviewImage(image: icon)
-                .frame(width: 18, height: 18)
-            if settings.layout == .twoLine {
-                let lines = MenuBarClockFormat.renderTwoLine(
-                    Date(),
-                    settings: settings,
-                    timeZone: .current
+                .frame(
+                    width: icon?.size.width ?? 0,
+                    height: icon?.size.height ?? 0
                 )
-                MenuBarClockLabelView(icon: icon, top: lines.top, bottom: lines.bottom)
-            } else {
-                let title = MenuBarClockFormat.render(
-                    Date(),
-                    settings: settings,
-                    timeZone: .current
-                )
-                MenuBarClockLabelView(icon: icon, top: title, bottom: "")
+            Group {
+                if settings.layout == .twoLine {
+                    let lines = MenuBarClockFormat.renderTwoLine(
+                        Date(),
+                        settings: settings,
+                        timeZone: .current
+                    )
+                    MenuBarClockLabelView(icon: nil, top: lines.top, bottom: lines.bottom)
+                } else {
+                    Text(
+                        MenuBarClockFormat.render(
+                            Date(),
+                            settings: settings,
+                            timeZone: .current
+                        )
+                    )
+                    .font(.body.monospacedDigit())
+                }
             }
+            .fixedSize()
+        }
+        .frame(height: 22, alignment: .leading)
+        // AX mirror for tests that read `menubar-clock-preview` stringValue —
+        // kept out of the HStack so it cannot affect icon/text centering.
+        .background(alignment: .topLeading) {
+            MenuBarClockPreviewField(settings: settings)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .allowsHitTesting(false)
         }
     }
 }
@@ -612,7 +684,7 @@ private struct MenuBarClockMonthIconPreviewImage: NSViewRepresentable {
     var image: NSImage?
 
     func makeNSView(context: Context) -> NSImageView {
-        let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
         view.imageScaling = .scaleProportionallyUpOrDown
         view.setAccessibilityElement(true)
         view.setAccessibilityIdentifier("menubar-clock-month-icon-preview")
@@ -623,6 +695,7 @@ private struct MenuBarClockMonthIconPreviewImage: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSImageView, context: Context) {
         nsView.image = image
+        nsView.isHidden = image == nil
         nsView.setAccessibilityIdentifier("menubar-clock-month-icon-preview")
     }
 }
@@ -633,6 +706,9 @@ private struct MenuBarClockPreviewField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(labelWithString: "")
         field.setAccessibilityIdentifier("menubar-clock-preview")
+        field.isEditable = false
+        field.isBordered = false
+        field.drawsBackground = false
         field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         return field
     }

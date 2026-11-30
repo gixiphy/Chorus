@@ -506,16 +506,19 @@ struct MenuBarCalendarEventsTests {
         let cindyFrame = try #require(frame(cindyID))
         let c1Frame = try #require(frame("menubar-calendar-upcoming-row-c1"))
         let c2Frame = try #require(frame("menubar-calendar-upcoming-row-c2"))
-        // c1 is 11/29 — must stay under the 11/29 header, not the 12/1 header.
-        // Document order is day header then that day's events; all headers first fails.
+        // Formal order: 11/29 header → birthday → c1 → 12/1 header → c2.
+        // All headers first, or parking c1 under 12/1, must fail these axis checks.
         #expect(c1Frame.width > 1 && c1Frame.height > 1)
         #expect(c2Frame.width > 1 && c2Frame.height > 1)
         #expect(abs(cindyFrame.midY - day29.midY) < abs(cindyFrame.midY - day01.midY))
-        #expect(abs(c1Frame.midY - day29.midY) < abs(c1Frame.midY - day01.midY))
         #expect(abs(c2Frame.midY - day01.midY) < abs(c2Frame.midY - day29.midY))
         #expect((day29.midY - cindyFrame.midY) * (cindyFrame.midY - day01.midY) > 0)
         #expect((day29.midY - c1Frame.midY) * (c1Frame.midY - day01.midY) > 0)
-        #expect((day01.midY - c2Frame.midY) * (day01.midY - day29.midY) > 0)
+        // Same-axis succession: 11/29 → birthday → c1 → 12/1 (c1 between birthday and 12/1).
+        #expect((day29.midY - cindyFrame.midY) * (cindyFrame.midY - c1Frame.midY) > 0)
+        #expect((cindyFrame.midY - c1Frame.midY) * (c1Frame.midY - day01.midY) > 0)
+        // c2 is on the far side of 12/1 from 11/29 (product < 0), and nearer 12/1.
+        #expect((day01.midY - c2Frame.midY) * (day01.midY - day29.midY) < 0)
 
         #expect(AccessibilityRenderProbe.containsIdentifier(
             "menubar-calendar-upcoming-row-b-birth-time",

@@ -78,17 +78,22 @@ final class SystemMonitorStore {
         reevaluate()
     }
 
+    /// When true, sampling / snapshot seams no longer append into sparkline history.
+    @ObservationIgnored private(set) var historyFrozenForTesting = false
+
     /// Test seam: replace the live snapshot without waiting for a sampler tick.
     func replaceSnapshotForTesting(_ value: SystemMonitorSnapshot?) {
         snapshot = value
-        if let value {
+        if let value, !historyFrozenForTesting {
             history.append(value)
         }
     }
 
     /// Test seam: replace sparkline history without appending another snapshot sample.
+    /// Freezes further history appends so dense/empty fixtures stay stable under Observation.
     func replaceHistoryForTesting(_ value: SystemMonitorHistory) {
         history = value
+        historyFrozenForTesting = true
     }
 
     /// Test seam: inspect the cadence plan after visibility / preference changes.
@@ -278,7 +283,9 @@ final class SystemMonitorStore {
                             merged.memory = memory
                         }
                         self.snapshot = merged
-                        self.history.append(merged)
+                        if !self.historyFrozenForTesting {
+                            self.history.append(merged)
+                        }
                         for source in due {
                             self.lastRead[source] = t
                         }

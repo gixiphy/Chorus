@@ -368,44 +368,36 @@ struct MenuBarClockStatusItemControllerTests {
             )
         )
 
-        // Formal Picker must keep the shared Binding — a fixed Binding plus
-        // MenuBarMonthIconStyleTesting.set alone must fail radio/preview locks.
-        var styleSetter: ((MenuBarMonthIconStyle) -> Void)?
-        for _ in 0..<80 {
-            styleSetter = MenuBarMonthIconStyleTesting.set
-            if styleSetter != nil { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(styleSetter != nil)
-
-        let styleTitles: [MenuBarMonthIconStyle: String] = [
-            .calendarPage: "月曆頁（彩色頁首）",
-            .outline: "線框",
-            .filledRounded: "實心圓角方塊",
-            .textOnly: "純文字",
-            .filledCircle: "實心圓",
-        ]
+        // Press every style via the formal AppKit radio identifiers (no setter bypass).
+        // Start by leaving .calendarPage and returning so all five are exercised.
+        let pressOrder: [MenuBarMonthIconStyle] =
+            [.outline, .calendarPage] + MenuBarMonthIconStyle.allCases.filter {
+                $0 != .outline && $0 != .calendarPage
+            }
         var images: [MenuBarMonthIconStyle: NSImage] = [:]
         var previewImages: [MenuBarMonthIconStyle: NSImage] = [:]
-        for style in MenuBarMonthIconStyle.allCases {
+        for style in pressOrder {
             let styleID = "menubar-clock-month-icon-style-\(style.rawValue)"
-            let title = try #require(styleTitles[style])
-            if state.menuBarClockPreferences.settings.monthIconStyle != style {
-                let pressed = AccessibilityRenderProbe.pressControl(identifier: styleID, in: host)
-                    || AccessibilityRenderProbe.press(identifier: styleID, in: host)
-                    || AccessibilityRenderProbe.pressControl(labeled: title, in: host)
-                #expect(pressed, "formal Picker option \(style.rawValue)")
-            }
+            #expect(
+                AccessibilityRenderProbe.pressControl(identifier: styleID, in: host),
+                "formal radio \(style.rawValue)"
+            )
             for _ in 0..<80 {
                 if state.menuBarClockPreferences.settings.monthIconStyle == style { break }
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
             try #require(state.menuBarClockPreferences.settings.monthIconStyle == style)
-            // Radio selection must follow the shared Binding.
-            if let button = AccessibilityRenderProbe.visibleButton(forIdentifier: styleID, in: host) {
-                #expect(button.state == .on, "formal radio \(style.rawValue) must be selected")
+            let radio = try #require(
+                AccessibilityRenderProbe.visibleButton(forIdentifier: styleID, in: host)
+            )
+            #expect(radio.state == .on, "formal radio \(style.rawValue) must be selected")
+            for other in MenuBarMonthIconStyle.allCases where other != style {
+                let otherID = "menubar-clock-month-icon-style-\(other.rawValue)"
+                let otherRadio = try #require(
+                    AccessibilityRenderProbe.visibleButton(forIdentifier: otherID, in: host)
+                )
+                #expect(otherRadio.state == .off, "\(other.rawValue) must be off when \(style.rawValue) on")
             }
             controller.preferencesChanged()
             let expected = MenuBarMonthIconRenderer.image(month: 11, style: style)

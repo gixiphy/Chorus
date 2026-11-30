@@ -61,8 +61,10 @@ struct MenuBarView: View {
                 NSApplication.shared.terminate(nil)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(ChorusPanelChrome.secondaryText)
+            .accessibilityIdentifier("menubar-quit")
             .font(.callout)
+            .background { MenuBarQuitInkAnchor() }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }
@@ -545,6 +547,32 @@ private struct CrashNoticeRow: View {
         .padding(8)
         .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
+}
+
+/// Non-drawing frame anchor for formal secondary-text sampling on「結束 Chorus」.
+/// Tests locate this NSView by identifier; it must never paint pixels or intercept hits.
+private struct MenuBarQuitInkAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> MenuBarQuitInkAnchorView {
+        MenuBarQuitInkAnchorView()
+    }
+
+    func updateNSView(_ nsView: MenuBarQuitInkAnchorView, context: Context) {}
+}
+
+final class MenuBarQuitInkAnchorView: NSView {
+    override init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect)
+        wantsLayer = false
+        setAccessibilityElement(false)
+        setAccessibilityIdentifier("menubar-quit-ink")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {}
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 #Preview {

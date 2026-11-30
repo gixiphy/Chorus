@@ -271,12 +271,17 @@ struct SystemMonitorPopoverHeightTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let statusButton = try #require(button)
+        #expect(statusButton.target === statusItem)
+        #expect(statusButton.action != nil)
+        // Real button performClick — performClickForTesting alone can leave
+        // transient NSPopover.isShown false under suite load / after status-bar thrash.
         statusButton.window?.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
-        statusItem.performClickForTesting()
+        statusButton.performClick(nil)
         var shown = false
-        for _ in 0..<3 where !shown {
+        for _ in 0..<4 where !shown {
             statusButton.window?.orderFrontRegardless()
+            NSApp.activate(ignoringOtherApps: true)
             for _ in 0..<40 {
                 if statusItem.popoverIsShownForTesting() {
                     shown = true
@@ -286,7 +291,14 @@ struct SystemMonitorPopoverHeightTests {
                 try? await Task.sleep(for: .milliseconds(15))
             }
             if !shown {
-                statusItem.performClickForTesting()
+                // Recover from detailOpen=true / isShown=false: one click
+                // closes the stuck state, the next opens.
+                statusButton.performClick(nil)
+                await Task.yield()
+                try? await Task.sleep(for: .milliseconds(30))
+                if !statusItem.popoverIsShownForTesting() {
+                    statusButton.performClick(nil)
+                }
             }
         }
         #expect(statusItem.popoverIsShownForTesting())
