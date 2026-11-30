@@ -153,15 +153,28 @@ struct DockActionExecutorTests {
         #expect(pressCount == 1)
     }
 
+    /// Host is LSUIElement (`.accessory`); pick a real `.regular` running app
+    /// for identity only — activate/open stay fakes, never front a user app.
+    private func requireRegularRunningFixture() throws -> NSRunningApplication {
+        let finder = NSWorkspace.shared.runningApplications.first {
+            $0.activationPolicy == .regular
+                && $0.bundleIdentifier == "com.apple.finder"
+                && $0.bundleURL != nil
+        }
+        let anyRegular = NSWorkspace.shared.runningApplications.first {
+            $0.activationPolicy == .regular
+                && $0.bundleIdentifier != nil
+                && $0.bundleURL != nil
+        }
+        return try #require(finder ?? anyRegular)
+    }
+
     /// Old path discarded activate's Bool and always returned `.activated` — that
     /// closed the overlay with no OSD while the target stayed in the background.
     @Test("regularRunningActivateFailureReportsFailed")
     func regularRunningActivateFailureReportsFailed() async throws {
-        let sentinel = NSRunningApplication.current
-        // Only meaningful for .regular; accessory takes the menu-bar reopen path.
-        guard sentinel.activationPolicy == .regular else {
-            return
-        }
+        let sentinel = try requireRegularRunningFixture()
+        #expect(sentinel.activationPolicy == .regular)
         let bundleID = try #require(sentinel.bundleIdentifier)
         let url = try #require(sentinel.bundleURL).standardizedFileURL
         let fixtureIdentity = DockAppIdentity(bundleIdentifier: bundleID, appURL: url)
@@ -201,10 +214,8 @@ struct DockActionExecutorTests {
 
     @Test("regularRunningActivateSuccessReportsActivated")
     func regularRunningActivateSuccessReportsActivated() async throws {
-        let sentinel = NSRunningApplication.current
-        guard sentinel.activationPolicy == .regular else {
-            return
-        }
+        let sentinel = try requireRegularRunningFixture()
+        #expect(sentinel.activationPolicy == .regular)
         let bundleID = try #require(sentinel.bundleIdentifier)
         let url = try #require(sentinel.bundleURL).standardizedFileURL
         let fixtureIdentity = DockAppIdentity(bundleIdentifier: bundleID, appURL: url)
@@ -232,8 +243,8 @@ struct DockActionExecutorTests {
         #expect(reopenCount == 0)
     }
 
-    @Test("coldStartOpenSuccessReturnsLaunchedEvenIfActivateDeclines")
-    func coldStartOpenSuccessReturnsLaunchedEvenIfActivateDeclines() async {
+    @Test("coldStartOpenSuccessReturnsLaunchedWithoutFollowUpActivate")
+    func coldStartOpenSuccessReturnsLaunchedWithoutFollowUpActivate() async {
         let sentinel = NSRunningApplication.current
         var opened: [URL] = []
         var activateCount = 0
@@ -262,6 +273,6 @@ struct DockActionExecutorTests {
         )
         #expect(result == .launched)
         #expect(opened == [target.standardizedFileURL])
-        #expect(activateCount == 1)
+        #expect(activateCount == 0)
     }
 }

@@ -61,12 +61,6 @@ struct DockWorkspaceLaunching {
         runningApplications: { NSWorkspace.shared.runningApplications },
         activate: { app in
             app.unhide()
-            // LSUIElement callers need cooperative handoff on macOS 14+;
-            // bare activate() alone often does not front the target.
-            NSApp.yieldActivation(to: app)
-            if app.activate(from: .current, options: [.activateAllWindows]) {
-                return true
-            }
             return app.activate()
         },
         hasOnScreenWindow: { pid in
@@ -155,10 +149,8 @@ final class DockActionExecutor {
         }
         do {
             // Cold-start openApplication with activates=true succeeds for System
-            // Settings (window observed); do not pretend it throws. Best-effort
-            // activate afterward for LSUIElement handoff without failing launch.
-            let launched = try await launcher.openApplication(identity.appURL)
-            _ = launcher.activate(launched)
+            // Settings (window observed); do not pretend it throws.
+            _ = try await launcher.openApplication(identity.appURL)
             return .launched
         } catch {
             DiagnosticLog.shared.write(
