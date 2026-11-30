@@ -155,10 +155,7 @@ struct DockOverlayView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Esc 關閉・3 秒後自動關閉")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                Text("按住 fn＋control 直接按數字或字母鍵（依鍵盤位置），放開後再按也可以")
+                Text("按對應按鍵開啟 App。按 Esc，或等大約 3 秒，就會關掉。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

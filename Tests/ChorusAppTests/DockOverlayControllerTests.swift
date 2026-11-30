@@ -1413,7 +1413,13 @@ struct DockOverlayControllerTests {
         let activePanel = SourceText.withoutComments(panel)
         let activeSettings = SourceText.withoutComments(settings)
         #expect(!activePanel.contains("放開 fn＋control 後"))
-        #expect(activePanel.contains("按住 fn＋control 直接按"))
-        #expect(activeSettings.contains("不必放開，直接按"))
+        #expect(!activePanel.contains("放開後再按也可以"))
+        #expect(!activeSettings.contains("避免系統聽寫"))
+        #expect(!activeSettings.contains("單按 fn 或單按 control"))
+        #expect(!activeSettings.contains("⌃F2"))
+        #expect(activeSettings.contains("按住 Control 和 fn，叫出 Dock 疊層"))
+        #expect(activeSettings.contains("按對應按鍵開啟 App"))
+        #expect(activeSettings.contains("按 Esc，或等大約 3 秒，就會關掉"))
+        #expect(activePanel.contains("按對應按鍵開啟 App"))
     }
 }
