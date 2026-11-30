@@ -23,7 +23,6 @@ struct DockSettingsView: View {
                         }
                     )
                 )
-                .accessibilityIdentifier("dock-menu-bar-icon-toggle")
                 Text("關閉後選單列不顯示這個圖示；Dock 疊層仍可用快捷鍵叫出。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
