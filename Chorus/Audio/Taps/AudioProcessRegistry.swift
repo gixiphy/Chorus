@@ -38,12 +38,24 @@ final class AudioProcessRegistry {
     /// 查一次就快取——它在每輪對帳（含每一格音量滑桿）都被讀，每次都打
     /// HAL 翻譯是浪費。coreaudiod 重啟會讓 object 失效，所以 `refresh()`
     /// （行程清單一變就會跑）順手清掉快取。
+    ///
+    /// DEBUG `injectFake` 路徑（`isFake == true`）不打真 HAL：回 `nil`。
+    /// TapEngine 已把 `nil` 當「排除清單為空」處理。Release 沒有
+    /// `injectFake`，`isFake` 永遠是 false，這條早退編譯時就不存在。
     var ownProcessObjectID: AudioObjectID? {
+        #if DEBUG
+        if isFake { return nil }
+        #endif
         if let cachedOwnProcessObjectID { return cachedOwnProcessObjectID }
         cachedOwnProcessObjectID = translate(pid: ProcessInfo.processInfo.processIdentifier)
         return cachedOwnProcessObjectID
     }
     @ObservationIgnored private var cachedOwnProcessObjectID: AudioObjectID?
+
+    #if DEBUG
+    /// `translate(pid:)` 被呼叫次數——給 fake 路徑「不打 HAL」的測試用。
+    private(set) var translateCallCount = 0
+    #endif
 
     /// HAL driver 的宿主行程。macOS 把每支第三方 HAL plugin 裝在這個通用
     /// helper 裡，所以**我們自己的虛擬裝置 driver 也是它**。
@@ -229,6 +241,7 @@ final class AudioProcessRegistry {
     func injectFake(_ entries: [Entry]) {
         isFake = true
         rootCache = [:]
+        cachedOwnProcessObjectID = nil
         processes = entries
         // fake 沒有 NSWorkspace 可查：App root 直接取自 entries 自己的身分
         appKinds = entries.reduce(into: [:]) { kinds, entry in
@@ -242,6 +255,9 @@ final class AudioProcessRegistry {
     // MARK: - property 讀取
 
     private func translate(pid: pid_t) -> AudioObjectID? {
+        #if DEBUG
+        translateCallCount += 1
+        #endif
         var address = CoreAudioProperty.address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         var input = pid
         var object = AudioObjectID(kAudioObjectUnknown)
