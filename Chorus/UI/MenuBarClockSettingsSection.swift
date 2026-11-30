@@ -383,6 +383,17 @@ struct MenuBarClockSettingsSection: View {
         }
     }
 
+    /// Compact label under each horizontal style glyph so five options fit the settings width.
+    fileprivate static func monthIconStyleShortTitle(_ style: MenuBarMonthIconStyle) -> String {
+        switch style {
+        case .calendarPage: return "月曆頁"
+        case .outline: return "線框"
+        case .filledRounded: return "圓角方塊"
+        case .textOnly: return "純文字"
+        case .filledCircle: return "實心圓"
+        }
+    }
+
     private enum StyleChoice: Hashable {
         case preset(MenuBarClockSettings.Preset)
         case components
@@ -423,8 +434,9 @@ enum MenuBarCalendarAccessRequestTesting {
     @MainActor static var beforeRequest: (@MainActor () async -> Void)?
 }
 
-/// Visible month-icon style radios — each option is a real `NSButton` that
-/// writes the shared preference Binding (and updates radio state + preview).
+/// Visible month-icon style radios — horizontal icon+label row; each option is a
+/// real `NSButton` that writes the shared preference Binding (and updates radio
+/// state + preview).
 private struct MenuBarMonthIconStyleRadioGroup: NSViewRepresentable {
     var selection: Binding<MenuBarMonthIconStyle>
     var enabled: Bool
@@ -433,28 +445,34 @@ private struct MenuBarMonthIconStyleRadioGroup: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSStackView {
         let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 4
+        stack.orientation = .horizontal
+        stack.alignment = .top
+        stack.distribution = .fillEqually
+        stack.spacing = 6
+        stack.setHuggingPriority(.defaultLow, for: .horizontal)
+        stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         stack.setAccessibilityElement(false)
         stack.setAccessibilityRole(.group)
         stack.setAccessibilityLabel("月份圖示樣式")
         stack.setAccessibilityIdentifier("menubar-clock-month-icon-style")
+        let month = Calendar.current.component(.month, from: Date())
         context.coordinator.buttons = MenuBarMonthIconStyle.allCases.map { style in
-            let title = MenuBarClockSettingsSection.monthIconStyleTitle(style)
+            let fullTitle = MenuBarClockSettingsSection.monthIconStyleTitle(style)
+            let shortTitle = MenuBarClockSettingsSection.monthIconStyleShortTitle(style)
             let button = NSButton(
-                radioButtonWithTitle: title,
+                radioButtonWithTitle: shortTitle,
                 target: context.coordinator,
                 action: #selector(Coordinator.picked(_:))
             )
-            button.image = MenuBarMonthIconRenderer.image(
-                month: Calendar.current.component(.month, from: Date()),
-                style: style
-            )
-            button.imagePosition = .imageLeading
+            button.image = MenuBarMonthIconRenderer.image(month: month, style: style, pointHeight: 22)
+            button.imagePosition = .imageAbove
+            button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            button.alignment = .center
             button.tag = MenuBarMonthIconStyle.allCases.firstIndex(of: style) ?? 0
             button.setAccessibilityIdentifier("menubar-clock-month-icon-style-\(style.rawValue)")
-            button.setAccessibilityLabel(title)
+            button.setAccessibilityLabel(fullTitle)
+            button.toolTip = fullTitle
+            button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             stack.addArrangedSubview(button)
             return button
         }
