@@ -9,10 +9,23 @@ import SwiftUI
 /// SPDX-License-Identifier: MIT — Copyright (c) 2019 Serhiy Mytrovtsiy
 enum NetPairMetrics {
     static let fontSize: CGFloat = 9
+    /// Matches CPU/MEM header weight so ↑/↓ read as labels, not values.
+    static let arrowFontSize: CGFloat = 8
 
     static var valueFont: NSFont {
         NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
     }
+
+    static var arrowFont: NSFont {
+        NSFont.systemFont(ofSize: arrowFontSize, weight: .regular)
+    }
+
+    /// Fixed leading glyph column so rate unit changes do not shift the pair width.
+    static let arrowWidth: CGFloat = {
+        let attrs: [NSAttributedString.Key: Any] = [.font: arrowFont]
+        let widest = ["↓", "↑"].map { ceil(($0 as NSString).size(withAttributes: attrs).width) }.max() ?? 8
+        return max(widest, 8)
+    }()
 
     /// Widest menuBarRate sample → fixed trailing value column.
     static let valueWidth: CGFloat = {
@@ -79,6 +92,7 @@ private struct NetRateValueField: NSViewRepresentable {
             nsView.stringValue = value
         }
         nsView.font = NetPairMetrics.valueFont
+        nsView.textColor = .labelColor
         nsView.setAccessibilityIdentifier(identifier)
         reportIdealWidth(for: value)
     }
@@ -89,6 +103,37 @@ private struct NetRateValueField: NSViewRepresentable {
         var map = SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] ?? [:]
         map[identifier] = width
         SystemMonitorStatusItemTesting.reportedIdealWidthsByToken[reportToken] = map
+    }
+}
+
+/// Formal ↑/↓ label beside each NET rate. SwiftUI `Text` glyphs often fail to
+/// paint inside the status-item hosting view; NSTextField matches CPU/MEM
+/// header styling with semantic secondaryLabelColor.
+private struct NetDirectionField: NSViewRepresentable {
+    var glyph: String
+    var identifier: String
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(labelWithString: glyph)
+        field.font = NetPairMetrics.arrowFont
+        field.textColor = .secondaryLabelColor
+        field.alignment = .center
+        field.lineBreakMode = .byClipping
+        field.isEditable = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.setAccessibilityIdentifier(identifier)
+        field.setAccessibilityLabel(glyph == "↓" ? "下行" : "上行")
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        if nsView.stringValue != glyph {
+            nsView.stringValue = glyph
+        }
+        nsView.font = NetPairMetrics.arrowFont
+        nsView.textColor = .secondaryLabelColor
+        nsView.setAccessibilityIdentifier(identifier)
     }
 }
 
@@ -130,11 +175,10 @@ struct SystemMonitorStatusItemView: View {
 
     private func netRow(arrow: String, value: String, id: String) -> some View {
         HStack(spacing: 2) {
-            Text(arrow)
-                .font(.system(size: NetPairMetrics.fontSize))
-                .foregroundStyle(Color(nsColor: .labelColor))
-            // Formal NSTextField so tests can read drawn stringValue / isHidden /
-            // textColor on the status-item button (SwiftUI Text AX is unreliable there).
+            // Formal NSTextField — SwiftUI Text arrows do not reliably paint in
+            // the status-item hosting view (same reason rates use NSTextField).
+            NetDirectionField(glyph: arrow, identifier: "\(id)-dir")
+                .frame(width: NetPairMetrics.arrowWidth, alignment: .center)
             NetRateValueField(value: value, identifier: id, reportToken: reportToken)
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
                 .chorusRenderProbe("\(id):\(arrow)\(value)")
