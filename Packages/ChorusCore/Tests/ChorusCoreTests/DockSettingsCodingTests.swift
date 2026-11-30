@@ -16,8 +16,8 @@ struct DockSettingsCodingTests {
         let settings = DockSettingsCoding.load(from: defaults)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
-        #expect(settings.menuBarIconEnabled == false)
-        #expect(DockSettings.default.menuBarIconEnabled == false)
+        #expect(settings.menuBarIconEnabled == true)
+        #expect(DockSettings.default.menuBarIconEnabled == true)
     }
 
     @Test("overlayDefaultsWhenKeysMissing")
@@ -27,7 +27,7 @@ struct DockSettingsCodingTests {
         let settings = DockSettingsCoding.load(from: defaults)
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
-        #expect(settings.menuBarIconEnabled == false)
+        #expect(settings.menuBarIconEnabled == true)
     }
 
     @Test("overlayHotKeyRoundTrips")
@@ -37,12 +37,22 @@ struct DockSettingsCodingTests {
         var settings = DockSettings.default
         settings.overlayHotKey = KeyChord(keyCode: 38, modifiers: [.control, .option, .shift]) // J
         settings.overlayEnabled = false
-        settings.menuBarIconEnabled = true
+        settings.menuBarIconEnabled = false
         DockSettingsCoding.save(settings, to: defaults)
         let loaded = DockSettingsCoding.load(from: defaults)
         #expect(loaded.overlayHotKey == settings.overlayHotKey)
         #expect(loaded.overlayEnabled == false)
-        #expect(loaded.menuBarIconEnabled == true)
+        #expect(loaded.menuBarIconEnabled == false)
+    }
+
+    @Test("explicitMenuBarIconOffSurvivesMissingDefaultTrue")
+    func explicitMenuBarIconOffSurvivesMissingDefaultTrue() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(defaults.object(forKey: DockSettingsCoding.menuBarIconEnabledKey) == nil)
+        #expect(DockSettingsCoding.load(from: defaults).menuBarIconEnabled == true)
+        defaults.set(false, forKey: DockSettingsCoding.menuBarIconEnabledKey)
+        #expect(DockSettingsCoding.load(from: defaults).menuBarIconEnabled == false)
     }
 
     /// H3: 🌐D must survive restart — must not fall back to ⌃⌥⇧D.

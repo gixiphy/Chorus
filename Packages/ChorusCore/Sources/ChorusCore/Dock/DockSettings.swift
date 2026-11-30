@@ -6,13 +6,13 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
     /// Hotkey Dock overlay. Default true when key missing (no TCC on carbon path).
     public var overlayEnabled: Bool
     public var overlayHotKey: KeyChord
-    /// Menu-bar Dock icon that opens the same overlay as the hotkey. Default off.
+    /// Menu-bar Dock icon that opens the same overlay as the hotkey. Default on when key missing.
     public var menuBarIconEnabled: Bool
 
     public init(
         overlayEnabled: Bool = true,
         overlayHotKey: KeyChord = DockOverlayHotKeyPolicy.defaultChord,
-        menuBarIconEnabled: Bool = false
+        menuBarIconEnabled: Bool = true
     ) {
         self.overlayEnabled = overlayEnabled
         self.overlayHotKey = overlayHotKey
@@ -39,7 +39,7 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         } else {
             overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
         }
-        menuBarIconEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarIconEnabled) ?? false
+        menuBarIconEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarIconEnabled) ?? true
         // Intentionally ignore legacy Touch Bar keys (try? so wrong types don't fail decode).
         _ = try? container.decodeIfPresent(Bool.self, forKey: .touchBarEnabled)
         _ = try? container.decodeIfPresent(Bool.self, forKey: .includeRunningApps)
@@ -92,7 +92,7 @@ public enum DockSettingsCoding {
 
     public static func load(from defaults: UserDefaults) -> DockSettings {
         let overlayEnabled = defaults.object(forKey: overlayEnabledKey) as? Bool ?? true
-        let menuBarIconEnabled = defaults.object(forKey: menuBarIconEnabledKey) as? Bool ?? false
+        let menuBarIconEnabled = defaults.object(forKey: menuBarIconEnabledKey) as? Bool ?? true
 
         let overlayHotKey: KeyChord
         if let data = defaults.data(forKey: overlayHotKeyKey),

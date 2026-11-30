@@ -7,8 +7,8 @@ import Testing
 @Suite("DockStatusItemController", .serialized)
 @MainActor
 struct DockStatusItemControllerTests {
-    @Test("defaultsOffAndToggleCreatesAndRemovesWithoutTimer")
-    func defaultsOffAndToggleCreatesAndRemovesWithoutTimer() async throws {
+    @Test("defaultsOnAndToggleCreatesAndRemovesWithoutTimer")
+    func defaultsOnAndToggleCreatesAndRemovesWithoutTimer() async throws {
         let source = try SourceText.load(repoRelative: "Chorus/Dock/DockStatusItemController.swift")
         let active = SourceText.withoutComments(source)
         #expect(!active.contains("Task.sleep"))
@@ -21,37 +21,43 @@ struct DockStatusItemControllerTests {
         let controller = DockStatusItemController(hosting: hosting)
         let coordinator = DockCoordinator()
         coordinator.isPrimaryInstance = true
-        #expect(coordinator.settings.menuBarIconEnabled == false)
+        #expect(coordinator.settings.menuBarIconEnabled == true)
 
         controller.attach(coordinator: coordinator)
-        #expect(hosting.created == 0)
-        #expect(controller.statusHandleForTesting == nil)
-
-        var settings = coordinator.settings
-        settings.menuBarIconEnabled = true
-        coordinator.applySettings(settings)
-        controller.preferencesChanged()
         #expect(hosting.created == 1)
         #expect(hosting.handles.count == 1)
 
         controller.performClickForTesting()
         #expect(controller.clickCountForTesting == 1)
 
+        var settings = coordinator.settings
         settings.menuBarIconEnabled = false
         coordinator.applySettings(settings)
         controller.preferencesChanged()
         #expect(hosting.handles.isEmpty)
         #expect(hosting.removed == 1)
+
+        settings.menuBarIconEnabled = true
+        coordinator.applySettings(settings)
+        controller.preferencesChanged()
+        #expect(hosting.handles.count == 1)
+        #expect(hosting.created == 2)
     }
 
-    @Test("settingsToggleDefaultOffInDockSettingsView")
-    func settingsToggleDefaultOffInDockSettingsView() throws {
+    @Test("settingsUsesCheckboxDefaultOnLikeWindowArrangement")
+    func settingsUsesCheckboxDefaultOnLikeWindowArrangement() throws {
         let viewSource = try SourceText.load(repoRelative: "Chorus/UI/DockSettingsView.swift")
         let active = SourceText.withoutComments(viewSource)
+        let compact = SourceText.compact(viewSource)
         #expect(active.contains("在選單列顯示 Dock 圖示"))
         #expect(active.contains("menuBarIconEnabled"))
         #expect(active.contains("dock-menu-bar-icon-toggle"))
-        #expect(DockSettings.default.menuBarIconEnabled == false)
+        #expect(active.contains("checkboxWithTitle"))
+        #expect(compact.contains("NSButton(checkboxWithTitle:"))
+        #expect(!active.contains("Toggle(\"在選單列顯示 Dock 圖示\""))
+        #expect(active.contains("關閉後選單列不顯示這個圖示；Dock 疊層仍可用快捷鍵叫出。"))
+        #expect(!active.contains("預設關閉"))
+        #expect(DockSettings.default.menuBarIconEnabled == true)
     }
 
     @Test("clickOpensSameOverlayPathAsHotkey")
