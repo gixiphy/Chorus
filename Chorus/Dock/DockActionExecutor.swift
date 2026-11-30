@@ -61,6 +61,12 @@ struct DockWorkspaceLaunching {
         runningApplications: { NSWorkspace.shared.runningApplications },
         activate: { app in
             app.unhide()
+            // LSUIElement callers need cooperative handoff on macOS 14+;
+            // bare activate() alone often does not front the target.
+            NSApp.yieldActivation(to: app)
+            if app.activate(from: .current, options: [.activateAllWindows]) {
+                return true
+            }
             return app.activate()
         },
         hasOnScreenWindow: { pid in
@@ -141,13 +147,25 @@ final class DockActionExecutor {
                 }
                 return .activated
             }
-            _ = launcher.activate(running)
-            return .activated
+            // Regular running apps: activate only (no reopen). Honor the Bool —
+            // reporting .activated when the system declined fronts nothing and
+            // skips the OSD (overlay already closed).
+            let activated = launcher.activate(running)
+            return activated ? .activated : .failed
         }
         do {
-            _ = try await launcher.openApplication(identity.appURL)
+            // Cold-start openApplication with activates=true succeeds for System
+            // Settings (window observed); do not pretend it throws. Best-effort
+            // activate afterward for LSUIElement handoff without failing launch.
+            let launched = try await launcher.openApplication(identity.appURL)
+            _ = launcher.activate(launched)
             return .launched
         } catch {
+            DiagnosticLog.shared.write(
+                level: .error,
+                category: "dock-overlay",
+                message: "openApplication failed: \((error as NSError).domain) \((error as NSError).code) \(error.localizedDescription)"
+            )
             return .failed
         }
     }

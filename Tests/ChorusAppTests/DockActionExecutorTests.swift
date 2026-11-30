@@ -152,4 +152,116 @@ struct DockActionExecutorTests {
         _ = await DockActionExecutor(launcher: withoutWindow).perform(entry)
         #expect(pressCount == 1)
     }
+
+    /// Old path discarded activate's Bool and always returned `.activated` — that
+    /// closed the overlay with no OSD while the target stayed in the background.
+    @Test("regularRunningActivateFailureReportsFailed")
+    func regularRunningActivateFailureReportsFailed() async throws {
+        let sentinel = NSRunningApplication.current
+        // Only meaningful for .regular; accessory takes the menu-bar reopen path.
+        guard sentinel.activationPolicy == .regular else {
+            return
+        }
+        let bundleID = try #require(sentinel.bundleIdentifier)
+        let url = try #require(sentinel.bundleURL).standardizedFileURL
+        let fixtureIdentity = DockAppIdentity(bundleIdentifier: bundleID, appURL: url)
+
+        var openCount = 0
+        var reopenCount = 0
+        var activateCount = 0
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { _ in
+                openCount += 1
+                return sentinel
+            },
+            reopenRunning: { _ in
+                reopenCount += 1
+                return sentinel
+            },
+            runningApplications: { [sentinel] },
+            activate: { _ in
+                activateCount += 1
+                return false
+            },
+            hasOnScreenWindow: { _ in true },
+            pressExtrasMenuBar: { _ in false }
+        )
+        let entry = DockAppEntry(
+            identity: fixtureIdentity,
+            displayName: "Regular",
+            isRunning: true,
+            isMenuBarOnly: false
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(entry)
+        #expect(result == .failed)
+        #expect(activateCount == 1)
+        #expect(openCount == 0)
+        #expect(reopenCount == 0)
+    }
+
+    @Test("regularRunningActivateSuccessReportsActivated")
+    func regularRunningActivateSuccessReportsActivated() async throws {
+        let sentinel = NSRunningApplication.current
+        guard sentinel.activationPolicy == .regular else {
+            return
+        }
+        let bundleID = try #require(sentinel.bundleIdentifier)
+        let url = try #require(sentinel.bundleURL).standardizedFileURL
+        let fixtureIdentity = DockAppIdentity(bundleIdentifier: bundleID, appURL: url)
+
+        var reopenCount = 0
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { _ in sentinel },
+            reopenRunning: { _ in
+                reopenCount += 1
+                return sentinel
+            },
+            runningApplications: { [sentinel] },
+            activate: { _ in true },
+            hasOnScreenWindow: { _ in true },
+            pressExtrasMenuBar: { _ in false }
+        )
+        let entry = DockAppEntry(
+            identity: fixtureIdentity,
+            displayName: "Regular",
+            isRunning: true,
+            isMenuBarOnly: false
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(entry)
+        #expect(result == .activated)
+        #expect(reopenCount == 0)
+    }
+
+    @Test("coldStartOpenSuccessReturnsLaunchedEvenIfActivateDeclines")
+    func coldStartOpenSuccessReturnsLaunchedEvenIfActivateDeclines() async {
+        let sentinel = NSRunningApplication.current
+        var opened: [URL] = []
+        var activateCount = 0
+        let target = URL(fileURLWithPath: "/System/Applications/System Settings.app")
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { url in
+                opened.append(url)
+                return sentinel
+            },
+            reopenRunning: { _ in sentinel },
+            runningApplications: { [] },
+            activate: { _ in
+                activateCount += 1
+                return false
+            },
+            hasOnScreenWindow: { _ in false },
+            pressExtrasMenuBar: { _ in false }
+        )
+        let identity = DockAppIdentity(
+            bundleIdentifier: "com.apple.systempreferences",
+            appURL: target
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(
+            identity,
+            availability: .available
+        )
+        #expect(result == .launched)
+        #expect(opened == [target.standardizedFileURL])
+        #expect(activateCount == 1)
+    }
 }
