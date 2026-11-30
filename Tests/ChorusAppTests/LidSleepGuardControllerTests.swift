@@ -160,6 +160,7 @@ struct LidSleepGuardControllerTests {
         var refreshHandler: ((PowerHelperRefreshReason) async -> Void)?
         var beforeSet: ((Bool) async -> Void)?
         var unregisterHandler: (() async -> Void)?
+        var failUnregisterWithStatusUnavailable = false
 
         func refreshAvailability(reason: PowerHelperRefreshReason) async {
             refreshCalls.append(reason)
@@ -169,7 +170,20 @@ struct LidSleepGuardControllerTests {
         }
         func register() async throws {}
         func unregister() async throws {
+            if failUnregisterWithStatusUnavailable {
+                throw PowerHelperClientError.unregisterBlocked("statusUnavailable")
+            }
             await unregisterHandler?()
+            availability = .notRegistered
+        }
+        var unregisterUnreachableCalls = 0
+        func unregisterUnreachable(systemSleepDisabled: Bool?) async throws {
+            unregisterUnreachableCalls += 1
+            guard systemSleepDisabled == false else {
+                throw PowerHelperClientError.unregisterBlocked(
+                    systemSleepDisabled == true ? "foreignSleepDisabled" : "statusUnavailable"
+                )
+            }
             availability = .notRegistered
         }
         func openApprovalSettings() {}
@@ -2041,6 +2055,45 @@ struct LidSleepGuardControllerTests {
         #expect(helper.statusCalls == statusAfterLaunch + 1)
         #expect(helper.setCalls.filter { $0 }.isEmpty)
         #expect(helper.refreshCalls.contains(.retry))
+    }
+
+    @Test("b151 handshake timeout leaves helperAvailability error not connecting", .timeLimit(.minutes(1)))
+    func handshakeTimeoutLeavesErrorAvailability() async throws {
+        let helper = FakeHelper()
+        helper.availability = .connecting
+        helper.statusHandler = { throw PowerHelperClientError.timedOut }
+        let settings = makeSettings()
+        settings.keepAwakeLidGuard = LidSleepSettings(enabled: false)
+        let (controller, _, _, _) = makeController(helper: helper, settings: settings, heartbeat: 3_600)
+        defer { controller.shutdown() }
+        await controller.refreshHelperAvailabilityAsync(reason: .settingsOpened)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while controller.helperAvailability == .connecting, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(controller.helperAvailability == .error("timedOut"))
+        #expect(helper.statusCalls >= 1)
+    }
+
+    @Test("b151 unreachable unregister uses probe false path", .timeLimit(.minutes(1)))
+    func unreachableUnregisterUsesProbe() async throws {
+        let helper = FakeHelper()
+        helper.availability = .error("timedOut")
+        helper.failUnregisterWithStatusUnavailable = true
+        var probed = false
+        let (controller, _, _, _) = makeController(
+            helper: helper,
+            probe: {
+                probed = true
+                return false
+            },
+            heartbeat: 3_600
+        )
+        defer { controller.shutdown() }
+        try await controller.unregisterHelper()
+        #expect(probed)
+        #expect(helper.unregisterUnreachableCalls == 1)
+        #expect(helper.availability == .notRegistered)
     }
 
     @Test("PERF1-R3 connection drop starts one coordinator handshake", .timeLimit(.minutes(1)))

@@ -72,4 +72,23 @@ struct LidSleepSettingsPresentationTests {
         #expect(!LidSleepSettingsPresentation.canRemove(holderCount: 0, callerIsHolder: false, recoveryBlocked: true, sleepDisabled: false))
         #expect(!LidSleepSettingsPresentation.canRemove(holderCount: 0, callerIsHolder: false, recoveryBlocked: false, sleepDisabled: nil))
     }
+
+    @Test func unreachableRemovalOnlyAfterLeavingConnecting() {
+        #expect(!LidSleepSettingsPresentation.canRemoveUnreachable(availability: .connecting))
+        #expect(!LidSleepSettingsPresentation.canRemoveUnreachable(availability: .ready))
+        #expect(!LidSleepSettingsPresentation.canRemoveUnreachable(availability: .notRegistered))
+        #expect(LidSleepSettingsPresentation.canRemoveUnreachable(availability: .error("timedOut")))
+        #expect(LidSleepSettingsPresentation.canRemoveUnreachable(availability: .notFound))
+    }
+
+    @Test func enableWhileRegisteredUnhealthyPrefersRepairNotInstall() {
+        #expect(!LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .notRegistered))
+        #expect(!LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .ready))
+        #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .connecting))
+        #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .error("timedOut")))
+        #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(availability: .notFound))
+        #expect(LidSleepSettingsPresentation.prefersRepairOverInstall(
+            availability: .versionMismatch(helper: "1", app: "2")
+        ))
+    }
 }

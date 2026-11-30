@@ -33,8 +33,11 @@ final class LidSleepGuardController {
     /// True only when reading is confirmed `.noLid` (not transient `.unknown`).
     var isConfirmedNoLid: Bool { lidReading == .noLid }
 
-    /// Actual helper SMAppService/XPC availability (V1-8); not invented from policy phase.
-    var helperAvailability: LidHelperAvailability { helper.availability }
+    /// Effective helper availability for UI (includes handshake failure; never invents ready).
+    var helperAvailability: LidHelperAvailability {
+        if let transientHelperError { return .error(transientHelperError) }
+        return helper.availability
+    }
 
     /// §5.5: menu “闔蓋也不睡” only when all three hold.
     var isActuallyHoldingSleepDisabled: Bool {
@@ -492,9 +495,19 @@ final class LidSleepGuardController {
         let generation = try await beginUserMutation()
         defer { endUserMutation(generation) }
         try Task.checkCancellation()
-        try await helper.unregister()
+        do {
+            try await helper.unregister()
+        } catch let error as PowerHelperClientError {
+            // Unreachable helper: SM-only removal when system SleepDisabled is confirmed false.
+            guard case .unregisterBlocked("statusUnavailable") = error else { throw error }
+            let probe = await sleepDisabledProbe()
+            guard probe == false else { throw error }
+            try await helper.unregisterUnreachable(systemSleepDisabled: probe)
+        }
         guard !shutDown, !Task.isCancelled, setGeneration == generation else { return }
         removingHelper = false
+        helperStatus = nil
+        transientHelperError = nil
         await refreshHelper(reason: .userAction)
         guard !shutDown, !Task.isCancelled else { return }
         scheduleReevaluate()
@@ -759,6 +772,7 @@ final class LidSleepGuardController {
             guard evidenceIsCurrent(coord: coord, set: set) else { return }
             evidenceCoordinatorResult.status = status
             applyHelperStatus(status)
+            transientHelperError = nil
             evidenceCoordinatorResult.revision = helperStatusRevision
             handleForcedOffIfNeeded(status)
             considerExternalInterference(from: status)
@@ -766,6 +780,17 @@ final class LidSleepGuardController {
         } catch {
             guard evidenceIsCurrent(coord: coord, set: set) else { return }
             Self.log.notice("Lid Guard helper handshake failed: \(String(describing: error))")
+            // b151: leave `.connecting` — surface error so settings cannot spin forever.
+            if let clientError = error as? PowerHelperClientError {
+                switch clientError {
+                case .timedOut: transientHelperError = "timedOut"
+                case .notConnected: transientHelperError = "notConnected"
+                case let .remote(code): transientHelperError = code
+                default: transientHelperError = String(describing: clientError)
+                }
+            } else {
+                transientHelperError = String(describing: error)
+            }
             scheduleEvidenceRetry()
         }
     }

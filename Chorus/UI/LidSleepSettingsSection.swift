@@ -26,6 +26,20 @@ enum LidSleepSettingsPresentation {
     static func canRemove(holderCount: Int, callerIsHolder: Bool, recoveryBlocked: Bool, sleepDisabled: Bool?) -> Bool {
         !recoveryBlocked && sleepDisabled != nil && holderCount <= (callerIsHolder ? 1 : 0)
     }
+    /// Unreachable helper (no XPC status): allow remove only for error/notFound — never while still connecting.
+    static func canRemoveUnreachable(availability: LidHelperAvailability) -> Bool {
+        switch availability {
+        case .error, .notFound: return true
+        default: return false
+        }
+    }
+    /// Toggle-ON while SM-registered-but-unhealthy must repair, not ask to install again.
+    static func prefersRepairOverInstall(availability: LidHelperAvailability) -> Bool {
+        switch availability {
+        case .notRegistered, .ready: return false
+        default: return true
+        }
+    }
     @MainActor
     static func performRepair(
         replaceRegisteredHelper: Bool,
@@ -129,7 +143,11 @@ struct LidSleepSettingsSection: View {
                 get: { guardController.settings.enabled },
                 set: { value in
                     switch LidSleepSettingsPresentation.enableDecision(value, confirmedNoLid: guardController.isConfirmedNoLid) {
-                    case .explain: explanation = .enable
+                    case .explain:
+                        // Feature stays off until the sheet confirms — never auto-install.
+                        // Registered-but-broken helpers get repair, not a fresh install prompt.
+                        explanation = LidSleepSettingsPresentation.prefersRepairOverInstall(availability: availability)
+                            ? .repair : .enable
                     case .disable: guardController.settings.enabled = false
                     case .forbid: break
                     }
@@ -174,6 +192,7 @@ struct LidSleepSettingsSection: View {
                         Text("移除前會先解除 Chorus 的持有；其他使用者仍在持有或還原失敗時會停止移除。")
                             .font(.caption)
                         if !removalAvailable {
+                            // Connecting / foreign hold / recovery — button stays disabled until cause clears.
                             Text("輔助程序狀態尚未確認，或另有持有／還原作業；請稍後再移除。")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -231,13 +250,17 @@ struct LidSleepSettingsSection: View {
     }
 
     private var removalAvailable: Bool {
-        guard let status = guardController.helperStatus else { return false }
+        if let status = guardController.helperStatus {
+            return visibleLeftover != .foreign && visibleLeftover != .unknownOwner
+                && LidSleepSettingsPresentation.canRemove(
+                    holderCount: status.holderCount, callerIsHolder: status.callerIsHolder,
+                    recoveryBlocked: status.recoveryBlocked || status.pendingRestore || status.persistRetryNeeded,
+                    sleepDisabled: status.sleepDisabled
+                )
+        }
+        // No XPC status: only after leaving connecting into error/notFound (unreachable path).
         return visibleLeftover != .foreign && visibleLeftover != .unknownOwner
-            && LidSleepSettingsPresentation.canRemove(
-                holderCount: status.holderCount, callerIsHolder: status.callerIsHolder,
-                recoveryBlocked: status.recoveryBlocked || status.pendingRestore || status.persistRetryNeeded,
-                sleepDisabled: status.sleepDisabled
-            )
+            && LidSleepSettingsPresentation.canRemoveUnreachable(availability: availability)
     }
 
     @ViewBuilder

@@ -21,6 +21,11 @@ struct PowerHelperAvailabilityMappingTests {
         #expect(
             PowerHelperAvailabilityMapping.availability(from: enabled, handshake: .ready) == .ready
         )
+        #expect(
+            PowerHelperAvailabilityMapping.availability(
+                from: enabled, handshake: nil, priorFailure: "timedOut"
+            ) == .error("timedOut")
+        )
     }
 
     @Test("handshake versionMismatch overrides enabled")
@@ -167,6 +172,68 @@ struct PowerHelperClientTimeoutTests {
             Issue.record("unexpected \(error)")
         }
         #expect(Date().timeIntervalSince(start) < 2)
+    }
+
+    @Test("b151 status timeout leaves error not connecting")
+    func statusTimeoutLeavesError() async {
+        let proxy = FakePowerHelperProxy()
+        proxy.statusHandler = { _ in }
+        let client = PowerHelperClient(
+            appBuild: "136",
+            callTimeout: 0.15,
+            makeProxy: { proxy },
+            serviceStatus: { .enabled },
+            registerService: {},
+            unregisterService: {},
+            openSettings: {}
+        )
+        await client.refreshAvailability(reason: .launch)
+        #expect(client.availability == .connecting)
+        do {
+            _ = try await client.status()
+            Issue.record("expected timeout")
+        } catch let error as PowerHelperClientError {
+            #expect(error == .timedOut)
+        } catch {
+            Issue.record("unexpected \(error)")
+        }
+        #expect(client.availability == .error("timedOut"))
+        // SM refresh must not wipe the failure back to connecting.
+        await client.refreshAvailability(reason: .settingsOpened)
+        #expect(client.availability == .error("timedOut"))
+    }
+
+    @Test("b151 unreachable unregister only when SleepDisabled false")
+    func unreachableUnregisterRequiresFalseSleepDisabled() async throws {
+        var unregistered = false
+        let proxy = FakePowerHelperProxy()
+        proxy.statusHandler = { _ in }
+        let client = PowerHelperClient(
+            appBuild: "136",
+            callTimeout: 0.15,
+            makeProxy: { proxy },
+            serviceStatus: { unregistered ? .notRegistered : .enabled },
+            registerService: {},
+            unregisterService: { unregistered = true },
+            openSettings: {}
+        )
+        await client.refreshAvailability(reason: .launch)
+        do {
+            try await client.unregisterUnreachable(systemSleepDisabled: nil)
+            Issue.record("nil probe must block")
+        } catch let error as PowerHelperClientError {
+            #expect(error == .unregisterBlocked("statusUnavailable"))
+        }
+        do {
+            try await client.unregisterUnreachable(systemSleepDisabled: true)
+            Issue.record("SleepDisabled true must block")
+        } catch let error as PowerHelperClientError {
+            #expect(error == .unregisterBlocked("foreignSleepDisabled"))
+        }
+        try await client.unregisterUnreachable(systemSleepDisabled: false)
+        #expect(unregistered)
+        await client.refreshAvailability(reason: .userAction)
+        #expect(client.availability == .notRegistered)
     }
 }
 

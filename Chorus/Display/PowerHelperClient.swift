@@ -101,6 +101,8 @@ protocol PowerHelperClienting: AnyObject {
     func refreshAvailability(reason: PowerHelperRefreshReason) async
     func register() async throws
     func unregister() async throws
+    /// SM-only removal when XPC status is unreachable and system SleepDisabled is confirmed false.
+    func unregisterUnreachable(systemSleepDisabled: Bool?) async throws
     func openApprovalSettings()
     func setSleepDisabled(_ on: Bool) async throws -> PowerHelperStatus
     func status() async throws -> PowerHelperStatus
@@ -110,20 +112,29 @@ protocol PowerHelperClienting: AnyObject {
 extension PowerHelperClienting {
     var hasEnabledServiceEvidence: Bool { availability == .ready }
     var currentStatusEvidence: PowerHelperStatus? { nil }
+    func unregisterUnreachable(systemSleepDisabled: Bool?) async throws {
+        throw PowerHelperClientError.unregisterBlocked("statusUnavailable")
+    }
 }
 
 /// Maps service status → `LidHelperAvailability` (pure; V-C06-1 / PERF-1).
 enum PowerHelperAvailabilityMapping {
     static func availability(
         from status: SMAppService.Status,
-        handshake: PowerHelperHandshakeResult? = nil
+        handshake: PowerHelperHandshakeResult? = nil,
+        priorFailure: String? = nil
     ) -> LidHelperAvailability {
-        availability(from: PowerHelperServiceStatusValue(status), handshake: handshake)
+        availability(
+            from: PowerHelperServiceStatusValue(status),
+            handshake: handshake,
+            priorFailure: priorFailure
+        )
     }
 
     static func availability(
         from status: PowerHelperServiceStatusValue,
-        handshake: PowerHelperHandshakeResult? = nil
+        handshake: PowerHelperHandshakeResult? = nil,
+        priorFailure: String? = nil
     ) -> LidHelperAvailability {
         switch status {
         case .notRegistered:
@@ -132,6 +143,10 @@ enum PowerHelperAvailabilityMapping {
             // W1-4: enabled alone is never `.ready` without a fresh handshake.
             if let handshake {
                 return handshake.availability
+            }
+            // b151: a failed handshake must not leave UI on `.connecting` forever.
+            if let priorFailure {
+                return .error(priorFailure)
             }
             return .connecting
         case .requiresApproval:
@@ -292,6 +307,8 @@ final class PowerHelperClient: PowerHelperClienting {
     private var generation: UInt64 = 0
     /// True only after a successful status() handshake on the current connection (W1-5).
     private var handshakeComplete = false
+    /// Last status()/handshake failure while SM stayed enabled (b151 — leave `.connecting`).
+    private var priorHandshakeFailure: String?
     private var recoveryEvidenceComplete = false
     /// At most one automatic repair attempt per client instance (W1-14).
     private var didAttemptProtocolRepair = false
@@ -668,6 +685,7 @@ final class PowerHelperClient: PowerHelperClienting {
         cachedServiceStatus = status
         switch status {
         case .requiresApproval, .notRegistered, .notFound, .unknown:
+            priorHandshakeFailure = nil
             revokeReadinessEvidence(reason: .serviceNotEnabled)
             let mapped = PowerHelperAvailabilityMapping.availability(
                 from: status,
@@ -678,7 +696,8 @@ final class PowerHelperClient: PowerHelperClienting {
             // Enabled cache alone never means ready — derive from current handshake evidence.
             let mapped = PowerHelperAvailabilityMapping.availability(
                 from: status,
-                handshake: handshakeComplete ? .ready : nil
+                handshake: handshakeComplete ? .ready : nil,
+                priorFailure: handshakeComplete ? nil : priorHandshakeFailure
             )
             applyAvailability(mapped)
         }
@@ -715,6 +734,32 @@ final class PowerHelperClient: PowerHelperClienting {
             throw PowerHelperClientError.timedOut
         }
         _ = try await status()
+    }
+
+    /// SM-only unregister when XPC cannot answer and system SleepDisabled is confirmed false.
+    func unregisterUnreachable(systemSleepDisabled: Bool?) async throws {
+        guard systemSleepDisabled == false else {
+            throw PowerHelperClientError.unregisterBlocked(
+                systemSleepDisabled == true ? "foreignSleepDisabled" : "statusUnavailable"
+            )
+        }
+        // Must still look registered to SM — never invent removal of a missing service.
+        guard hasEnabledServiceEvidence
+            || cachedServiceStatus == .enabled
+            || {
+                switch availability {
+                case .connecting, .error, .notFound, .versionMismatch, .ready: return true
+                default: return false
+                }
+            }()
+        else {
+            throw PowerHelperClientError.unregisterBlocked("statusUnavailable")
+        }
+        invalidateConnection(intentional: true)
+        priorHandshakeFailure = nil
+        try unregisterService()
+        invalidateServiceCache(allowFloorBypass: true)
+        await refreshAvailability(reason: .userAction)
     }
 
     /// Verified removal (W1-6 / §14.1 / Fi A1): confirm own release, verified false readback,
@@ -856,19 +901,42 @@ final class PowerHelperClient: PowerHelperClienting {
     }
 
     func status() async throws -> PowerHelperStatus {
+        // Beginning a handshake attempt clears a prior failure so UI can show connecting briefly.
+        priorHandshakeFailure = nil
         let gen = beginGeneration()
-        let proxy = try ensureProxy()
+        let proxy: PowerHelperXPCProxying
+        do {
+            proxy = try ensureProxy()
+        } catch {
+            recordHandshakeFailure(error)
+            throw error
+        }
         // Capture after ensureProxy — a fresh connection must be able to publish ready (PERF1-R1).
         let connectionAtStart = connectionToken
         let readinessAtStart = readinessEpoch
         // C8-1: XPC replies arrive off MainActor; withTimeout hops before resume.
-        let data: Data = try await withTimeout(callTimeout) { continuation in
-            proxy.status { @Sendable statusJSON in
-                continuation(.success(statusJSON))
+        let data: Data
+        do {
+            data = try await withTimeout(callTimeout) { continuation in
+                proxy.status { @Sendable statusJSON in
+                    continuation(.success(statusJSON))
+                }
             }
+        } catch {
+            recordHandshakeFailure(error)
+            throw error
         }
-        guard gen == generation else { throw PowerHelperClientError.timedOut }
-        let status = try decodeStatus(data)
+        guard gen == generation else {
+            recordHandshakeFailure(PowerHelperClientError.timedOut)
+            throw PowerHelperClientError.timedOut
+        }
+        let status: PowerHelperStatus
+        do {
+            status = try decodeStatus(data)
+        } catch {
+            recordHandshakeFailure(error)
+            throw error
+        }
         let handshake = PowerHelperHandshakeResult.evaluate(status: status, appBuild: appBuild)
         if case .versionMismatch = handshake, recoveryEvidenceComplete, !didAttemptProtocolRepair {
             // W1-14 / A1: automatic repair only when safe; never during unsafe evidence.
@@ -903,6 +971,7 @@ final class PowerHelperClient: PowerHelperClienting {
                 statusEvidenceGeneration = gen
                 statusEvidenceEpoch = readinessAtStart
                 handshakeComplete = true
+                priorHandshakeFailure = nil
                 applyAvailability(
                     PowerHelperAvailabilityMapping.availability(
                         from: PowerHelperServiceStatusValue.enabled,
@@ -919,9 +988,29 @@ final class PowerHelperClient: PowerHelperClienting {
             }
         case .versionMismatch, .error:
             handshakeComplete = false
+            priorHandshakeFailure = nil
             applyAvailability(handshake.availability)
         }
         return status
+    }
+
+    private func recordHandshakeFailure(_ error: Error) {
+        guard !handshakeComplete else { return }
+        let message: String
+        if let clientError = error as? PowerHelperClientError {
+            switch clientError {
+            case .timedOut: message = "timedOut"
+            case .notConnected: message = "notConnected"
+            case let .remote(code): message = code
+            default: message = String(describing: clientError)
+            }
+        } else {
+            message = String(describing: error)
+        }
+        priorHandshakeFailure = message
+        if cachedServiceStatus == .enabled || hasEnabledServiceEvidence {
+            applyAvailability(.error(message))
+        }
     }
 
     /// Bounded wait for shutdown (§14.2). Acquire (`true`) requires verified ready handshake (W1-13).
