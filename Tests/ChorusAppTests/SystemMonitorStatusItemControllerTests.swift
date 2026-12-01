@@ -468,6 +468,157 @@ struct SystemMonitorStatusItemControllerTests {
         await sampler.releaseSample()
     }
 
+    @Test(
+        "C-5 network rate digit change does not grow length",
+        arguments: [
+            SystemMonitorStatusDisplayMode.iconAndValue,
+            .valueOnly,
+        ]
+    )
+    func networkRateChangeDoesNotGrowLength(_ mode: SystemMonitorStatusDisplayMode) async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+        let hosting = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-c5-net-\(mode.rawValue)-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        for group in SystemMonitorStatusGroup.allCases {
+            config.setDisplayMode(group == .networkWiFi ? mode : .iconOnly, for: group)
+        }
+        preferences.statusItem = config
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        var snap = SystemMonitorStatusPreviewSample.snapshot
+        snap.network = NetworkRate(downBytesPerSecond: 999, upBytesPerSecond: 0)
+        store.replaceSnapshotForTesting(snap)
+        controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
+            controller.preferencesChanged()
+        }
+
+        let button = try #require(controller.statusItemButtonForTesting())
+        for _ in 0..<80 {
+            if controller.displayedTitleForTesting().contains("999 B/s") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            button.layoutSubtreeIfNeeded()
+        }
+        #expect(controller.displayedTitleForTesting().contains("999 B/s"))
+
+        var stableTicks = 0
+        var lastLengths = -1
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(50))
+            button.layoutSubtreeIfNeeded()
+            let lengths = controller.itemLengthSetCountForTesting
+            if lengths == lastLengths {
+                stableTicks += 1
+                if stableTicks >= 8 { break }
+            } else {
+                stableTicks = 0
+            }
+            lastLengths = lengths
+        }
+        let lengths = controller.itemLengthSetCountForTesting
+
+        snap.network = NetworkRate(downBytesPerSecond: 99_900_000, upBytesPerSecond: 0)
+        store.replaceSnapshotForTesting(snap)
+        for _ in 0..<80 {
+            if controller.displayedTitleForTesting().contains("99.9 MB/s") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            button.layoutSubtreeIfNeeded()
+        }
+        #expect(controller.displayedTitleForTesting().contains("99.9 MB/s"))
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(controller.itemLengthSetCountForTesting == lengths)
+
+        // Mode change is allowed to set length once.
+        config.setDisplayMode(mode == .iconAndValue ? .valueOnly : .iconAndValue, for: .networkWiFi)
+        preferences.statusItem = config
+        controller.preferencesChanged()
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(controller.itemLengthSetCountForTesting >= lengths + 1)
+        await sampler.releaseSample()
+    }
+
+    @Test("C-5 percent digit change does not grow length")
+    func percentDigitChangeDoesNotGrowLength() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+        let hosting = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-c5-pct-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        for group in SystemMonitorStatusGroup.allCases {
+            config.setDisplayMode(group == .cpuGPU ? .iconAndValue : .iconOnly, for: group)
+        }
+        preferences.statusItem = config
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        var snap = SystemMonitorStatusPreviewSample.snapshot
+        snap.cpu = 9
+        store.replaceSnapshotForTesting(snap)
+        controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
+            controller.preferencesChanged()
+        }
+
+        let button = try #require(controller.statusItemButtonForTesting())
+        for _ in 0..<80 {
+            if controller.displayedTitleForTesting().contains("9%") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            button.layoutSubtreeIfNeeded()
+        }
+        #expect(controller.displayedTitleForTesting().contains("9%"))
+
+        var stableTicks = 0
+        var lastLengths = -1
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(50))
+            button.layoutSubtreeIfNeeded()
+            let lengths = controller.itemLengthSetCountForTesting
+            if lengths == lastLengths {
+                stableTicks += 1
+                if stableTicks >= 8 { break }
+            } else {
+                stableTicks = 0
+            }
+            lastLengths = lengths
+        }
+        let lengths = controller.itemLengthSetCountForTesting
+
+        snap.cpu = 12
+        store.replaceSnapshotForTesting(snap)
+        for _ in 0..<80 {
+            if controller.displayedTitleForTesting().contains("12%") { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            button.layoutSubtreeIfNeeded()
+        }
+        #expect(controller.displayedTitleForTesting().contains("12%"))
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(controller.itemLengthSetCountForTesting == lengths)
+        await sampler.releaseSample()
+    }
+
     @Test("C-6 appearance KVO and teardown")
     func appearanceKVOAndTeardown() async throws {
         await StatusBarTestGate.acquire()

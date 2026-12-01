@@ -63,6 +63,36 @@ enum NetPairMetrics {
     }
 }
 
+/// Fixed combined-group value widths (§4.2 / §6.3): each metric uses its widest sample
+/// so digit/unit changes never resize `item.length`.
+enum StatusValueMetrics {
+    static let twoLineFontSize: CGFloat = NetPairMetrics.fontSize
+    static let singleLineFontSize: CGFloat = 11
+
+    static func width(samples: [String], fontSize: CGFloat) -> CGFloat {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        return samples.map { ceil(($0 as NSString).size(withAttributes: attrs).width) }.max() ?? 28
+    }
+
+    static let percentSamples = ["100%", "N/A", "—"]
+    static let diskSamples = [
+        "999.9 TB", "999 GB", "99.9 GB", "9.9 GB", "1000 KB", "999 B", "—",
+    ]
+    static let batterySamples = ["100", "—"]
+    static let thermalSamples = ["正常", "偏高", "過熱", "999°C", "—"]
+
+    static let percentWidth = width(samples: percentSamples, fontSize: twoLineFontSize)
+    static let diskWidth = width(samples: diskSamples, fontSize: twoLineFontSize)
+    static let batteryWidth = width(samples: batterySamples, fontSize: twoLineFontSize)
+    static let thermalWidth = width(samples: thermalSamples, fontSize: twoLineFontSize)
+
+    static let singlePercentWidth = width(samples: percentSamples, fontSize: singleLineFontSize)
+    static let singleDiskWidth = width(samples: diskSamples, fontSize: singleLineFontSize)
+    static let singleBatteryWidth = width(samples: batterySamples, fontSize: singleLineFontSize)
+    static let singleThermalWidth = width(samples: thermalSamples, fontSize: singleLineFontSize)
+}
+
 #if DEBUG
 /// Optional frame sink for formal status-item geometry tests (panel-local coordinates).
 @MainActor
@@ -241,12 +271,14 @@ struct SystemMonitorStatusItemView: View {
                         combinedValueRow(
                             header: column.mode == .valueOnly ? column.header : nil,
                             value: column.value,
+                            valueWidth: combinedFixedValueWidth(group: column.group, primary: true),
                             isNetwork: column.group == .networkWiFi,
                             down: true
                         )
                         combinedValueRow(
                             header: column.mode == .valueOnly ? column.secondaryHeader : nil,
                             value: column.secondaryValue ?? "",
+                            valueWidth: combinedFixedValueWidth(group: column.group, primary: false),
                             isNetwork: column.group == .networkWiFi,
                             down: false
                         )
@@ -264,6 +296,11 @@ struct SystemMonitorStatusItemView: View {
                             Text(column.value)
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                                 .foregroundStyle(tintColor(column.tint))
+                                .frame(
+                                    width: combinedFixedValueWidth(group: column.group, primary: true),
+                                    alignment: .trailing
+                                )
+                                .lineLimit(1)
                             Text("·")
                                 .font(.system(size: 9))
                                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
@@ -275,6 +312,11 @@ struct SystemMonitorStatusItemView: View {
                             Text(column.secondaryValue ?? "")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                                 .foregroundStyle(Color(nsColor: .labelColor))
+                                .frame(
+                                    width: combinedFixedValueWidth(group: column.group, primary: false),
+                                    alignment: .trailing
+                                )
+                                .lineLimit(1)
                         }
                     }
                 }
@@ -284,10 +326,33 @@ struct SystemMonitorStatusItemView: View {
         .accessibilityLabel(accessibilityLabel(for: column))
     }
 
+    private func combinedFixedValueWidth(group: SystemMonitorStatusGroup?, primary: Bool) -> CGFloat {
+        let single = layout == .singleLine
+        switch group {
+        case .networkWiFi:
+            return NetPairMetrics.valueWidth
+        case .cpuGPU:
+            return single ? StatusValueMetrics.singlePercentWidth : StatusValueMetrics.percentWidth
+        case .memoryDisk:
+            if primary {
+                return single ? StatusValueMetrics.singlePercentWidth : StatusValueMetrics.percentWidth
+            }
+            return single ? StatusValueMetrics.singleDiskWidth : StatusValueMetrics.diskWidth
+        case .batteryThermal:
+            if primary {
+                return single ? StatusValueMetrics.singleBatteryWidth : StatusValueMetrics.batteryWidth
+            }
+            return single ? StatusValueMetrics.singleThermalWidth : StatusValueMetrics.thermalWidth
+        case nil:
+            return single ? StatusValueMetrics.singlePercentWidth : StatusValueMetrics.percentWidth
+        }
+    }
+
     @ViewBuilder
     private func combinedValueRow(
         header: String?,
         value: String,
+        valueWidth: CGFloat,
         isNetwork: Bool,
         down: Bool
     ) -> some View {
@@ -312,7 +377,7 @@ struct SystemMonitorStatusItemView: View {
             Text(isNetwork ? value.replacingOccurrences(of: "↓", with: "").replacingOccurrences(of: "↑", with: "") : value)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
                 .foregroundStyle(Color(nsColor: .labelColor))
-                .frame(width: isNetwork ? NetPairMetrics.valueWidth : nil, alignment: .trailing)
+                .frame(width: valueWidth, alignment: .trailing)
                 .lineLimit(1)
         }
         .frame(height: barHeight / 2, alignment: .center)
@@ -325,13 +390,19 @@ struct SystemMonitorStatusItemView: View {
             Image(nsImage: NetPairMetrics.downArrowImage)
                 .renderingMode(.template)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .frame(width: NetPairMetrics.arrowWidth)
             Text(pair.down)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
+                .lineLimit(1)
             Image(nsImage: NetPairMetrics.upArrowImage)
                 .renderingMode(.template)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .frame(width: NetPairMetrics.arrowWidth)
             Text(pair.up)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
+                .lineLimit(1)
         }
     }
 
