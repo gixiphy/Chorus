@@ -1419,7 +1419,25 @@ struct DockOverlayControllerTests {
         #expect(!activeSettings.contains("⌃F2"))
         #expect(activeSettings.contains("按住 Control 和 fn，叫出 Dock 疊層"))
         #expect(activeSettings.contains("按對應按鍵開啟 App"))
-        #expect(activeSettings.contains("按 Esc，或等大約 3 秒，就會關掉"))
+        #expect(activeSettings.contains("overlayDismissSeconds"))
+        #expect(activeSettings.contains("或等大約 \\(settings.dock.overlayDismissSeconds) 秒，就會關掉"))
+        #expect(activePanel.contains("dismissSeconds"))
         #expect(activePanel.contains("按對應按鍵開啟 App"))
+    }
+
+    @Test("timeoutUsesConfiguredDismissSeconds")
+    func timeoutUsesConfiguredDismissSeconds() async {
+        let h = makeHarness()
+        defer { h.controller.shutdown() }
+        var dock = DockSettings.default
+        dock.overlayDismissSeconds = 8
+        h.controller.apply(settings: dock, isPrimaryInstance: true)
+        dispatchFnTrigger(h.fnTrigger)
+        for _ in 0..<50 where !h.clock.hasWaiters {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(h.clock.lastSleepDuration == .seconds(8))
+        #expect(h.presenter.dismissSeconds == 8)
     }
 }

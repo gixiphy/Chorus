@@ -21,23 +21,80 @@ public enum SystemMonitorInterval: Int, Codable, Sendable, Equatable, Hashable {
 }
 
 public struct SystemMonitorConfiguration: Sendable, Equatable {
+    /// Seven primary panel modules (settings > 系統狀態 > 面板模組). Advanced metrics stay separate.
+    public static let defaultPanelModuleOrder: [SystemMonitorMetric] = [
+        .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
+    ]
+
     public var enabledMetrics: Set<SystemMonitorMetric>
     public var interval: SystemMonitorInterval
+    /// Display order for the seven panel modules; advanced metrics are not included.
+    public var panelModuleOrder: [SystemMonitorMetric]
 
     public static let `default` = SystemMonitorConfiguration(
         enabledMetrics: [.cpu, .gpu, .memory, .disk, .network, .battery, .thermal],
         interval: .two
     )
 
-    public init(enabledMetrics: Set<SystemMonitorMetric>, interval: SystemMonitorInterval) {
+    public init(
+        enabledMetrics: Set<SystemMonitorMetric>,
+        interval: SystemMonitorInterval,
+        panelModuleOrder: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
+    ) {
         self.enabledMetrics = enabledMetrics
         self.interval = interval
+        self.panelModuleOrder = Self.sanitizePanelModuleOrder(panelModuleOrder)
+    }
+
+    public static func sanitizePanelModuleOrder(_ order: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
+        let allowed = Set(defaultPanelModuleOrder)
+        var seen = Set<SystemMonitorMetric>()
+        var result: [SystemMonitorMetric] = []
+        for metric in order where allowed.contains(metric) {
+            if seen.insert(metric).inserted {
+                result.append(metric)
+            }
+        }
+        for metric in defaultPanelModuleOrder where !seen.contains(metric) {
+            result.append(metric)
+        }
+        return result
+    }
+
+    public mutating func movePanelModule(fromOffsets: IndexSet, toOffset: Int) {
+        var order = panelModuleOrder
+        let moving = fromOffsets.sorted().map { order[$0] }
+        for index in fromOffsets.sorted(by: >) {
+            order.remove(at: index)
+        }
+        var insertion = toOffset
+        for index in fromOffsets where index < toOffset {
+            insertion -= 1
+        }
+        insertion = max(0, min(insertion, order.count))
+        order.insert(contentsOf: moving, at: insertion)
+        panelModuleOrder = Self.sanitizePanelModuleOrder(order)
+    }
+
+    public mutating func restoreDefaultPanelModuleOrder() {
+        panelModuleOrder = Self.defaultPanelModuleOrder
+    }
+
+    /// Enabled primary panel modules in the configured order (plus trailing extras if enabled).
+    public func orderedPanelModules(
+        includingProcesses: Bool = true
+    ) -> [SystemMonitorMetric] {
+        var result = panelModuleOrder.filter { enabledMetrics.contains($0) }
+        if includingProcesses, enabledMetrics.contains(.processes) {
+            result.append(.processes)
+        }
+        return result
     }
 }
 
 extension SystemMonitorConfiguration: Codable {
     private enum CodingKeys: String, CodingKey {
-        case enabledMetrics, interval
+        case enabledMetrics, interval, panelModuleOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,12 +107,20 @@ extension SystemMonitorConfiguration: Codable {
         } else {
             interval = .two
         }
+        if let rawOrder = try container.decodeIfPresent([String].self, forKey: .panelModuleOrder) {
+            panelModuleOrder = Self.sanitizePanelModuleOrder(
+                rawOrder.compactMap(SystemMonitorMetric.init(rawValue:))
+            )
+        } else {
+            panelModuleOrder = Self.defaultPanelModuleOrder
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(enabledMetrics.map(\.rawValue).sorted(), forKey: .enabledMetrics)
         try container.encode(interval.rawValue, forKey: .interval)
+        try container.encode(panelModuleOrder.map(\.rawValue), forKey: .panelModuleOrder)
     }
 }
 

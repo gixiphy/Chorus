@@ -130,6 +130,25 @@ struct DockOverlaySettingsSection: View {
             }
             .disabled(!settings.dock.overlayEnabled)
 
+            Picker(
+                "疊層自動關閉秒數",
+                selection: Binding(
+                    get: { settings.dock.overlayDismissSeconds },
+                    set: { seconds in
+                        var dock = settings.dock
+                        dock.overlayDismissSeconds = DockSettings.sanitizeDismissSeconds(seconds)
+                        settings.dock = dock
+                        appState.dockCoordinator.applySettings(dock)
+                    }
+                )
+            ) {
+                ForEach(DockSettings.allowedDismissSeconds, id: \.self) { seconds in
+                    Text("\(seconds) 秒").tag(seconds)
+                }
+            }
+            .accessibilityIdentifier("dock-overlay-dismiss-seconds")
+            .disabled(!settings.dock.overlayEnabled)
+
             statusRow
 
             if let validationMessage {
@@ -140,7 +159,7 @@ struct DockOverlaySettingsSection: View {
                     .chorusRenderProbe("dock-overlay-validation:\(validationMessage)")
             }
 
-            Text("按住 Control 和 fn，叫出 Dock 疊層。疊層出現後，按對應按鍵開啟 App。按 Esc，或等大約 3 秒，就會關掉。")
+            Text("按住 Control 和 fn，叫出 Dock 疊層。疊層出現後，按對應按鍵開啟 App。按 Esc，或等大約 \(settings.dock.overlayDismissSeconds) 秒，就會關掉。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -24,16 +24,34 @@ struct SystemMonitorSettingsTab: View {
             }
 
             Section("面板模組") {
-                Text("決定選單與狀態項目面板要顯示哪些模組；點擊模組可展開細節。")
+                Text("決定選單與狀態項目面板要顯示哪些模組；點擊模組可展開細節。拖曳可調整順序，重開後仍保留。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                metricToggle("CPU", .cpu)
-                metricToggle("GPU", .gpu)
-                metricToggle("記憶體", .memory)
-                metricToggle("磁碟可用空間", .disk)
-                metricToggle("網路速率", .network)
-                metricToggle("電池", .battery)
-                metricToggle("熱狀態", .thermal)
+                List {
+                    ForEach(
+                        appState.systemMonitorPreferences.configuration.panelModuleOrder,
+                        id: \.self
+                    ) { metric in
+                        panelModuleOrderRow(metric)
+                    }
+                    .onMove(perform: formalPanelModuleMove)
+                    .background(alignment: .topLeading) {
+                        ChorusListMoveAnchor(
+                            identifier: "panel-module-list-onMove",
+                            action: formalPanelModuleMove
+                        )
+                        .frame(width: 4, height: 4)
+                    }
+                }
+                .frame(height: CGFloat(SystemMonitorConfiguration.defaultPanelModuleOrder.count) * statusItemRowHeight)
+                Button("恢復預設排序") {
+                    var configuration = appState.systemMonitorPreferences.configuration
+                    configuration.restoreDefaultPanelModuleOrder()
+                    appState.systemMonitorPreferences.configuration = configuration
+                    appState.systemMonitor.preferencesChanged()
+                    appState.systemMonitorStatusItem.preferencesChanged()
+                }
+                .accessibilityIdentifier("panel-module-restore-default-order")
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
@@ -326,6 +344,54 @@ struct SystemMonitorSettingsTab: View {
     /// Single reorder entry used by `.onMove(perform:)` and the testing publish site.
     private func formalStatusItemMove(fromOffsets: IndexSet, toOffset: Int) {
         applyStatusItemMove(fromOffsets: fromOffsets, toOffset: toOffset)
+    }
+
+    private func formalPanelModuleMove(fromOffsets: IndexSet, toOffset: Int) {
+        var configuration = appState.systemMonitorPreferences.configuration
+        configuration.movePanelModule(fromOffsets: fromOffsets, toOffset: toOffset)
+        appState.systemMonitorPreferences.configuration = configuration
+        appState.systemMonitor.preferencesChanged()
+        appState.systemMonitorStatusItem.preferencesChanged()
+    }
+
+    private func panelModuleOrderRow(_ metric: SystemMonitorMetric) -> some View {
+        HStack {
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Toggle(
+                panelModuleTitle(metric),
+                isOn: Binding(
+                    get: {
+                        appState.systemMonitorPreferences.configuration.enabledMetrics.contains(metric)
+                    },
+                    set: { enabled in
+                        var configuration = appState.systemMonitorPreferences.configuration
+                        if enabled {
+                            configuration.enabledMetrics.insert(metric)
+                        } else {
+                            configuration.enabledMetrics.remove(metric)
+                        }
+                        appState.systemMonitorPreferences.configuration = configuration
+                        appState.systemMonitor.preferencesChanged()
+                    }
+                )
+            )
+            .accessibilityIdentifier("panel-module-order-\(metric.rawValue)")
+        }
+    }
+
+    private func panelModuleTitle(_ metric: SystemMonitorMetric) -> String {
+        switch metric {
+        case .cpu: return "CPU"
+        case .gpu: return "GPU"
+        case .memory: return "記憶體"
+        case .disk: return "磁碟可用空間"
+        case .network: return "網路速率"
+        case .battery: return "電池"
+        case .thermal: return "熱狀態"
+        default: return metric.rawValue
+        }
     }
 
     private func formalGroupMove(fromOffsets: IndexSet, toOffset: Int) {

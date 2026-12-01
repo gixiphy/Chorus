@@ -53,6 +53,7 @@ final class FakeDockOverlayPresenter: DockOverlayPresenting {
     private(set) var shown: [DockOverlayLayout] = []
     private(set) var hideCount = 0
     private(set) var isVisible = false
+    var dismissSeconds: Int = DockSettings.defaultDismissSeconds
     var onSelect: ((DockAppEntry) -> Void)?
 
     func show(_ layout: DockOverlayLayout) {

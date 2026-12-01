@@ -3,26 +3,42 @@ import Foundation
 public struct DockSettings: Hashable, Codable, Sendable, Equatable {
     public static let keyPrefix = "chorus.dock."
 
+    /// Allowed overlay auto-dismiss durations (seconds). Fi: dropdown 3 / 5 / 8 / 10.
+    public static let allowedDismissSeconds: [Int] = [3, 5, 8, 10]
+    public static let defaultDismissSeconds: Int = 3
+
     /// Hotkey Dock overlay. Default true when key missing (no TCC on carbon path).
     public var overlayEnabled: Bool
     public var overlayHotKey: KeyChord
     /// Menu-bar Dock icon that opens the same overlay as the hotkey. Default on when key missing.
     public var menuBarIconEnabled: Bool
+    /// Seconds before the overlay auto-closes. Default 3; only values in `allowedDismissSeconds`.
+    public var overlayDismissSeconds: Int
 
     public init(
         overlayEnabled: Bool = true,
         overlayHotKey: KeyChord = DockOverlayHotKeyPolicy.defaultChord,
-        menuBarIconEnabled: Bool = true
+        menuBarIconEnabled: Bool = true,
+        overlayDismissSeconds: Int = DockSettings.defaultDismissSeconds
     ) {
         self.overlayEnabled = overlayEnabled
         self.overlayHotKey = overlayHotKey
         self.menuBarIconEnabled = menuBarIconEnabled
+        self.overlayDismissSeconds = Self.sanitizeDismissSeconds(overlayDismissSeconds)
     }
 
     public static let `default` = DockSettings()
 
+    public static func sanitizeDismissSeconds(_ value: Int) -> Int {
+        allowedDismissSeconds.contains(value) ? value : defaultDismissSeconds
+    }
+
+    public var overlayDismissDuration: Duration {
+        .seconds(overlayDismissSeconds)
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case overlayEnabled, overlayHotKey, menuBarIconEnabled
+        case overlayEnabled, overlayHotKey, menuBarIconEnabled, overlayDismissSeconds
         // Legacy keys — ignored on decode (Touch Bar removed in b150).
         case touchBarEnabled, includeRunningApps, hardwareOverride, statusItemEnabled
         // Legacy keys — ignored on decode (media-key capture removed in b148).
@@ -40,6 +56,10 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
             overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
         }
         menuBarIconEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarIconEnabled) ?? true
+        overlayDismissSeconds = Self.sanitizeDismissSeconds(
+            try container.decodeIfPresent(Int.self, forKey: .overlayDismissSeconds)
+                ?? DockSettings.defaultDismissSeconds
+        )
         // Intentionally ignore legacy Touch Bar keys (try? so wrong types don't fail decode).
         _ = try? container.decodeIfPresent(Bool.self, forKey: .touchBarEnabled)
         _ = try? container.decodeIfPresent(Bool.self, forKey: .includeRunningApps)
@@ -56,6 +76,7 @@ public struct DockSettings: Hashable, Codable, Sendable, Equatable {
         try container.encode(overlayEnabled, forKey: .overlayEnabled)
         try container.encode(overlayHotKey, forKey: .overlayHotKey)
         try container.encode(menuBarIconEnabled, forKey: .menuBarIconEnabled)
+        try container.encode(overlayDismissSeconds, forKey: .overlayDismissSeconds)
     }
 }
 
@@ -71,6 +92,7 @@ public enum DockSettingsCoding {
     public static let overlayHotKeyKey = DockSettings.keyPrefix + "overlayHotKey"
     /// Menu-bar Dock overlay icon (b152). Distinct from legacy Touch Bar statusItemEnabled.
     public static let menuBarIconEnabledKey = DockSettings.keyPrefix + "menuBarIconEnabled"
+    public static let overlayDismissSecondsKey = DockSettings.keyPrefix + "overlayDismissSeconds"
     /// Legacy media-key capture (removed in b148).
     public static let overlayCapturesMediaKeysKey = DockSettings.keyPrefix + "overlayCapturesMediaKeys"
     public static let overlayMediaKeysRemovedKey = DockSettings.keyPrefix + "overlayMediaKeysRemoved"
@@ -87,12 +109,15 @@ public enum DockSettingsCoding {
             overlayEnabledKey,
             overlayHotKeyKey,
             menuBarIconEnabledKey,
+            overlayDismissSecondsKey,
         ]
     }
 
     public static func load(from defaults: UserDefaults) -> DockSettings {
         let overlayEnabled = defaults.object(forKey: overlayEnabledKey) as? Bool ?? true
         let menuBarIconEnabled = defaults.object(forKey: menuBarIconEnabledKey) as? Bool ?? true
+        let rawSeconds = defaults.object(forKey: overlayDismissSecondsKey) as? Int
+            ?? DockSettings.defaultDismissSeconds
 
         let overlayHotKey: KeyChord
         if let data = defaults.data(forKey: overlayHotKeyKey),
@@ -106,13 +131,15 @@ public enum DockSettingsCoding {
         return DockSettings(
             overlayEnabled: overlayEnabled,
             overlayHotKey: overlayHotKey,
-            menuBarIconEnabled: menuBarIconEnabled
+            menuBarIconEnabled: menuBarIconEnabled,
+            overlayDismissSeconds: rawSeconds
         )
     }
 
     public static func save(_ settings: DockSettings, to defaults: UserDefaults) {
         defaults.set(settings.overlayEnabled, forKey: overlayEnabledKey)
         defaults.set(settings.menuBarIconEnabled, forKey: menuBarIconEnabledKey)
+        defaults.set(settings.overlayDismissSeconds, forKey: overlayDismissSecondsKey)
         if let data = try? JSONEncoder().encode(settings.overlayHotKey) {
             defaults.set(data, forKey: overlayHotKeyKey)
         }

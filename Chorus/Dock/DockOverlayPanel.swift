@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 protocol DockOverlayPresenting: AnyObject {
     var isVisible: Bool { get }
+    /// Seconds shown in the footer hint and used for auto-dismiss copy.
+    var dismissSeconds: Int { get set }
     func show(_ layout: DockOverlayLayout)
     func hide()
 }
@@ -50,6 +52,7 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
     var onSelect: ((DockAppEntry) -> Void)?
     /// Bundle IDs currently hidden by menu-bar tidy (for overlay badge).
     var hiddenMenuBarBundleIDs: () -> Set<String> = { [] }
+    var dismissSeconds: Int = DockSettings.defaultDismissSeconds
 
     func show(_ layout: DockOverlayLayout) {
         let screen = Self.screenUnderCursor()
@@ -68,7 +71,8 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
         let view = DockOverlayView(
             layout: layout,
             scale: scale,
-            hiddenMenuBarBundleIDs: hiddenIDs
+            hiddenMenuBarBundleIDs: hiddenIDs,
+            dismissSeconds: dismissSeconds
         ) { [weak self] entry in
             self?.onSelect?(entry)
         }
@@ -126,6 +130,7 @@ struct DockOverlayView: View {
     let layout: DockOverlayLayout
     var scale: CGFloat = 1
     var hiddenMenuBarBundleIDs: Set<String> = []
+    var dismissSeconds: Int = DockSettings.defaultDismissSeconds
     var onSelect: (DockAppEntry) -> Void
 
     private let iconSize: CGFloat = 64
@@ -163,7 +168,7 @@ struct DockOverlayView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("按對應按鍵開啟 App。按 Esc，或等大約 3 秒，就會關掉。")
+                Text("按對應按鍵開啟 App。按 Esc，或等大約 \(dismissSeconds) 秒，就會關掉。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

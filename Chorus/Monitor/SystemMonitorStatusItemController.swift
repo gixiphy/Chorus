@@ -555,6 +555,7 @@ struct SystemMonitorPopoverRoot: View {
             enabled: true,
             sectionExpanded: true,
             metrics: preferences.configuration.enabledMetrics,
+            panelModuleOrder: preferences.configuration.panelModuleOrder,
             snapshot: store.snapshot,
             history: store.history,
             panelExpanded: Binding(

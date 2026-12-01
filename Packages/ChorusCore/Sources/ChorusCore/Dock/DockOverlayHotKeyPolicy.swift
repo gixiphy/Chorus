@@ -11,7 +11,8 @@ public enum DockOverlayChordValidation: Equatable, Sendable {
 }
 
 public enum DockOverlayHotKeyPolicy {
-    public static let timeout: Duration = .seconds(3)
+    /// Default auto-dismiss; prefer `DockSettings.overlayDismissDuration` at runtime.
+    public static let timeout: Duration = .seconds(DockSettings.defaultDismissSeconds)
 
     /// Hold 🌐 fn + ⌃ control together (no third main key). Fi 2026-11-25.
     /// Replaces b145 default 🌐D.

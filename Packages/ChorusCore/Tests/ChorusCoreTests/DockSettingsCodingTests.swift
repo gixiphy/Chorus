@@ -17,7 +17,22 @@ struct DockSettingsCodingTests {
         #expect(settings.overlayEnabled == true)
         #expect(settings.overlayHotKey == DockOverlayHotKeyPolicy.defaultChord)
         #expect(settings.menuBarIconEnabled == true)
+        #expect(settings.overlayDismissSeconds == 3)
         #expect(DockSettings.default.menuBarIconEnabled == true)
+        #expect(DockSettings.default.overlayDismissSeconds == 3)
+    }
+
+    @Test("overlayDismissSecondsRoundTripsAndSanitizes")
+    func overlayDismissSecondsRoundTripsAndSanitizes() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var settings = DockSettings.default
+        settings.overlayDismissSeconds = 8
+        DockSettingsCoding.save(settings, to: defaults)
+        let loaded = DockSettingsCoding.load(from: defaults)
+        #expect(loaded.overlayDismissSeconds == 8)
+        #expect(DockSettings.sanitizeDismissSeconds(7) == 3)
+        #expect(DockSettings.allowedDismissSeconds == [3, 5, 8, 10])
     }
 
     @Test("overlayDefaultsWhenKeysMissing")
@@ -197,6 +212,7 @@ struct DockSettingsCodingTests {
             DockSettingsCoding.overlayEnabledKey,
             DockSettingsCoding.overlayHotKeyKey,
             DockSettingsCoding.menuBarIconEnabledKey,
+            DockSettingsCoding.overlayDismissSecondsKey,
         ])
         #expect(DockSettingsCoding.menuBarIconEnabledKey != DockSettingsCoding.statusItemEnabledKey)
     }

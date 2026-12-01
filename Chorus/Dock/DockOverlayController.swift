@@ -141,6 +141,7 @@ final class DockOverlayController {
     func apply(settings: DockSettings, isPrimaryInstance: Bool) {
         self.settings = settings
         self.isPrimaryInstance = isPrimaryInstance
+        presenter.dismissSeconds = settings.overlayDismissSeconds
         guard isPrimaryInstance else {
             close(reason: .disabled)
             unregisterTrigger()
@@ -262,7 +263,7 @@ final class DockOverlayController {
         timeoutTask?.cancel()
         timeoutTask = Task { [weak self] in
             guard let self else { return }
-            do { try await clock.sleep(for: DockOverlayHotKeyPolicy.timeout) } catch { return }
+            do { try await clock.sleep(for: self.settings.overlayDismissDuration) } catch { return }
             guard !Task.isCancelled else { return }
             guard case .open(_, _, let openToken) = self.state, openToken == token else { return }
             self.close(reason: .timeout)

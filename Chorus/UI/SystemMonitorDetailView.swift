@@ -7,6 +7,8 @@ struct SystemMonitorDetailView: View {
     var enabled: Bool
     var sectionExpanded: Bool
     var metrics: Set<SystemMonitorMetric>
+    /// Primary panel module order from settings; defaults to CPU…熱狀態.
+    var panelModuleOrder: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
     var snapshot: SystemMonitorSnapshot?
     var history: SystemMonitorHistory = SystemMonitorHistory()
     var panelExpanded: Binding<Set<SystemMonitorMetric>>?
@@ -34,7 +36,11 @@ struct SystemMonitorDetailView: View {
     }
 
     private var modules: [SystemMonitorMetric] {
-        var result = Self.panelModules(metrics: metrics, smcEnabled: smcEnabled)
+        var result = Self.panelModules(
+            metrics: metrics,
+            smcEnabled: smcEnabled,
+            order: panelModuleOrder
+        )
         if shouldHideBatteryModule {
             result.removeAll { $0 == .battery }
         }
@@ -55,13 +61,14 @@ struct SystemMonitorDetailView: View {
     /// Visible primary panel rows for the given settings (test seam for M2–M8 / M9–M13).
     static func panelModules(
         metrics: Set<SystemMonitorMetric>,
-        smcEnabled: Bool
+        smcEnabled: Bool,
+        order: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
     ) -> [SystemMonitorMetric] {
-        // Advanced metrics fold into primary rows (b144).
-        let order: [SystemMonitorMetric] = [
-            .cpu, .memory, .gpu, .network, .disk, .battery, .thermal, .processes,
-        ]
-        var result = order.filter { metrics.contains($0) }
+        let sanitized = SystemMonitorConfiguration.sanitizePanelModuleOrder(order)
+        var result = sanitized.filter { metrics.contains($0) }
+        if metrics.contains(.processes) {
+            result.append(.processes)
+        }
         // Temperature row uses thermal metric; SMC still optional below.
         if smcEnabled, !result.contains(.thermal) {
             result.append(.thermal)
