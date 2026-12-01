@@ -22,6 +22,7 @@ enum SystemMonitorStatusGlyphRenderer {
         var outerShape: SystemMonitorStatusRingShape?
         var outerCharging: Bool
         var outerOnAC: Bool
+        var outerCenterFilled: Bool?
         var innerLevel: Int?
         var innerTint: SystemMonitorStatusItemTint
         var innerShape: SystemMonitorStatusRingShape?
@@ -45,6 +46,7 @@ enum SystemMonitorStatusGlyphRenderer {
             self.outerShape = rings.outer.shape
             self.outerCharging = rings.outer.isCharging
             self.outerOnAC = rings.outer.isOnAC
+            self.outerCenterFilled = rings.outer.centerFilled
             self.innerLevel = rings.inner.level
             self.innerTint = rings.inner.tint
             self.innerShape = rings.inner.shape
@@ -82,6 +84,7 @@ enum SystemMonitorStatusGlyphRenderer {
             self.outerShape = nil
             self.outerCharging = gauge.isCharging
             self.outerOnAC = gauge.isOnAC
+            self.outerCenterFilled = nil
             self.innerLevel = nil
             self.innerTint = .primary
             self.innerShape = nil
@@ -313,10 +316,13 @@ enum SystemMonitorStatusGlyphRenderer {
         case .memoryDisk:
             return ("memorychip", nil)
         case .networkWiFi:
-            // outer.secondaryLevel carries Wi-Fi 0…4 for the variable glyph.
-            let wifi = key.outerSecondary
-            let variable = wifi.map { Double($0) / 4.0 }
-            return ("wifi", variable)
+            // Ethernet: outer.centerFilled. Else Wi-Fi 0…4 on outer.secondaryLevel
+            // (nil → wifi.slash). Display is 3 visible bars, not level/4.0.
+            let icon = SystemMonitorNetworkCenterIcon.resolve(
+                wifiLevel: key.outerSecondary,
+                isEthernet: key.outerCenterFilled == true
+            )
+            return (icon.symbolName, icon.variableValue)
         case .batteryThermal:
             return (
                 batterySymbolName(

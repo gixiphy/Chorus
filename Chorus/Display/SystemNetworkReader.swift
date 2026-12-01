@@ -39,6 +39,20 @@ struct SystemNetworkReader: Sendable {
         return name
     }
 
+    /// Whether the BSD interface is Ethernet (default-route wired).
+    /// Personal hotspot is out of scope — never treated as Ethernet here.
+    static func isEthernetInterface(_ bsdName: String) -> Bool {
+        guard let copy = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] else { return false }
+        let ethernet = kSCNetworkInterfaceTypeEthernet as String
+        for iface in copy {
+            guard let bsd = SCNetworkInterfaceGetBSDName(iface) as String?, bsd == bsdName else {
+                continue
+            }
+            return (SCNetworkInterfaceGetInterfaceType(iface) as String?) == ethernet
+        }
+        return false
+    }
+
     // MARK: - Classification (testable)
 
     static func isExcludedVirtualName(_ name: String) -> Bool {

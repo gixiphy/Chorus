@@ -224,6 +224,65 @@ struct SystemMonitorStatusStyleTests {
         #expect(SystemMonitorWiFiLevel.from(rssi: 0) == nil)
     }
 
+    @Test("network center icon: 1/2/3 bars, wifi.slash, ethernet network")
+    func networkCenterIconMapping() {
+        #expect(SystemMonitorNetworkCenterIcon.wifiVariableValue(for: 0) == 0.25)
+        #expect(SystemMonitorNetworkCenterIcon.wifiVariableValue(for: 1) == 0.25)
+        #expect(SystemMonitorNetworkCenterIcon.wifiVariableValue(for: 2) == 0.50)
+        #expect(SystemMonitorNetworkCenterIcon.wifiVariableValue(for: 3) == 1.0)
+        #expect(SystemMonitorNetworkCenterIcon.wifiVariableValue(for: 4) == 1.0)
+
+        #expect(
+            SystemMonitorNetworkCenterIcon.resolve(wifiLevel: 0, isEthernet: false)
+                == .wifi(variable: 0.25)
+        )
+        #expect(
+            SystemMonitorNetworkCenterIcon.resolve(wifiLevel: 2, isEthernet: false)
+                == .wifi(variable: 0.50)
+        )
+        #expect(
+            SystemMonitorNetworkCenterIcon.resolve(wifiLevel: 4, isEthernet: false)
+                == .wifi(variable: 1.0)
+        )
+        let slash = SystemMonitorNetworkCenterIcon.resolve(wifiLevel: nil, isEthernet: false)
+        #expect(slash == .wifiSlash)
+        #expect(slash.symbolName == "wifi.slash")
+        let wired = SystemMonitorNetworkCenterIcon.resolve(wifiLevel: 4, isEthernet: true)
+        #expect(wired == .ethernet)
+        #expect(wired.symbolName == "network")
+        #expect(wired.symbolName != "cable.connector")
+        #expect(wired.symbolName != "personalhotspot")
+    }
+
+    @Test("networkWiFi column marks Ethernet via outer.centerFilled")
+    func networkWiFiColumnEthernetCenter() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.networkWiFi]
+        config.setDisplayMode(.iconAndValue, for: .networkWiFi)
+        let wifiSnap = SystemMonitorSnapshot(
+            network: NetworkRate(downBytesPerSecond: 1_200_000, upBytesPerSecond: 80_000),
+            wifi: WiFiSignal(rssi: -60, noise: nil, channel: nil, band: nil, txRateMbps: nil),
+            primaryInterface: "en0",
+            primaryInterfaceIsEthernet: false
+        )
+        let ethSnap = SystemMonitorSnapshot(
+            network: NetworkRate(downBytesPerSecond: 1_200_000, upBytesPerSecond: 80_000),
+            wifi: WiFiSignal(rssi: -60, noise: nil, channel: nil, band: nil, txRateMbps: nil),
+            primaryInterface: "en5",
+            primaryInterfaceIsEthernet: true
+        )
+        let wifiCol = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: wifiSnap, configuration: config
+        ).first
+        let ethCol = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: ethSnap, configuration: config
+        ).first
+        #expect(wifiCol?.rings?.outer.centerFilled == nil)
+        #expect(wifiCol?.rings?.outer.secondaryLevel == 3)
+        #expect(ethCol?.rings?.outer.centerFilled == true)
+        #expect(ethCol?.rings?.outer.secondaryLevel == nil)
+    }
+
     @Test("TH-1 status color thresholds")
     func th1Thresholds() {
         #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 69) == .primary)

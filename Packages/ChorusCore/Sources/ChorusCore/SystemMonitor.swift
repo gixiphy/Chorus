@@ -295,6 +295,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled
     public var gpuDetail: SystemMonitorField<SystemMonitorGPUDetail> = .notSampled
     public var primaryInterface: SystemMonitorField<String> = .notSampled
+    public var primaryInterfaceIsEthernet: SystemMonitorField<Bool> = .notSampled
     public var states: [SystemMonitorMetric: SystemMonitorReadState] = [:]
 
     public init(
@@ -313,6 +314,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled,
         gpuDetail: SystemMonitorField<SystemMonitorGPUDetail> = .notSampled,
         primaryInterface: SystemMonitorField<String> = .notSampled,
+        primaryInterfaceIsEthernet: SystemMonitorField<Bool> = .notSampled,
         states: [SystemMonitorMetric: SystemMonitorReadState] = [:]
     ) {
         self.cpu = cpu
@@ -330,6 +332,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.taskCounts = taskCounts
         self.gpuDetail = gpuDetail
         self.primaryInterface = primaryInterface
+        self.primaryInterfaceIsEthernet = primaryInterfaceIsEthernet
         self.states = states
     }
 }
@@ -351,6 +354,8 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var taskCounts: SystemTaskCounts?
     public var gpuDetail: SystemMonitorGPUDetail?
     public var primaryInterface: String?
+    /// True when the default-route BSD interface is Ethernet (not Wi-Fi / hotspot).
+    public var primaryInterfaceIsEthernet: Bool?
     public var states: [SystemMonitorMetric: SystemMonitorReadState]
 
     public static let empty = SystemMonitorSnapshot()
@@ -372,6 +377,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         taskCounts: SystemTaskCounts? = nil,
         gpuDetail: SystemMonitorGPUDetail? = nil,
         primaryInterface: String? = nil,
+        primaryInterfaceIsEthernet: Bool? = nil,
         states: [SystemMonitorMetric: SystemMonitorReadState] = [:]
     ) {
         self.cpu = cpu
@@ -390,6 +396,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.taskCounts = taskCounts
         self.gpuDetail = gpuDetail
         self.primaryInterface = primaryInterface
+        self.primaryInterfaceIsEthernet = primaryInterfaceIsEthernet
         self.states = states
     }
 
@@ -409,6 +416,9 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.taskCounts { next.taskCounts = value }
         if case .sampled(let value) = partial.gpuDetail { next.gpuDetail = value }
         if case .sampled(let value) = partial.primaryInterface { next.primaryInterface = value }
+        if case .sampled(let value) = partial.primaryInterfaceIsEthernet {
+            next.primaryInterfaceIsEthernet = value
+        }
         if case .sampled(let status) = partial.smc {
             switch status {
             case .reading(let reading):
@@ -485,6 +495,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             taskCounts: keepTasks ? taskCounts : nil,
             gpuDetail: metrics.contains(.gpu) ? gpuDetail : nil,
             primaryInterface: metrics.contains(.network) ? primaryInterface : nil,
+            primaryInterfaceIsEthernet: metrics.contains(.network) ? primaryInterfaceIsEthernet : nil,
             states: keptStates
         )
     }

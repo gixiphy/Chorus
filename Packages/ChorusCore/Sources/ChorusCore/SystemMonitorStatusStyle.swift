@@ -262,6 +262,49 @@ public enum SystemMonitorWiFiLevel {
     }
 }
 
+/// Combined network-group center icon (Status Trio middle symbol).
+public enum SystemMonitorNetworkCenterIcon: Equatable, Sendable {
+    case wifi(variable: Double)
+    case wifiSlash
+    case ethernet
+
+    public static let ethernetSymbolName = "network"
+    public static let disconnectedSymbolName = "wifi.slash"
+    public static let wifiSymbolName = "wifi"
+
+    /// Map Wi-Fi 0…4 onto three visible SF Symbol bars. Avoid 0.34 / 0.67 —
+    /// this SDK draws both as the same mid tier.
+    public static func wifiVariableValue(for level: Int) -> Double {
+        switch level {
+        case ...1: return 0.25
+        case 2: return 0.50
+        default: return 1.0
+        }
+    }
+
+    /// Ethernet wins over Wi-Fi. Unconnected (nil level) uses `wifi.slash`.
+    public static func resolve(wifiLevel: Int?, isEthernet: Bool) -> SystemMonitorNetworkCenterIcon {
+        if isEthernet { return .ethernet }
+        guard let wifiLevel else { return .wifiSlash }
+        return .wifi(variable: wifiVariableValue(for: wifiLevel))
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .wifi: return Self.wifiSymbolName
+        case .wifiSlash: return Self.disconnectedSymbolName
+        case .ethernet: return Self.ethernetSymbolName
+        }
+    }
+
+    public var variableValue: Double? {
+        switch self {
+        case .wifi(let variable): return variable
+        case .wifiSlash, .ethernet: return nil
+        }
+    }
+}
+
 // MARK: - Status color thresholds (§3.1)
 
 public enum SystemMonitorStatusThresholds {

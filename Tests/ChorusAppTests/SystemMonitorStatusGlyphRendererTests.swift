@@ -38,6 +38,53 @@ struct SystemMonitorStatusGlyphRendererTests {
         }
     }
 
+    @Test("network center icons: 1/2/3 bars, wifi.slash, ethernet network")
+    func networkCenterIconsDifferByState() async {
+        await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            @MainActor
+            func image(wifiLevel: Int?, ethernet: Bool) -> NSImage {
+                SystemMonitorStatusGlyphRenderer.image(for: .init(
+                    group: .networkWiFi,
+                    rings: SystemMonitorStatusRings(
+                        outer: SystemMonitorStatusRingValue(
+                            shape: .continuous,
+                            level: 4,
+                            secondaryLevel: wifiLevel,
+                            tint: .primary,
+                            centerFilled: ethernet ? true : nil
+                        ),
+                        inner: SystemMonitorStatusRingValue(
+                            shape: .continuous, level: 2, tint: .primary
+                        )
+                    ),
+                    ring: .default,
+                    appearance: .light,
+                    scale: 2
+                ))
+            }
+            let bar1 = image(wifiLevel: 1, ethernet: false)
+            let bar2 = image(wifiLevel: 2, ethernet: false)
+            let bar3 = image(wifiLevel: 4, ethernet: false)
+            let slash = image(wifiLevel: nil, ethernet: false)
+            let wired = image(wifiLevel: nil, ethernet: true)
+            #expect(bar1.tiffRepresentation != bar2.tiffRepresentation)
+            #expect(bar2.tiffRepresentation != bar3.tiffRepresentation)
+            #expect(bar1.tiffRepresentation != bar3.tiffRepresentation)
+            #expect(slash.tiffRepresentation != bar1.tiffRepresentation)
+            #expect(wired.tiffRepresentation != bar3.tiffRepresentation)
+            #expect(wired.tiffRepresentation != slash.tiffRepresentation)
+            #expect(
+                SystemMonitorNetworkCenterIcon.resolve(wifiLevel: nil, isEthernet: true).symbolName
+                    == "network"
+            )
+            #expect(
+                SystemMonitorNetworkCenterIcon.resolve(wifiLevel: nil, isEthernet: false).symbolName
+                    == "wifi.slash"
+            )
+        }
+    }
+
     @Test("G-4 network Status Trio arcs differ main/bottom")
     func networkTrioArcsDiffer() async {
         await withExclusiveGlyphAccess {

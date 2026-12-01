@@ -208,6 +208,8 @@ struct SystemMonitorReaderTests {
             NetworkInterfaceCounters(index: 10, name: "en10", received: 100, sent: 50),
             NetworkInterfaceCounters(index: 99, name: "utun0", received: 1, sent: 1),
         ]
+        // Ethernet classifier is type-based; unknown BSD names are not Ethernet.
+        #expect(!SystemNetworkReader.isEthernetInterface("__chorus_missing_iface__"))
         let selected = SystemNetworkReader.selectInterfaces(rows: rows, allowlist: [])
         #expect(selected.map(\.name) == ["en10"])
     }

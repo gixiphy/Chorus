@@ -198,7 +198,10 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                     partial.states[.network] = .unavailable(reason)
                 case .value(let value):
                     partial.network = .sampled(value)
-                    partial.primaryInterface = .sampled(SystemNetworkReader.primaryInterfaceName())
+                    let primary = SystemNetworkReader.primaryInterfaceName()
+                    partial.primaryInterface = .sampled(primary)
+                    let isEthernet = primary.map(SystemNetworkReader.isEthernetInterface) ?? false
+                    partial.primaryInterfaceIsEthernet = .sampled(isEthernet)
                 }
             }
             if request.metrics.contains(.memory) {
