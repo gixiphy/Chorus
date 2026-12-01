@@ -446,12 +446,14 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 button.bounds.height > 0 ? button.bounds.height : NSStatusBar.system.thickness,
                 NSStatusBar.system.thickness
             )
+            let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             let root = SystemMonitorStatusItemView(
                 columns: render.columns,
                 layout: render.layout,
                 ring: render.ring,
                 appearance: render.appearance,
                 barHeight: barHeight,
+                backingScale: scale <= 1.5 ? 1 : 2,
                 reportToken: statusItemReportToken
             )
             let hosting: NSHostingView<SystemMonitorStatusItemView>

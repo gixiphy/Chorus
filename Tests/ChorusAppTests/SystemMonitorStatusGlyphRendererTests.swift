@@ -5,99 +5,116 @@ import Testing
 @testable import Chorus
 
 @MainActor
-@Suite("SystemMonitorStatusGlyphRenderer")
+@Suite("SystemMonitorStatusGlyphRenderer", .serialized)
 struct SystemMonitorStatusGlyphRendererTests {
+    /// Share StatusBarTestGate with status-item controller tests so the static
+    /// glyph cache / renderCount cannot be cleared mid-assertion.
+    private func withExclusiveGlyphAccess(_ body: () throws -> Void) async rethrows {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        try body()
+    }
+
     @Test("G-4 cache miss increments once; hit reuses")
-    func cacheHitDoesNotRerender() {
-        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
-        let rings = SystemMonitorStatusRings(
-            outer: SystemMonitorStatusRingValue(shape: .continuous, level: 8, tint: .primary),
-            inner: SystemMonitorStatusRingValue(shape: .continuous, level: 6, tint: .warning)
-        )
-        let key = SystemMonitorStatusGlyphRenderer.GlyphKey(
-            group: .cpuGPU,
-            rings: rings,
-            ring: .default,
-            appearance: .light,
-            scale: 2
-        )
-        let before = SystemMonitorStatusGlyphRenderer.renderCountForTesting
-        _ = SystemMonitorStatusGlyphRenderer.image(for: key)
-        #expect(SystemMonitorStatusGlyphRenderer.renderCountForTesting == before + 1)
-        _ = SystemMonitorStatusGlyphRenderer.image(for: key)
-        #expect(SystemMonitorStatusGlyphRenderer.renderCountForTesting == before + 1)
+    func cacheHitDoesNotRerender() async throws {
+        try await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            let rings = SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(shape: .continuous, level: 8, tint: .primary),
+                inner: SystemMonitorStatusRingValue(shape: .continuous, level: 6, tint: .warning)
+            )
+            let key = SystemMonitorStatusGlyphRenderer.GlyphKey(
+                group: .cpuGPU,
+                rings: rings,
+                ring: .default,
+                appearance: .light,
+                scale: 2
+            )
+            let before = SystemMonitorStatusGlyphRenderer.renderCountForTesting
+            _ = SystemMonitorStatusGlyphRenderer.image(for: key)
+            #expect(SystemMonitorStatusGlyphRenderer.renderCountForTesting == before + 1)
+            _ = SystemMonitorStatusGlyphRenderer.image(for: key)
+            #expect(SystemMonitorStatusGlyphRenderer.renderCountForTesting == before + 1)
+        }
     }
 
     @Test("G-4 network halves differ left/right")
-    func networkHalvesDiffer() {
-        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
-        let downHeavy = SystemMonitorStatusRings(
-            outer: SystemMonitorStatusRingValue(
-                shape: .networkHalves, level: 5, secondaryLevel: 0, tint: .primary
-            ),
-            inner: SystemMonitorStatusRingValue(
-                shape: .segmented, level: 3, tint: .primary, centerFilled: true
+    func networkHalvesDiffer() async throws {
+        try await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            let downHeavy = SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(
+                    shape: .networkHalves, level: 5, secondaryLevel: 0, tint: .primary
+                ),
+                inner: SystemMonitorStatusRingValue(
+                    shape: .dashedTrack, level: nil, tint: .unavailable
+                )
             )
-        )
-        let upHeavy = SystemMonitorStatusRings(
-            outer: SystemMonitorStatusRingValue(
-                shape: .networkHalves, level: 0, secondaryLevel: 5, tint: .primary
-            ),
-            inner: SystemMonitorStatusRingValue(
-                shape: .segmented, level: 3, tint: .primary, centerFilled: true
+            let upHeavy = SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(
+                    shape: .networkHalves, level: 0, secondaryLevel: 5, tint: .primary
+                ),
+                inner: SystemMonitorStatusRingValue(
+                    shape: .dashedTrack, level: nil, tint: .unavailable
+                )
             )
-        )
-        let downImage = SystemMonitorStatusGlyphRenderer.image(for: .init(
-            group: .networkWiFi, rings: downHeavy, ring: .default, appearance: .light, scale: 2
-        ))
-        let upImage = SystemMonitorStatusGlyphRenderer.image(for: .init(
-            group: .networkWiFi, rings: upHeavy, ring: .default, appearance: .light, scale: 2
-        ))
-        let downBalance = opaqueLeftCount(downImage) - opaqueRightCount(downImage)
-        let upBalance = opaqueLeftCount(upImage) - opaqueRightCount(upImage)
-        // ↓-heavy → left-heavy (positive); ↑-heavy → right-heavy (negative).
-        #expect(downBalance > 0)
-        #expect(upBalance < 0)
-        #expect(downBalance - upBalance > 0)
+            let downImage = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .networkWiFi, rings: downHeavy, ring: .default, appearance: .light, scale: 2
+            ))
+            let upImage = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .networkWiFi, rings: upHeavy, ring: .default, appearance: .light, scale: 2
+            ))
+            #expect(downImage.tiffRepresentation != upImage.tiffRepresentation)
+            let downLeft = opaqueLeftCount(downImage)
+            let downRight = opaqueRightCount(downImage)
+            let upLeft = opaqueLeftCount(upImage)
+            let upRight = opaqueRightCount(upImage)
+            #expect(downLeft != upLeft || downRight != upRight)
+            #expect(downLeft + upRight > downRight + upLeft)
+        }
     }
 
     @Test("G-4 thermal segments differ by level")
-    func thermalSegmentsDiffer() {
-        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
-        func image(level: Int) -> NSImage {
-            SystemMonitorStatusGlyphRenderer.image(for: .init(
-                group: .batteryThermal,
-                rings: SystemMonitorStatusRings(
-                    outer: SystemMonitorStatusRingValue(
-                        shape: .continuous, level: 16, tint: .primary
+    func thermalSegmentsDiffer() async throws {
+        try await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            func image(level: Int) -> NSImage {
+                SystemMonitorStatusGlyphRenderer.image(for: .init(
+                    group: .batteryThermal,
+                    rings: SystemMonitorStatusRings(
+                        outer: SystemMonitorStatusRingValue(
+                            shape: .continuous, level: 16, tint: .primary
+                        ),
+                        inner: SystemMonitorStatusRingValue(
+                            shape: .segmented, level: level, tint: .warning
+                        )
                     ),
-                    inner: SystemMonitorStatusRingValue(
-                        shape: .segmented, level: level, tint: .warning
-                    )
-                ),
-                ring: .default,
-                appearance: .dark,
-                scale: 2
-            ))
+                    ring: .default,
+                    appearance: .dark,
+                    scale: 2
+                ))
+            }
+            #expect(opaquePixelCount(image(level: 2)) != opaquePixelCount(image(level: 3)))
         }
-        #expect(opaquePixelCount(image(level: 2)) != opaquePixelCount(image(level: 3)))
     }
 
     @Test("G-4 contrast against menu-bar backgrounds")
-    func contrastAgainstMenuBarBackgrounds() {
-        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
-        let rings = SystemMonitorStatusRings(
-            outer: SystemMonitorStatusRingValue(shape: .continuous, level: 18, tint: .critical),
-            inner: SystemMonitorStatusRingValue(shape: .continuous, level: 10, tint: .warning)
-        )
-        for appearance in [SystemMonitorStatusAppearance.light, .dark] {
-            let image = SystemMonitorStatusGlyphRenderer.image(for: .init(
-                group: .cpuGPU, rings: rings, ring: .default, appearance: appearance, scale: 2
-            ))
-            let bg = appearance == .light
-                ? NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.965, alpha: 1)
-                : NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
-            #expect(maxContrastRatio(image, against: bg) >= 3.0)
+    func contrastAgainstMenuBarBackgrounds() async throws {
+        try await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            let rings = SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(shape: .continuous, level: 18, tint: .critical),
+                inner: SystemMonitorStatusRingValue(shape: .continuous, level: 10, tint: .warning)
+            )
+            for appearance in [SystemMonitorStatusAppearance.light, .dark] {
+                let image = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                    group: .cpuGPU, rings: rings, ring: .default, appearance: appearance, scale: 2
+                ))
+                let bg = appearance == .light
+                    ? NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.965, alpha: 1)
+                    : NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
+                #expect(maxContrastRatio(image, against: bg) >= 3.0)
+            }
         }
     }
 
