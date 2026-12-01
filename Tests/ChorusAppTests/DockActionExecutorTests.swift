@@ -48,6 +48,8 @@ struct DockActionExecutorTests {
         yieldAndActivate: @escaping (DockRunningAppRef) -> Bool = { _ in false },
         frontmostPID: @escaping () -> pid_t? = { nil },
         awaitFrontmost: ((pid_t) async -> Bool)? = nil,
+        awaitFinishedLaunching: ((pid_t) async -> Bool)? = nil,
+        awaitFrontmostCold: ((pid_t) async -> Bool)? = nil,
         axSetFrontmost: @escaping (pid_t) -> Bool = { _ in false },
         hasOnScreenWindow: @escaping (pid_t) -> Bool = { _ in true },
         pressExtrasMenuBar: @escaping (pid_t) -> Bool = { _ in false }
@@ -57,6 +59,13 @@ struct DockActionExecutorTests {
             resolvedAwait = awaitFrontmost
         } else {
             resolvedAwait = { pid in frontmostPID() == pid }
+        }
+        let resolvedFinished: (pid_t) async -> Bool = awaitFinishedLaunching ?? { _ in true }
+        let resolvedCold: (pid_t) async -> Bool
+        if let awaitFrontmostCold {
+            resolvedCold = awaitFrontmostCold
+        } else {
+            resolvedCold = resolvedAwait
         }
         return DockWorkspaceLaunching(
             openApplication: open ?? { _ in NSRunningApplication.current },
@@ -72,6 +81,8 @@ struct DockActionExecutorTests {
             yieldAndActivate: yieldAndActivate,
             frontmostPID: frontmostPID,
             awaitFrontmost: resolvedAwait,
+            awaitFinishedLaunching: resolvedFinished,
+            awaitFrontmostCold: resolvedCold,
             axSetFrontmost: axSetFrontmost
         )
     }
@@ -335,7 +346,12 @@ struct DockActionExecutorTests {
                 opened.append(url)
                 return NSRunningApplication.current
             },
-            awaitFrontmost: { _ in false },
+            awaitFrontmost: { _ in
+                Issue.record("cold start must use awaitFrontmostCold, not short awaitFrontmost")
+                return false
+            },
+            awaitFinishedLaunching: { _ in true },
+            awaitFrontmostCold: { _ in false },
             axSetFrontmost: { _ in
                 axCount += 1
                 return false
@@ -367,7 +383,12 @@ struct DockActionExecutorTests {
                 return NSRunningApplication.current
             },
             frontmostPID: { frontmost },
-            awaitFrontmost: { pid in frontmost == pid },
+            awaitFrontmost: { _ in
+                Issue.record("cold start must use awaitFrontmostCold, not short awaitFrontmost")
+                return false
+            },
+            awaitFinishedLaunching: { _ in true },
+            awaitFrontmostCold: { pid in frontmost == pid },
             axSetFrontmost: { _ in
                 axCount += 1
                 return false
@@ -384,6 +405,140 @@ struct DockActionExecutorTests {
         #expect(result == .launched)
         #expect(opened == [target.standardizedFileURL])
         #expect(axCount == 0)
+    }
+
+    /// M1: cold start waits for finished launching, then the long frontmost poll; AX only after.
+    @Test("coldStartWaitsForFinishedLaunchingBeforeLongFrontmostPoll")
+    func coldStartWaitsForFinishedLaunchingBeforeLongFrontmostPoll() async {
+        var order: [String] = []
+        var frontmost: pid_t?
+        let target = URL(fileURLWithPath: "/Applications/SlowCold.app")
+        let launcher = makeLauncher(
+            open: { _ in
+                order.append("open")
+                return NSRunningApplication.current
+            },
+            frontmostPID: { frontmost },
+            awaitFrontmost: { _ in
+                order.append("short")
+                return false
+            },
+            awaitFinishedLaunching: { _ in
+                order.append("finished")
+                return true
+            },
+            awaitFrontmostCold: { pid in
+                order.append("cold")
+                frontmost = pid
+                return true
+            },
+            axSetFrontmost: { _ in
+                order.append("ax")
+                return false
+            }
+        )
+        let identity = DockAppIdentity(
+            bundleIdentifier: "com.chorus.slow-cold",
+            appURL: target
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(
+            identity,
+            availability: .available
+        )
+        #expect(result == .launched)
+        #expect(order == ["open", "finished", "cold"])
+    }
+
+    /// M1: unfinished launch still gets one frontmost check; no AX; no fake success.
+    @Test("coldStartUnfinishedLaunchSingleFrontmostCheckWithoutAX")
+    func coldStartUnfinishedLaunchSingleFrontmostCheckWithoutAX() async {
+        var axCount = 0
+        var coldCount = 0
+        var shortCount = 0
+        let target = URL(fileURLWithPath: "/Applications/NeverFinishes.app")
+        let notFront = makeLauncher(
+            open: { _ in NSRunningApplication.current },
+            frontmostPID: { 9999 },
+            awaitFrontmost: { _ in
+                shortCount += 1
+                return false
+            },
+            awaitFinishedLaunching: { _ in false },
+            awaitFrontmostCold: { _ in
+                coldCount += 1
+                return false
+            },
+            axSetFrontmost: { _ in
+                axCount += 1
+                return false
+            }
+        )
+        let identity = DockAppIdentity(
+            bundleIdentifier: "com.chorus.never-finishes",
+            appURL: target
+        )
+        let failed = await DockActionExecutor(launcher: notFront).perform(
+            identity,
+            availability: .available
+        )
+        #expect(failed == .failed)
+        #expect(axCount == 0)
+        #expect(coldCount == 0)
+        #expect(shortCount == 0)
+
+        let pid = NSRunningApplication.current.processIdentifier
+        let alreadyFront = makeLauncher(
+            open: { _ in NSRunningApplication.current },
+            frontmostPID: { pid },
+            awaitFinishedLaunching: { _ in false },
+            awaitFrontmostCold: { _ in
+                coldCount += 1
+                return true
+            },
+            axSetFrontmost: { _ in
+                axCount += 1
+                return false
+            }
+        )
+        let launched = await DockActionExecutor(launcher: alreadyFront).perform(
+            identity,
+            availability: .available
+        )
+        #expect(launched == .launched)
+        #expect(axCount == 0)
+        #expect(coldCount == 0)
+    }
+
+    /// M1: running path keeps the short frontmost seam; never the cold-start long wait.
+    @Test("runningPathUsesShortFrontmostNotColdWait")
+    func runningPathUsesShortFrontmostNotColdWait() async {
+        var shortCount = 0
+        var coldCount = 0
+        var finishedCount = 0
+        var frontmost: pid_t?
+        let launcher = makeLauncher(
+            running: [fakeRef()],
+            reopen: { _ in NSRunningApplication.current },
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in
+                shortCount += 1
+                frontmost = pid
+                return true
+            },
+            awaitFinishedLaunching: { _ in
+                finishedCount += 1
+                return true
+            },
+            awaitFrontmostCold: { _ in
+                coldCount += 1
+                return false
+            }
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
+        #expect(result == .activated)
+        #expect(shortCount == 1)
+        #expect(coldCount == 0)
+        #expect(finishedCount == 0)
     }
 
     @Test("hiddenSnapshotStillUnhidesThenReopens")

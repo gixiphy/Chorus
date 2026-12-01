@@ -104,7 +104,12 @@ struct DockWorkspaceLaunching {
     /// Yield then `activate(from:)` — only invoked when `isChorusActive` is true.
     var yieldAndActivate: (DockRunningAppRef) -> Bool
     var frontmostPID: () -> pid_t?
+    /// Short frontmost poll for already-running apps (~300 ms).
     var awaitFrontmost: (pid_t) async -> Bool
+    /// Cold-start only: wait until `isFinishedLaunching` (capped; returns false on timeout).
+    var awaitFinishedLaunching: (pid_t) async -> Bool
+    /// Cold-start frontmost poll after finished launching (~3 s).
+    var awaitFrontmostCold: (pid_t) async -> Bool
     var axSetFrontmost: (pid_t) -> Bool
 
     /// Compatibility initializer used by overlay tests: Void activate always reports success.
@@ -154,6 +159,8 @@ struct DockWorkspaceLaunching {
         self.yieldAndActivate = { _ in false }
         self.frontmostPID = { nil }
         self.awaitFrontmost = { _ in true }
+        self.awaitFinishedLaunching = { _ in true }
+        self.awaitFrontmostCold = { _ in true }
         self.axSetFrontmost = { _ in false }
     }
 
@@ -171,6 +178,8 @@ struct DockWorkspaceLaunching {
         yieldAndActivate: @escaping (DockRunningAppRef) -> Bool = { _ in false },
         frontmostPID: @escaping () -> pid_t? = { nil },
         awaitFrontmost: @escaping (pid_t) async -> Bool = { _ in false },
+        awaitFinishedLaunching: @escaping (pid_t) async -> Bool = { _ in true },
+        awaitFrontmostCold: @escaping (pid_t) async -> Bool = { _ in false },
         axSetFrontmost: @escaping (pid_t) -> Bool = { _ in false }
     ) {
         self.openApplication = openApplication
@@ -186,6 +195,8 @@ struct DockWorkspaceLaunching {
         self.yieldAndActivate = yieldAndActivate
         self.frontmostPID = frontmostPID
         self.awaitFrontmost = awaitFrontmost
+        self.awaitFinishedLaunching = awaitFinishedLaunching
+        self.awaitFrontmostCold = awaitFrontmostCold
         self.axSetFrontmost = axSetFrontmost
     }
 
@@ -204,7 +215,7 @@ struct DockWorkspaceLaunching {
         )
     }
 
-    private static func pollFrontmost(pid: pid_t, timeout: Duration = .milliseconds(300)) async -> Bool {
+    private static func pollFrontmost(pid: pid_t, timeout: Duration) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
@@ -213,6 +224,19 @@ struct DockWorkspaceLaunching {
             try? await Task.sleep(for: .milliseconds(40))
         }
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
+    private static func pollFinishedLaunching(pid: pid_t, timeout: Duration = .seconds(10)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            guard let app = NSRunningApplication(processIdentifier: pid) else {
+                return false
+            }
+            if app.isTerminated { return false }
+            if app.isFinishedLaunching { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return NSRunningApplication(processIdentifier: pid)?.isFinishedLaunching == true
     }
 
     static let sharedWorkspace = DockWorkspaceLaunching(
@@ -286,7 +310,13 @@ struct DockWorkspaceLaunching {
             NSWorkspace.shared.frontmostApplication?.processIdentifier
         },
         awaitFrontmost: { pid in
-            await pollFrontmost(pid: pid)
+            await pollFrontmost(pid: pid, timeout: .milliseconds(300))
+        },
+        awaitFinishedLaunching: { pid in
+            await pollFinishedLaunching(pid: pid, timeout: .seconds(10))
+        },
+        awaitFrontmostCold: { pid in
+            await pollFrontmost(pid: pid, timeout: .seconds(3))
         },
         axSetFrontmost: { pid in
             DockMinimizedWindows.setFrontmost(pid: pid)
@@ -345,7 +375,26 @@ final class DockActionExecutor {
         do {
             let launched = try await launcher.openApplication(identity.appURL)
             let pid = launched.processIdentifier
-            if await confirmFrontmost(pid: pid, context: "cold-start", bundle: identity.bundleIdentifier) {
+            let finished = await launcher.awaitFinishedLaunching(pid)
+            if !finished {
+                // Timed out waiting to finish launching: one frontmost check, no AX.
+                if launcher.frontmostPID() == pid {
+                    return .launched
+                }
+                let front = launcher.frontmostPID().map(String.init) ?? "nil"
+                DiagnosticLog.shared.write(
+                    level: .error,
+                    category: "dock-overlay",
+                    message: "cold-start unfinished launch pid=\(pid) bundle=\(identity.bundleIdentifier) frontmost=\(front)"
+                )
+                return .failed
+            }
+            if await confirmFrontmost(
+                pid: pid,
+                context: "cold-start",
+                bundle: identity.bundleIdentifier,
+                awaitFrontmost: launcher.awaitFrontmostCold
+            ) {
                 return .launched
             }
             return .failed
@@ -398,16 +447,22 @@ final class DockActionExecutor {
         return await confirmFrontmost(
             pid: running.processIdentifier,
             context: "running",
-            bundle: running.bundleIdentifier
+            bundle: running.bundleIdentifier,
+            awaitFrontmost: launcher.awaitFrontmost
         )
     }
 
-    private func confirmFrontmost(pid: pid_t, context: String, bundle: String) async -> Bool {
-        if await launcher.awaitFrontmost(pid) {
+    private func confirmFrontmost(
+        pid: pid_t,
+        context: String,
+        bundle: String,
+        awaitFrontmost: (pid_t) async -> Bool
+    ) async -> Bool {
+        if await awaitFrontmost(pid) {
             return true
         }
         let axOK = launcher.axSetFrontmost(pid)
-        if await launcher.awaitFrontmost(pid) {
+        if await awaitFrontmost(pid) {
             return true
         }
         let front = launcher.frontmostPID().map(String.init) ?? "nil"
