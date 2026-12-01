@@ -56,9 +56,13 @@ struct MenuBarTidySettingsSection: View {
                         .controlSize(.small)
                     }
                 }
-            }
 
-            if settings.menuBarTidyEnabled {
+                Button(controller.isTemporarilyRevealed ? "恢復隱藏" : "暫時顯示全部圖示") {
+                    controller.setTemporarilyRevealed(!controller.isTemporarilyRevealed)
+                }
+                .controlSize(.small)
+                .accessibilityIdentifier("menubar-tidy-temporary-reveal")
+
                 let entries = hideableEntries
                 let primary = entries.filter { !$0.isHelper }
                 let helpers = entries.filter(\.isHelper)
@@ -100,7 +104,7 @@ struct MenuBarTidySettingsSection: View {
         settings: SettingsStore
     ) -> some View {
         Toggle(isOn: Binding(
-            get: { settings.menuBarTidyHiddenBundleIDs.contains(entry.bundleID) },
+            get: { controller.isFamilyHidden(entry.bundleID) },
             set: { hidden in
                 controller.setHidden(entry.bundleID, hidden: hidden)
             }

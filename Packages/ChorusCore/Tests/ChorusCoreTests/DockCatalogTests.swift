@@ -321,6 +321,46 @@ struct DockCatalogTests {
         #expect(DockAppDedupePolicy.familyKey(displayName: "Microsoft Teams WebView") == "microsoft teams")
     }
 
+    @Test("settingsListCollapsingOmitStandaloneFalseKeepsOneBoxRow")
+    func settingsListCollapsingOmitStandaloneFalseKeepsOneBoxRow() {
+        let box = entry(
+            bundle: "com.box.desktop",
+            path: "/Applications/Box.app",
+            name: "Box",
+            running: true
+        )
+        let boxUI = entry(
+            bundle: "com.box.desktop.ui",
+            path: "/Applications/Box.app/Contents/Resources/Box UI.app",
+            name: "Box UI",
+            running: true
+        )
+        let collapsed = DockAppDedupePolicy.collapsing([box, boxUI], omitStandalone: false)
+        #expect(collapsed.count == 1)
+        #expect(collapsed[0].displayName == "Box")
+        #expect(collapsed[0].identity.bundleIdentifier == "com.box.desktop")
+    }
+
+    @Test("nameLooksLikeHelperOnlyAtEndAndPinnedIgnoresName")
+    func nameLooksLikeHelperOnlyAtEndAndPinnedIgnoresName() {
+        #expect(DockAppDedupePolicy.nameLooksLikeHelper("Box Helper"))
+        #expect(DockAppDedupePolicy.nameLooksLikeHelper("Orca Helper (GPU)"))
+        #expect(!DockAppDedupePolicy.nameLooksLikeHelper("Agent Smith"))
+        #expect(!DockAppDedupePolicy.nameLooksLikeHelper("Helpful Tools"))
+        #expect(
+            !DockAppDedupePolicy.shouldOmitPinned(
+                displayName: "Agent Desktop",
+                appPath: "/Applications/Agent Desktop.app"
+            )
+        )
+        #expect(
+            DockAppDedupePolicy.shouldOmitPinned(
+                displayName: "Anything",
+                appPath: "/Applications/Big.app/Contents/Helpers/Thing.app"
+            )
+        )
+    }
+
     @Test("duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd")
     func duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd() {
         let safari = entry(

@@ -136,8 +136,13 @@ final class MenuBarTidyController {
         reevaluate(reason: "set-hidden")
     }
 
+    /// True when any family member (including satellites) is in the hidden list.
+    func isFamilyHidden(_ bundleID: String) -> Bool {
+        !relatedBundleIDs(for: bundleID).isDisjoint(with: hiddenBundleIDs)
+    }
+
     /// Primary plus same-family satellites (Box UI, Teams WebView, …) currently known.
-    private func relatedBundleIDs(for bundleID: String) -> Set<String> {
+    func relatedBundleIDs(for bundleID: String) -> Set<String> {
         let pool = Set(settings.menuBarTidyHiddenBundleIDs)
             .union(settings.menuBarTidyKnownBundleIDs)
             .union(scannedBundleIDs)

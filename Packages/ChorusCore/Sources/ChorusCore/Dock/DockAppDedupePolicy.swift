@@ -22,22 +22,24 @@ public enum DockAppDedupePolicy {
         return false
     }
 
-    /// Display name is clearly a helper / agent (e.g. "Box Helper", "Orca Helper (GPU)").
+    /// Display name ends like a helper / agent (e.g. "Box Helper", "Orca Helper (GPU)").
+    /// Mid-name matches such as "Agent Smith" or "Helpful Tools" do not qualify.
     public static func nameLooksLikeHelper(_ name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        if trimmed.range(
-            of: #"\bHelper\b"#,
+        if trimmed.compare("Helper", options: [.caseInsensitive]) == .orderedSame { return true }
+        if trimmed.compare("Agent", options: [.caseInsensitive]) == .orderedSame { return true }
+        return trimmed.range(
+            of: #"(\s+Helper|\s+Agent)(\s*\([^)]*\))?$"#,
             options: [.regularExpression, .caseInsensitive]
-        ) != nil {
-            return true
-        }
-        if trimmed.range(
-            of: #"\bAgent\b"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil {
-            return true
-        }
+        ) != nil
+    }
+
+    /// Pinned Dock tiles: omit only by path (nested .app / LoginItems / Helpers), never by name.
+    public static func shouldOmitPinned(displayName: String, appPath: String) -> Bool {
+        _ = displayName
+        if isNestedAppBundle(path: appPath) { return true }
+        if isBackgroundInstallPath(appPath) { return true }
         return false
     }
 

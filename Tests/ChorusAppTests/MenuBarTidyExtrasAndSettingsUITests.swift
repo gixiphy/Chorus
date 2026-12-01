@@ -96,11 +96,37 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         let active = SourceText.withoutComments(source)
         #expect(active.contains("啟用選單列整理"))
         #expect(active.contains("preferencesChanged()"))
+        #expect(active.contains("暫時顯示全部圖示"))
+        #expect(active.contains("恢復隱藏"))
+        #expect(active.contains("menubar-tidy-temporary-reveal"))
+        #expect(active.contains("isFamilyHidden"))
         #expect(!active.contains("menubar-tidy-status-item-toggle"))
         #expect(!active.contains("在選單列顯示『選單列整理』圖示"))
         #expect(!active.contains("MenuBarTidyStatusItemToggle"))
         let dock = try SourceText.load(repoRelative: "Chorus/UI/DockSettingsView.swift")
         #expect(SourceText.withoutComments(dock).contains("MenuBarTidySettingsSection()"))
+    }
+
+    @Test func setHiddenExpandsToFamilySatellites() {
+        let suite = "test-mbt-family-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let controller = MenuBarTidyController(
+            settings: settings,
+            isPrimaryInstance: true,
+            ownBundleID: "com.hermes.Chorus",
+            backend: MenuBarTidyRecordingBackend()
+        )
+        settings.menuBarTidyKnownBundleIDs = ["com.box.desktop", "com.box.desktop.ui"]
+        settings.menuBarTidyHiddenBundleIDs = ["com.box.desktop.ui"]
+        #expect(controller.isFamilyHidden("com.box.desktop"))
+        controller.setHidden("com.box.desktop", hidden: false)
+        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop"))
+        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop.ui"))
+        controller.setHidden("com.box.desktop", hidden: true)
+        #expect(settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop"))
+        #expect(settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop.ui"))
     }
 
     @Test func settingsListShowsAppNameNotBundleIDAsTitle() throws {

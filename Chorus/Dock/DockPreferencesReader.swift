@@ -51,8 +51,9 @@ struct DockPreferencesReader {
             }
             let name = (tileData["file-label"] as? String)
                 ?? url.deletingPathExtension().lastPathComponent
-            // Helpers / nested satellite apps never occupy a pinned Dock slot.
-            if DockAppDedupePolicy.shouldOmitStandalone(displayName: name, appPath: url.path) {
+            // Pinned tiles: path-only omit (nested / LoginItems / Helpers). Keep user-pinned
+            // apps whose display name merely contains Helper or Agent.
+            if DockAppDedupePolicy.shouldOmitPinned(displayName: name, appPath: url.path) {
                 continue
             }
             result.append(
