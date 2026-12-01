@@ -50,15 +50,20 @@ enum SystemMonitorStatusGlyphRenderer {
             self.innerShape = rings.inner.shape
             self.innerCenterFilled = rings.inner.centerFilled
             // Combined Status Trio glyphs ignore the size/thickness picker.
-            // Non-network groups are template images (menu bar tints them), so their
-            // cache key ignores appearance; network keeps absolute blue/orange.
+            // cpu/memory stay template (menu bar tints them); network and
+            // batteryThermal paint absolute colors, so appearance stays in the key.
             _ = ring
             self.ring = SystemMonitorRingStyle(
                 thickness: .regular,
                 size: .large,
                 colorMode: .monochrome
             )
-            self.appearance = group == .networkWiFi ? appearance : .light
+            switch group {
+            case .networkWiFi, .batteryThermal:
+                self.appearance = appearance
+            case .cpuGPU, .memoryDisk:
+                self.appearance = .light
+            }
             self.scale = scale <= 1.5 ? 1 : 2
         }
 
@@ -159,10 +164,15 @@ enum SystemMonitorStatusGlyphRenderer {
 
         let image = NSImage(size: NSSize(width: size, height: size))
         image.addRepresentation(rep)
-        if case .group(let group) = key.kind, group != .networkWiFi {
-            // Match StatusIconRenderer: alpha-only template so light/dark menu bars
-            // tint correctly without a second cache entry.
-            image.isTemplate = true
+        if case .group(let group) = key.kind {
+            switch group {
+            case .cpuGPU, .memoryDisk:
+                // Alpha-only template so light/dark menu bars tint without a second cache entry.
+                image.isTemplate = true
+            case .networkWiFi, .batteryThermal:
+                // Absolute colors (network blue/orange; thermal white/orange/red).
+                image.isTemplate = false
+            }
         } else {
             image.isTemplate = false
         }
@@ -189,11 +199,30 @@ enum SystemMonitorStatusGlyphRenderer {
         size: CGFloat
     ) {
         _ = size
-        let isNetwork = group == .networkWiFi
-        // Non-network: black alpha for template tinting. Network: absolute colors.
-        let label = isNetwork ? NSColor.labelColor : NSColor.black
-        let mainColor: NSColor = isNetwork ? networkDownColor : .black
-        let bottomColor: NSColor = isNetwork ? networkUpColor : .black
+        let mainColor: NSColor
+        let bottomTrackColor: NSColor
+        let bottomProgressColor: NSColor
+        let centerColor: NSColor
+        switch group {
+        case .networkWiFi:
+            mainColor = networkDownColor
+            bottomTrackColor = networkUpColor
+            bottomProgressColor = networkUpColor
+            centerColor = NSColor.labelColor
+        case .batteryThermal:
+            // Dark menu bar: white; light: foreground — so normal thermal stays readable.
+            let primary = menuBarPrimary(for: key.appearance)
+            mainColor = primary
+            centerColor = primary
+            bottomTrackColor = primary
+            bottomProgressColor = thermalAccent(tint: key.innerTint, primary: primary)
+        case .cpuGPU, .memoryDisk:
+            // Black alpha for template tinting.
+            mainColor = .black
+            bottomTrackColor = .black
+            bottomProgressColor = .black
+            centerColor = .black
+        }
         let mainProgress = trioProgress(
             level: key.outerLevel,
             shape: key.outerShape ?? .continuous,
@@ -212,13 +241,40 @@ enum SystemMonitorStatusGlyphRenderer {
         if let mainProgress {
             strokeTrioMainProgress(in: cg, progress: mainProgress, color: mainColor)
         }
-        strokeTrioBottomTrack(in: cg, color: bottomColor)
+        strokeTrioBottomTrack(in: cg, color: bottomTrackColor)
         if let bottomProgress {
-            strokeTrioBottomProgress(in: cg, progress: bottomProgress, color: bottomColor)
+            strokeTrioBottomProgress(in: cg, progress: bottomProgress, color: bottomProgressColor)
         }
 
         let (symbolName, variable) = trioCenterSymbol(group: group, key: key)
-        drawTrioCenterSymbol(name: symbolName, variable: variable, tint: label, in: cg)
+        drawTrioCenterSymbol(name: symbolName, variable: variable, tint: centerColor, in: cg)
+    }
+
+    /// Foreground for absolute-color battery/thermal glyphs.
+    private static func menuBarPrimary(for appearance: SystemMonitorStatusAppearance) -> NSColor {
+        switch appearance {
+        case .dark:
+            return NSColor(calibratedWhite: 1, alpha: 1)
+        case .light:
+            return NSColor.labelColor
+        }
+    }
+
+    /// Temperature text / bottom-arc accent: primary, systemOrange, or systemRed.
+    private static func thermalAccent(
+        tint: SystemMonitorStatusItemTint,
+        primary: NSColor
+    ) -> NSColor {
+        switch tint {
+        case .primary, .secondary:
+            return primary
+        case .warning:
+            return .systemOrange
+        case .critical:
+            return .systemRed
+        case .unavailable:
+            return .secondaryLabelColor
+        }
     }
 
     private static func trioProgress(

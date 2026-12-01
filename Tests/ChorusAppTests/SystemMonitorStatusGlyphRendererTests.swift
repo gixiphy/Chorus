@@ -134,6 +134,57 @@ struct SystemMonitorStatusGlyphRendererTests {
         }
     }
 
+    @Test("batteryThermal uses absolute white/orange/red, not template")
+    func batteryThermalAbsoluteThermalColors() async {
+        await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            func rings(innerTint: SystemMonitorStatusItemTint) -> SystemMonitorStatusRings {
+                SystemMonitorStatusRings(
+                    outer: SystemMonitorStatusRingValue(
+                        shape: .continuous, level: 16, tint: .primary
+                    ),
+                    inner: SystemMonitorStatusRingValue(
+                        shape: .segmented, level: 2, tint: innerTint
+                    )
+                )
+            }
+            let normal = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .batteryThermal,
+                rings: rings(innerTint: .primary),
+                ring: .default,
+                appearance: .dark,
+                scale: 2
+            ))
+            let elevated = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .batteryThermal,
+                rings: rings(innerTint: .warning),
+                ring: .default,
+                appearance: .dark,
+                scale: 2
+            ))
+            let overheat = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .batteryThermal,
+                rings: rings(innerTint: .critical),
+                ring: .default,
+                appearance: .dark,
+                scale: 2
+            ))
+            #expect(!normal.isTemplate)
+            #expect(!elevated.isTemplate)
+            #expect(!overheat.isTemplate)
+            #expect(normal.tiffRepresentation != elevated.tiffRepresentation)
+            #expect(elevated.tiffRepresentation != overheat.tiffRepresentation)
+            let lightElevated = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .batteryThermal,
+                rings: rings(innerTint: .warning),
+                ring: .default,
+                appearance: .light,
+                scale: 2
+            ))
+            #expect(elevated.tiffRepresentation != lightElevated.tiffRepresentation)
+        }
+    }
+
     @Test("G-4 contrast against menu-bar backgrounds")
     func contrastAgainstMenuBarBackgrounds() async {
         await withExclusiveGlyphAccess {

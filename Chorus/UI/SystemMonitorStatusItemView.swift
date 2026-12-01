@@ -264,7 +264,7 @@ struct SystemMonitorStatusItemView: View {
                     scale: backingScale
                 ))
                 Image(nsImage: glyph)
-                    .renderingMode(group == .networkWiFi ? .original : .template)
+                    .renderingMode(usesAbsoluteCombinedColors(group) ? .original : .template)
                     .frame(
                         width: SystemMonitorStatusGlyphRenderer.combinedSide,
                         height: SystemMonitorStatusGlyphRenderer.combinedSide
@@ -277,15 +277,13 @@ struct SystemMonitorStatusItemView: View {
                             header: column.mode == .valueOnly ? column.header : nil,
                             value: column.value,
                             valueWidth: combinedFixedValueWidth(group: column.group, primary: true),
-                            isNetwork: column.group == .networkWiFi,
-                            down: true
+                            color: combinedPrimaryValueColor(column)
                         )
                         combinedValueRow(
                             header: column.mode == .valueOnly ? column.secondaryHeader : nil,
                             value: column.secondaryValue ?? "",
                             valueWidth: combinedFixedValueWidth(group: column.group, primary: false),
-                            isNetwork: column.group == .networkWiFi,
-                            down: false
+                            color: combinedSecondaryValueColor(column)
                         )
                     }
                 } else {
@@ -300,7 +298,7 @@ struct SystemMonitorStatusItemView: View {
                         } else {
                             Text(column.value)
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(tintColor(column.tint))
+                                .foregroundStyle(combinedPrimaryValueColor(column))
                                 .frame(
                                     width: combinedFixedValueWidth(group: column.group, primary: true),
                                     alignment: .trailing
@@ -316,7 +314,7 @@ struct SystemMonitorStatusItemView: View {
                             }
                             Text(column.secondaryValue ?? "")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(Color(nsColor: .labelColor))
+                                .foregroundStyle(combinedSecondaryValueColor(column))
                                 .frame(
                                     width: combinedFixedValueWidth(group: column.group, primary: false),
                                     alignment: .trailing
@@ -353,20 +351,36 @@ struct SystemMonitorStatusItemView: View {
         }
     }
 
+    private func usesAbsoluteCombinedColors(_ group: SystemMonitorStatusGroup) -> Bool {
+        group == .networkWiFi || group == .batteryThermal
+    }
+
+    /// Battery percent stays menu-bar foreground (not thermal tint). Network uses down-link blue.
+    private func combinedPrimaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
+        if column.group == .networkWiFi {
+            return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkDownColor)
+        }
+        return Color(nsColor: .labelColor)
+    }
+
+    /// Thermal text uses white/orange/red; network uses up-link orange.
+    private func combinedSecondaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
+        if column.group == .networkWiFi {
+            return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkUpColor)
+        }
+        if column.group == .batteryThermal {
+            return tintColor(column.rings?.inner.tint ?? .primary)
+        }
+        return Color(nsColor: .labelColor)
+    }
+
     @ViewBuilder
     private func combinedValueRow(
         header: String?,
         value: String,
         valueWidth: CGFloat,
-        isNetwork: Bool,
-        down: Bool
+        color: Color
     ) -> some View {
-        let valueColor: Color = {
-            guard isNetwork else { return Color(nsColor: .labelColor) }
-            return Color(nsColor: down
-                ? SystemMonitorStatusGlyphRenderer.networkDownColor
-                : SystemMonitorStatusGlyphRenderer.networkUpColor)
-        }()
         HStack(spacing: 2) {
             if let header {
                 Text(header)
@@ -375,12 +389,12 @@ struct SystemMonitorStatusItemView: View {
             }
             Text(value)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
-                .foregroundStyle(valueColor)
+                .foregroundStyle(color)
                 .frame(width: valueWidth, alignment: .trailing)
                 .lineLimit(1)
         }
         .frame(height: barHeight / 2, alignment: .center)
-        .accessibilityLabel(isNetwork ? (down ? "下行 \(value)" : "上行 \(value)") : "\(header ?? "") \(value)")
+        .accessibilityLabel("\(header ?? "") \(value)")
     }
 
     /// Combined single-line network: color only, no ↑↓ arrows.
