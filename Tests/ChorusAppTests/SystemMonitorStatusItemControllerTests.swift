@@ -362,6 +362,15 @@ struct SystemMonitorStatusItemControllerTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
+        // Wait until glyph cache misses settle (first SwiftUI body may paint late).
+        var stableGlyphs = controller.glyphRenderCountForTesting
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(50))
+            button.layoutSubtreeIfNeeded()
+            let next = controller.glyphRenderCountForTesting
+            if next == stableGlyphs { break }
+            stableGlyphs = next
+        }
         let creates = controller.hostingViewCreateCountForTesting
         let lengths = controller.itemLengthSetCountForTesting
         let glyphs = controller.glyphRenderCountForTesting
@@ -401,10 +410,19 @@ struct SystemMonitorStatusItemControllerTests {
             preferences.statusItem = .init(enabled: false, metrics: [.cpu])
             controller.preferencesChanged()
         }
+        let button = try #require(controller.statusItemButtonForTesting())
         for _ in 0..<40 {
             if controller.statusRenderForTesting() != nil { break }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
+        }
+        var stableGlyphs = controller.glyphRenderCountForTesting
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(50))
+            button.layoutSubtreeIfNeeded()
+            let next = controller.glyphRenderCountForTesting
+            if next == stableGlyphs { break }
+            stableGlyphs = next
         }
         let glyphs = controller.glyphRenderCountForTesting
         let lengths = controller.itemLengthSetCountForTesting
@@ -415,7 +433,12 @@ struct SystemMonitorStatusItemControllerTests {
         #expect(controller.itemLengthSetCountForTesting == lengths)
         snap.cpu = 80
         store.replaceSnapshotForTesting(snap)
-        try await Task.sleep(for: .milliseconds(700))
+        for _ in 0..<40 {
+            if controller.glyphRenderCountForTesting > glyphs { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(20))
+            button.layoutSubtreeIfNeeded()
+        }
         #expect(controller.glyphRenderCountForTesting == glyphs + 1)
         await sampler.releaseSample()
     }

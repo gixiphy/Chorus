@@ -53,10 +53,12 @@ struct SystemMonitorStatusGlyphRendererTests {
         let upImage = SystemMonitorStatusGlyphRenderer.image(for: .init(
             group: .networkWiFi, rings: upHeavy, ring: .default, appearance: .light, scale: 2
         ))
-        let downRatio = opaqueHalfRatio(downImage)
-        let upRatio = opaqueHalfRatio(upImage)
-        #expect(downRatio > 3 || upRatio > 3 || abs(downRatio - upRatio) > 0.5)
-        #expect(downRatio != upRatio)
+        let downBalance = opaqueLeftCount(downImage) - opaqueRightCount(downImage)
+        let upBalance = opaqueLeftCount(upImage) - opaqueRightCount(upImage)
+        // ↓-heavy → left-heavy (positive); ↑-heavy → right-heavy (negative).
+        #expect(downBalance > 0)
+        #expect(upBalance < 0)
+        #expect(downBalance - upBalance > 0)
     }
 
     @Test("G-4 thermal segments differ by level")
@@ -110,21 +112,28 @@ struct SystemMonitorStatusGlyphRendererTests {
         return count
     }
 
-    /// Left opaque / right opaque (or inverse) — > 3 means one half dominates.
-    private func opaqueHalfRatio(_ image: NSImage) -> Double {
-        guard let rep = bitmap(image) else { return 1 }
+    private func opaqueLeftCount(_ image: NSImage) -> Int {
+        guard let rep = bitmap(image) else { return 0 }
         let mid = rep.pixelsWide / 2
         var left = 0
-        var right = 0
-        for x in 0..<rep.pixelsWide {
+        for x in 0..<mid {
             for y in 0..<rep.pixelsHigh {
-                guard (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 else { continue }
-                if x < mid { left += 1 } else { right += 1 }
+                if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 { left += 1 }
             }
         }
-        let a = Double(max(left, 1))
-        let b = Double(max(right, 1))
-        return max(a, b) / min(a, b)
+        return left
+    }
+
+    private func opaqueRightCount(_ image: NSImage) -> Int {
+        guard let rep = bitmap(image) else { return 0 }
+        let mid = rep.pixelsWide / 2
+        var right = 0
+        for x in mid..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh {
+                if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 { right += 1 }
+            }
+        }
+        return right
     }
 
     private func maxContrastRatio(_ image: NSImage, against bg: NSColor) -> Double {
