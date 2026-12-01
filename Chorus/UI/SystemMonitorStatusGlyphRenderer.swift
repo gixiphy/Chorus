@@ -150,7 +150,7 @@ enum SystemMonitorStatusGlyphRenderer {
         let outerRadius = size / 2 - thickness / 2 - 0.5
         let center = CGPoint(x: size / 2, y: size / 2)
         let trackAlpha: CGFloat = key.appearance == .dark ? 0.28 : 0.18
-        let label = resolvedColor(.labelColor).withAlphaComponent(trackAlpha)
+        let label = NSColor.labelColor.withAlphaComponent(trackAlpha).cgColor
 
         // Outer ring
         let outerShape = key.outerShape ?? .continuous
@@ -360,13 +360,18 @@ enum SystemMonitorStatusGlyphRenderer {
         size: CGFloat
     ) {
         let pointSize = size * 0.72
-        var config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
-        if let variable {
-            config = config.applying(NSImage.SymbolConfiguration(variableValue: variable))
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        // Prefer a variable-value symbol when the SDK exposes it; otherwise fall back.
+        let symbol: NSImage?
+        if let variable,
+           let base = NSImage(systemSymbolName: name, variableValue: variable, accessibilityDescription: nil) {
+            symbol = base.withSymbolConfiguration(config)
+        } else {
+            _ = variable
+            symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
         }
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        else { return }
+        guard let symbol else { return }
         let tint = NSColor(cgColor: color(
             for: key.outerTint,
             mode: key.ring.colorMode,

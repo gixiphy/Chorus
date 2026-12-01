@@ -494,8 +494,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     /// removing `button.addSubview(hosting)` fails effect tests that read this.
     func displayedTitleForTesting() -> String {
         if let button = (handle as? NSStatusItemHandle)?.item.button {
-            let hosted = button.subviews.compactMap { $0 as? NSHostingView<SystemMonitorStatusItemView> }
-            if let hosting = hosted.first {
+            let hosted = button.subviews.contains { $0 is NSHostingView<SystemMonitorStatusItemView> }
+            if hosted {
                 return SystemMonitorStatusItemFormatting.statusTitle(
                     snapshot: store?.snapshot,
                     configuration: preferences?.statusItem
