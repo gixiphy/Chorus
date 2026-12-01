@@ -432,10 +432,16 @@ public final class ClockBridge {
         self.restore = restore
     }
 
-    public func arm() {
-        guard tap == nil else { return }
+    /// True while a session event tap is installed.
+    public var isArmed: Bool { tap != nil }
+
+    /// Installs the clock tap. Returns false when `CGEvent.tapCreate` fails so callers
+    /// can fail open (do not hold a visibility assertion without a working tap).
+    @discardableResult
+    public func arm() -> Bool {
+        if tap != nil { return true }
         let tap = ClockTap(lift: lift, restore: restore)
-        guard tap.start() else { return }
+        guard tap.start() else { return false }
         self.tap = tap
         updateScreens()
         screenObserver = NotificationCenter.default.addObserver(
@@ -443,6 +449,7 @@ public final class ClockBridge {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateScreens() }
         }
+        return true
     }
 
     public func disarm() {

@@ -3,6 +3,22 @@ import Foundation
 import Testing
 @testable import MenuBarTidyKit
 
+@Suite("ClockBridge")
+@MainActor
+struct ClockBridgeArmTests {
+    @Test func armReturnMatchesIsArmedAndDisarmClears() {
+        let bridge = ClockBridge(lift: { false }, restore: {})
+        #expect(!bridge.isArmed)
+        let armed = bridge.arm()
+        #expect(bridge.isArmed == armed)
+        bridge.disarm()
+        #expect(!bridge.isArmed)
+        let rearmed = bridge.arm()
+        #expect(bridge.isArmed == rearmed)
+        bridge.disarm()
+    }
+}
+
 @Suite("ClockGate")
 struct ClockGateTests {
     @Test func onlyHoldsPressOnClock() {

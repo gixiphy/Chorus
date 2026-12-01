@@ -226,7 +226,7 @@ final class MenuBarTidyController {
         }
 
         armClockIfNeeded()
-        guard clockArmed || (clockTapOKForTesting == true) else {
+        guard clockArmed else {
             pauseReason = .clockTapFailed
             clearRestriction(generation: myGeneration)
             return
@@ -292,19 +292,17 @@ final class MenuBarTidyController {
     }
 
     private func armClockIfNeeded() {
+        // Test seam: inject success/failure without relying on a real CGEvent tap.
         if let override = clockTapOKForTesting {
             clockArmed = override
-            if override { clockBridge.arm() }
+            if override { _ = clockBridge.arm() }
             return
         }
         if clockArmed { return }
-        clockBridge.arm()
-        // ClockBridge.arm is silent on failure; treat as armed when AX is trusted.
-        // Real tap failure is observed when arm cannot create a tap — ClockBridge
-        // leaves tap nil. We approximate with AX trust for production, tests inject.
-        clockArmed = AXIsProcessTrusted()
+        clockArmed = clockBridge.arm()
         if !clockArmed {
             pauseReason = .clockTapFailed
+            log("clock tap create failed")
         }
     }
 

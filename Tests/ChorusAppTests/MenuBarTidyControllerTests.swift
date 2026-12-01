@@ -80,10 +80,25 @@ struct MenuBarTidyControllerTests {
     @Test func clockTapFailureBlocks() {
         let (_, controller, backend, suite) = make(hidden: ["com.example.x"])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        // Hidden app must be "running" so evaluation reaches the clock-tap gate.
+        controller.runningBundleIDsForTesting = ["com.example.x", "com.hermes.Chorus"]
         controller.clockTapOKForTesting = false
         controller.start()
         #expect(!controller.isHoldingAssertion)
         #expect(backend.activations == 0)
+        #expect(controller.pauseReason == .clockTapFailed)
+    }
+
+    @Test func clockTapInjectSuccessStillAllowsHoldPath() {
+        let backend = MenuBarTidyRecordingBackend()
+        let (_, controller, _, suite) = make(hidden: ["com.example.x"], backend: backend)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        controller.runningBundleIDsForTesting = ["com.example.x", "com.hermes.Chorus"]
+        controller.clockTapOKForTesting = true
+        controller.start()
+        #expect(controller.pauseReason != .clockTapFailed)
+        #expect(backend.activations >= 1)
+        #expect(controller.isHoldingAssertion)
     }
 
     @Test func upstreamPauseAndResume() {
