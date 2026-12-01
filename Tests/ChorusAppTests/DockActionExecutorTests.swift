@@ -346,6 +346,44 @@ struct DockActionExecutorTests {
         #expect(order == ["activate"])
     }
 
+    /// Listing must not AX-probe every running app; only the matched target is queried.
+    @Test("matchingTargetDoesNotProbeMinimizedOnNonTargets")
+    func matchingTargetDoesNotProbeMinimizedOnNonTargets() async {
+        var probedPIDs: [pid_t] = []
+        let distractor = DockRunningAppRef(
+            bundleIdentifier: "com.chorus.distractor",
+            appURL: URL(fileURLWithPath: "/Applications/Distractor.app"),
+            processIdentifier: 1111,
+            activationPolicy: .regular,
+            isHidden: false,
+            hasMinimizedWindows: true
+        )
+        let target = fakeRef(pid: 4242)
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { _ in
+                Issue.record("matched running app must not cold-open")
+                return NSRunningApplication.current
+            },
+            reopenRunning: { _ in
+                Issue.record("matched regular app must not reopen")
+                return NSRunningApplication.current
+            },
+            runningApplications: { [distractor, target] },
+            unhide: { _ in },
+            restoreMinimized: { _ in },
+            activate: { _ in true },
+            hasOnScreenWindow: { _ in false },
+            pressExtrasMenuBar: { _ in false },
+            hasMinimizedWindows: { ref in
+                probedPIDs.append(ref.processIdentifier)
+                return ref.hasMinimizedWindows
+            }
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
+        #expect(result == .activated)
+        #expect(probedPIDs == [4242])
+    }
+
     @Test("dockFrontingPolicyOrdersHiddenAndMinimizedBeforeActivate")
     func dockFrontingPolicyOrdersHiddenAndMinimizedBeforeActivate() {
         var order: [String] = []

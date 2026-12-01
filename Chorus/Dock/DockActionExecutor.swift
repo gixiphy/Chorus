@@ -74,6 +74,8 @@ struct DockWorkspaceLaunching {
     var runningApplications: () -> [DockRunningAppRef]
     var unhide: (DockRunningAppRef) -> Void
     var restoreMinimized: (DockRunningAppRef) -> Void
+    /// Probe minimized windows for one already-matched target only — never during listing.
+    var hasMinimizedWindows: (DockRunningAppRef) -> Bool
     var activate: (DockRunningAppRef) -> Bool
     var hasOnScreenWindow: (pid_t) -> Bool
     var pressExtrasMenuBar: (pid_t) -> Bool
@@ -98,6 +100,9 @@ struct DockWorkspaceLaunching {
         self.restoreMinimized = { ref in
             DockMinimizedWindows.restore(pid: ref.processIdentifier)
         }
+        self.hasMinimizedWindows = { ref in
+            DockMinimizedWindows.hasMinimized(pid: ref.processIdentifier)
+        }
         self.activate = { ref in
             if let app = NSRunningApplication(processIdentifier: ref.processIdentifier) {
                 activate(app)
@@ -116,18 +121,21 @@ struct DockWorkspaceLaunching {
         restoreMinimized: @escaping (DockRunningAppRef) -> Void,
         activate: @escaping (DockRunningAppRef) -> Bool,
         hasOnScreenWindow: @escaping (pid_t) -> Bool,
-        pressExtrasMenuBar: @escaping (pid_t) -> Bool
+        pressExtrasMenuBar: @escaping (pid_t) -> Bool,
+        hasMinimizedWindows: @escaping (DockRunningAppRef) -> Bool = { $0.hasMinimizedWindows }
     ) {
         self.openApplication = openApplication
         self.reopenRunning = reopenRunning
         self.runningApplications = runningApplications
         self.unhide = unhide
         self.restoreMinimized = restoreMinimized
+        self.hasMinimizedWindows = hasMinimizedWindows
         self.activate = activate
         self.hasOnScreenWindow = hasOnScreenWindow
         self.pressExtrasMenuBar = pressExtrasMenuBar
     }
 
+    /// Listing snapshot only — no AX. Minimized state is probed later for the matched target.
     static func ref(from app: NSRunningApplication) -> DockRunningAppRef? {
         guard let bundleIdentifier = app.bundleIdentifier,
               let appURL = app.bundleURL?.standardizedFileURL
@@ -138,7 +146,7 @@ struct DockWorkspaceLaunching {
             processIdentifier: app.processIdentifier,
             activationPolicy: app.activationPolicy,
             isHidden: app.isHidden,
-            hasMinimizedWindows: DockMinimizedWindows.hasMinimized(pid: app.processIdentifier)
+            hasMinimizedWindows: false
         )
     }
 
@@ -197,6 +205,9 @@ struct DockWorkspaceLaunching {
                   let first = items.first
             else { return false }
             return AXUIElementPerformAction(first, kAXPressAction as CFString) == .success
+        },
+        hasMinimizedWindows: { ref in
+            DockMinimizedWindows.hasMinimized(pid: ref.processIdentifier)
         }
     )
 }
@@ -270,7 +281,7 @@ final class DockActionExecutor {
     private func bringRunningToFront(_ running: DockRunningAppRef) -> Bool {
         DockFronting.bringToFront(
             isHidden: running.isHidden,
-            hasMinimizedWindows: running.hasMinimizedWindows,
+            hasMinimizedWindows: launcher.hasMinimizedWindows(running),
             unhide: { launcher.unhide(running) },
             restoreMinimized: { launcher.restoreMinimized(running) },
             activate: { launcher.activate(running) }
