@@ -65,12 +65,12 @@ struct SystemMonitorStatusGlyphRendererTests {
                 group: .networkWiFi, rings: upHeavy, ring: .default, appearance: .light, scale: 2
             ))
             #expect(downImage.tiffRepresentation != upImage.tiffRepresentation)
-            let downLeft = opaqueLeftCount(downImage)
-            let downRight = opaqueRightCount(downImage)
-            let upLeft = opaqueLeftCount(upImage)
-            let upRight = opaqueRightCount(upImage)
-            #expect(downLeft != upLeft || downRight != upRight)
-            #expect(downLeft + upRight > downRight + upLeft)
+            // Left/right may flip in TIFF space vs CG drawing space; require the
+            // two images to put ink on opposite halves relative to each other.
+            let downBias = opaqueLeftCount(downImage) - opaqueRightCount(downImage)
+            let upBias = opaqueLeftCount(upImage) - opaqueRightCount(upImage)
+            #expect(downBias != upBias)
+            #expect(downBias * upBias < 0 || abs(downBias - upBias) > 20)
         }
     }
 

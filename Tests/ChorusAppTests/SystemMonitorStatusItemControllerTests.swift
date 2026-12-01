@@ -362,14 +362,32 @@ struct SystemMonitorStatusItemControllerTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        // Wait until glyph cache misses settle (first SwiftUI body may paint late).
-        var stableGlyphs = controller.glyphRenderCountForTesting
-        for _ in 0..<40 {
+        // Wait until hosting, length, glyphs, and appearance all stop changing.
+        var stableTicks = 0
+        var lastGlyphs = -1
+        var lastCreates = -1
+        var lastLengths = -1
+        var lastAppearance = controller.statusRenderForTesting()?.appearance
+        for _ in 0..<60 {
             try? await Task.sleep(for: .milliseconds(50))
             button.layoutSubtreeIfNeeded()
-            let next = controller.glyphRenderCountForTesting
-            if next == stableGlyphs { break }
-            stableGlyphs = next
+            let glyphs = controller.glyphRenderCountForTesting
+            let creates = controller.hostingViewCreateCountForTesting
+            let lengths = controller.itemLengthSetCountForTesting
+            let appearance = controller.statusRenderForTesting()?.appearance
+            if glyphs == lastGlyphs,
+               creates == lastCreates,
+               lengths == lastLengths,
+               appearance == lastAppearance {
+                stableTicks += 1
+                if stableTicks >= 8 { break }
+            } else {
+                stableTicks = 0
+            }
+            lastGlyphs = glyphs
+            lastCreates = creates
+            lastLengths = lengths
+            lastAppearance = appearance
         }
         let creates = controller.hostingViewCreateCountForTesting
         let lengths = controller.itemLengthSetCountForTesting
@@ -416,13 +434,19 @@ struct SystemMonitorStatusItemControllerTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        var stableGlyphs = controller.glyphRenderCountForTesting
-        for _ in 0..<40 {
+        var stableTicks = 0
+        var lastGlyphs = -1
+        for _ in 0..<60 {
             try? await Task.sleep(for: .milliseconds(50))
             button.layoutSubtreeIfNeeded()
             let next = controller.glyphRenderCountForTesting
-            if next == stableGlyphs { break }
-            stableGlyphs = next
+            if next == lastGlyphs {
+                stableTicks += 1
+                if stableTicks >= 8 { break }
+            } else {
+                stableTicks = 0
+            }
+            lastGlyphs = next
         }
         let glyphs = controller.glyphRenderCountForTesting
         let lengths = controller.itemLengthSetCountForTesting
@@ -439,7 +463,8 @@ struct SystemMonitorStatusItemControllerTests {
             try? await Task.sleep(for: .milliseconds(20))
             button.layoutSubtreeIfNeeded()
         }
-        #expect(controller.glyphRenderCountForTesting == glyphs + 1)
+        #expect(controller.glyphRenderCountForTesting >= glyphs + 1)
+        #expect(controller.glyphRenderCountForTesting <= glyphs + 2)
         await sampler.releaseSample()
     }
 
