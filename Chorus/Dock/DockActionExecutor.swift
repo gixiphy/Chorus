@@ -3,15 +3,82 @@ import ApplicationServices
 import ChorusCore
 import Foundation
 
+/// Testable snapshot of a running app for Dock fronting (no real launch required).
+struct DockRunningAppRef: Equatable, Sendable {
+    var bundleIdentifier: String
+    var appURL: URL
+    var processIdentifier: pid_t
+    var activationPolicy: NSApplication.ActivationPolicy
+    var isHidden: Bool
+    var hasMinimizedWindows: Bool
+}
+
+/// Hidden → unhide then activate; minimized → restore then activate; windowless → activate.
+enum DockFronting {
+    @discardableResult
+    static func bringToFront(
+        isHidden: Bool,
+        hasMinimizedWindows: Bool,
+        unhide: () -> Void,
+        restoreMinimized: () -> Void,
+        activate: () -> Bool
+    ) -> Bool {
+        if isHidden {
+            unhide()
+        }
+        if hasMinimizedWindows {
+            restoreMinimized()
+        }
+        return activate()
+    }
+}
+
+enum DockMinimizedWindows {
+    static func hasMinimized(pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        var windowsObj: AnyObject?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsObj) == .success,
+              let windows = windowsObj as? [AXUIElement]
+        else { return false }
+        for window in windows {
+            if isMinimized(window) { return true }
+        }
+        return false
+    }
+
+    static func restore(pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        var windowsObj: AnyObject?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsObj) == .success,
+              let windows = windowsObj as? [AXUIElement]
+        else { return }
+        for window in windows where isMinimized(window) {
+            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+    }
+
+    private static func isMinimized(_ window: AXUIElement) -> Bool {
+        var minimized: AnyObject?
+        guard AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) == .success
+        else { return false }
+        if let flag = minimized as? Bool { return flag }
+        if let number = minimized as? NSNumber { return number.boolValue }
+        return false
+    }
+}
+
 @MainActor
 struct DockWorkspaceLaunching {
     var openApplication: (URL) async throws -> NSRunningApplication
     var reopenRunning: (URL) async throws -> NSRunningApplication
-    var runningApplications: () -> [NSRunningApplication]
-    var activate: (NSRunningApplication) -> Bool
+    var runningApplications: () -> [DockRunningAppRef]
+    var unhide: (DockRunningAppRef) -> Void
+    var restoreMinimized: (DockRunningAppRef) -> Void
+    var activate: (DockRunningAppRef) -> Bool
     var hasOnScreenWindow: (pid_t) -> Bool
     var pressExtrasMenuBar: (pid_t) -> Bool
 
+    /// Compatibility initializer used by overlay tests: Void activate always reports success.
     init(
         openApplication: @escaping (URL) async throws -> NSRunningApplication,
         reopenRunning: ((URL) async throws -> NSRunningApplication)? = nil,
@@ -22,9 +89,19 @@ struct DockWorkspaceLaunching {
     ) {
         self.openApplication = openApplication
         self.reopenRunning = reopenRunning ?? openApplication
-        self.runningApplications = runningApplications
-        self.activate = { app in
-            activate(app)
+        self.runningApplications = {
+            runningApplications().compactMap { Self.ref(from: $0) }
+        }
+        self.unhide = { ref in
+            _ = NSRunningApplication(processIdentifier: ref.processIdentifier)?.unhide()
+        }
+        self.restoreMinimized = { ref in
+            DockMinimizedWindows.restore(pid: ref.processIdentifier)
+        }
+        self.activate = { ref in
+            if let app = NSRunningApplication(processIdentifier: ref.processIdentifier) {
+                activate(app)
+            }
             return true
         }
         self.hasOnScreenWindow = hasOnScreenWindow
@@ -34,17 +111,35 @@ struct DockWorkspaceLaunching {
     init(
         openApplication: @escaping (URL) async throws -> NSRunningApplication,
         reopenRunning: @escaping (URL) async throws -> NSRunningApplication,
-        runningApplications: @escaping () -> [NSRunningApplication],
-        activate: @escaping (NSRunningApplication) -> Bool,
+        runningApplications: @escaping () -> [DockRunningAppRef],
+        unhide: @escaping (DockRunningAppRef) -> Void,
+        restoreMinimized: @escaping (DockRunningAppRef) -> Void,
+        activate: @escaping (DockRunningAppRef) -> Bool,
         hasOnScreenWindow: @escaping (pid_t) -> Bool,
         pressExtrasMenuBar: @escaping (pid_t) -> Bool
     ) {
         self.openApplication = openApplication
         self.reopenRunning = reopenRunning
         self.runningApplications = runningApplications
+        self.unhide = unhide
+        self.restoreMinimized = restoreMinimized
         self.activate = activate
         self.hasOnScreenWindow = hasOnScreenWindow
         self.pressExtrasMenuBar = pressExtrasMenuBar
+    }
+
+    static func ref(from app: NSRunningApplication) -> DockRunningAppRef? {
+        guard let bundleIdentifier = app.bundleIdentifier,
+              let appURL = app.bundleURL?.standardizedFileURL
+        else { return nil }
+        return DockRunningAppRef(
+            bundleIdentifier: bundleIdentifier,
+            appURL: appURL,
+            processIdentifier: app.processIdentifier,
+            activationPolicy: app.activationPolicy,
+            isHidden: app.isHidden,
+            hasMinimizedWindows: DockMinimizedWindows.hasMinimized(pid: app.processIdentifier)
+        )
     }
 
     static let sharedWorkspace = DockWorkspaceLaunching(
@@ -58,9 +153,19 @@ struct DockWorkspaceLaunching {
             configuration.activates = true
             return try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         },
-        runningApplications: { NSWorkspace.shared.runningApplications },
-        activate: { app in
-            app.unhide()
+        runningApplications: {
+            NSWorkspace.shared.runningApplications.compactMap { ref(from: $0) }
+        },
+        unhide: { ref in
+            _ = NSRunningApplication(processIdentifier: ref.processIdentifier)?.unhide()
+        },
+        restoreMinimized: { ref in
+            DockMinimizedWindows.restore(pid: ref.processIdentifier)
+        },
+        activate: { ref in
+            guard let app = NSRunningApplication(processIdentifier: ref.processIdentifier) else {
+                return false
+            }
             return app.activate()
         },
         hasOnScreenWindow: { pid in
@@ -124,7 +229,7 @@ final class DockActionExecutor {
         let identity = entry.identity
         let running = launcher.runningApplications().first {
             $0.bundleIdentifier == identity.bundleIdentifier
-                && $0.bundleURL?.standardizedFileURL == identity.appURL
+                && $0.appURL == identity.appURL
         }
         if let running {
             if entry.isMenuBarOnly || running.activationPolicy == .accessory {
@@ -133,7 +238,7 @@ final class DockActionExecutor {
                 } catch {
                     // Still try activate / AX fallback below.
                 }
-                _ = launcher.activate(running)
+                _ = bringRunningToFront(running)
                 let pid = running.processIdentifier
                 try? await Task.sleep(for: .milliseconds(300))
                 if !launcher.hasOnScreenWindow(pid) {
@@ -141,10 +246,10 @@ final class DockActionExecutor {
                 }
                 return .activated
             }
-            // Regular running apps: activate only (no reopen). Honor the Bool —
+            // Regular running apps: unhide / restore / activate. Honor the Bool —
             // reporting .activated when the system declined fronts nothing and
             // skips the OSD (overlay already closed).
-            let activated = launcher.activate(running)
+            let activated = bringRunningToFront(running)
             return activated ? .activated : .failed
         }
         do {
@@ -160,5 +265,15 @@ final class DockActionExecutor {
             )
             return .failed
         }
+    }
+
+    private func bringRunningToFront(_ running: DockRunningAppRef) -> Bool {
+        DockFronting.bringToFront(
+            isHidden: running.isHidden,
+            hasMinimizedWindows: running.hasMinimizedWindows,
+            unhide: { launcher.unhide(running) },
+            restoreMinimized: { launcher.restoreMinimized(running) },
+            activate: { launcher.activate(running) }
+        )
     }
 }
