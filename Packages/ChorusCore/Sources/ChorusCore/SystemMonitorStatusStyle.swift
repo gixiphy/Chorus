@@ -58,7 +58,7 @@ public enum SystemMonitorStatusGroup: String, Sendable, Equatable, Codable, Case
     }
 }
 
-public enum SystemMonitorRingThickness: String, Sendable, Equatable, Codable, CaseIterable {
+public enum SystemMonitorRingThickness: String, Sendable, Equatable, Hashable, Codable, CaseIterable {
     case thin
     case regular
     case bold
@@ -72,7 +72,7 @@ public enum SystemMonitorRingThickness: String, Sendable, Equatable, Codable, Ca
     }
 }
 
-public enum SystemMonitorRingSize: String, Sendable, Equatable, Codable, CaseIterable {
+public enum SystemMonitorRingSize: String, Sendable, Equatable, Hashable, Codable, CaseIterable {
     case small
     case medium
     case large
@@ -86,7 +86,7 @@ public enum SystemMonitorRingSize: String, Sendable, Equatable, Codable, CaseIte
     }
 }
 
-public enum SystemMonitorRingColorMode: String, Sendable, Equatable, Codable, CaseIterable {
+public enum SystemMonitorRingColorMode: String, Sendable, Equatable, Hashable, Codable, CaseIterable {
     case monochrome
     case status
 }
