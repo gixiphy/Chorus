@@ -170,9 +170,11 @@ struct MenuBarTidyAppEntry: Identifiable {
     init(bundleID: String) {
         self.bundleID = bundleID
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        let appURL = running?.bundleURL
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         if let running, let localized = running.localizedName, !localized.isEmpty {
             self.name = localized
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+        } else if let url = appURL {
             self.name = FileManager.default.displayName(atPath: url.path)
         } else if let tail = bundleID.split(separator: ".").last {
             self.name = String(tail)
@@ -182,28 +184,43 @@ struct MenuBarTidyAppEntry: Identifiable {
 
         if let running, let icon = running.icon {
             self.icon = icon
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+        } else if let url = appURL {
             self.icon = NSWorkspace.shared.icon(forFile: url.path)
         } else {
             self.icon = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
                 ?? NSImage(size: NSSize(width: 18, height: 18))
         }
 
-        if let running {
-            self.isHelper = running.activationPolicy != .regular
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
-                  let bundle = Bundle(url: url) {
-            if let flag = bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool {
-                self.isHelper = flag
-            } else if let number = bundle.object(forInfoDictionaryKey: "LSUIElement") as? NSNumber {
-                self.isHelper = number.boolValue
-            } else {
-                self.isHelper = false
-            }
-        } else {
-            // Unknown install location: keep in the primary list so the user can still find it.
-            self.isHelper = false
-        }
+        // Primary list keeps .regular and .accessory (menu-bar / LSUIElement apps).
+        // Only true background items collapse: .prohibited, LoginItems path, or an
+        // obvious "Helper" display name — never "anything that is not .regular".
+        self.isHelper = Self.isBackgroundHelper(
+            activationPolicy: running?.activationPolicy,
+            bundlePath: appURL?.path,
+            displayName: self.name
+        )
+    }
+
+    /// Pure classifier for primary vs secondary (helpers) rows.
+    static func isBackgroundHelper(
+        activationPolicy: NSApplication.ActivationPolicy?,
+        bundlePath: String?,
+        displayName: String
+    ) -> Bool {
+        if activationPolicy == .prohibited { return true }
+        if let bundlePath, bundlePath.contains("/LoginItems/") { return true }
+        if nameLooksLikeHelper(displayName) { return true }
+        return false
+    }
+
+    /// Display name is clearly a helper (e.g. "Helper", "Foo Helper", "Foo Helper (GPU)").
+    static func nameLooksLikeHelper(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return trimmed.range(
+            of: #"\bHelper\b"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
     }
 }
 

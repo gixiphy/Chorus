@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import Testing
@@ -105,6 +106,54 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         #expect(active.contains("輔助程式與背景項目"))
         #expect(active.contains("menubar-tidy-helpers-group"))
         #expect(!active.contains("Toggle(\n                            bundleID"))
-        #expect(active.contains("activationPolicy != .regular") || active.contains("LSUIElement"))
+        #expect(active.contains("isBackgroundHelper("))
+        #expect(active.contains(".prohibited"))
+        #expect(active.contains("/LoginItems/"))
+        #expect(active.contains(#"\bHelper\b"#) || active.contains("nameLooksLikeHelper"))
+        #expect(!active.contains("activationPolicy != .regular"))
+    }
+
+    @Test func menuBarAccessoryStaysPrimaryHelpersGoSecondary() {
+        #expect(!MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: .regular,
+            bundlePath: "/Applications/Safari.app",
+            displayName: "Safari"
+        ))
+        #expect(!MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: .accessory,
+            bundlePath: "/Applications/Stats.app",
+            displayName: "Stats"
+        ))
+        #expect(!MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: nil,
+            bundlePath: "/Applications/Bartender 5.app",
+            displayName: "Bartender 5"
+        ))
+
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: .prohibited,
+            bundlePath: "/Applications/Bg.app",
+            displayName: "Bg"
+        ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: .accessory,
+            bundlePath: "/Applications/Big.app/Contents/Library/LoginItems/Helper.app",
+            displayName: "Launch Agent"
+        ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: nil,
+            bundlePath: "/Library/LoginItems/Something.app",
+            displayName: "Something"
+        ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: .accessory,
+            bundlePath: "/Applications/X.app",
+            displayName: "X Helper"
+        ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: .regular,
+            bundlePath: "/Applications/Y.app",
+            displayName: "Helper"
+        ))
     }
 }
