@@ -55,17 +55,19 @@ enum MenuBarMonthIconRenderer {
             drawDigit(digit, in: rect, color: .labelColor, weight: .semibold)
 
         case .filledRounded:
-            NSColor.labelColor.setFill()
+            // Filled rounded square with true alpha knockout digits (same punch as filledCircle).
+            NSColor.black.setFill()
             NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
-            drawDigit(digit, in: rect, color: .windowBackgroundColor, weight: .bold)
+            knockoutDigit(digit, in: rect, weight: .bold)
 
         case .textOnly:
             drawDigit(digit, in: rect, color: .labelColor, weight: .bold)
 
         case .filledCircle:
-            NSColor.labelColor.setFill()
+            // Scheme A: solid disc + destinationOut digit so the menu bar shows through.
+            NSColor.black.setFill()
             NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).fill()
-            drawDigit(digit, in: rect, color: .windowBackgroundColor, weight: .bold)
+            knockoutDigit(digit, in: rect, weight: .bold)
         }
     }
 
@@ -75,17 +77,45 @@ enum MenuBarMonthIconRenderer {
         color: NSColor,
         weight: NSFont.Weight
     ) {
-        let fontSize: CGFloat = digit.count >= 2 ? rect.height * 0.55 : rect.height * 0.62
-        let font = NSFont.systemFont(ofSize: fontSize, weight: weight)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-        ]
+        let attributes = digitAttributes(digit, in: rect, color: color, weight: weight)
         let size = (digit as NSString).size(withAttributes: attributes)
         let origin = NSPoint(
             x: rect.midX - size.width / 2,
             y: rect.midY - size.height / 2
         )
         (digit as NSString).draw(at: origin, withAttributes: attributes)
+    }
+
+    /// Punches the digit out of the already-filled shape so the menu-bar
+    /// background shows through on both light and dark appearances.
+    private static func knockoutDigit(
+        _ digit: String,
+        in rect: NSRect,
+        weight: NSFont.Weight
+    ) {
+        let attributes = digitAttributes(digit, in: rect, color: .black, weight: weight)
+        let size = (digit as NSString).size(withAttributes: attributes)
+        let origin = NSPoint(
+            x: rect.midX - size.width / 2,
+            y: rect.midY - size.height / 2
+        )
+        NSGraphicsContext.current?.saveGraphicsState()
+        NSGraphicsContext.current?.cgContext.setBlendMode(.destinationOut)
+        (digit as NSString).draw(at: origin, withAttributes: attributes)
+        NSGraphicsContext.current?.restoreGraphicsState()
+    }
+
+    private static func digitAttributes(
+        _ digit: String,
+        in rect: NSRect,
+        color: NSColor,
+        weight: NSFont.Weight
+    ) -> [NSAttributedString.Key: Any] {
+        let fontSize: CGFloat = digit.count >= 2 ? rect.height * 0.55 : rect.height * 0.62
+        let font = NSFont.systemFont(ofSize: fontSize, weight: weight)
+        return [
+            .font: font,
+            .foregroundColor: color,
+        ]
     }
 }
