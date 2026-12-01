@@ -9,15 +9,15 @@ import Testing
 struct SystemMonitorStatusGlyphRendererTests {
     /// Share StatusBarTestGate with status-item controller tests so the static
     /// glyph cache / renderCount cannot be cleared mid-assertion.
-    private func withExclusiveGlyphAccess(_ body: () throws -> Void) async rethrows {
+    private func withExclusiveGlyphAccess(_ body: @MainActor () -> Void) async {
         await StatusBarTestGate.acquire()
         defer { StatusBarTestGate.release() }
-        try body()
+        body()
     }
 
     @Test("G-4 cache miss increments once; hit reuses")
-    func cacheHitDoesNotRerender() async throws {
-        try await withExclusiveGlyphAccess {
+    func cacheHitDoesNotRerender() async {
+        await withExclusiveGlyphAccess {
             SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
             let rings = SystemMonitorStatusRings(
                 outer: SystemMonitorStatusRingValue(shape: .continuous, level: 8, tint: .primary),
@@ -39,8 +39,8 @@ struct SystemMonitorStatusGlyphRendererTests {
     }
 
     @Test("G-4 network halves differ left/right")
-    func networkHalvesDiffer() async throws {
-        try await withExclusiveGlyphAccess {
+    func networkHalvesDiffer() async {
+        await withExclusiveGlyphAccess {
             SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
             let downHeavy = SystemMonitorStatusRings(
                 outer: SystemMonitorStatusRingValue(
@@ -75,32 +75,44 @@ struct SystemMonitorStatusGlyphRendererTests {
     }
 
     @Test("G-4 thermal segments differ by level")
-    func thermalSegmentsDiffer() async throws {
-        try await withExclusiveGlyphAccess {
+    func thermalSegmentsDiffer() async {
+        await withExclusiveGlyphAccess {
             SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
-            func image(level: Int) -> NSImage {
-                SystemMonitorStatusGlyphRenderer.image(for: .init(
-                    group: .batteryThermal,
-                    rings: SystemMonitorStatusRings(
-                        outer: SystemMonitorStatusRingValue(
-                            shape: .continuous, level: 16, tint: .primary
-                        ),
-                        inner: SystemMonitorStatusRingValue(
-                            shape: .segmented, level: level, tint: .warning
-                        )
+            let image2 = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .batteryThermal,
+                rings: SystemMonitorStatusRings(
+                    outer: SystemMonitorStatusRingValue(
+                        shape: .continuous, level: 16, tint: .primary
                     ),
-                    ring: .default,
-                    appearance: .dark,
-                    scale: 2
-                ))
-            }
-            #expect(opaquePixelCount(image(level: 2)) != opaquePixelCount(image(level: 3)))
+                    inner: SystemMonitorStatusRingValue(
+                        shape: .segmented, level: 2, tint: .warning
+                    )
+                ),
+                ring: .default,
+                appearance: .dark,
+                scale: 2
+            ))
+            let image3 = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .batteryThermal,
+                rings: SystemMonitorStatusRings(
+                    outer: SystemMonitorStatusRingValue(
+                        shape: .continuous, level: 16, tint: .primary
+                    ),
+                    inner: SystemMonitorStatusRingValue(
+                        shape: .segmented, level: 3, tint: .warning
+                    )
+                ),
+                ring: .default,
+                appearance: .dark,
+                scale: 2
+            ))
+            #expect(opaquePixelCount(image2) != opaquePixelCount(image3))
         }
     }
 
     @Test("G-4 contrast against menu-bar backgrounds")
-    func contrastAgainstMenuBarBackgrounds() async throws {
-        try await withExclusiveGlyphAccess {
+    func contrastAgainstMenuBarBackgrounds() async {
+        await withExclusiveGlyphAccess {
             SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
             let rings = SystemMonitorStatusRings(
                 outer: SystemMonitorStatusRingValue(shape: .continuous, level: 18, tint: .critical),
