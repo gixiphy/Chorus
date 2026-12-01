@@ -27,7 +27,6 @@ struct SystemMonitorDetailView: View {
 
     @State private var localExpanded: Set<SystemMonitorMetric> = [.cpu, .memory]
     @State private var smcCollapsed = true
-    @State private var peersCollapsed = true
     @State private var contentHeight: CGFloat = 0
 
     private var expandedBinding: Binding<Set<SystemMonitorMetric>> {
@@ -290,20 +289,28 @@ struct SystemMonitorDetailView: View {
 
     @ViewBuilder
     private var peersModule: some View {
-        disclosureHeader(
-            title: "其他裝置",
-            symbol: "laptopcomputer.and.iphone",
-            value: peers.isEmpty ? "—" : "\(peers.count)",
-            expanded: !peersCollapsed
-        ) {
-            peersCollapsed.toggle()
+        // Fixed open: no disclosure chevron / collapse (b153 peers).
+        HStack(spacing: SystemMonitorPanelDesign.Space.m) {
+            Color.clear
+                .frame(width: SystemMonitorPanelDesign.Space.m)
+            Image(systemName: "laptopcomputer.and.iphone")
+                .font(SystemMonitorPanelDesign.Text.sectionHeader)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                .frame(width: SystemMonitorPanelDesign.Space.xl)
+            Text("其他裝置")
+                .font(SystemMonitorPanelDesign.Text.sectionHeader)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+            Spacer()
+            Text(peers.isEmpty ? "—" : "\(peers.count)")
+                .font(SystemMonitorPanelDesign.Text.headline)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
+                .monospacedDigit()
         }
-        if !peersCollapsed {
-            SystemMonitorPeerRows(show: true, peers: peers)
-                .font(SystemMonitorPanelDesign.Text.label)
-                .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
-                .padding(.bottom, SystemMonitorPanelDesign.Space.xs)
-        }
+        .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
+        .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
+        SystemMonitorPeerRows(show: true, peers: peers)
+            .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
+            .padding(.bottom, SystemMonitorPanelDesign.Space.xs)
     }
 
     private func disclosureHeader(

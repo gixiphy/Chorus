@@ -8,9 +8,6 @@ struct SystemMonitorPeerRows: View {
     var body: some View {
         if show, !peers.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("其他裝置")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 ForEach(peers, id: \.peerID) { peer in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
@@ -30,7 +27,7 @@ struct SystemMonitorPeerRows: View {
                     }
                 }
             }
-            .font(.caption)
+            .font(SystemMonitorPanelDesign.Text.label)
         }
     }
 
