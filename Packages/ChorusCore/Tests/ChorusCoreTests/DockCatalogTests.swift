@@ -74,8 +74,8 @@ struct DockCatalogTests {
         #expect(snapshot.version == 3)
     }
 
-    @Test("sameBundleDifferentURLsKeptSeparate")
-    func sameBundleDifferentURLsKeptSeparate() {
+    @Test("sameBundleDifferentURLsCollapseToOnePinned")
+    func sameBundleDifferentURLsCollapseToOnePinned() {
         let a = entry(
             bundle: "com.example.App",
             path: "/Applications/App.app",
@@ -93,7 +93,8 @@ struct DockCatalogTests {
             runningCandidates: [],
             snapshotVersion: 1
         )
-        #expect(snapshot.pinned.filter { $0.identity.bundleIdentifier == "com.example.App" }.count == 2)
+        #expect(snapshot.pinned.filter { $0.identity.bundleIdentifier == "com.example.App" }.count == 1)
+        #expect(snapshot.pinned.contains(where: { $0.identity.appURL.path == "/Applications/App.app" }))
     }
 
     @Test("unavailableKeepsSlot")
@@ -222,8 +223,8 @@ struct DockCatalogTests {
         #expect(notesSlot?.processIdentifier == 202)
     }
 
-    @Test("sameBundleDifferentURLsRemainTwoRunningSlots")
-    func sameBundleDifferentURLsRemainTwoRunningSlots() {
+    @Test("sameBundleDifferentURLsCollapseToOneRunningSlot")
+    func sameBundleDifferentURLsCollapseToOneRunningSlot() {
         let a = entry(
             bundle: "com.example.App",
             path: "/Applications/App.app",
@@ -241,8 +242,83 @@ struct DockCatalogTests {
             runningCandidates: [a, b],
             snapshotVersion: 1
         )
-        #expect(snapshot.running.count == 2)
-        #expect(Set(snapshot.running.map(\.identity.appURL.path)).count == 2)
+        #expect(snapshot.running.count == 1)
+        #expect(snapshot.running[0].identity.appURL.path == "/Applications/App.app")
+    }
+
+    @Test("boxAndTeamsFamilyDuplicatesCollapse")
+    func boxAndTeamsFamilyDuplicatesCollapse() {
+        let box = entry(
+            bundle: "com.box.desktop",
+            path: "/Applications/Box.app",
+            name: "Box",
+            running: true
+        )
+        let boxUI = entry(
+            bundle: "com.box.desktop.ui",
+            path: "/Applications/Box.app/Contents/Resources/Box UI.app",
+            name: "Box UI",
+            running: true
+        )
+        let boxHelper = entry(
+            bundle: "com.box.desktop.helper",
+            path: "/Library/Application Support/Box/Box/Autoupdater/Box Helper.app",
+            name: "Box Helper",
+            running: true
+        )
+        let teams = entry(
+            bundle: "com.microsoft.teams2",
+            path: "/Applications/Microsoft Teams.app",
+            name: "Microsoft Teams",
+            running: true
+        )
+        let teamsNC = entry(
+            bundle: "com.microsoft.teams2.notificationcenter",
+            path: "/Applications/Microsoft Teams (Notification Center).app",
+            name: "Microsoft Teams (Notification Center)",
+            running: true
+        )
+        let teamsWeb = entry(
+            bundle: "com.microsoft.teams2.webview",
+            path: "/Applications/Microsoft Teams.app/Contents/Helpers/Microsoft Teams WebView.app",
+            name: "Microsoft Teams WebView",
+            running: true
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [],
+            runningCandidates: [box, boxUI, boxHelper, teams, teamsNC, teamsWeb],
+            snapshotVersion: 1
+        )
+        let names = Set(snapshot.running.map(\.displayName))
+        #expect(names == ["Box", "Microsoft Teams"])
+        #expect(!names.contains("Box UI"))
+        #expect(!names.contains("Box Helper"))
+        #expect(!names.contains("Microsoft Teams WebView"))
+        #expect(!names.contains("Microsoft Teams (Notification Center)"))
+    }
+
+    @Test("dedupePolicyOmitsNestedAndHelperStandalone")
+    func dedupePolicyOmitsNestedAndHelperStandalone() {
+        #expect(
+            DockAppDedupePolicy.shouldOmitStandalone(
+                displayName: "Box UI",
+                appPath: "/Applications/Box.app/Contents/Resources/Box UI.app"
+            )
+        )
+        #expect(
+            DockAppDedupePolicy.shouldOmitStandalone(
+                displayName: "Box Helper",
+                appPath: "/Library/Application Support/Box/Box/Autoupdater/Box Helper.app"
+            )
+        )
+        #expect(
+            !DockAppDedupePolicy.shouldOmitStandalone(
+                displayName: "Box",
+                appPath: "/Applications/Box.app"
+            )
+        )
+        #expect(DockAppDedupePolicy.familyKey(displayName: "Box UI") == "box")
+        #expect(DockAppDedupePolicy.familyKey(displayName: "Microsoft Teams WebView") == "microsoft teams")
     }
 
     @Test("duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd")

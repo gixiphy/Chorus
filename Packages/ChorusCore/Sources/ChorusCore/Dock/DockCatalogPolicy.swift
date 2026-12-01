@@ -152,11 +152,41 @@ public enum DockCatalogPolicy {
             considerMenu(entry)
         }
 
+        // Collapse helpers / nested apps / family duplicates (Box UI, Teams WebView…).
+        // Keep Finder first in pinned.
+        let collapsedPinned: [DockAppEntry] = {
+            guard let finder = pinned.first else {
+                return DockAppDedupePolicy.collapsing(pinned)
+            }
+            let rest = DockAppDedupePolicy.collapsing(Array(pinned.dropFirst()))
+                .filter { $0.identity.bundleIdentifier != finderBundleIdentifier }
+            return [finder] + rest
+        }()
+        let collapsedRunning = DockAppDedupePolicy.collapsing(running)
+            .filter { entry in
+                !collapsedPinned.contains(where: {
+                    $0.identity == entry.identity
+                        || $0.identity.bundleIdentifier == entry.identity.bundleIdentifier
+                        || DockAppDedupePolicy.familyKey(displayName: $0.displayName)
+                            == DockAppDedupePolicy.familyKey(displayName: entry.displayName)
+                })
+            }
+        let collapsedMenu = DockAppDedupePolicy.collapsing(menuBarOnly)
+            .filter { entry in
+                let dock = collapsedPinned + collapsedRunning
+                return !dock.contains(where: {
+                    $0.identity == entry.identity
+                        || $0.identity.bundleIdentifier == entry.identity.bundleIdentifier
+                        || DockAppDedupePolicy.familyKey(displayName: $0.displayName)
+                            == DockAppDedupePolicy.familyKey(displayName: entry.displayName)
+                })
+            }
+
         return DockSnapshot(
             version: snapshotVersion,
-            pinned: pinned,
-            running: running,
-            menuBarOnly: menuBarOnly
+            pinned: collapsedPinned,
+            running: collapsedRunning,
+            menuBarOnly: collapsedMenu
         )
     }
 

@@ -58,23 +58,6 @@ struct MenuBarTidySettingsSection: View {
                 }
             }
 
-            MenuBarTidyStatusItemToggle(
-                isOn: Binding(
-                    get: { settings.menuBarTidyStatusItemVisible },
-                    set: { visible in
-                        settings.menuBarTidyStatusItemVisible = visible
-                        appState.menuBarTidyStatusItem.preferencesChanged()
-                    }
-                ),
-                isEnabled: settings.menuBarTidyEnabled
-            )
-            .disabled(!settings.menuBarTidyEnabled)
-            .accessibilityIdentifier("menubar-tidy-status-item-toggle")
-
-            Text("關閉後選單列不顯示這個圖示；隱藏與 Dock 疊層照常運作。")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
             if settings.menuBarTidyEnabled {
                 let entries = hideableEntries
                 let primary = entries.filter { !$0.isHelper }
@@ -148,9 +131,26 @@ struct MenuBarTidySettingsSection: View {
         let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
         let known = Set(appState.settings.menuBarTidyKnownBundleIDs)
         let scanned = Set(appState.menuBarTidy.scannedBundleIDs)
-        return Array(hidden.union(known).union(scanned))
+        let all = Array(hidden.union(known).union(scanned))
             .filter { $0 != own && !Allowlist.isAppleProcess($0) }
             .map(MenuBarTidyAppEntry.init(bundleID:))
+        // Collapse Box UI / Teams WebView / Helper rows when a primary is also listed.
+        // Do not change primary-vs-secondary helper grouping rules below.
+        let asDock = all.map {
+            DockAppEntry(
+                identity: DockAppIdentity(
+                    bundleIdentifier: $0.bundleID,
+                    appURL: URL(fileURLWithPath: $0.bundlePath ?? "/Applications/\($0.name).app")
+                ),
+                displayName: $0.name
+            )
+        }
+        let keptIDs = Set(
+            DockAppDedupePolicy.collapsing(asDock, omitStandalone: false)
+                .map(\.identity.bundleIdentifier)
+        )
+        return all
+            .filter { keptIDs.contains($0.bundleID) }
             .sorted { lhs, rhs in
                 if lhs.isHelper != rhs.isHelper { return !lhs.isHelper && rhs.isHelper }
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
@@ -164,6 +164,8 @@ struct MenuBarTidyAppEntry: Identifiable {
     var name: String
     var icon: NSImage
     var isHelper: Bool
+    /// Resolved bundle path when known (for Dock-style family collapse).
+    var bundlePath: String?
 
     var id: String { bundleID }
 
@@ -172,6 +174,7 @@ struct MenuBarTidyAppEntry: Identifiable {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         let appURL = running?.bundleURL
             ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        self.bundlePath = appURL?.path
         if let running, let localized = running.localizedName, !localized.isEmpty {
             self.name = localized
         } else if let url = appURL {
@@ -224,43 +227,3 @@ struct MenuBarTidyAppEntry: Identifiable {
     }
 }
 
-/// Same checkbox style as Dock / window arrangement — not a blue SwiftUI Toggle.
-struct MenuBarTidyStatusItemToggle: NSViewRepresentable {
-    var isOn: Binding<Bool>
-    var isEnabled: Bool
-
-    func makeCoordinator() -> Coordinator { Coordinator(isOn: isOn) }
-
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(
-            checkboxWithTitle: "在選單列顯示『選單列整理』圖示",
-            target: context.coordinator,
-            action: #selector(Coordinator.toggled(_:))
-        )
-        button.state = isOn.wrappedValue ? .on : .off
-        button.isEnabled = isEnabled
-        button.setAccessibilityIdentifier("menubar-tidy-status-item-toggle")
-        button.setAccessibilityValue(isOn.wrappedValue ? "on" : "off")
-        return button
-    }
-
-    func updateNSView(_ nsView: NSButton, context: Context) {
-        context.coordinator.isOn = isOn
-        let desired: NSControl.StateValue = isOn.wrappedValue ? .on : .off
-        if nsView.state != desired {
-            nsView.state = desired
-        }
-        nsView.isEnabled = isEnabled
-        nsView.setAccessibilityIdentifier("menubar-tidy-status-item-toggle")
-        nsView.setAccessibilityValue(isOn.wrappedValue ? "on" : "off")
-    }
-
-    final class Coordinator: NSObject {
-        var isOn: Binding<Bool>
-        init(isOn: Binding<Bool>) { self.isOn = isOn }
-
-        @objc func toggled(_ sender: NSButton) {
-            isOn.wrappedValue = sender.state == .on
-        }
-    }
-}

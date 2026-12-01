@@ -126,13 +126,43 @@ final class MenuBarTidyController {
     func setHidden(_ bundleID: String, hidden: Bool) {
         guard bundleID != ownBundleID, !Allowlist.isAppleProcess(bundleID) else { return }
         var list = Set(settings.menuBarTidyHiddenBundleIDs)
+        let targets = relatedBundleIDs(for: bundleID)
         if hidden {
-            list.insert(bundleID)
+            list.formUnion(targets)
         } else {
-            list.remove(bundleID)
+            list.subtract(targets)
         }
         settings.menuBarTidyHiddenBundleIDs = Array(list).sorted()
         reevaluate(reason: "set-hidden")
+    }
+
+    /// Primary plus same-family satellites (Box UI, Teams WebView, …) currently known.
+    private func relatedBundleIDs(for bundleID: String) -> Set<String> {
+        let pool = Set(settings.menuBarTidyHiddenBundleIDs)
+            .union(settings.menuBarTidyKnownBundleIDs)
+            .union(scannedBundleIDs)
+            .union([bundleID])
+        let entries = pool
+            .filter { $0 != ownBundleID && !Allowlist.isAppleProcess($0) }
+            .map(MenuBarTidyAppEntry.init(bundleID:))
+        guard let primary = entries.first(where: { $0.bundleID == bundleID }) else {
+            return [bundleID]
+        }
+        let family = DockAppDedupePolicy.familyKey(displayName: primary.name)
+        var related: Set<String> = [bundleID]
+        for entry in entries where entry.bundleID != bundleID {
+            if DockAppDedupePolicy.familyKey(displayName: entry.name) == family {
+                related.insert(entry.bundleID)
+                continue
+            }
+            if let parentPath = primary.bundlePath,
+               let childPath = entry.bundlePath,
+               childPath.hasPrefix(parentPath.hasSuffix(".app") ? parentPath : parentPath + ".app")
+            {
+                related.insert(entry.bundleID)
+            }
+        }
+        return related
     }
 
     func shutdown() {

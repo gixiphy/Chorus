@@ -46,9 +46,11 @@ struct DockStatusItemControllerTests {
 
     @Test("settingsUsesCheckboxDefaultOnLikeWindowArrangement")
     func settingsUsesCheckboxDefaultOnLikeWindowArrangement() throws {
-        let viewSource = try SourceText.load(repoRelative: "Chorus/UI/DockSettingsView.swift")
+        let viewSource = try SourceText.load(repoRelative: "Chorus/UI/DockOverlaySettingsSection.swift")
+        let dockSettings = try SourceText.load(repoRelative: "Chorus/UI/DockSettingsView.swift")
         let active = SourceText.withoutComments(viewSource)
         let compact = SourceText.compact(viewSource)
+        let dockActive = SourceText.withoutComments(dockSettings)
         #expect(active.contains("在選單列顯示 Dock 圖示"))
         #expect(active.contains("menuBarIconEnabled"))
         #expect(active.contains("dock-menu-bar-icon-toggle"))
@@ -56,6 +58,9 @@ struct DockStatusItemControllerTests {
         #expect(compact.contains("NSButton(checkboxWithTitle:"))
         #expect(!active.contains("Toggle(\"在選單列顯示 Dock 圖示\""))
         #expect(active.contains("關閉後選單列不顯示這個圖示；Dock 疊層仍可用快捷鍵叫出。"))
+        #expect(active.contains("啟用快捷鍵疊層"))
+        // Must live inside the overlay card, not a separate DockSettings section.
+        #expect(!dockActive.contains("在選單列顯示 Dock 圖示"))
         #expect(!active.contains("預設關閉"))
         #expect(DockSettings.default.menuBarIconEnabled == true)
     }

@@ -51,6 +51,10 @@ struct DockPreferencesReader {
             }
             let name = (tileData["file-label"] as? String)
                 ?? url.deletingPathExtension().lastPathComponent
+            // Helpers / nested satellite apps never occupy a pinned Dock slot.
+            if DockAppDedupePolicy.shouldOmitStandalone(displayName: name, appPath: url.path) {
+                continue
+            }
             result.append(
                 DockAppEntry(
                     identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),

@@ -50,7 +50,9 @@ struct MenuBarTidyExtrasAndSettingsUITests {
             controller: state.menuBarTidy,
             isPrimaryInstance: true
         )
-        #expect(installer.makeOrder.last == "menuBarTidy")
+        // Dedicated tidy status item removed; enabling the feature must not append it.
+        #expect(!installer.makeOrder.contains("menuBarTidy"))
+        #expect(installer.makeOrder == ["monitor", "clock"])
     }
 
     @Test func temporaryLiftDoesNotRecreateOtherStatusItems() {
@@ -89,13 +91,16 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         #expect(createdAfter == createdBefore)
     }
 
-    @Test func statusItemToggleDisabledWhenFeatureOff() throws {
+    @Test func statusItemToggleRemovedFeatureStaysInDockSettings() throws {
         let source = try SourceText.load(repoRelative: "Chorus/MenuBarTidy/MenuBarTidySettingsSection.swift")
         let active = SourceText.withoutComments(source)
-        #expect(active.contains(".disabled(!settings.menuBarTidyEnabled)"))
+        #expect(active.contains("啟用選單列整理"))
         #expect(active.contains("preferencesChanged()"))
-        #expect(active.contains("menubar-tidy-status-item-toggle"))
-        #expect(active.contains("在選單列顯示『選單列整理』圖示"))
+        #expect(!active.contains("menubar-tidy-status-item-toggle"))
+        #expect(!active.contains("在選單列顯示『選單列整理』圖示"))
+        #expect(!active.contains("MenuBarTidyStatusItemToggle"))
+        let dock = try SourceText.load(repoRelative: "Chorus/UI/DockSettingsView.swift")
+        #expect(SourceText.withoutComments(dock).contains("MenuBarTidySettingsSection()"))
     }
 
     @Test func settingsListShowsAppNameNotBundleIDAsTitle() throws {

@@ -67,22 +67,10 @@ final class MenuBarTidyStatusItemController: NSObject, NSMenuDelegate {
     }
 
     private func reevaluate() {
-        guard let settings else { return }
-        let shouldShow = isPrimaryInstance
-            && settings.menuBarTidyEnabled
-            && settings.menuBarTidyStatusItemVisible
-        if shouldShow {
-            if handle == nil {
-                let created = hosting.make()
-                created.autosaveName = Self.autosaveName
-                handle = created
-                configureButton(created)
-            }
-            if let real = handle as? NSStatusItemHandle, !real.item.isVisible {
-                real.item.isVisible = true
-            }
-            refreshAppearance()
-        } else if let handle {
+        // Dedicated menu-bar tidy icon removed; feature stays reachable via Settings > Dock.
+        _ = settings
+        _ = isPrimaryInstance
+        if let handle {
             hosting.remove(handle)
             self.handle = nil
         }

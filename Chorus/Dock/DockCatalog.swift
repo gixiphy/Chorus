@@ -116,9 +116,14 @@ final class DockCatalog {
             guard record.activationPolicy == .regular else { return nil }
             guard let bundleID = record.bundleIdentifier else { return nil }
             guard let url = record.bundleURL else { return nil }
+            let name = record.localizedName ?? bundleID
+            // Helpers / nested .app / agents never take a running slot.
+            if DockAppDedupePolicy.shouldOmitStandalone(displayName: name, appPath: url.path) {
+                return nil
+            }
             return DockAppEntry(
                 identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),
-                displayName: record.localizedName ?? bundleID,
+                displayName: name,
                 isRunning: true,
                 isFrontmost: bundleID == frontmost,
                 availability: .available,
@@ -131,9 +136,13 @@ final class DockCatalog {
                 return nil
             }
             guard let bundleID = record.bundleIdentifier, let url = record.bundleURL else { return nil }
+            let name = record.localizedName ?? bundleID
+            if DockAppDedupePolicy.shouldOmitStandalone(displayName: name, appPath: url.path) {
+                return nil
+            }
             return DockAppEntry(
                 identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),
-                displayName: record.localizedName ?? bundleID,
+                displayName: name,
                 isRunning: true,
                 isFrontmost: false,
                 availability: .available,
