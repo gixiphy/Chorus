@@ -19,6 +19,8 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
     private var isObserving = false
     /// Button the formal popover was last shown relative to (nil if never shown).
     private weak var popoverAnchorButton: NSButton?
+    /// Bridge window when the status-item window is occluded and button-relative show fails.
+    private var popoverBridgeWindow: NSWindow?
 
     var statusHandleForTesting: StatusItemHandle? { handle }
 
@@ -151,14 +153,20 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
         controller.view = hostingView
         let popover = NSPopover()
         popover.behavior = .transient
+        popover.animates = false
         popover.contentSize = NSSize(width: 300, height: 520)
         popover.contentViewController = controller
+        // Re-seed after attach — hosting can collapse height before layout.
+        popover.contentSize = NSSize(width: 300, height: 520)
         popover.delegate = self
         self.popover = popover
         detailOpen = true
         if let button = (handle as? NSStatusItemHandle)?.item.button {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popoverAnchorButton = button
+            if let real = handle as? NSStatusItemHandle {
+                real.item.isVisible = true
+            }
+            presentPopover(popover, from: button)
         } else {
             // Recording/fake handles: layout content only — never counts as shown.
             popoverAnchorButton = nil
@@ -168,16 +176,81 @@ final class WindowArrangementStatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
+    private func presentPopover(_ popover: NSPopover, from button: NSButton) {
+        popoverBridgeWindow?.orderOut(nil)
+        popoverBridgeWindow = nil
+        if popover.contentSize.height <= 1 {
+            popover.contentSize = NSSize(width: 300, height: 520)
+        }
+        button.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if popover.isShown { return }
+
+        for window in NSApp.windows where window !== button.window {
+            if window.level >= .floating, window.isVisible {
+                window.orderBack(nil)
+            }
+        }
+        button.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if popover.isShown { return }
+
+        let buttonInWindow = button.convert(button.bounds, to: nil)
+        var screenRect: CGRect
+        if let statusWindow = button.window {
+            screenRect = statusWindow.convertToScreen(buttonInWindow)
+        } else if let screen = NSScreen.main {
+            screenRect = CGRect(
+                x: screen.visibleFrame.midX - 22,
+                y: screen.visibleFrame.maxY - 24,
+                width: 44,
+                height: 22
+            )
+        } else {
+            return
+        }
+        screenRect = CGRect(
+            x: floor(screenRect.origin.x),
+            y: floor(screenRect.origin.y),
+            width: max(ceil(screenRect.width), 24),
+            height: max(ceil(screenRect.height), 22)
+        )
+
+        let bridge = NSWindow(
+            contentRect: screenRect,
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        bridge.isOpaque = false
+        bridge.backgroundColor = .clear
+        bridge.hasShadow = false
+        bridge.level = .popUpMenu
+        bridge.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        bridge.ignoresMouseEvents = true
+        let anchor = NSView(frame: NSRect(origin: .zero, size: screenRect.size))
+        bridge.contentView = anchor
+        bridge.orderFrontRegardless()
+        popoverBridgeWindow = bridge
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    }
+
     private func closePopover() {
         popover?.performClose(nil)
         popover = nil
         popoverAnchorButton = nil
+        popoverBridgeWindow?.orderOut(nil)
+        popoverBridgeWindow = nil
         detailOpen = false
     }
 
     func popoverDidClose(_ notification: Notification) {
         popover = nil
         popoverAnchorButton = nil
+        popoverBridgeWindow?.orderOut(nil)
+        popoverBridgeWindow = nil
         detailOpen = false
     }
 }

@@ -270,30 +270,36 @@ final class SystemMonitorStore {
                             )
                         )
                         guard !Task.isCancelled, self.generation == token else { return }
-                        var merged = (self.snapshot ?? seedSnapshot ?? .empty).merging(partial)
-                        // Plan §1.3: Dispatch event → sysctl → nil.
-                        // Never fill governor's initial .normal when no event was received.
-                        if var memory = merged.memory {
-                            if MemoryPressureMonitor.shared.hasReceivedEvent {
-                                memory.pressure = Self.mapPressure(
-                                    MemoryPressureMonitor.shared.level
-                                )
+                        // Render fixtures pin both history and snapshot; live samples
+                        // must not widen/narrow headlines between baseline and dense.
+                        if self.historyFrozenForTesting {
+                            for source in due {
+                                self.lastRead[source] = t
                             }
-                            // Else keep sampler/sysctl pressure, or leave nil.
-                            merged.memory = memory
-                        }
-                        self.snapshot = merged
-                        if !self.historyFrozenForTesting {
+                        } else {
+                            var merged = (self.snapshot ?? seedSnapshot ?? .empty).merging(partial)
+                            // Plan §1.3: Dispatch event → sysctl → nil.
+                            // Never fill governor's initial .normal when no event was received.
+                            if var memory = merged.memory {
+                                if MemoryPressureMonitor.shared.hasReceivedEvent {
+                                    memory.pressure = Self.mapPressure(
+                                        MemoryPressureMonitor.shared.level
+                                    )
+                                }
+                                // Else keep sampler/sysctl pressure, or leave nil.
+                                merged.memory = memory
+                            }
+                            self.snapshot = merged
                             self.history.append(merged)
-                        }
-                        for source in due {
-                            self.lastRead[source] = t
-                        }
-                        if case .sampled(let status) = partial.smc,
-                           case .unavailable? = status {
-                            self.smcUnavailable = true
-                            self.reevaluate()
-                            return
+                            for source in due {
+                                self.lastRead[source] = t
+                            }
+                            if case .sampled(let status) = partial.smc,
+                               case .unavailable? = status {
+                                self.smcUnavailable = true
+                                self.reevaluate()
+                                return
+                            }
                         }
                     }
                     let sleepSeconds: Double

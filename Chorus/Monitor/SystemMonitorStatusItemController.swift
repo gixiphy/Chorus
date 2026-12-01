@@ -94,6 +94,9 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var snapshotTask: Task<Void, Never>?
     private var popover: NSPopover?
     private var detailOpen = false
+    /// Bridge window used when the status-item window is occluded and `show`
+    /// relative to the button leaves `isShown == false` / no content window.
+    private var popoverBridgeWindow: NSWindow?
     private var peerProvider: (() -> [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)])?
     private var onOpenSettings: () -> Void = {}
     private var isObserving = false
@@ -305,20 +308,95 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
-        // Width stays 320; seed a usable height so show() is not a no-op at 1pt.
-        popover.contentSize = NSSize(width: SystemMonitorPanelDesign.panelWidth, height: 160)
         popover.contentViewController = controller
+        // HostingController can collapse preferredContentSize to ~1pt before layout;
+        // reseeding after attach keeps show() from no-oping (see 4fb23ae).
+        _ = controller.view
+        controller.view.layoutSubtreeIfNeeded()
+        let seededHeight = max(160, controller.preferredContentSize.height)
+        popover.contentSize = NSSize(
+            width: SystemMonitorPanelDesign.panelWidth,
+            height: seededHeight
+        )
         self.popover = popover
         detailOpen = true
         store.statusItemDetailChanged(open: true)
 
         if let button {
-            // Status-item windows can sit behind other test windows; bring forward
-            // so `show` actually presents (isShown == true) rather than no-oping.
-            button.window?.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            if let real = handle as? NSStatusItemHandle {
+                real.item.isVisible = true
+            }
+            presentPopover(popover, from: button)
         }
+    }
+
+    /// Prefer the formal status-item button anchor. When that window is occluded
+    /// (common under XCTest / crowded menu bars), AppKit leaves `isShown` false
+    /// and never creates a content window — fall back to a clear bridge window at
+    /// the same screen location so the panel can still present.
+    private func presentPopover(_ popover: NSPopover, from button: NSButton) {
+        popoverBridgeWindow?.orderOut(nil)
+        popoverBridgeWindow = nil
+        if popover.contentSize.height <= 1 {
+            popover.contentSize = NSSize(
+                width: SystemMonitorPanelDesign.panelWidth,
+                height: 160
+            )
+        }
+        button.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if popover.isShown { return }
+
+        // Prefer clearing occlusion from our own probe windows before bridging.
+        for window in NSApp.windows where window !== button.window {
+            if window.level >= .floating, window.isVisible {
+                window.orderBack(nil)
+            }
+        }
+        button.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if popover.isShown { return }
+
+        let buttonInWindow = button.convert(button.bounds, to: nil)
+        var screenRect: CGRect
+        if let statusWindow = button.window {
+            screenRect = statusWindow.convertToScreen(buttonInWindow)
+        } else if let screen = NSScreen.main {
+            screenRect = CGRect(
+                x: screen.visibleFrame.midX - 22,
+                y: screen.visibleFrame.maxY - 24,
+                width: 44,
+                height: 22
+            )
+        } else {
+            return
+        }
+        screenRect = CGRect(
+            x: floor(screenRect.origin.x),
+            y: floor(screenRect.origin.y),
+            width: max(ceil(screenRect.width), 24),
+            height: max(ceil(screenRect.height), 22)
+        )
+
+        let bridge = NSWindow(
+            contentRect: screenRect,
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        bridge.isOpaque = false
+        bridge.backgroundColor = .clear
+        bridge.hasShadow = false
+        bridge.level = .popUpMenu
+        bridge.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        bridge.ignoresMouseEvents = true
+        let anchor = NSView(frame: NSRect(origin: .zero, size: screenRect.size))
+        bridge.contentView = anchor
+        bridge.orderFrontRegardless()
+        popoverBridgeWindow = bridge
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     private func applyPopoverHeight(_ height: CGFloat) {
@@ -337,6 +415,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private func closePopover() {
         popover?.performClose(nil)
         popover = nil
+        popoverBridgeWindow?.orderOut(nil)
+        popoverBridgeWindow = nil
         detailOpen = false
         store?.statusItemDetailChanged(open: false)
     }
@@ -350,6 +430,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         detailOpen = false
         store?.statusItemDetailChanged(open: false)
         popover = nil
+        popoverBridgeWindow?.orderOut(nil)
+        popoverBridgeWindow = nil
     }
 
     @objc private func openSettings() {

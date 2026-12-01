@@ -32,11 +32,15 @@ struct SystemMonitorSparkline: View {
         }
         guard points.count >= 3 else { return }
         let span = max(range.upperBound - range.lowerBound, 0.0001)
+        // Inset so the 1.25pt stroke stays inside the clipped frame (gap\\S lock).
+        let inset: CGFloat = 1
+        let drawWidth = max(size.width - inset * 2, 1)
+        let drawHeight = max(size.height - inset * 2, 1)
         var path = Path()
         for (index, value) in points.enumerated() {
-            let x = size.width * CGFloat(index) / CGFloat(points.count - 1)
+            let x = inset + drawWidth * CGFloat(index) / CGFloat(points.count - 1)
             let normalized = (value - range.lowerBound) / span
-            let y = size.height * (1 - CGFloat(min(1, max(0, normalized))))
+            let y = inset + drawHeight * (1 - CGFloat(min(1, max(0, normalized))))
             if index == 0 {
                 path.move(to: CGPoint(x: x, y: y))
             } else {

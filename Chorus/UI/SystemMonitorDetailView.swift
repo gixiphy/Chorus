@@ -583,6 +583,7 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         if field.stringValue != value {
             field.stringValue = value
+            field.invalidateIntrinsicContentSize()
         }
         field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
@@ -680,6 +681,11 @@ extension SystemMonitorDetailView {
                 }
                 return SystemMonitorPlainText.text(for: state, metric: module)
             case .gpu:
+                // Prefer a concrete GPU sample over a sticky unavailable left in
+                // `states` by a later sampler partial that did not clear `gpu`.
+                if case .percent(let value) = snapshot?.gpu {
+                    return SystemMonitorFormatting.percent(value)
+                }
                 // Long unavailable copy belongs in the detail row, not the headline.
                 if case .unavailable = state {
                     return "無法讀取"
