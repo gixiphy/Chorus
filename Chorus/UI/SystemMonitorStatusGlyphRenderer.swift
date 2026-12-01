@@ -377,6 +377,11 @@ enum SystemMonitorStatusGlyphRenderer {
             mode: key.ring.colorMode,
             appearance: key.appearance
         )) ?? .labelColor
+        // Template SF Symbols ignore `tint.set()` under `draw(in:)` into a bitmap —
+        // color first, then composite, so dark menu bars and status tints stay visible.
+        let tinted = symbol
+            .withSymbolConfiguration(.init(paletteColors: [tint]))
+            ?? symbol
         let rect = CGRect(
             x: (size - size * 0.85) / 2,
             y: (size - size * 0.85) / 2,
@@ -384,8 +389,7 @@ enum SystemMonitorStatusGlyphRenderer {
             height: size * 0.85
         )
         cg.saveGState()
-        tint.set()
-        symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
         cg.restoreGState()
     }
 

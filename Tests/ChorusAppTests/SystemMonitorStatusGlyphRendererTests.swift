@@ -130,6 +130,23 @@ struct SystemMonitorStatusGlyphRendererTests {
         }
     }
 
+    @Test("module SF Symbol contrast on dark menu bar ≥ 3:1")
+    func moduleSymbolContrastOnDarkMenuBar() async {
+        await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            let gauge = SystemMonitorStatusGauge(kind: .percent, level: 8, tint: .primary)
+            let image = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                metric: .cpu,
+                gauge: gauge,
+                ring: .default,
+                appearance: .dark,
+                scale: 2
+            ))
+            let bg = NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
+            #expect(maxContrastRatio(image, against: bg) >= 3.0)
+        }
+    }
+
     private func opaquePixelCount(_ image: NSImage) -> Int {
         guard let rep = bitmap(image) else { return 0 }
         var count = 0
