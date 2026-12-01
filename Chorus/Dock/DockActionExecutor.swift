@@ -13,20 +13,17 @@ struct DockRunningAppRef: Equatable, Sendable {
     var hasMinimizedWindows: Bool
 }
 
-/// Hidden → unhide then activate; minimized → restore then activate; windowless → activate.
+/// Always unhide, then restore one minimized window when needed, then activate.
 enum DockFronting {
     @discardableResult
     static func bringToFront(
-        isHidden: Bool,
-        hasMinimizedWindows: Bool,
         unhide: () -> Void,
+        hasMinimizedWindows: () -> Bool,
         restoreMinimized: () -> Void,
         activate: () -> Bool
     ) -> Bool {
-        if isHidden {
-            unhide()
-        }
-        if hasMinimizedWindows {
+        unhide()
+        if hasMinimizedWindows() {
             restoreMinimized()
         }
         return activate()
@@ -46,15 +43,38 @@ enum DockMinimizedWindows {
         return false
     }
 
+    /// Restore one main (or first minimized) window — never batch-unminimize.
     static func restore(pid: pid_t) {
         let app = AXUIElementCreateApplication(pid)
+        var mainObj: AnyObject?
+        if AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &mainObj) == .success,
+           let main = mainObj,
+           CFGetTypeID(main as CFTypeRef) == AXUIElementGetTypeID() {
+            let mainWindow = main as! AXUIElement
+            if isMinimized(mainWindow) {
+                AXUIElementSetAttributeValue(mainWindow, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                return
+            }
+        }
+
         var windowsObj: AnyObject?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windowsObj) == .success,
               let windows = windowsObj as? [AXUIElement]
         else { return }
         for window in windows where isMinimized(window) {
             AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            return
         }
+    }
+
+    static func setFrontmost(pid: pid_t) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        return AXUIElementSetAttributeValue(
+            app,
+            kAXFrontmostAttribute as CFString,
+            kCFBooleanTrue
+        ) == .success
     }
 
     private static func isMinimized(_ window: AXUIElement) -> Bool {
@@ -79,8 +99,16 @@ struct DockWorkspaceLaunching {
     var activate: (DockRunningAppRef) -> Bool
     var hasOnScreenWindow: (pid_t) -> Bool
     var pressExtrasMenuBar: (pid_t) -> Bool
+    /// True only when Chorus itself already holds activation (rare for LSUIElement overlay).
+    var isChorusActive: () -> Bool
+    /// Yield then `activate(from:)` — only invoked when `isChorusActive` is true.
+    var yieldAndActivate: (DockRunningAppRef) -> Bool
+    var frontmostPID: () -> pid_t?
+    var awaitFrontmost: (pid_t) async -> Bool
+    var axSetFrontmost: (pid_t) -> Bool
 
     /// Compatibility initializer used by overlay tests: Void activate always reports success.
+    /// Frontmost confirmation defaults to true so overlay harnesses keep their bookkeeping.
     init(
         openApplication: @escaping (URL) async throws -> NSRunningApplication,
         reopenRunning: ((URL) async throws -> NSRunningApplication)? = nil,
@@ -90,7 +118,18 @@ struct DockWorkspaceLaunching {
         pressExtrasMenuBar: @escaping (pid_t) -> Bool = { _ in false }
     ) {
         self.openApplication = openApplication
-        self.reopenRunning = reopenRunning ?? openApplication
+        // Overlay harnesses record "activated" via the Void activate closure. Prefer that
+        // for already-running matches instead of routing through openApplication (which
+        // those tests treat as cold launch).
+        self.reopenRunning = reopenRunning ?? { url in
+            if let app = NSWorkspace.shared.runningApplications.first(where: {
+                $0.bundleURL?.standardizedFileURL == url.standardizedFileURL
+            }) {
+                activate(app)
+                return app
+            }
+            return try await openApplication(url)
+        }
         self.runningApplications = {
             runningApplications().compactMap { Self.ref(from: $0) }
         }
@@ -111,6 +150,11 @@ struct DockWorkspaceLaunching {
         }
         self.hasOnScreenWindow = hasOnScreenWindow
         self.pressExtrasMenuBar = pressExtrasMenuBar
+        self.isChorusActive = { false }
+        self.yieldAndActivate = { _ in false }
+        self.frontmostPID = { nil }
+        self.awaitFrontmost = { _ in true }
+        self.axSetFrontmost = { _ in false }
     }
 
     init(
@@ -122,7 +166,12 @@ struct DockWorkspaceLaunching {
         activate: @escaping (DockRunningAppRef) -> Bool,
         hasOnScreenWindow: @escaping (pid_t) -> Bool,
         pressExtrasMenuBar: @escaping (pid_t) -> Bool,
-        hasMinimizedWindows: @escaping (DockRunningAppRef) -> Bool = { $0.hasMinimizedWindows }
+        hasMinimizedWindows: @escaping (DockRunningAppRef) -> Bool = { $0.hasMinimizedWindows },
+        isChorusActive: @escaping () -> Bool = { false },
+        yieldAndActivate: @escaping (DockRunningAppRef) -> Bool = { _ in false },
+        frontmostPID: @escaping () -> pid_t? = { nil },
+        awaitFrontmost: @escaping (pid_t) async -> Bool = { _ in false },
+        axSetFrontmost: @escaping (pid_t) -> Bool = { _ in false }
     ) {
         self.openApplication = openApplication
         self.reopenRunning = reopenRunning
@@ -133,6 +182,11 @@ struct DockWorkspaceLaunching {
         self.activate = activate
         self.hasOnScreenWindow = hasOnScreenWindow
         self.pressExtrasMenuBar = pressExtrasMenuBar
+        self.isChorusActive = isChorusActive
+        self.yieldAndActivate = yieldAndActivate
+        self.frontmostPID = frontmostPID
+        self.awaitFrontmost = awaitFrontmost
+        self.axSetFrontmost = axSetFrontmost
     }
 
     /// Listing snapshot only — no AX. Minimized state is probed later for the matched target.
@@ -148,6 +202,17 @@ struct DockWorkspaceLaunching {
             isHidden: app.isHidden,
             hasMinimizedWindows: false
         )
+    }
+
+    private static func pollFrontmost(pid: pid_t, timeout: Duration = .milliseconds(300)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
     static let sharedWorkspace = DockWorkspaceLaunching(
@@ -208,6 +273,23 @@ struct DockWorkspaceLaunching {
         },
         hasMinimizedWindows: { ref in
             DockMinimizedWindows.hasMinimized(pid: ref.processIdentifier)
+        },
+        isChorusActive: { NSApp.isActive },
+        yieldAndActivate: { ref in
+            guard let app = NSRunningApplication(processIdentifier: ref.processIdentifier) else {
+                return false
+            }
+            NSApp.yieldActivation(to: app)
+            return app.activate(from: .current)
+        },
+        frontmostPID: {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier
+        },
+        awaitFrontmost: { pid in
+            await pollFrontmost(pid: pid)
+        },
+        axSetFrontmost: { pid in
+            DockMinimizedWindows.setFrontmost(pid: pid)
         }
     )
 }
@@ -249,7 +331,7 @@ final class DockActionExecutor {
                 } catch {
                     // Still try activate / AX fallback below.
                 }
-                _ = bringRunningToFront(running)
+                _ = bringMenuBarRunningToFront(running)
                 let pid = running.processIdentifier
                 try? await Task.sleep(for: .milliseconds(300))
                 if !launcher.hasOnScreenWindow(pid) {
@@ -257,17 +339,16 @@ final class DockActionExecutor {
                 }
                 return .activated
             }
-            // Regular running apps: unhide / restore / activate. Honor the Bool —
-            // reporting .activated when the system declined fronts nothing and
-            // skips the OSD (overlay already closed).
-            let activated = bringRunningToFront(running)
+            let activated = await bringRegularRunningToFront(running, appURL: identity.appURL)
             return activated ? .activated : .failed
         }
         do {
-            // Cold-start openApplication with activates=true succeeds for System
-            // Settings (window observed); do not pretend it throws.
-            _ = try await launcher.openApplication(identity.appURL)
-            return .launched
+            let launched = try await launcher.openApplication(identity.appURL)
+            let pid = launched.processIdentifier
+            if await confirmFrontmost(pid: pid, context: "cold-start", bundle: identity.bundleIdentifier) {
+                return .launched
+            }
+            return .failed
         } catch {
             DiagnosticLog.shared.write(
                 level: .error,
@@ -278,13 +359,63 @@ final class DockActionExecutor {
         }
     }
 
-    private func bringRunningToFront(_ running: DockRunningAppRef) -> Bool {
+    /// Menu-bar / accessory path: keep prior unhide → restore → activate order.
+    private func bringMenuBarRunningToFront(_ running: DockRunningAppRef) -> Bool {
         DockFronting.bringToFront(
-            isHidden: running.isHidden,
-            hasMinimizedWindows: launcher.hasMinimizedWindows(running),
             unhide: { launcher.unhide(running) },
+            hasMinimizedWindows: { launcher.hasMinimizedWindows(running) },
             restoreMinimized: { launcher.restoreMinimized(running) },
             activate: { launcher.activate(running) }
         )
+    }
+
+    /// Regular running apps: always unhide, restore one window, reopen via Launch Services,
+    /// optional yield when Chorus is already active, then confirm frontmost (AX once).
+    private func bringRegularRunningToFront(_ running: DockRunningAppRef, appURL: URL) async -> Bool {
+        launcher.unhide(running)
+        if launcher.hasMinimizedWindows(running) {
+            launcher.restoreMinimized(running)
+        }
+
+        if launcher.frontmostPID() == running.processIdentifier {
+            return true
+        }
+
+        do {
+            _ = try await launcher.reopenRunning(appURL)
+        } catch {
+            DiagnosticLog.shared.write(
+                level: .error,
+                category: "dock-overlay",
+                message: "reopenRunning failed pid=\(running.processIdentifier): \((error as NSError).domain) \((error as NSError).code) \(error.localizedDescription)"
+            )
+        }
+
+        if launcher.isChorusActive() {
+            _ = launcher.yieldAndActivate(running)
+        }
+
+        return await confirmFrontmost(
+            pid: running.processIdentifier,
+            context: "running",
+            bundle: running.bundleIdentifier
+        )
+    }
+
+    private func confirmFrontmost(pid: pid_t, context: String, bundle: String) async -> Bool {
+        if await launcher.awaitFrontmost(pid) {
+            return true
+        }
+        let axOK = launcher.axSetFrontmost(pid)
+        if await launcher.awaitFrontmost(pid) {
+            return true
+        }
+        let front = launcher.frontmostPID().map(String.init) ?? "nil"
+        DiagnosticLog.shared.write(
+            level: .error,
+            category: "dock-overlay",
+            message: "frontmost confirm failed context=\(context) bundle=\(bundle) pid=\(pid) frontmost=\(front) axSetFrontmost=\(axOK)"
+        )
+        return false
     }
 }

@@ -35,6 +35,47 @@ struct DockActionExecutorTests {
         )
     }
 
+    /// Helper: full launcher with frontmost control. Fake activate alone cannot force success.
+    private func makeLauncher(
+        running: [DockRunningAppRef] = [],
+        open: ((URL) async throws -> NSRunningApplication)? = nil,
+        reopen: ((URL) async throws -> NSRunningApplication)? = nil,
+        unhide: @escaping (DockRunningAppRef) -> Void = { _ in },
+        restoreMinimized: @escaping (DockRunningAppRef) -> Void = { _ in },
+        activate: @escaping (DockRunningAppRef) -> Bool = { _ in true },
+        hasMinimizedWindows: ((DockRunningAppRef) -> Bool)? = nil,
+        isChorusActive: @escaping () -> Bool = { false },
+        yieldAndActivate: @escaping (DockRunningAppRef) -> Bool = { _ in false },
+        frontmostPID: @escaping () -> pid_t? = { nil },
+        awaitFrontmost: ((pid_t) async -> Bool)? = nil,
+        axSetFrontmost: @escaping (pid_t) -> Bool = { _ in false },
+        hasOnScreenWindow: @escaping (pid_t) -> Bool = { _ in true },
+        pressExtrasMenuBar: @escaping (pid_t) -> Bool = { _ in false }
+    ) -> DockWorkspaceLaunching {
+        let resolvedAwait: (pid_t) async -> Bool
+        if let awaitFrontmost {
+            resolvedAwait = awaitFrontmost
+        } else {
+            resolvedAwait = { pid in frontmostPID() == pid }
+        }
+        return DockWorkspaceLaunching(
+            openApplication: open ?? { _ in NSRunningApplication.current },
+            reopenRunning: reopen ?? { _ in NSRunningApplication.current },
+            runningApplications: { running },
+            unhide: unhide,
+            restoreMinimized: restoreMinimized,
+            activate: activate,
+            hasOnScreenWindow: hasOnScreenWindow,
+            pressExtrasMenuBar: pressExtrasMenuBar,
+            hasMinimizedWindows: hasMinimizedWindows ?? { $0.hasMinimizedWindows },
+            isChorusActive: isChorusActive,
+            yieldAndActivate: yieldAndActivate,
+            frontmostPID: frontmostPID,
+            awaitFrontmost: resolvedAwait,
+            axSetFrontmost: axSetFrontmost
+        )
+    }
+
     @Test("unavailableShortCircuits")
     func unavailableShortCircuits() async {
         var openedURLs: [URL] = []
@@ -84,19 +125,17 @@ struct DockActionExecutorTests {
         var activateCount = 0
         var pressCount = 0
         var openCount = 0
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { _ in
+        let launcher = makeLauncher(
+            running: [sentinel],
+            open: { _ in
                 openCount += 1
                 return NSRunningApplication.current
             },
-            reopenRunning: { reopenURL in
+            reopen: { reopenURL in
                 #expect(reopenURL.standardizedFileURL == fakeURL)
                 reopenCount += 1
                 return NSRunningApplication.current
             },
-            runningApplications: { [sentinel] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
             activate: { _ in
                 activateCount += 1
                 return true
@@ -117,38 +156,32 @@ struct DockActionExecutorTests {
 
         reopenCount = 0
         activateCount = 0
-        let regular = fakeRef(activationPolicy: .regular)
-        let regularLauncher = DockWorkspaceLaunching(
-            openApplication: { _ in NSRunningApplication.current },
-            reopenRunning: { _ in
+        var regularFrontmost: pid_t?
+        let regularLauncher = makeLauncher(
+            running: [fakeRef(activationPolicy: .regular)],
+            reopen: { _ in
                 reopenCount += 1
+                regularFrontmost = 4242
                 return NSRunningApplication.current
             },
-            runningApplications: { [regular] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
             activate: { _ in
                 activateCount += 1
                 return true
             },
-            hasOnScreenWindow: { _ in true },
-            pressExtrasMenuBar: { _ in false }
+            frontmostPID: { regularFrontmost },
+            awaitFrontmost: { pid in regularFrontmost == pid }
         )
         _ = await DockActionExecutor(launcher: regularLauncher).perform(fakeEntry())
-        #expect(reopenCount == 0)
-        #expect(activateCount == 1)
+        #expect(reopenCount == 1)
+        #expect(activateCount == 0)
     }
 
     @Test("axExtrasFallbackOnlyWhenNoWindow")
     func axExtrasFallbackOnlyWhenNoWindow() async {
         let sentinel = fakeRef(activationPolicy: .accessory)
         var pressCount = 0
-        let withWindow = DockWorkspaceLaunching(
-            openApplication: { _ in NSRunningApplication.current },
-            reopenRunning: { _ in NSRunningApplication.current },
-            runningApplications: { [sentinel] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
+        let withWindow = makeLauncher(
+            running: [sentinel],
             activate: { _ in true },
             hasOnScreenWindow: { _ in true },
             pressExtrasMenuBar: { _ in
@@ -160,12 +193,8 @@ struct DockActionExecutorTests {
         _ = await DockActionExecutor(launcher: withWindow).perform(entry)
         #expect(pressCount == 0)
 
-        let withoutWindow = DockWorkspaceLaunching(
-            openApplication: { _ in NSRunningApplication.current },
-            reopenRunning: { _ in NSRunningApplication.current },
-            runningApplications: { [sentinel] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
+        let withoutWindow = makeLauncher(
+            running: [sentinel],
             activate: { _ in true },
             hasOnScreenWindow: { _ in false },
             pressExtrasMenuBar: { _ in
@@ -177,80 +206,172 @@ struct DockActionExecutorTests {
         #expect(pressCount == 1)
     }
 
-    /// Old path discarded activate's Bool and always returned `.activated` — that
-    /// closed the overlay with no OSD while the target stayed in the background.
-    @Test("regularRunningActivateFailureReportsFailed")
-    func regularRunningActivateFailureReportsFailed() async {
-        var openCount = 0
+    /// Fake activate returning true must not report .activated when frontmost never matches.
+    @Test("regularRunningFakeActivateWithoutFrontmostReportsFailed")
+    func regularRunningFakeActivateWithoutFrontmostReportsFailed() async {
         var reopenCount = 0
         var activateCount = 0
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { _ in
-                openCount += 1
-                return NSRunningApplication.current
-            },
-            reopenRunning: { _ in
+        var axCount = 0
+        let launcher = makeLauncher(
+            running: [fakeRef()],
+            reopen: { _ in
                 reopenCount += 1
                 return NSRunningApplication.current
             },
-            runningApplications: { [fakeRef()] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
             activate: { _ in
                 activateCount += 1
-                return false
+                return true
             },
-            hasOnScreenWindow: { _ in true },
-            pressExtrasMenuBar: { _ in false }
+            frontmostPID: { 9999 },
+            awaitFrontmost: { _ in false },
+            axSetFrontmost: { _ in
+                axCount += 1
+                return true
+            }
         )
         let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
         #expect(result == .failed)
-        #expect(activateCount == 1)
-        #expect(openCount == 0)
-        #expect(reopenCount == 0)
+        #expect(reopenCount == 1)
+        #expect(activateCount == 0)
+        #expect(axCount == 1)
     }
 
-    @Test("regularRunningActivateSuccessReportsActivated")
-    func regularRunningActivateSuccessReportsActivated() async {
+    @Test("regularRunningFrontmostAfterReopenReportsActivated")
+    func regularRunningFrontmostAfterReopenReportsActivated() async {
         var reopenCount = 0
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { _ in NSRunningApplication.current },
-            reopenRunning: { _ in
+        var axCount = 0
+        var frontmost: pid_t?
+        let launcher = makeLauncher(
+            running: [fakeRef()],
+            reopen: { _ in
                 reopenCount += 1
+                frontmost = 4242
                 return NSRunningApplication.current
             },
-            runningApplications: { [fakeRef()] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
-            activate: { _ in true },
-            hasOnScreenWindow: { _ in true },
-            pressExtrasMenuBar: { _ in false }
+            activate: { _ in
+                Issue.record("bare activate must not run when Chorus is inactive")
+                return true
+            },
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid },
+            axSetFrontmost: { _ in
+                axCount += 1
+                return false
+            }
         )
         let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
         #expect(result == .activated)
-        #expect(reopenCount == 0)
+        #expect(reopenCount == 1)
+        #expect(axCount == 0)
     }
 
-    @Test("coldStartOpenSuccessReturnsLaunchedWithoutFollowUpActivate")
-    func coldStartOpenSuccessReturnsLaunchedWithoutFollowUpActivate() async {
+    @Test("regularRunningYieldsOnlyWhenChorusActive")
+    func regularRunningYieldsOnlyWhenChorusActive() async {
+        var yieldCount = 0
+        var frontmost: pid_t?
+        let inactive = makeLauncher(
+            running: [fakeRef()],
+            reopen: { _ in
+                frontmost = 4242
+                return NSRunningApplication.current
+            },
+            isChorusActive: { false },
+            yieldAndActivate: { _ in
+                yieldCount += 1
+                return true
+            },
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid }
+        )
+        _ = await DockActionExecutor(launcher: inactive).perform(fakeEntry())
+        #expect(yieldCount == 0)
+
+        frontmost = nil
+        yieldCount = 0
+        let active = makeLauncher(
+            running: [fakeRef()],
+            reopen: { _ in NSRunningApplication.current },
+            isChorusActive: { true },
+            yieldAndActivate: { _ in
+                yieldCount += 1
+                frontmost = 4242
+                return true
+            },
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid }
+        )
+        let result = await DockActionExecutor(launcher: active).perform(fakeEntry())
+        #expect(result == .activated)
+        #expect(yieldCount == 1)
+    }
+
+    @Test("regularRunningUsesAXFrontmostWhenReopenLeavesBackground")
+    func regularRunningUsesAXFrontmostWhenReopenLeavesBackground() async {
+        var axCount = 0
+        var frontmost: pid_t?
+        let launcher = makeLauncher(
+            running: [fakeRef()],
+            reopen: { _ in NSRunningApplication.current },
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid },
+            axSetFrontmost: { pid in
+                axCount += 1
+                frontmost = pid
+                return true
+            }
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
+        #expect(result == .activated)
+        #expect(axCount == 1)
+    }
+
+    @Test("coldStartOpenWithoutFrontmostReportsFailed")
+    func coldStartOpenWithoutFrontmostReportsFailed() async {
         var opened: [URL] = []
-        var activateCount = 0
+        var axCount = 0
         let target = URL(fileURLWithPath: "/System/Applications/System Settings.app")
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { url in
+        let launcher = makeLauncher(
+            open: { url in
                 opened.append(url)
                 return NSRunningApplication.current
             },
-            reopenRunning: { _ in NSRunningApplication.current },
-            runningApplications: { [] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
-            activate: { _ in
-                activateCount += 1
+            awaitFrontmost: { _ in false },
+            axSetFrontmost: { _ in
+                axCount += 1
                 return false
+            }
+        )
+        let identity = DockAppIdentity(
+            bundleIdentifier: "com.apple.systempreferences",
+            appURL: target
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(
+            identity,
+            availability: .available
+        )
+        #expect(result == .failed)
+        #expect(opened == [target.standardizedFileURL])
+        #expect(axCount == 1)
+    }
+
+    @Test("coldStartOpenBecomesFrontmostReportsLaunched")
+    func coldStartOpenBecomesFrontmostReportsLaunched() async {
+        var opened: [URL] = []
+        var axCount = 0
+        var frontmost: pid_t?
+        let target = URL(fileURLWithPath: "/System/Applications/System Settings.app")
+        let launcher = makeLauncher(
+            open: { url in
+                opened.append(url)
+                frontmost = NSRunningApplication.current.processIdentifier
+                return NSRunningApplication.current
             },
-            hasOnScreenWindow: { _ in false },
-            pressExtrasMenuBar: { _ in false }
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid },
+            axSetFrontmost: { _ in
+                axCount += 1
+                return false
+            }
         )
         let identity = DockAppIdentity(
             bundleIdentifier: "com.apple.systempreferences",
@@ -262,94 +383,101 @@ struct DockActionExecutorTests {
         )
         #expect(result == .launched)
         #expect(opened == [target.standardizedFileURL])
-        #expect(activateCount == 0)
+        #expect(axCount == 0)
     }
 
-    @Test("hiddenRunningAppUnhidesThenActivates")
-    func hiddenRunningAppUnhidesThenActivates() async {
+    @Test("hiddenSnapshotStillUnhidesThenReopens")
+    func hiddenSnapshotStillUnhidesThenReopens() async {
         var order: [String] = []
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { _ in
+        var frontmost: pid_t?
+        let launcher = makeLauncher(
+            running: [fakeRef(isHidden: false)],
+            open: { _ in
                 Issue.record("hidden running app must not cold-open")
                 return NSRunningApplication.current
             },
-            reopenRunning: { _ in
-                Issue.record("hidden regular app must not reopen")
+            reopen: { _ in
+                order.append("reopen")
+                frontmost = 4242
                 return NSRunningApplication.current
             },
-            runningApplications: { [fakeRef(isHidden: true)] },
             unhide: { _ in order.append("unhide") },
             restoreMinimized: { _ in order.append("restore") },
             activate: { _ in
                 order.append("activate")
                 return true
             },
-            hasOnScreenWindow: { _ in false },
-            pressExtrasMenuBar: { _ in false }
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid }
         )
         let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
         #expect(result == .activated)
-        #expect(order == ["unhide", "activate"])
+        #expect(order == ["unhide", "reopen"])
     }
 
-    @Test("minimizedRunningAppRestoresThenActivates")
-    func minimizedRunningAppRestoresThenActivates() async {
+    @Test("minimizedRunningAppUnhidesRestoresThenReopens")
+    func minimizedRunningAppUnhidesRestoresThenReopens() async {
         var order: [String] = []
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { _ in
+        var frontmost: pid_t?
+        let launcher = makeLauncher(
+            running: [fakeRef(hasMinimizedWindows: true)],
+            open: { _ in
                 Issue.record("minimized running app must not cold-open")
                 return NSRunningApplication.current
             },
-            reopenRunning: { _ in
-                Issue.record("minimized regular app must not reopen")
+            reopen: { _ in
+                order.append("reopen")
+                frontmost = 4242
                 return NSRunningApplication.current
             },
-            runningApplications: { [fakeRef(hasMinimizedWindows: true)] },
             unhide: { _ in order.append("unhide") },
             restoreMinimized: { _ in order.append("restore") },
             activate: { _ in
                 order.append("activate")
                 return true
             },
-            hasOnScreenWindow: { _ in false },
-            pressExtrasMenuBar: { _ in false }
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid }
         )
         let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
         #expect(result == .activated)
-        #expect(order == ["restore", "activate"])
+        #expect(order == ["unhide", "restore", "reopen"])
     }
 
-    @Test("windowlessRunningAppStillActivates")
-    func windowlessRunningAppStillActivates() async {
+    @Test("windowlessRunningAppUnhidesThenReopens")
+    func windowlessRunningAppUnhidesThenReopens() async {
         var order: [String] = []
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { _ in
+        var frontmost: pid_t?
+        let launcher = makeLauncher(
+            running: [fakeRef(isHidden: false, hasMinimizedWindows: false)],
+            open: { _ in
                 Issue.record("windowless running app must not cold-open")
                 return NSRunningApplication.current
             },
-            reopenRunning: { _ in
-                Issue.record("windowless regular app must not reopen")
+            reopen: { _ in
+                order.append("reopen")
+                frontmost = 4242
                 return NSRunningApplication.current
             },
-            runningApplications: { [fakeRef(isHidden: false, hasMinimizedWindows: false)] },
             unhide: { _ in order.append("unhide") },
             restoreMinimized: { _ in order.append("restore") },
             activate: { _ in
                 order.append("activate")
                 return true
             },
-            hasOnScreenWindow: { _ in false },
-            pressExtrasMenuBar: { _ in false }
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid }
         )
         let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
         #expect(result == .activated)
-        #expect(order == ["activate"])
+        #expect(order == ["unhide", "reopen"])
     }
 
     /// Listing must not AX-probe every running app; only the matched target is queried.
     @Test("matchingTargetDoesNotProbeMinimizedOnNonTargets")
     func matchingTargetDoesNotProbeMinimizedOnNonTargets() async {
         var probedPIDs: [pid_t] = []
+        var frontmost: pid_t?
         let distractor = DockRunningAppRef(
             bundleIdentifier: "com.chorus.distractor",
             appURL: URL(fileURLWithPath: "/Applications/Distractor.app"),
@@ -359,38 +487,54 @@ struct DockActionExecutorTests {
             hasMinimizedWindows: true
         )
         let target = fakeRef(pid: 4242)
-        let launcher = DockWorkspaceLaunching(
-            openApplication: { _ in
+        let launcher = makeLauncher(
+            running: [distractor, target],
+            open: { _ in
                 Issue.record("matched running app must not cold-open")
                 return NSRunningApplication.current
             },
-            reopenRunning: { _ in
-                Issue.record("matched regular app must not reopen")
+            reopen: { _ in
+                frontmost = 4242
                 return NSRunningApplication.current
             },
-            runningApplications: { [distractor, target] },
-            unhide: { _ in },
-            restoreMinimized: { _ in },
-            activate: { _ in true },
-            hasOnScreenWindow: { _ in false },
-            pressExtrasMenuBar: { _ in false },
             hasMinimizedWindows: { ref in
                 probedPIDs.append(ref.processIdentifier)
                 return ref.hasMinimizedWindows
-            }
+            },
+            frontmostPID: { frontmost },
+            awaitFrontmost: { pid in frontmost == pid }
         )
         let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
         #expect(result == .activated)
         #expect(probedPIDs == [4242])
     }
 
-    @Test("dockFrontingPolicyOrdersHiddenAndMinimizedBeforeActivate")
-    func dockFrontingPolicyOrdersHiddenAndMinimizedBeforeActivate() {
+    @Test("alreadyFrontmostSkipsReopen")
+    func alreadyFrontmostSkipsReopen() async {
+        var reopenCount = 0
+        let launcher = makeLauncher(
+            running: [fakeRef()],
+            reopen: { _ in
+                reopenCount += 1
+                return NSRunningApplication.current
+            },
+            frontmostPID: { 4242 },
+            awaitFrontmost: { pid in pid == 4242 }
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(fakeEntry())
+        #expect(result == .activated)
+        #expect(reopenCount == 0)
+    }
+
+    @Test("dockFrontingPolicyAlwaysUnhidesBeforeRestoreAndActivate")
+    func dockFrontingPolicyAlwaysUnhidesBeforeRestoreAndActivate() {
         var order: [String] = []
         let ok = DockFronting.bringToFront(
-            isHidden: true,
-            hasMinimizedWindows: true,
             unhide: { order.append("unhide") },
+            hasMinimizedWindows: {
+                order.append("probe")
+                return true
+            },
             restoreMinimized: { order.append("restore") },
             activate: {
                 order.append("activate")
@@ -398,6 +542,19 @@ struct DockActionExecutorTests {
             }
         )
         #expect(ok)
-        #expect(order == ["unhide", "restore", "activate"])
+        #expect(order == ["unhide", "probe", "restore", "activate"])
+    }
+
+    @Test("dockFrontingAlwaysUnhidesEvenWhenSnapshotSaysVisible")
+    func dockFrontingAlwaysUnhidesEvenWhenSnapshotSaysVisible() {
+        var unhideCount = 0
+        let ok = DockFronting.bringToFront(
+            unhide: { unhideCount += 1 },
+            hasMinimizedWindows: { false },
+            restoreMinimized: { Issue.record("must not restore") },
+            activate: { true }
+        )
+        #expect(ok)
+        #expect(unhideCount == 1)
     }
 }
