@@ -2,13 +2,17 @@ import Foundation
 
 public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
     public static let allowedMetrics: Set<SystemMonitorMetric> = [
-        .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
+        .cpu, .gpu, .memory, .disk, .network, .battery, .thermal, .wifiSignal,
     ]
 
     /// Default display order for allowed status-item metrics.
     /// Leads with the b144 enabled set so `metrics` keeps [.cpu, .thermal, .gpu, .battery].
     public static let defaultOrder: [SystemMonitorMetric] = [
-        .cpu, .thermal, .gpu, .battery, .memory, .disk, .network,
+        .cpu, .thermal, .gpu, .battery, .memory, .disk, .network, .wifiSignal,
+    ]
+
+    public static let defaultGroupOrder: [SystemMonitorStatusGroup] = [
+        .cpuGPU, .memoryDisk, .networkWiFi, .batteryThermal,
     ]
 
     public var enabled: Bool
@@ -17,25 +21,105 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
     /// Enabled subset; must never be empty while the status item itself is on.
     public var enabledMetrics: Set<SystemMonitorMetric>
 
+    public var presentation: SystemMonitorStatusPresentation
+    public var layout: SystemMonitorStatusLayout
+    public var displayModes: [SystemMonitorMetric: SystemMonitorStatusDisplayMode]
+    public var groupDisplayModes: [SystemMonitorStatusGroup: SystemMonitorStatusDisplayMode]
+    public var groupOrder: [SystemMonitorStatusGroup]
+    public var enabledGroups: Set<SystemMonitorStatusGroup>
+    public var ring: SystemMonitorRingStyle
+    public var schemaVersion: Int
+
     /// Ordered enabled metrics for Cadence / stack columns.
     public var metrics: [SystemMonitorMetric] {
         order.filter { enabledMetrics.contains($0) }
     }
 
-    /// b144 default for users who never saved `chorus.monitor.statusItem`.
-    public static let `default` = SystemMonitorStatusItemConfiguration(
+    /// Ordered enabled groups for combined presentation.
+    public var groups: [SystemMonitorStatusGroup] {
+        groupOrder.filter { enabledGroups.contains($0) }
+    }
+
+    /// Metrics the status item actually needs to sample.
+    public var requiredMetrics: Set<SystemMonitorMetric> {
+        switch presentation {
+        case .modules:
+            return Set(metrics)
+        case .combined:
+            return enabledGroups.reduce(into: Set<SystemMonitorMetric>()) { $0.formUnion($1.metrics) }
+        }
+    }
+
+    /// Upgrade / decode-failure default: individual modules (b151 look).
+    public static let legacyDefault = SystemMonitorStatusItemConfiguration(
         enabled: true,
         order: defaultOrder,
-        enabledMetrics: [.cpu, .thermal, .gpu, .battery]
+        enabledMetrics: [.cpu, .thermal, .gpu, .battery],
+        presentation: .modules,
+        layout: .twoLine,
+        displayModes: Self.legacyDisplayModes,
+        groupDisplayModes: Self.defaultGroupDisplayModes,
+        groupOrder: defaultGroupOrder,
+        enabledGroups: Set(defaultGroupOrder),
+        ring: .default,
+        schemaVersion: 2
     )
+
+    /// Alias kept for existing call sites; equals `.legacyDefault`.
+    public static let `default` = legacyDefault
+
+    /// Fresh install (key never written): combined rings, icon+value groups.
+    public static let newInstall = SystemMonitorStatusItemConfiguration(
+        enabled: true,
+        order: defaultOrder,
+        enabledMetrics: [.cpu, .thermal, .gpu, .battery],
+        presentation: .combined,
+        layout: .twoLine,
+        displayModes: Self.legacyDisplayModes,
+        groupDisplayModes: Self.defaultGroupDisplayModes,
+        groupOrder: defaultGroupOrder,
+        enabledGroups: Set(defaultGroupOrder),
+        ring: .default,
+        schemaVersion: 2
+    )
+
+    public static let legacyDisplayModes: [SystemMonitorMetric: SystemMonitorStatusDisplayMode] = [
+        .cpu: .valueOnly,
+        .gpu: .valueOnly,
+        .memory: .valueOnly,
+        .disk: .valueOnly,
+        .network: .valueOnly,
+        .battery: .iconAndValue,
+        .thermal: .valueOnly,
+        .wifiSignal: .valueOnly,
+    ]
+
+    public static let defaultGroupDisplayModes: [SystemMonitorStatusGroup: SystemMonitorStatusDisplayMode] = [
+        .cpuGPU: .iconAndValue,
+        .memoryDisk: .iconAndValue,
+        .networkWiFi: .iconAndValue,
+        .batteryThermal: .iconAndValue,
+    ]
+
+    public static func defaultDisplayMode(for metric: SystemMonitorMetric) -> SystemMonitorStatusDisplayMode {
+        legacyDisplayModes[metric] ?? .valueOnly
+    }
 
     public init(enabled: Bool, metrics: [SystemMonitorMetric]) {
         self.enabled = enabled
         let sanitized = Self.sanitize(metrics)
         let enabledSet: Set<SystemMonitorMetric> =
-            sanitized.isEmpty ? Self.default.enabledMetrics : Set(sanitized)
+            sanitized.isEmpty ? Self.legacyDefault.enabledMetrics : Set(sanitized)
         self.order = Self.order(fromLegacyMetrics: sanitized)
         self.enabledMetrics = enabledSet
+        self.presentation = .modules
+        self.layout = .twoLine
+        self.displayModes = Self.legacyDisplayModes
+        self.groupDisplayModes = Self.defaultGroupDisplayModes
+        self.groupOrder = Self.defaultGroupOrder
+        self.enabledGroups = Set(Self.defaultGroupOrder)
+        self.ring = .default
+        self.schemaVersion = 2
     }
 
     public init(
@@ -47,10 +131,46 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
         self.order = Self.sanitizeOrder(order)
         let intersection = enabledMetrics.intersection(Self.allowedMetrics)
         if intersection.isEmpty {
-            self.enabledMetrics = Set(Self.default.metrics)
+            self.enabledMetrics = Set(Self.legacyDefault.metrics)
         } else {
             self.enabledMetrics = intersection
         }
+        self.presentation = .modules
+        self.layout = .twoLine
+        self.displayModes = Self.legacyDisplayModes
+        self.groupDisplayModes = Self.defaultGroupDisplayModes
+        self.groupOrder = Self.defaultGroupOrder
+        self.enabledGroups = Set(Self.defaultGroupOrder)
+        self.ring = .default
+        self.schemaVersion = 2
+    }
+
+    public init(
+        enabled: Bool,
+        order: [SystemMonitorMetric],
+        enabledMetrics: Set<SystemMonitorMetric>,
+        presentation: SystemMonitorStatusPresentation,
+        layout: SystemMonitorStatusLayout,
+        displayModes: [SystemMonitorMetric: SystemMonitorStatusDisplayMode],
+        groupDisplayModes: [SystemMonitorStatusGroup: SystemMonitorStatusDisplayMode],
+        groupOrder: [SystemMonitorStatusGroup],
+        enabledGroups: Set<SystemMonitorStatusGroup>,
+        ring: SystemMonitorRingStyle,
+        schemaVersion: Int = 2
+    ) {
+        self.enabled = enabled
+        self.order = Self.sanitizeOrder(order)
+        let intersection = enabledMetrics.intersection(Self.allowedMetrics)
+        self.enabledMetrics = intersection.isEmpty ? Set(Self.legacyDefault.metrics) : intersection
+        self.presentation = presentation
+        self.layout = layout
+        self.displayModes = displayModes
+        self.groupDisplayModes = groupDisplayModes
+        self.groupOrder = Self.sanitizeGroupOrder(groupOrder)
+        let groupIntersection = enabledGroups.intersection(Set(Self.defaultGroupOrder))
+        self.enabledGroups = groupIntersection.isEmpty ? Set(Self.defaultGroupOrder) : groupIntersection
+        self.ring = ring
+        self.schemaVersion = schemaVersion
     }
 
     /// Move a metric within `order` (source indices from SwiftUI `onMove`).
@@ -93,6 +213,82 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
         order = Self.defaultOrder
     }
 
+    public mutating func moveGroup(fromOffsets: IndexSet, toOffset: Int) {
+        var next = groupOrder
+        let moving = fromOffsets.sorted().map { next[$0] }
+        for index in fromOffsets.sorted(by: >) {
+            next.remove(at: index)
+        }
+        var insertion = toOffset
+        for index in fromOffsets where index < toOffset {
+            insertion -= 1
+        }
+        insertion = max(0, min(insertion, next.count))
+        next.insert(contentsOf: moving, at: insertion)
+        groupOrder = Self.sanitizeGroupOrder(next)
+    }
+
+    @discardableResult
+    public mutating func setGroupEnabled(_ group: SystemMonitorStatusGroup, _ isOn: Bool) -> Bool {
+        if isOn {
+            enabledGroups.insert(group)
+            return true
+        }
+        guard enabledGroups.contains(group) else { return true }
+        if enabledGroups.count <= 1 { return false }
+        enabledGroups.remove(group)
+        return true
+    }
+
+    public var canDisableGroup: (SystemMonitorStatusGroup) -> Bool {
+        { group in
+            !(enabledGroups.count == 1 && enabledGroups.contains(group))
+        }
+    }
+
+    public mutating func restoreDefaultGroupOrder() {
+        groupOrder = Self.defaultGroupOrder
+    }
+
+    public func displayMode(for metric: SystemMonitorMetric) -> SystemMonitorStatusDisplayMode {
+        displayModes[metric] ?? Self.defaultDisplayMode(for: metric)
+    }
+
+    public mutating func setDisplayMode(_ mode: SystemMonitorStatusDisplayMode, for metric: SystemMonitorMetric) {
+        guard Self.allowedMetrics.contains(metric) else { return }
+        displayModes[metric] = mode
+    }
+
+    public func displayMode(for group: SystemMonitorStatusGroup) -> SystemMonitorStatusDisplayMode {
+        groupDisplayModes[group] ?? .iconAndValue
+    }
+
+    public mutating func setDisplayMode(_ mode: SystemMonitorStatusDisplayMode, for group: SystemMonitorStatusGroup) {
+        groupDisplayModes[group] = mode
+    }
+
+    /// Move metric by ±1 within `order`. Returns false at boundary / missing.
+    @discardableResult
+    public mutating func moveMetric(_ metric: SystemMonitorMetric, by delta: Int) -> Bool {
+        guard delta == 1 || delta == -1 else { return false }
+        guard let index = order.firstIndex(of: metric) else { return false }
+        let target = index + delta
+        guard order.indices.contains(target) else { return false }
+        order.swapAt(index, target)
+        return true
+    }
+
+    /// Move group by ±1 within `groupOrder`. Returns false at boundary / missing.
+    @discardableResult
+    public mutating func moveGroup(_ group: SystemMonitorStatusGroup, by delta: Int) -> Bool {
+        guard delta == 1 || delta == -1 else { return false }
+        guard let index = groupOrder.firstIndex(of: group) else { return false }
+        let target = index + delta
+        guard groupOrder.indices.contains(target) else { return false }
+        groupOrder.swapAt(index, target)
+        return true
+    }
+
     public static func sanitize(_ metrics: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
         var seen = Set<SystemMonitorMetric>()
         var result: [SystemMonitorMetric] = []
@@ -118,6 +314,20 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
         return result
     }
 
+    public static func sanitizeGroupOrder(_ order: [SystemMonitorStatusGroup]) -> [SystemMonitorStatusGroup] {
+        var seen = Set<SystemMonitorStatusGroup>()
+        var result: [SystemMonitorStatusGroup] = []
+        for group in order {
+            guard !seen.contains(group) else { continue }
+            seen.insert(group)
+            result.append(group)
+        }
+        for group in defaultGroupOrder where !seen.contains(group) {
+            result.append(group)
+        }
+        return result
+    }
+
     public static func order(fromLegacyMetrics metrics: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
         let head = sanitize(metrics)
         var seen = Set(head)
@@ -133,6 +343,8 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
 extension SystemMonitorStatusItemConfiguration: Codable {
     private enum CodingKeys: String, CodingKey {
         case enabled, metrics, order
+        case presentation, layout, displayModes, groupDisplayModes
+        case groupOrder, enabledGroups, ring, schemaVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -146,15 +358,74 @@ extension SystemMonitorStatusItemConfiguration: Codable {
                 ?? order.map(\.rawValue)
             let parsedEnabled = Set(rawEnabled.compactMap(SystemMonitorMetric.init(rawValue:)))
                 .intersection(Self.allowedMetrics)
-            enabledMetrics = parsedEnabled.isEmpty ? Set(Self.default.metrics) : parsedEnabled
+            enabledMetrics = parsedEnabled.isEmpty ? Set(Self.legacyDefault.metrics) : parsedEnabled
         } else {
             let raw = try container.decodeIfPresent([String].self, forKey: .metrics)
                 ?? ["cpu", "thermal", "gpu", "battery"]
             let parsed = Self.sanitize(raw.compactMap(SystemMonitorMetric.init(rawValue:)))
-            let effective = parsed.isEmpty ? Self.default.metrics : parsed
+            let effective = parsed.isEmpty ? Self.legacyDefault.metrics : parsed
             order = Self.order(fromLegacyMetrics: effective)
             enabledMetrics = Set(effective)
         }
+
+        // Missing presentation → pre-v2 / b151 data → legacy field defaults.
+        if let rawPresentation = try container.decodeIfPresent(String.self, forKey: .presentation),
+           let parsed = SystemMonitorStatusPresentation(rawValue: rawPresentation) {
+            presentation = parsed
+        } else {
+            presentation = .modules
+        }
+
+        if let rawLayout = try container.decodeIfPresent(String.self, forKey: .layout),
+           let parsed = SystemMonitorStatusLayout(rawValue: rawLayout) {
+            layout = parsed
+        } else {
+            layout = .twoLine
+        }
+
+        if let rawModes = try container.decodeIfPresent([String: String].self, forKey: .displayModes) {
+            var modes: [SystemMonitorMetric: SystemMonitorStatusDisplayMode] = Self.legacyDisplayModes
+            for (key, value) in rawModes {
+                guard let metric = SystemMonitorMetric(rawValue: key),
+                      Self.allowedMetrics.contains(metric),
+                      let mode = SystemMonitorStatusDisplayMode(rawValue: value)
+                else { continue }
+                modes[metric] = mode
+            }
+            displayModes = modes
+        } else {
+            displayModes = Self.legacyDisplayModes
+        }
+
+        if let rawGroupModes = try container.decodeIfPresent([String: String].self, forKey: .groupDisplayModes) {
+            var modes = Self.defaultGroupDisplayModes
+            for (key, value) in rawGroupModes {
+                guard let group = SystemMonitorStatusGroup(rawValue: key),
+                      let mode = SystemMonitorStatusDisplayMode(rawValue: value)
+                else { continue }
+                modes[group] = mode
+            }
+            groupDisplayModes = modes
+        } else {
+            groupDisplayModes = Self.defaultGroupDisplayModes
+        }
+
+        if let rawGroups = try container.decodeIfPresent([String].self, forKey: .groupOrder) {
+            let parsed = rawGroups.compactMap(SystemMonitorStatusGroup.init(rawValue:))
+            groupOrder = Self.sanitizeGroupOrder(parsed)
+        } else {
+            groupOrder = Self.defaultGroupOrder
+        }
+
+        if let rawEnabledGroups = try container.decodeIfPresent([String].self, forKey: .enabledGroups) {
+            let parsed = Set(rawEnabledGroups.compactMap(SystemMonitorStatusGroup.init(rawValue:)))
+            enabledGroups = parsed.isEmpty ? Set(Self.defaultGroupOrder) : parsed
+        } else {
+            enabledGroups = Set(Self.defaultGroupOrder)
+        }
+
+        ring = try container.decodeIfPresent(SystemMonitorRingStyle.self, forKey: .ring) ?? .default
+        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 2
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -162,6 +433,18 @@ extension SystemMonitorStatusItemConfiguration: Codable {
         try container.encode(enabled, forKey: .enabled)
         try container.encode(order.map(\.rawValue), forKey: .order)
         try container.encode(metrics.map(\.rawValue), forKey: .metrics)
+        try container.encode(presentation.rawValue, forKey: .presentation)
+        try container.encode(layout.rawValue, forKey: .layout)
+        let modeMap = Dictionary(uniqueKeysWithValues: displayModes.map { ($0.key.rawValue, $0.value.rawValue) })
+        try container.encode(modeMap, forKey: .displayModes)
+        let groupModeMap = Dictionary(
+            uniqueKeysWithValues: groupDisplayModes.map { ($0.key.rawValue, $0.value.rawValue) }
+        )
+        try container.encode(groupModeMap, forKey: .groupDisplayModes)
+        try container.encode(groupOrder.map(\.rawValue), forKey: .groupOrder)
+        try container.encode(enabledGroups.map(\.rawValue).sorted(), forKey: .enabledGroups)
+        try container.encode(ring, forKey: .ring)
+        try container.encode(schemaVersion, forKey: .schemaVersion)
     }
 }
 
@@ -170,6 +453,7 @@ public enum SystemMonitorStatusItemTint: String, Sendable, Equatable {
     case secondary
     case warning
     case critical
+    case unavailable
 }
 
 public struct SystemMonitorStatusPair: Sendable, Equatable {
@@ -189,109 +473,627 @@ public struct SystemMonitorStatusColumn: Sendable, Equatable {
     public var isBatteryCapsule: Bool
     public var pair: SystemMonitorStatusPair?
 
+    public var metric: SystemMonitorMetric?
+    public var group: SystemMonitorStatusGroup?
+    public var mode: SystemMonitorStatusDisplayMode
+    public var gauge: SystemMonitorStatusGauge?
+    public var rings: SystemMonitorStatusRings?
+    public var secondaryHeader: String?
+    public var secondaryValue: String?
+
     public init(
         header: String,
         value: String,
         tint: SystemMonitorStatusItemTint = .primary,
         isBatteryCapsule: Bool = false,
-        pair: SystemMonitorStatusPair? = nil
+        pair: SystemMonitorStatusPair? = nil,
+        metric: SystemMonitorMetric? = nil,
+        group: SystemMonitorStatusGroup? = nil,
+        mode: SystemMonitorStatusDisplayMode = .valueOnly,
+        gauge: SystemMonitorStatusGauge? = nil,
+        rings: SystemMonitorStatusRings? = nil,
+        secondaryHeader: String? = nil,
+        secondaryValue: String? = nil
     ) {
         self.header = header
         self.value = value
         self.tint = tint
         self.isBatteryCapsule = isBatteryCapsule
         self.pair = pair
+        self.metric = metric
+        self.group = group
+        self.mode = mode
+        self.gauge = gauge
+        self.rings = rings
+        self.secondaryHeader = secondaryHeader
+        self.secondaryValue = secondaryValue
+    }
+}
+
+public struct SystemMonitorStatusRender: Sendable, Equatable {
+    public var columns: [SystemMonitorStatusColumn]
+    public var layout: SystemMonitorStatusLayout
+    public var ring: SystemMonitorRingStyle
+    public var appearance: SystemMonitorStatusAppearance
+
+    public init(
+        columns: [SystemMonitorStatusColumn],
+        layout: SystemMonitorStatusLayout,
+        ring: SystemMonitorRingStyle,
+        appearance: SystemMonitorStatusAppearance
+    ) {
+        self.columns = columns
+        self.layout = layout
+        self.ring = ring
+        self.appearance = appearance
     }
 }
 
 public enum SystemMonitorStatusItemFormatting {
     public static func statusTitle(
         snapshot: SystemMonitorSnapshot?,
-        configuration: SystemMonitorStatusItemConfiguration
+        configuration: SystemMonitorStatusItemConfiguration,
+        smcCelsius: Double? = nil
     ) -> String {
-        stackColumns(snapshot: snapshot, configuration: configuration, smcCelsius: nil)
-            .map { "\($0.header) \($0.value)" }
+        var textConfig = configuration
+        var modes = textConfig.displayModes
+        for metric in SystemMonitorStatusItemConfiguration.allowedMetrics {
+            modes[metric] = .valueOnly
+        }
+        textConfig.displayModes = modes
+        var groupModes = textConfig.groupDisplayModes
+        for group in SystemMonitorStatusGroup.allCases {
+            groupModes[group] = .valueOnly
+        }
+        textConfig.groupDisplayModes = groupModes
+
+        return stackColumns(snapshot: snapshot, configuration: textConfig, smcCelsius: smcCelsius)
+            .map { column in
+                if let secondaryHeader = column.secondaryHeader,
+                   let secondaryValue = column.secondaryValue {
+                    return "\(column.header) \(column.value) / \(secondaryHeader) \(secondaryValue)"
+                }
+                return "\(column.header) \(column.value)"
+            }
             .joined(separator: " · ")
     }
 
-    /// Stacked menu-bar columns (b144 AirStats-style).
+    public static func statusRender(
+        snapshot: SystemMonitorSnapshot?,
+        configuration: SystemMonitorStatusItemConfiguration,
+        smcCelsius: Double? = nil,
+        appearance: SystemMonitorStatusAppearance
+    ) -> SystemMonitorStatusRender {
+        SystemMonitorStatusRender(
+            columns: stackColumns(snapshot: snapshot, configuration: configuration, smcCelsius: smcCelsius),
+            layout: configuration.layout,
+            ring: configuration.ring,
+            appearance: appearance
+        )
+    }
+
+    /// Stacked menu-bar columns (b144 AirStats-style + combined rings).
     public static func stackColumns(
         snapshot: SystemMonitorSnapshot?,
         configuration: SystemMonitorStatusItemConfiguration,
         smcCelsius: Double? = nil
     ) -> [SystemMonitorStatusColumn] {
+        switch configuration.presentation {
+        case .modules:
+            return moduleColumns(snapshot: snapshot, configuration: configuration, smcCelsius: smcCelsius)
+        case .combined:
+            return combinedColumns(snapshot: snapshot, configuration: configuration, smcCelsius: smcCelsius)
+        }
+    }
+
+    // MARK: - Modules path
+
+    private static func moduleColumns(
+        snapshot: SystemMonitorSnapshot?,
+        configuration: SystemMonitorStatusItemConfiguration,
+        smcCelsius: Double?
+    ) -> [SystemMonitorStatusColumn] {
         configuration.metrics.compactMap { metric -> SystemMonitorStatusColumn? in
+            let mode = configuration.displayMode(for: metric)
             switch metric {
             case .cpu:
+                let raw = snapshot?.cpu ?? .nan
+                let text = SystemMonitorFormatting.percent(raw)
+                let statusTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: raw)
+                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let gauge = mode == .valueOnly
+                    ? nil
+                    : SystemMonitorStatusGauge(
+                        kind: .percent,
+                        level: SystemMonitorStatusQuantization.percentBucket(raw),
+                        tint: statusTint,
+                        isUnavailable: !raw.isFinite
+                    )
                 return SystemMonitorStatusColumn(
                     header: "CPU",
-                    value: SystemMonitorFormatting.percent(snapshot?.cpu ?? .nan)
+                    value: mode == .iconOnly ? "" : text,
+                    tint: tint,
+                    metric: .cpu,
+                    mode: mode,
+                    gauge: gauge
                 )
             case .gpu:
-                let value: String
-                switch snapshot?.gpu {
-                case .percent(let v): value = SystemMonitorFormatting.percent(v)
-                case .unsupported: value = "N/A"
-                case nil: value = "—"
-                }
-                return SystemMonitorStatusColumn(header: "GPU", value: value)
+                let (text, raw, unsupported): (String, Double, Bool) = {
+                    switch snapshot?.gpu {
+                    case .percent(let v): return (SystemMonitorFormatting.percent(v), v, false)
+                    case .unsupported: return ("N/A", .nan, true)
+                    case nil: return ("—", .nan, false)
+                    }
+                }()
+                let statusTint: SystemMonitorStatusItemTint = unsupported
+                    ? .unavailable
+                    : SystemMonitorStatusThresholds.cpuGPUMemory(percent: raw)
+                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let gauge = mode == .valueOnly
+                    ? nil
+                    : SystemMonitorStatusGauge(
+                        kind: .percent,
+                        level: unsupported ? nil : SystemMonitorStatusQuantization.percentBucket(raw),
+                        tint: statusTint,
+                        isUnavailable: unsupported || !raw.isFinite
+                    )
+                return SystemMonitorStatusColumn(
+                    header: "GPU",
+                    value: mode == .iconOnly ? "" : text,
+                    tint: tint,
+                    metric: .gpu,
+                    mode: mode,
+                    gauge: gauge
+                )
             case .memory:
-                if let memory = snapshot?.memory, memory.totalBytes > 0 {
-                    let percent = 100.0 * Double(memory.usedBytes) / Double(memory.totalBytes)
-                    return SystemMonitorStatusColumn(
-                        header: "MEM",
-                        value: SystemMonitorFormatting.percent(percent)
+                let (text, percent): (String, Double) = {
+                    if let memory = snapshot?.memory, memory.totalBytes > 0 {
+                        let p = 100.0 * Double(memory.usedBytes) / Double(memory.totalBytes)
+                        return (SystemMonitorFormatting.percent(p), p)
+                    }
+                    return ("—", .nan)
+                }()
+                let statusTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: percent)
+                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let gauge = mode == .valueOnly
+                    ? nil
+                    : SystemMonitorStatusGauge(
+                        kind: .percent,
+                        level: SystemMonitorStatusQuantization.percentBucket(percent),
+                        tint: statusTint,
+                        isUnavailable: !percent.isFinite
                     )
-                }
-                return SystemMonitorStatusColumn(header: "MEM", value: "—")
+                return SystemMonitorStatusColumn(
+                    header: "MEM",
+                    value: mode == .iconOnly ? "" : text,
+                    tint: tint,
+                    metric: .memory,
+                    mode: mode,
+                    gauge: gauge
+                )
             case .disk:
-                if let disk = snapshot?.disk {
-                    return SystemMonitorStatusColumn(
-                        header: "DISK",
-                        value: SystemMonitorFormatting.bytes(disk.availableBytes)
+                let (text, usedPercent): (String, Double) = {
+                    if let disk = snapshot?.disk {
+                        let used: Double = disk.totalBytes > 0
+                            ? 100.0 * Double(disk.totalBytes - disk.availableBytes) / Double(disk.totalBytes)
+                            : .nan
+                        return (SystemMonitorFormatting.bytes(disk.availableBytes), used)
+                    }
+                    return ("—", .nan)
+                }()
+                let statusTint = SystemMonitorStatusThresholds.diskUsed(percent: usedPercent)
+                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let gauge = mode == .valueOnly
+                    ? nil
+                    : SystemMonitorStatusGauge(
+                        kind: .percent,
+                        level: SystemMonitorStatusQuantization.percentBucket(usedPercent),
+                        tint: statusTint,
+                        isUnavailable: !usedPercent.isFinite
                     )
-                }
-                return SystemMonitorStatusColumn(header: "DISK", value: "—")
+                return SystemMonitorStatusColumn(
+                    header: "DISK",
+                    value: mode == .iconOnly ? "" : text,
+                    tint: tint,
+                    metric: .disk,
+                    mode: mode,
+                    gauge: gauge
+                )
             case .network:
-                if let network = snapshot?.network {
-                    let down = SystemMonitorFormatting.menuBarRate(network.downBytesPerSecond)
-                    let up = SystemMonitorFormatting.menuBarRate(network.upBytesPerSecond)
-                    return SystemMonitorStatusColumn(
-                        header: "NET",
-                        value: "↓\(down) ↑\(up)",
-                        pair: SystemMonitorStatusPair(down: down, up: up)
-                    )
-                }
-                return SystemMonitorStatusColumn(header: "NET", value: "—")
+                return networkModuleColumn(snapshot: snapshot, mode: mode)
             case .battery:
                 guard snapshot?.power?.hasInternalBattery == true,
                       let percent = snapshot?.power?.battery?.percent
                 else { return nil }
+                let tint = SystemMonitorStatusThresholds.batteryModules(percent: percent)
+                let isCharging = snapshot?.power?.battery?.isCharging == true
+                let gauge = mode == .valueOnly
+                    ? nil
+                    : SystemMonitorStatusGauge(
+                        kind: .battery,
+                        level: SystemMonitorStatusQuantization.percentBucket(Double(percent)),
+                        tint: tint,
+                        isCharging: isCharging
+                    )
                 return SystemMonitorStatusColumn(
                     header: "BAT",
-                    value: "\(percent)",
-                    tint: percent < 20 ? .critical : .primary,
-                    isBatteryCapsule: true
+                    value: mode == .iconOnly ? "" : "\(percent)",
+                    tint: tint,
+                    isBatteryCapsule: mode != .valueOnly,
+                    metric: .battery,
+                    mode: mode,
+                    gauge: gauge
                 )
             case .thermal:
+                let text: String
+                let tint: SystemMonitorStatusItemTint
+                let level: Int?
                 if let celsius = smcCelsius {
-                    return SystemMonitorStatusColumn(
-                        header: "TEMP",
-                        value: String(format: "%.0f°C", celsius)
+                    text = String(format: "%.0f°C", celsius)
+                    tint = SystemMonitorStatusThresholds.smcCelsius(celsius)
+                    level = SystemMonitorStatusQuantization.temperatureBucket(celsius)
+                } else {
+                    let thermal = snapshot?.power?.thermal
+                    switch thermal {
+                    case .nominal: text = "正常"
+                    case .fair: text = "偏高"
+                    case .serious: text = "高"
+                    case .critical: text = "過熱"
+                    case .unknown, nil: text = "—"
+                    }
+                    tint = thermal.map(SystemMonitorStatusThresholds.thermal) ?? .primary
+                    level = thermal.map(SystemMonitorStatusQuantization.thermalSegment)
+                }
+                let gauge = mode == .valueOnly
+                    ? nil
+                    : SystemMonitorStatusGauge(kind: .thermal, level: level, tint: tint)
+                return SystemMonitorStatusColumn(
+                    header: "TEMP",
+                    value: mode == .iconOnly ? "" : text,
+                    tint: tint,
+                    metric: .thermal,
+                    mode: mode,
+                    gauge: gauge
+                )
+            case .wifiSignal:
+                let rssi = snapshot?.wifi?.rssi
+                let level = SystemMonitorWiFiLevel.from(rssi: rssi)
+                let text: String = {
+                    guard let rssi, rssi != 0 else { return "—" }
+                    return "\(rssi) dBm"
+                }()
+                let tint = SystemMonitorStatusThresholds.wifiLevel(level)
+                let gauge = mode == .valueOnly
+                    ? nil
+                    : SystemMonitorStatusGauge(
+                        kind: .wifi,
+                        level: level,
+                        tint: tint,
+                        isUnavailable: level == nil
                     )
-                }
-                let value: String
-                switch snapshot?.power?.thermal {
-                case .nominal: value = "正常"
-                case .fair: value = "偏高"
-                case .serious: value = "高"
-                case .critical: value = "過熱"
-                case .unknown, nil: value = "—"
-                }
-                return SystemMonitorStatusColumn(header: "TEMP", value: value)
+                return SystemMonitorStatusColumn(
+                    header: "WIFI",
+                    value: mode == .iconOnly ? "" : text,
+                    tint: tint,
+                    metric: .wifiSignal,
+                    mode: mode,
+                    gauge: gauge
+                )
             default:
                 return nil
             }
         }
+    }
+
+    private static func networkModuleColumn(
+        snapshot: SystemMonitorSnapshot?,
+        mode: SystemMonitorStatusDisplayMode
+    ) -> SystemMonitorStatusColumn {
+        if let network = snapshot?.network {
+            let down = SystemMonitorFormatting.menuBarRate(network.downBytesPerSecond)
+            let up = SystemMonitorFormatting.menuBarRate(network.upBytesPerSecond)
+            let downLevel = SystemMonitorNetworkLevel.from(bytesPerSecond: network.downBytesPerSecond)
+            let upLevel = SystemMonitorNetworkLevel.from(bytesPerSecond: network.upBytesPerSecond)
+            let gauge = mode == .valueOnly
+                ? nil
+                : SystemMonitorStatusGauge(
+                    kind: .networkBars,
+                    level: downLevel,
+                    secondaryLevel: upLevel,
+                    tint: .primary,
+                    secondaryTint: .primary
+                )
+            let pair: SystemMonitorStatusPair? = mode == .iconOnly
+                ? nil
+                : SystemMonitorStatusPair(down: down, up: up)
+            return SystemMonitorStatusColumn(
+                header: "NET",
+                value: mode == .iconOnly ? "" : "↓\(down) ↑\(up)",
+                pair: pair,
+                metric: .network,
+                mode: mode,
+                gauge: gauge
+            )
+        }
+        let gauge = mode == .valueOnly
+            ? nil
+            : SystemMonitorStatusGauge(
+                kind: .networkBars,
+                level: 0,
+                secondaryLevel: 0,
+                tint: .unavailable,
+                isUnavailable: true
+            )
+        return SystemMonitorStatusColumn(
+            header: "NET",
+            value: mode == .iconOnly ? "" : "—",
+            metric: .network,
+            mode: mode,
+            gauge: gauge
+        )
+    }
+
+    // MARK: - Combined path
+
+    private static func combinedColumns(
+        snapshot: SystemMonitorSnapshot?,
+        configuration: SystemMonitorStatusItemConfiguration,
+        smcCelsius: Double?
+    ) -> [SystemMonitorStatusColumn] {
+        configuration.groups.map { group in
+            combinedColumn(
+                for: group,
+                snapshot: snapshot,
+                mode: configuration.displayMode(for: group),
+                smcCelsius: smcCelsius
+            )
+        }
+    }
+
+    private static func combinedColumn(
+        for group: SystemMonitorStatusGroup,
+        snapshot: SystemMonitorSnapshot?,
+        mode: SystemMonitorStatusDisplayMode,
+        smcCelsius: Double?
+    ) -> SystemMonitorStatusColumn {
+        switch group {
+        case .cpuGPU:
+            return cpuGPUColumn(snapshot: snapshot, mode: mode)
+        case .memoryDisk:
+            return memoryDiskColumn(snapshot: snapshot, mode: mode)
+        case .networkWiFi:
+            return networkWiFiColumn(snapshot: snapshot, mode: mode)
+        case .batteryThermal:
+            return batteryThermalColumn(snapshot: snapshot, mode: mode, smcCelsius: smcCelsius)
+        }
+    }
+
+    private static func cpuGPUColumn(
+        snapshot: SystemMonitorSnapshot?,
+        mode: SystemMonitorStatusDisplayMode
+    ) -> SystemMonitorStatusColumn {
+        let cpuRaw = snapshot?.cpu ?? .nan
+        let cpuText = SystemMonitorFormatting.percent(cpuRaw)
+        let cpuTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: cpuRaw)
+        let cpuLevel = SystemMonitorStatusQuantization.percentBucket(cpuRaw)
+
+        let (gpuText, gpuRaw, gpuUnsupported): (String, Double, Bool) = {
+            switch snapshot?.gpu {
+            case .percent(let v): return (SystemMonitorFormatting.percent(v), v, false)
+            case .unsupported: return ("N/A", .nan, true)
+            case nil: return ("—", .nan, false)
+            }
+        }()
+        let gpuTint: SystemMonitorStatusItemTint = gpuUnsupported
+            ? .unavailable
+            : SystemMonitorStatusThresholds.cpuGPUMemory(percent: gpuRaw)
+        let gpuLevel = gpuUnsupported ? nil : SystemMonitorStatusQuantization.percentBucket(gpuRaw)
+
+        let rings: SystemMonitorStatusRings? = mode == .valueOnly
+            ? nil
+            : SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(
+                    shape: .continuous,
+                    level: cpuLevel,
+                    tint: cpuTint
+                ),
+                inner: SystemMonitorStatusRingValue(
+                    shape: gpuUnsupported ? .dashedTrack : .continuous,
+                    level: gpuLevel,
+                    tint: gpuTint
+                )
+            )
+
+        return SystemMonitorStatusColumn(
+            header: "CPU",
+            value: mode == .iconOnly ? "" : cpuText,
+            tint: cpuTint,
+            group: .cpuGPU,
+            mode: mode,
+            rings: rings,
+            secondaryHeader: "GPU",
+            secondaryValue: mode == .iconOnly ? nil : gpuText
+        )
+    }
+
+    private static func memoryDiskColumn(
+        snapshot: SystemMonitorSnapshot?,
+        mode: SystemMonitorStatusDisplayMode
+    ) -> SystemMonitorStatusColumn {
+        let (memText, memPercent): (String, Double) = {
+            if let memory = snapshot?.memory, memory.totalBytes > 0 {
+                let p = 100.0 * Double(memory.usedBytes) / Double(memory.totalBytes)
+                return (SystemMonitorFormatting.percent(p), p)
+            }
+            return ("—", .nan)
+        }()
+        let memTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: memPercent)
+        let memLevel = SystemMonitorStatusQuantization.percentBucket(memPercent)
+
+        let (diskText, diskUsed): (String, Double) = {
+            if let disk = snapshot?.disk {
+                let used: Double = disk.totalBytes > 0
+                    ? 100.0 * Double(disk.totalBytes - disk.availableBytes) / Double(disk.totalBytes)
+                    : .nan
+                return (SystemMonitorFormatting.bytes(disk.availableBytes), used)
+            }
+            return ("—", .nan)
+        }()
+        let diskTint = SystemMonitorStatusThresholds.diskUsed(percent: diskUsed)
+        let diskLevel = SystemMonitorStatusQuantization.percentBucket(diskUsed)
+
+        let rings: SystemMonitorStatusRings? = mode == .valueOnly
+            ? nil
+            : SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(
+                    shape: .continuous,
+                    level: memLevel,
+                    tint: memTint
+                ),
+                inner: SystemMonitorStatusRingValue(
+                    shape: .continuous,
+                    level: diskLevel,
+                    tint: diskTint
+                )
+            )
+
+        return SystemMonitorStatusColumn(
+            header: "MEM",
+            value: mode == .iconOnly ? "" : memText,
+            tint: memTint,
+            group: .memoryDisk,
+            mode: mode,
+            rings: rings,
+            secondaryHeader: "DISK",
+            secondaryValue: mode == .iconOnly ? nil : diskText
+        )
+    }
+
+    private static func networkWiFiColumn(
+        snapshot: SystemMonitorSnapshot?,
+        mode: SystemMonitorStatusDisplayMode
+    ) -> SystemMonitorStatusColumn {
+        let downRate = snapshot?.network?.downBytesPerSecond ?? .nan
+        let upRate = snapshot?.network?.upBytesPerSecond ?? .nan
+        let down = snapshot?.network.map {
+            SystemMonitorFormatting.menuBarRate($0.downBytesPerSecond)
+        } ?? "—"
+        let up = snapshot?.network.map {
+            SystemMonitorFormatting.menuBarRate($0.upBytesPerSecond)
+        } ?? "—"
+        let downLevel = SystemMonitorNetworkLevel.from(bytesPerSecond: downRate.isFinite ? downRate : 0)
+        let upLevel = SystemMonitorNetworkLevel.from(bytesPerSecond: upRate.isFinite ? upRate : 0)
+
+        let wifiLevel = SystemMonitorWiFiLevel.from(rssi: snapshot?.wifi?.rssi)
+        let wifiTint = SystemMonitorStatusThresholds.wifiLevel(wifiLevel)
+
+        let rings: SystemMonitorStatusRings? = mode == .valueOnly
+            ? nil
+            : SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(
+                    shape: .networkHalves,
+                    level: downLevel,
+                    secondaryLevel: upLevel,
+                    tint: .primary,
+                    secondaryTint: .primary
+                ),
+                inner: SystemMonitorStatusRingValue(
+                    shape: wifiLevel == nil ? .dashedTrack : .segmented,
+                    level: wifiLevel,
+                    tint: wifiTint,
+                    centerFilled: wifiLevel != nil
+                )
+            )
+
+        let pair: SystemMonitorStatusPair? = mode == .iconOnly
+            ? nil
+            : SystemMonitorStatusPair(down: down, up: up)
+
+        return SystemMonitorStatusColumn(
+            header: "NET",
+            value: mode == .iconOnly ? "" : "↓\(down)",
+            pair: pair,
+            group: .networkWiFi,
+            mode: mode,
+            rings: rings,
+            secondaryHeader: "↑",
+            secondaryValue: mode == .iconOnly ? nil : up
+        )
+    }
+
+    private static func batteryThermalColumn(
+        snapshot: SystemMonitorSnapshot?,
+        mode: SystemMonitorStatusDisplayMode,
+        smcCelsius: Double?
+    ) -> SystemMonitorStatusColumn {
+        let hasBattery = snapshot?.power?.hasInternalBattery == true
+        let percent = snapshot?.power?.battery?.percent
+        let isCharging = snapshot?.power?.battery?.isCharging == true
+        let batText: String
+        let batTint: SystemMonitorStatusItemTint
+        let batLevel: Int?
+        if hasBattery, let percent {
+            batText = "\(percent)"
+            batTint = SystemMonitorStatusThresholds.batteryCombined(
+                percent: percent,
+                isCharging: isCharging
+            )
+            batLevel = SystemMonitorStatusQuantization.percentBucket(Double(percent))
+        } else {
+            batText = "—"
+            batTint = .unavailable
+            batLevel = nil
+        }
+
+        let thermal = snapshot?.power?.thermal ?? .unknown
+        let thermalText: String
+        let thermalTint: SystemMonitorStatusItemTint
+        let inner: SystemMonitorStatusRingValue
+        if let celsius = smcCelsius {
+            thermalText = String(format: "%.0f°C", celsius)
+            thermalTint = SystemMonitorStatusThresholds.smcCelsius(celsius)
+            inner = SystemMonitorStatusRingValue(
+                shape: .continuous,
+                level: SystemMonitorStatusQuantization.temperatureBucket(celsius),
+                tint: thermalTint
+            )
+        } else {
+            switch thermal {
+            case .nominal: thermalText = "正常"
+            case .fair: thermalText = "偏高"
+            case .serious: thermalText = "高"
+            case .critical: thermalText = "過熱"
+            case .unknown: thermalText = "—"
+            }
+            thermalTint = SystemMonitorStatusThresholds.thermal(thermal)
+            inner = SystemMonitorStatusRingValue(
+                shape: .segmented,
+                level: SystemMonitorStatusQuantization.thermalSegment(thermal),
+                tint: thermalTint
+            )
+        }
+
+        let rings: SystemMonitorStatusRings? = mode == .valueOnly
+            ? nil
+            : SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(
+                    shape: hasBattery ? .continuous : .dashedTrack,
+                    level: batLevel,
+                    tint: batTint,
+                    isCharging: isCharging && hasBattery
+                ),
+                inner: inner
+            )
+
+        return SystemMonitorStatusColumn(
+            header: "BAT",
+            value: mode == .iconOnly ? "" : batText,
+            tint: batTint,
+            group: .batteryThermal,
+            mode: mode,
+            rings: rings,
+            secondaryHeader: "TEMP",
+            secondaryValue: mode == .iconOnly ? nil : thermalText
+        )
     }
 }

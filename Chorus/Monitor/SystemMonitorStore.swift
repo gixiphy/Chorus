@@ -156,7 +156,7 @@ final class SystemMonitorStore {
             statusItemEnabled: preferences.statusItem.enabled,
             statusItemVisible: statusItemVisible,
             statusItemOccluded: statusItemOccluded,
-            statusItemMetrics: Set(preferences.statusItem.metrics),
+            statusItemMetrics: preferences.statusItem.requiredMetrics,
             smcEnabled: preferences.smcEnabled,
             smcBlocked: smcUnavailable,
             statusItemDetailOpen: statusItemDetailOpen,

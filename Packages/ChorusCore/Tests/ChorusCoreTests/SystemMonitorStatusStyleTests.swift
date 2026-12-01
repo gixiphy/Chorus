@@ -1,0 +1,657 @@
+import Foundation
+import Testing
+@testable import ChorusCore
+
+@Suite("SystemMonitorStatusStyle")
+struct SystemMonitorStatusStyleTests {
+    // MARK: - Migration (M-*)
+
+    @Test("M-1 b151 JSON stays modules")
+    func m1LegacyB151StaysModules() throws {
+        let json = """
+        {"enabled":true,"order":["cpu","thermal","gpu","battery","memory","disk","network"],\
+        "metrics":["cpu","thermal","gpu","battery"]}
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: json)
+        #expect(decoded.presentation == .modules)
+        #expect(decoded.layout == .twoLine)
+        #expect(decoded.displayMode(for: .battery) == .iconAndValue)
+        #expect(decoded.displayMode(for: .network) == .valueOnly)
+        #expect(decoded.displayMode(for: .cpu) == .valueOnly)
+        #expect(decoded.metrics == [.cpu, .thermal, .gpu, .battery])
+        #expect(decoded.order.last == .wifiSignal)
+        #expect(!decoded.enabledMetrics.contains(.wifiSignal))
+        #expect(decoded.groups == SystemMonitorStatusItemConfiguration.defaultGroupOrder)
+        for group in SystemMonitorStatusGroup.allCases {
+            #expect(decoded.displayMode(for: group) == .iconAndValue)
+        }
+        #expect(decoded.ring == .default)
+    }
+
+    @Test("M-2 metrics-only and empty object decode as modules")
+    func m2OlderFormatsStayModules() throws {
+        let metricsOnly = try JSONDecoder().decode(
+            SystemMonitorStatusItemConfiguration.self,
+            from: Data(#"{"metrics":["cpu","memory"]}"#.utf8)
+        )
+        #expect(metricsOnly.presentation == .modules)
+        #expect(metricsOnly.metrics == [.cpu, .memory])
+
+        let empty = try JSONDecoder().decode(
+            SystemMonitorStatusItemConfiguration.self,
+            from: Data(#"{}"#.utf8)
+        )
+        #expect(empty.presentation == .modules)
+        #expect(empty.metrics == SystemMonitorStatusItemConfiguration.legacyDefault.metrics)
+    }
+
+    @Test("M-6 newInstall constant")
+    func m6NewInstall() {
+        let config = SystemMonitorStatusItemConfiguration.newInstall
+        #expect(config.presentation == .combined)
+        #expect(config.groups == [.cpuGPU, .memoryDisk, .networkWiFi, .batteryThermal])
+        for group in SystemMonitorStatusGroup.allCases {
+            #expect(config.displayMode(for: group) == .iconAndValue)
+        }
+        #expect(config.layout == .twoLine)
+        #expect(config.metrics == SystemMonitorStatusItemConfiguration.legacyDefault.metrics)
+    }
+
+    @Test("M-7 per-group modes round-trip; no combinedShowsValues")
+    func m7GroupModesRoundTrip() throws {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.setDisplayMode(.valueOnly, for: .cpuGPU)
+        config.setDisplayMode(.iconOnly, for: .memoryDisk)
+        config.setDisplayMode(.iconAndValue, for: .networkWiFi)
+        config.setDisplayMode(.valueOnly, for: .batteryThermal)
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: data)
+        #expect(decoded.displayMode(for: .cpuGPU) == .valueOnly)
+        #expect(decoded.displayMode(for: .memoryDisk) == .iconOnly)
+        #expect(decoded.displayMode(for: .networkWiFi) == .iconAndValue)
+        #expect(decoded.displayMode(for: .batteryThermal) == .valueOnly)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(json?["combinedShowsValues"] == nil)
+    }
+
+    @Test("M-3 v2 round-trip")
+    func m3RoundTrip() throws {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.layout = .singleLine
+        config.ring = SystemMonitorRingStyle(thickness: .bold, size: .large, colorMode: .monochrome)
+        config.setDisplayMode(.iconOnly, for: .cpu)
+        config.setGroupEnabled(.memoryDisk, false)
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: data)
+        #expect(decoded == config)
+    }
+
+    @Test("M-4 v2 JSON still readable by b151-shaped decoder")
+    func m4Downgrade() throws {
+        struct B151Shape: Decodable {
+            var enabled: Bool
+            var order: [String]
+            var metrics: [String]
+            enum CodingKeys: String, CodingKey { case enabled, order, metrics }
+        }
+        let data = try JSONEncoder().encode(SystemMonitorStatusItemConfiguration.newInstall)
+        let legacy = try JSONDecoder().decode(B151Shape.self, from: data)
+        #expect(legacy.enabled == true)
+        #expect(legacy.metrics == ["cpu", "thermal", "gpu", "battery"])
+        #expect(legacy.order.contains("cpu"))
+    }
+
+    @Test("M-5 unknown strings dropped; empty groups restored")
+    func m5Tolerance() throws {
+        let json = """
+        {"enabled":true,"order":["cpu","bogus"],"metrics":["cpu"],\
+        "presentation":"modules","displayModes":{"cpu":"nope","gpu":"iconOnly"},\
+        "groupDisplayModes":{"cpuGPU":"nope","zzz":"iconOnly"},\
+        "groupOrder":["cpuGPU","nope"],"enabledGroups":[]}
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: json)
+        #expect(decoded.displayMode(for: .cpu) == .valueOnly)
+        #expect(decoded.displayMode(for: .gpu) == .iconOnly)
+        #expect(decoded.displayMode(for: .cpuGPU) == .iconAndValue)
+        #expect(decoded.enabledGroups == Set(SystemMonitorStatusItemConfiguration.defaultGroupOrder))
+    }
+
+    // MARK: - Groups (G-*)
+
+    @Test("G-1 default groups")
+    func g1DefaultGroups() {
+        #expect(
+            SystemMonitorStatusItemConfiguration.newInstall.groups
+                == [.cpuGPU, .memoryDisk, .networkWiFi, .batteryThermal]
+        )
+    }
+
+    @Test("G-2 group enable / move / restore")
+    func g2GroupOps() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        let disableCPU = config.setGroupEnabled(.cpuGPU, false)
+        let disableMem = config.setGroupEnabled(.memoryDisk, false)
+        let disableNet = config.setGroupEnabled(.networkWiFi, false)
+        let disableLast = config.setGroupEnabled(.batteryThermal, false)
+        #expect(disableCPU)
+        #expect(disableMem)
+        #expect(disableNet)
+        #expect(!disableLast)
+        #expect(config.enabledGroups == [.batteryThermal])
+
+        config = .newInstall
+        let atTop = config.moveGroup(.cpuGPU, by: -1)
+        let moveDown = config.moveGroup(.cpuGPU, by: 1)
+        #expect(!atTop)
+        #expect(moveDown)
+        #expect(config.groupOrder.first == .memoryDisk)
+        config.restoreDefaultGroupOrder()
+        #expect(config.groupOrder == SystemMonitorStatusItemConfiguration.defaultGroupOrder)
+        config.moveGroup(fromOffsets: IndexSet(integer: 0), toOffset: 4)
+        #expect(config.groupOrder.last == .cpuGPU)
+    }
+
+    @Test("G-3 moveMetric matches onMove")
+    func g3MoveMetric() {
+        var byDelta = SystemMonitorStatusItemConfiguration.legacyDefault
+        var byOffsets = byDelta
+        let moved = byDelta.moveMetric(.cpu, by: 1)
+        #expect(moved)
+        let cpuIndex = byOffsets.order.firstIndex(of: .cpu)!
+        byOffsets.move(fromOffsets: IndexSet(integer: cpuIndex), toOffset: cpuIndex + 2)
+        #expect(byDelta.order == byOffsets.order)
+    }
+
+    // MARK: - Quantization / levels
+
+    @Test("Q-1 percent buckets")
+    func q1PercentBuckets() {
+        #expect(SystemMonitorStatusQuantization.percentBucket(41) == 8)
+        #expect(SystemMonitorStatusQuantization.percentBucket(44.9) == 8)
+        #expect(SystemMonitorStatusQuantization.percentBucket(45) == 9)
+        #expect(SystemMonitorStatusQuantization.percentBucket(.nan) == nil)
+
+        var config = SystemMonitorStatusItemConfiguration.legacyDefault
+        config.setDisplayMode(.iconOnly, for: .cpu)
+        let a = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(cpu: 41),
+            configuration: config
+        )
+        let b = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(cpu: 44.9),
+            configuration: config
+        )
+        #expect(a == b)
+        let c = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(cpu: 45),
+            configuration: config
+        )
+        #expect(a != c)
+    }
+
+    @Test("Q-2 network level table")
+    func q2NetworkLevels() {
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 0) == 0)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 999) == 0)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 1_000) == 1)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 10_000) == 2)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 99_999) == 2)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 100_000) == 3)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 999_999) == 3)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 1_000_000) == 4)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 9_999_999) == 4)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 10_000_000) == 5)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 1e8) == 5)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: 1e12) == 5)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: -1) == 0)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: .nan) == 0)
+        #expect(SystemMonitorNetworkLevel.from(bytesPerSecond: .infinity) == 0)
+    }
+
+    @Test("W-1 Wi-Fi RSSI boundaries")
+    func w1WiFiLevels() {
+        #expect(SystemMonitorWiFiLevel.from(rssi: -50) == 4)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -55) == 4)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -56) == 3)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -67) == 3)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -68) == 2)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -75) == 2)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -76) == 1)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -85) == 1)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -86) == 0)
+        #expect(SystemMonitorWiFiLevel.from(rssi: -90) == 0)
+        #expect(SystemMonitorWiFiLevel.from(rssi: nil) == nil)
+        #expect(SystemMonitorWiFiLevel.from(rssi: 0) == nil)
+    }
+
+    @Test("TH-1 status color thresholds")
+    func th1Thresholds() {
+        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 69) == .primary)
+        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 70) == .warning)
+        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 89) == .warning)
+        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 90) == .critical)
+
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 89) == .primary)
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 90) == .warning)
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 94) == .warning)
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 95) == .critical)
+
+        #expect(SystemMonitorStatusThresholds.batteryCombined(percent: 31, isCharging: false) == .primary)
+        #expect(SystemMonitorStatusThresholds.batteryCombined(percent: 30, isCharging: false) == .warning)
+        #expect(SystemMonitorStatusThresholds.batteryCombined(percent: 16, isCharging: false) == .warning)
+        #expect(SystemMonitorStatusThresholds.batteryCombined(percent: 15, isCharging: false) == .critical)
+        #expect(SystemMonitorStatusThresholds.batteryCombined(percent: 10, isCharging: true) == .primary)
+
+        #expect(SystemMonitorStatusThresholds.smcCelsius(79) == .primary)
+        #expect(SystemMonitorStatusThresholds.smcCelsius(80) == .warning)
+        #expect(SystemMonitorStatusThresholds.smcCelsius(94) == .warning)
+        #expect(SystemMonitorStatusThresholds.smcCelsius(95) == .critical)
+
+        #expect(SystemMonitorStatusThresholds.thermal(.nominal) == .primary)
+        #expect(SystemMonitorStatusThresholds.thermal(.fair) == .warning)
+        #expect(SystemMonitorStatusThresholds.thermal(.serious) == .warning)
+        #expect(SystemMonitorStatusThresholds.thermal(.critical) == .critical)
+
+        #expect(SystemMonitorStatusThresholds.wifiLevel(2) == .primary)
+        #expect(SystemMonitorStatusThresholds.wifiLevel(1) == .warning)
+        #expect(SystemMonitorStatusThresholds.wifiLevel(0) == .critical)
+    }
+
+    @Test("TH-2 modules battery keeps <20 critical")
+    func th2ModulesBattery() {
+        for mode in SystemMonitorStatusDisplayMode.allCases {
+            var config = SystemMonitorStatusItemConfiguration(
+                enabled: true,
+                metrics: [.battery]
+            )
+            config.setDisplayMode(mode, for: .battery)
+            let critical = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    power: PowerReading(
+                        hasInternalBattery: true,
+                        battery: BatteryDetail(
+                            percent: 19, isCharging: false, onAC: false,
+                            minutesToEmpty: nil, minutesToFull: nil
+                        ),
+                        thermal: .nominal
+                    )
+                ),
+                configuration: config
+            )
+            #expect(critical.first?.tint == .critical)
+
+            let primary20 = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    power: PowerReading(
+                        hasInternalBattery: true,
+                        battery: BatteryDetail(
+                            percent: 20, isCharging: false, onAC: false,
+                            minutesToEmpty: nil, minutesToFull: nil
+                        ),
+                        thermal: .nominal
+                    )
+                ),
+                configuration: config
+            )
+            #expect(primary20.first?.tint == .primary)
+
+            let primary25 = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    power: PowerReading(
+                        hasInternalBattery: true,
+                        battery: BatteryDetail(
+                            percent: 25, isCharging: false, onAC: false,
+                            minutesToEmpty: nil, minutesToFull: nil
+                        ),
+                        thermal: .nominal
+                    )
+                ),
+                configuration: config
+            )
+            #expect(primary25.first?.tint == .primary)
+        }
+    }
+
+    // MARK: - Thermal / battery combined
+
+    @Test("T-1 thermal fallback segments")
+    func t1ThermalFallback() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.batteryThermal]
+        for (thermal, expected, text) in [
+            (SystemMonitorThermal.nominal, 1, "正常"),
+            (.fair, 2, "偏高"),
+            (.serious, 3, "高"),
+            (.critical, 4, "過熱"),
+            (.unknown, 0, "—"),
+        ] as [(SystemMonitorThermal, Int, String)] {
+            let columns = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    power: PowerReading(hasInternalBattery: true, battery: BatteryDetail(
+                        percent: 82, isCharging: false, onAC: false,
+                        minutesToEmpty: nil, minutesToFull: nil
+                    ), thermal: thermal)
+                ),
+                configuration: config,
+                smcCelsius: nil
+            )
+            #expect(columns.first?.rings?.inner.shape == .segmented)
+            #expect(columns.first?.rings?.inner.level == expected)
+            #expect(columns.first?.secondaryValue == text)
+        }
+    }
+
+    @Test("T-2 SMC continuous inner ring")
+    func t2SMCContinuous() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.batteryThermal]
+        let columns = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                power: PowerReading(
+                    hasInternalBattery: true,
+                    battery: BatteryDetail(
+                        percent: 82, isCharging: false, onAC: false,
+                        minutesToEmpty: nil, minutesToFull: nil
+                    ),
+                    thermal: .fair
+                )
+            ),
+            configuration: config,
+            smcCelsius: 45
+        )
+        #expect(columns.first?.rings?.inner.shape == .continuous)
+        #expect(columns.first?.secondaryValue == "45°C")
+        #expect(columns.first?.rings?.inner.level == SystemMonitorStatusQuantization.temperatureBucket(45))
+    }
+
+    @Test("B-1 no battery keeps thermal inner")
+    func b1NoBattery() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.batteryThermal]
+        let columns = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                power: PowerReading(hasInternalBattery: false, battery: nil, thermal: .fair)
+            ),
+            configuration: config
+        )
+        #expect(columns.first?.rings?.outer.shape == .dashedTrack)
+        #expect(columns.first?.value == "—")
+        #expect(columns.first?.rings?.inner.level == 2)
+    }
+
+    // MARK: - Network modes / statusTitle / render key
+
+    @Test("N-1 down/up separated in six modes")
+    func n1NetworkSeparated() {
+        let snap = SystemMonitorSnapshot(
+            network: NetworkRate(downBytesPerSecond: 1_200_000, upBytesPerSecond: 80_000),
+            wifi: WiFiSignal(rssi: -60, noise: nil, channel: nil, band: nil, txRateMbps: nil)
+        )
+        let swapped = SystemMonitorSnapshot(
+            network: NetworkRate(downBytesPerSecond: 80_000, upBytesPerSecond: 1_200_000),
+            wifi: WiFiSignal(rssi: -60, noise: nil, channel: nil, band: nil, txRateMbps: nil)
+        )
+
+        for mode in SystemMonitorStatusDisplayMode.allCases {
+            var modules = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.network])
+            modules.setDisplayMode(mode, for: .network)
+            let a = SystemMonitorStatusItemFormatting.stackColumns(snapshot: snap, configuration: modules)
+            let b = SystemMonitorStatusItemFormatting.stackColumns(snapshot: swapped, configuration: modules)
+            #expect(a != b)
+            if mode == .iconOnly {
+                #expect(a.first?.pair == nil)
+                #expect(a.first?.value == "")
+                #expect(a.first?.gauge?.level != a.first?.gauge?.secondaryLevel)
+            } else {
+                #expect(a.first?.pair?.down != a.first?.pair?.up)
+            }
+
+            var combined = SystemMonitorStatusItemConfiguration.newInstall
+            combined.enabledGroups = [.networkWiFi]
+            combined.setDisplayMode(mode, for: .networkWiFi)
+            let ca = SystemMonitorStatusItemFormatting.stackColumns(snapshot: snap, configuration: combined)
+            let cb = SystemMonitorStatusItemFormatting.stackColumns(snapshot: swapped, configuration: combined)
+            #expect(ca != cb)
+            if mode == .iconOnly {
+                #expect(ca.first?.value == "")
+                #expect(ca.first?.secondaryValue == nil)
+                #expect(ca.first?.rings?.outer.level != ca.first?.rings?.outer.secondaryLevel)
+            }
+        }
+    }
+
+    @Test("N-2 group mode drives column content")
+    func n2GroupModeContent() {
+        let snap = SystemMonitorStatusPreviewSample.snapshot
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.cpuGPU]
+
+        config.setDisplayMode(.valueOnly, for: .cpuGPU)
+        let valueOnly = SystemMonitorStatusItemFormatting.stackColumns(snapshot: snap, configuration: config)
+        #expect(valueOnly.first?.rings == nil)
+        #expect(!(valueOnly.first?.value.isEmpty ?? true))
+        #expect(valueOnly.first?.secondaryValue != nil)
+
+        config.setDisplayMode(.iconOnly, for: .cpuGPU)
+        let iconOnly = SystemMonitorStatusItemFormatting.stackColumns(snapshot: snap, configuration: config)
+        #expect(iconOnly.first?.value == "")
+        #expect(iconOnly.first?.secondaryValue == nil)
+        #expect(iconOnly.first?.pair == nil)
+        #expect(iconOnly.first?.rings != nil)
+
+        config.setDisplayMode(.iconAndValue, for: .cpuGPU)
+        let both = SystemMonitorStatusItemFormatting.stackColumns(snapshot: snap, configuration: config)
+        #expect(both.first?.rings != nil)
+        #expect(!(both.first?.value.isEmpty ?? true))
+        #expect(both.first?.secondaryValue != nil)
+    }
+
+    @Test("N-3 iconOnly ignores jitter within bucket")
+    func n3IconOnlyStable() {
+        var modules = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.cpu, .network])
+        modules.setDisplayMode(.iconOnly, for: .cpu)
+        modules.setDisplayMode(.iconOnly, for: .network)
+        let a = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                cpu: 41,
+                network: NetworkRate(downBytesPerSecond: 1_200, upBytesPerSecond: 1_200)
+            ),
+            configuration: modules
+        )
+        let b = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                cpu: 44.9,
+                network: NetworkRate(downBytesPerSecond: 9_800, upBytesPerSecond: 9_800)
+            ),
+            configuration: modules
+        )
+        #expect(a == b)
+
+        modules.setDisplayMode(.valueOnly, for: .cpu)
+        modules.setDisplayMode(.valueOnly, for: .network)
+        let c = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                cpu: 41,
+                network: NetworkRate(downBytesPerSecond: 1_200, upBytesPerSecond: 1_200)
+            ),
+            configuration: modules
+        )
+        let d = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                cpu: 44.9,
+                network: NetworkRate(downBytesPerSecond: 9_800, upBytesPerSecond: 9_800)
+            ),
+            configuration: modules
+        )
+        #expect(c != d)
+
+        var combined = SystemMonitorStatusItemConfiguration.newInstall
+        combined.enabledGroups = [.cpuGPU]
+        combined.setDisplayMode(.iconOnly, for: .cpuGPU)
+        let ca = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(cpu: 41, gpu: .percent(10)),
+            configuration: combined
+        )
+        let cb = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(cpu: 44.9, gpu: .percent(10)),
+            configuration: combined
+        )
+        #expect(ca == cb)
+    }
+
+    @Test("ST-1 statusTitle independent of display mode")
+    func st1StatusTitle() {
+        let snap = SystemMonitorSnapshot(cpu: 41, gpu: .percent(30))
+        var modules = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.cpu])
+        let titles = SystemMonitorStatusDisplayMode.allCases.map { mode -> String in
+            modules.setDisplayMode(mode, for: .cpu)
+            return SystemMonitorStatusItemFormatting.statusTitle(snapshot: snap, configuration: modules)
+        }
+        #expect(Set(titles).count == 1)
+        #expect(titles[0].contains("CPU 41%"))
+
+        var combined = SystemMonitorStatusItemConfiguration.newInstall
+        combined.enabledGroups = [.cpuGPU]
+        let combinedTitles = SystemMonitorStatusDisplayMode.allCases.map { mode -> String in
+            combined.setDisplayMode(mode, for: .cpuGPU)
+            return SystemMonitorStatusItemFormatting.statusTitle(snapshot: snap, configuration: combined)
+        }
+        #expect(Set(combinedTitles).count == 1)
+        #expect(combinedTitles[0].contains("CPU 41% / GPU 30%"))
+
+        var legacy = SystemMonitorStatusItemConfiguration.legacyDefault
+        legacy.presentation = .modules
+        let b151 = SystemMonitorStatusItemFormatting.statusTitle(
+            snapshot: snap,
+            configuration: SystemMonitorStatusItemConfiguration(
+                enabled: true,
+                metrics: [.cpu, .gpu]
+            )
+        )
+        #expect(b151 == "CPU 41% · GPU 30%")
+
+        let withSMC = SystemMonitorStatusItemFormatting.statusTitle(
+            snapshot: snap,
+            configuration: .init(enabled: true, metrics: [.thermal]),
+            smcCelsius: 45
+        )
+        #expect(withSMC.contains("TEMP 45°C"))
+    }
+
+    @Test("RK-1 statusRender comparison key")
+    func rk1RenderKey() {
+        let snap = SystemMonitorStatusPreviewSample.snapshot
+        let config = SystemMonitorStatusItemConfiguration.newInstall
+        let base = SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: snap, configuration: config, appearance: .light
+        )
+        #expect(base == SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: snap, configuration: config, appearance: .light
+        ))
+
+        var layout = config
+        layout.layout = .singleLine
+        #expect(base != SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: snap, configuration: layout, appearance: .light
+        ))
+
+        var ring = config
+        ring.ring.size = .large
+        #expect(base != SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: snap, configuration: ring, appearance: .light
+        ))
+
+        #expect(base != SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: snap, configuration: config, appearance: .dark
+        ))
+    }
+
+    // MARK: - Cadence
+
+    @Test("C-1 wifi scheduled only when required")
+    func c1WifiCadence() {
+        var combined = SystemMonitorStatusItemConfiguration.newInstall
+        let withWiFi = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: .default,
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: combined.requiredMetrics
+        )
+        guard case .active(let plan) = SystemMonitorCadence.plan(withWiFi) else {
+            Issue.record("expected active"); return
+        }
+        #expect(plan.sources.contains(.wifi))
+        #expect(plan.metrics.contains(.wifiSignal))
+        #expect(plan.period(of: .wifi) == 10)
+
+        combined.setGroupEnabled(.networkWiFi, false)
+        let withoutGroup = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: .default,
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: combined.requiredMetrics
+        )
+        guard case .active(let noWiFi) = SystemMonitorCadence.plan(withoutGroup) else {
+            Issue.record("expected active"); return
+        }
+        #expect(!noWiFi.sources.contains(.wifi))
+
+        let modules = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: .default,
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: SystemMonitorStatusItemConfiguration.legacyDefault.requiredMetrics
+        )
+        guard case .active(let modulesPlan) = SystemMonitorCadence.plan(modules) else {
+            Issue.record("expected active"); return
+        }
+        #expect(!modulesPlan.sources.contains(.wifi))
+    }
+
+    @Test("C-2 combined requiredMetrics drive sources")
+    func c2RequiredMetricsSources() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.memoryDisk]
+        let diskOnly = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: .default,
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: config.requiredMetrics
+        )
+        guard case .active(let disk) = SystemMonitorCadence.plan(diskOnly) else {
+            Issue.record("expected active"); return
+        }
+        #expect(disk.sources.contains(.disk))
+        #expect(!disk.sources.contains(.power))
+        #expect(!disk.sources.contains(.smc))
+
+        config.enabledGroups = [.batteryThermal]
+        let battery = SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: .default,
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: config.requiredMetrics,
+            smcEnabled: true
+        )
+        guard case .active(let bat) = SystemMonitorCadence.plan(battery) else {
+            Issue.record("expected active"); return
+        }
+        #expect(bat.sources.contains(.smc))
+        #expect(bat.sources.contains(.power))
+    }
+}

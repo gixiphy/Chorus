@@ -86,11 +86,18 @@ final class SystemMonitorPreferences {
         } else {
             configuration = .default
         }
-        if let data = defaults.data(forKey: Keys.statusItem),
-           let decoded = try? JSONDecoder().decode(SystemMonitorStatusItemConfiguration.self, from: data) {
+        if defaults.object(forKey: Keys.statusItem) == nil {
+            // Key never written → fresh install uses combined rings.
+            statusItem = .newInstall
+        } else if let data = defaults.data(forKey: Keys.statusItem),
+                  let decoded = try? JSONDecoder().decode(
+                    SystemMonitorStatusItemConfiguration.self,
+                    from: data
+                  ) {
             statusItem = decoded
         } else {
-            statusItem = .default
+            // Key exists but is non-Data or decode failed → keep modules look.
+            statusItem = .legacyDefault
         }
         if defaults.object(forKey: Keys.smcEnabled) == nil {
             smcEnabled = false

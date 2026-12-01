@@ -190,6 +190,9 @@ public enum SystemMonitorCadence {
             if effectiveStatusMetrics.contains(.disk) {
                 sources.insert(.disk)
             }
+            if effectiveStatusMetrics.contains(.wifiSignal) {
+                sources.insert(.wifi)
+            }
             if statusItemWantsSMC {
                 sources.insert(.smc)
                 metrics.insert(.temperatures)
