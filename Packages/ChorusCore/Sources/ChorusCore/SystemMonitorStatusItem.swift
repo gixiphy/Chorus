@@ -480,6 +480,8 @@ public struct SystemMonitorStatusColumn: Sendable, Equatable {
     public var rings: SystemMonitorStatusRings?
     public var secondaryHeader: String?
     public var secondaryValue: String?
+    /// Tint for secondary value text (e.g. thermal). Survives valueOnly when rings are nil.
+    public var secondaryTint: SystemMonitorStatusItemTint
 
     public init(
         header: String,
@@ -493,7 +495,8 @@ public struct SystemMonitorStatusColumn: Sendable, Equatable {
         gauge: SystemMonitorStatusGauge? = nil,
         rings: SystemMonitorStatusRings? = nil,
         secondaryHeader: String? = nil,
-        secondaryValue: String? = nil
+        secondaryValue: String? = nil,
+        secondaryTint: SystemMonitorStatusItemTint = .primary
     ) {
         self.header = header
         self.value = value
@@ -507,6 +510,7 @@ public struct SystemMonitorStatusColumn: Sendable, Equatable {
         self.rings = rings
         self.secondaryHeader = secondaryHeader
         self.secondaryValue = secondaryValue
+        self.secondaryTint = secondaryTint
     }
 }
 
@@ -1098,7 +1102,8 @@ public enum SystemMonitorStatusItemFormatting {
             mode: mode,
             rings: rings,
             secondaryHeader: "TEMP",
-            secondaryValue: mode == .iconOnly ? nil : thermalText
+            secondaryValue: mode == .iconOnly ? nil : thermalText,
+            secondaryTint: thermalTint
         )
     }
 }

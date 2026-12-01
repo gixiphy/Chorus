@@ -277,13 +277,17 @@ struct SystemMonitorStatusItemView: View {
                             header: column.mode == .valueOnly ? column.header : nil,
                             value: column.value,
                             valueWidth: combinedFixedValueWidth(group: column.group, primary: true),
-                            color: combinedPrimaryValueColor(column)
+                            color: combinedPrimaryValueColor(column),
+                            isNetwork: column.group == .networkWiFi,
+                            down: true
                         )
                         combinedValueRow(
                             header: column.mode == .valueOnly ? column.secondaryHeader : nil,
                             value: column.secondaryValue ?? "",
                             valueWidth: combinedFixedValueWidth(group: column.group, primary: false),
-                            color: combinedSecondaryValueColor(column)
+                            color: combinedSecondaryValueColor(column),
+                            isNetwork: column.group == .networkWiFi,
+                            down: false
                         )
                     }
                 } else {
@@ -356,20 +360,27 @@ struct SystemMonitorStatusItemView: View {
     }
 
     /// Battery percent stays menu-bar foreground (not thermal tint). Network uses down-link blue.
+    /// Single-line cpuGPU / memoryDisk keep threshold tint from column.tint.
     private func combinedPrimaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
         if column.group == .networkWiFi {
             return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkDownColor)
         }
+        if column.group == .batteryThermal {
+            return Color(nsColor: .labelColor)
+        }
+        if layout == .singleLine {
+            return tintColor(column.tint)
+        }
         return Color(nsColor: .labelColor)
     }
 
-    /// Thermal text uses white/orange/red; network uses up-link orange.
+    /// Thermal text uses secondaryTint (works in valueOnly); network uses up-link orange.
     private func combinedSecondaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
         if column.group == .networkWiFi {
             return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkUpColor)
         }
         if column.group == .batteryThermal {
-            return tintColor(column.rings?.inner.tint ?? .primary)
+            return tintColor(column.secondaryTint)
         }
         return Color(nsColor: .labelColor)
     }
@@ -379,7 +390,9 @@ struct SystemMonitorStatusItemView: View {
         header: String?,
         value: String,
         valueWidth: CGFloat,
-        color: Color
+        color: Color,
+        isNetwork: Bool,
+        down: Bool
     ) -> some View {
         HStack(spacing: 2) {
             if let header {
@@ -394,7 +407,11 @@ struct SystemMonitorStatusItemView: View {
                 .lineLimit(1)
         }
         .frame(height: barHeight / 2, alignment: .center)
-        .accessibilityLabel("\(header ?? "") \(value)")
+        .accessibilityLabel(
+            isNetwork
+                ? (down ? "下行 \(value)" : "上行 \(value)")
+                : "\(header ?? "") \(value)"
+        )
     }
 
     /// Combined single-line network: color only, no ↑↓ arrows.

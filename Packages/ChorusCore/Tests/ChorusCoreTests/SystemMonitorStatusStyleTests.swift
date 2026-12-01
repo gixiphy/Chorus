@@ -364,6 +364,72 @@ struct SystemMonitorStatusStyleTests {
         #expect(columns.first?.rings?.inner.level == SystemMonitorStatusQuantization.temperatureBucket(45))
     }
 
+    @Test("T-3 valueOnly keeps thermal secondaryTint without rings")
+    func t3ValueOnlyThermalSecondaryTint() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.batteryThermal]
+        config.setDisplayMode(.valueOnly, for: .batteryThermal)
+        for (thermal, expectedTint, text) in [
+            (SystemMonitorThermal.nominal, SystemMonitorStatusItemTint.primary, "正常"),
+            (.fair, .warning, "偏高"),
+            (.serious, .warning, "高"),
+            (.critical, .critical, "過熱"),
+            (.unknown, .primary, "—"),
+        ] as [(SystemMonitorThermal, SystemMonitorStatusItemTint, String)] {
+            let columns = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    power: PowerReading(
+                        hasInternalBattery: true,
+                        battery: BatteryDetail(
+                            percent: 82, isCharging: false, onAC: false,
+                            minutesToEmpty: nil, minutesToFull: nil
+                        ),
+                        thermal: thermal
+                    )
+                ),
+                configuration: config,
+                smcCelsius: nil
+            )
+            #expect(columns.first?.rings == nil)
+            #expect(columns.first?.value == "82%")
+            #expect(columns.first?.secondaryValue == text)
+            #expect(columns.first?.secondaryTint == expectedTint)
+            #expect(columns.first?.tint == .primary)
+        }
+        let smcHot = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                power: PowerReading(
+                    hasInternalBattery: true,
+                    battery: BatteryDetail(
+                        percent: 82, isCharging: false, onAC: false,
+                        minutesToEmpty: nil, minutesToFull: nil
+                    ),
+                    thermal: .nominal
+                )
+            ),
+            configuration: config,
+            smcCelsius: 96
+        )
+        #expect(smcHot.first?.rings == nil)
+        #expect(smcHot.first?.secondaryValue == "96°C")
+        #expect(smcHot.first?.secondaryTint == .critical)
+        let smcWarm = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                power: PowerReading(
+                    hasInternalBattery: true,
+                    battery: BatteryDetail(
+                        percent: 82, isCharging: false, onAC: false,
+                        minutesToEmpty: nil, minutesToFull: nil
+                    ),
+                    thermal: .nominal
+                )
+            ),
+            configuration: config,
+            smcCelsius: 80
+        )
+        #expect(smcWarm.first?.secondaryTint == .warning)
+    }
+
     @Test("B-1 no battery keeps thermal inner")
     func b1NoBattery() {
         var config = SystemMonitorStatusItemConfiguration.newInstall
