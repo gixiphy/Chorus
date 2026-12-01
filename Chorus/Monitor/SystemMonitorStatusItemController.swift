@@ -90,6 +90,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var preferences: SystemMonitorPreferences?
     private var store: SystemMonitorStore?
     private var observation: NSKeyValueObservation?
+    private var appearanceObservation: NSKeyValueObservation?
     private var snapshotTask: Task<Void, Never>?
     private var popover: NSPopover?
     private var detailOpen = false
@@ -100,8 +101,11 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var statusItemReportToken = UUID()
     /// Reused across refreshes — never tear down / recreate on the 500 ms tick.
     private var hostedStatusView: NSHostingView<SystemMonitorStatusItemView>?
-    private var lastDisplayedColumns: [SystemMonitorStatusColumn]?
+    private var lastDisplayedRender: SystemMonitorStatusRender?
     private var lastAppliedLength: CGFloat?
+    private var currentAppearance: SystemMonitorStatusAppearance = .light
+    /// Test seam: counts `refreshTitle` invocations after appearance KVO.
+    private(set) var refreshTitleCountForTesting = 0
 
     /// Menu-bar title refresh cadence (tests lock this; do not slow for energy).
     static let statusItemRefreshMilliseconds: Int = 500
@@ -110,6 +114,11 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private(set) var hostingViewCreateCountForTesting = 0
     /// Test seam: times `item.length` was assigned a new value.
     private(set) var itemLengthSetCountForTesting = 0
+
+    /// Test seam: glyph cache-miss count from the renderer.
+    var glyphRenderCountForTesting: Int {
+        SystemMonitorStatusGlyphRenderer.renderCountForTesting
+    }
 
     init(hosting: StatusItemHosting = NSStatusBarHosting()) {
         self.hosting = hosting
@@ -211,6 +220,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 handle = created
                 configureButton(created)
                 observeOcclusion(created)
+                observeAppearance(created)
             }
             refreshTitle()
             reportVisibility()
@@ -221,6 +231,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             if let handle {
                 observation?.invalidate()
                 observation = nil
+                appearanceObservation?.invalidate()
+                appearanceObservation = nil
                 hosting.remove(handle)
                 self.handle = nil
             }
@@ -234,7 +246,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         // until `hosting.remove` tears down the status item — NetPair effect
         // tests still read NSTextFields off that button after runCase returns.
         hostedStatusView = nil
-        lastDisplayedColumns = nil
+        lastDisplayedRender = nil
         lastAppliedLength = nil
     }
 
@@ -364,6 +376,29 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
+    private func observeAppearance(_ handle: StatusItemHandle) {
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        guard let button = (handle as? NSStatusItemHandle)?.item.button else { return }
+        currentAppearance = Self.normalizedAppearance(button.effectiveAppearance)
+        appearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] button, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let next = Self.normalizedAppearance(button.effectiveAppearance)
+                guard next != self.currentAppearance else { return }
+                self.currentAppearance = next
+                self.refreshTitle()
+            }
+        }
+    }
+
+    static func normalizedAppearance(_ appearance: NSAppearance) -> SystemMonitorStatusAppearance {
+        if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+            return .dark
+        }
+        return .light
+    }
+
     private func reportVisibility() {
         guard handle != nil else {
             stopRefreshLoop()
@@ -385,21 +420,26 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
 
     private func refreshTitle() {
         guard let preferences, let handle else { return }
+        refreshTitleCountForTesting += 1
         let smcCelsius: Double? = {
             guard preferences.smcEnabled else { return nil }
             return store?.snapshot?.smc?.temperatures.first?.celsius
         }()
-        let columns = SystemMonitorStatusItemFormatting.stackColumns(
+        let render = SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: store?.snapshot,
+            configuration: preferences.statusItem,
+            smcCelsius: smcCelsius,
+            appearance: currentAppearance
+        )
+        let title = SystemMonitorStatusItemFormatting.statusTitle(
             snapshot: store?.snapshot,
             configuration: preferences.statusItem,
             smcCelsius: smcCelsius
         )
-        // Same column values for real NSStatusItem hosting and test handles.
-        let title = columns.map { "\($0.header) \($0.value)" }.joined(separator: " · ")
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             handle.title = ""
             // Unchanged content: keep the existing hosting view and length.
-            if columns == lastDisplayedColumns, hostedStatusView != nil {
+            if render == lastDisplayedRender, hostedStatusView != nil {
                 return
             }
             let barHeight = max(
@@ -407,7 +447,10 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 NSStatusBar.system.thickness
             )
             let root = SystemMonitorStatusItemView(
-                columns: columns,
+                columns: render.columns,
+                layout: render.layout,
+                ring: render.ring,
+                appearance: render.appearance,
                 barHeight: barHeight,
                 reportToken: statusItemReportToken
             )
@@ -439,10 +482,10 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 lastAppliedLength = nextLength
                 itemLengthSetCountForTesting += 1
             }
-            lastDisplayedColumns = columns
+            lastDisplayedRender = render
         } else {
             handle.title = title
-            lastDisplayedColumns = columns
+            lastDisplayedRender = render
         }
     }
 
@@ -453,12 +496,22 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         if let button = (handle as? NSStatusItemHandle)?.item.button {
             let hosted = button.subviews.compactMap { $0 as? NSHostingView<SystemMonitorStatusItemView> }
             if let hosting = hosted.first {
-                return hosting.rootView.columns
-                    .map { "\($0.header) \($0.value)" }
-                    .joined(separator: " · ")
+                return SystemMonitorStatusItemFormatting.statusTitle(
+                    snapshot: store?.snapshot,
+                    configuration: preferences?.statusItem
+                        ?? SystemMonitorStatusItemConfiguration.legacyDefault,
+                    smcCelsius: preferences?.smcEnabled == true
+                        ? store?.snapshot?.smc?.temperatures.first?.celsius
+                        : nil
+                )
             }
         }
         return handle?.title ?? ""
+    }
+
+    /// Test seam: last applied render key.
+    func statusRenderForTesting() -> SystemMonitorStatusRender? {
+        lastDisplayedRender
     }
 
     /// Real menu-bar button hosting the stacked columns (nil for fake test handles).

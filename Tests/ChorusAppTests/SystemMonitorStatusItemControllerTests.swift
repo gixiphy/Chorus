@@ -320,6 +320,254 @@ struct SystemMonitorStatusItemControllerTests {
         #expect(SystemMonitorStatusItemController.statusItemRefreshMilliseconds == 500)
     }
 
+    @Test(
+        "C-3 unchanged content across styles",
+        arguments: [
+            "modules-twoLine",
+            "modules-iconOnly",
+            "combined-newInstall",
+            "combined-iconOnly",
+            "combined-valueOnly",
+            "combined-mixed",
+        ]
+    )
+    func unchangedContentAcrossStyles(_ style: String) async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+        let hosting = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-c3-\(style)-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.statusItem = configuration(forStyle: style)
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        store.replaceSnapshotForTesting(SystemMonitorStatusPreviewSample.snapshot)
+        controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
+            controller.preferencesChanged()
+        }
+
+        let button = try #require(controller.statusItemButtonForTesting())
+        for _ in 0..<80 {
+            if button.subviews.contains(where: { $0 is NSHostingView<SystemMonitorStatusItemView> }) {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let creates = controller.hostingViewCreateCountForTesting
+        let lengths = controller.itemLengthSetCountForTesting
+        let glyphs = controller.glyphRenderCountForTesting
+        try await Task.sleep(for: .milliseconds(1_600))
+        #expect(controller.hostingViewCreateCountForTesting == creates)
+        #expect(controller.itemLengthSetCountForTesting == lengths)
+        #expect(controller.glyphRenderCountForTesting == glyphs)
+        await sampler.releaseSample()
+    }
+
+    @Test("C-4 same bucket does not redraw glyphs")
+    func sameBucketDoesNotRedrawGlyphs() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+        let hosting = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-c4-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        for group in SystemMonitorStatusGroup.allCases {
+            config.setDisplayMode(.iconOnly, for: group)
+        }
+        preferences.statusItem = config
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        var snap = SystemMonitorStatusPreviewSample.snapshot
+        snap.cpu = 41
+        store.replaceSnapshotForTesting(snap)
+        controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem = .init(enabled: false, metrics: [.cpu])
+            controller.preferencesChanged()
+        }
+        for _ in 0..<40 {
+            if controller.statusRenderForTesting() != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let glyphs = controller.glyphRenderCountForTesting
+        let lengths = controller.itemLengthSetCountForTesting
+        snap.cpu = 44
+        store.replaceSnapshotForTesting(snap)
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(controller.glyphRenderCountForTesting == glyphs)
+        #expect(controller.itemLengthSetCountForTesting == lengths)
+        snap.cpu = 80
+        store.replaceSnapshotForTesting(snap)
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(controller.glyphRenderCountForTesting == glyphs + 1)
+        await sampler.releaseSample()
+    }
+
+    @Test("C-6 appearance KVO and teardown")
+    func appearanceKVOAndTeardown() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+        let hosting = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-c6-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.statusItem = .newInstall
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        store.replaceSnapshotForTesting(SystemMonitorStatusPreviewSample.snapshot)
+        controller.attach(store: store, preferences: preferences)
+
+        let button = try #require(controller.statusItemButtonForTesting())
+        for _ in 0..<40 {
+            if controller.statusRenderForTesting()?.appearance == .light { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let glyphsBefore = controller.glyphRenderCountForTesting
+        button.appearance = NSAppearance(named: .darkAqua)
+        for _ in 0..<40 {
+            if controller.statusRenderForTesting()?.appearance == .dark { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(controller.statusRenderForTesting()?.appearance == .dark)
+        #expect(controller.glyphRenderCountForTesting > glyphsBefore)
+
+        #expect(
+            SystemMonitorStatusItemController.normalizedAppearance(
+                NSAppearance(named: .vibrantDark)!
+            ) == .dark
+        )
+        #expect(
+            SystemMonitorStatusItemController.normalizedAppearance(
+                NSAppearance(named: .vibrantLight)!
+            ) == .light
+        )
+
+        let refreshBeforeDisable = controller.refreshTitleCountForTesting
+        preferences.statusItem.enabled = false
+        controller.preferencesChanged()
+        button.appearance = NSAppearance(named: .aqua)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(controller.refreshTitleCountForTesting == refreshBeforeDisable)
+        await sampler.releaseSample()
+    }
+
+    @Test("C-8 preference changes update render without recreate")
+    func preferenceChangesUpdateRender() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let hosting = NSStatusBarHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-c8-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.statusItem = .newInstall
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true)
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        store.replaceSnapshotForTesting(SystemMonitorStatusPreviewSample.snapshot)
+        controller.attach(store: store, preferences: preferences)
+        defer {
+            preferences.statusItem.enabled = false
+            controller.preferencesChanged()
+        }
+        for _ in 0..<40 {
+            if controller.statusRenderForTesting() != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let creates = controller.hostingViewCreateCountForTesting
+        var status = preferences.statusItem
+        status.layout = .singleLine
+        preferences.statusItem = status
+        controller.preferencesChanged()
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(controller.statusRenderForTesting()?.layout == .singleLine)
+        #expect(controller.hostingViewCreateCountForTesting == creates)
+        await sampler.releaseSample()
+    }
+
+    @Test("C-9 fake handle title uses statusTitle digits")
+    func fakeHandleTitleUsesStatusTitle() {
+        let hosting = FakeStatusHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-c9-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        var config = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.cpu])
+        config.setDisplayMode(.iconOnly, for: .cpu)
+        preferences.statusItem = config
+        let sampler = FakeSystemMonitorSampler()
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 41))
+        controller.attach(store: store, preferences: preferences)
+        #expect(hosting.handles.first?.title.contains("CPU 41%") == true)
+    }
+
+    private func configuration(forStyle style: String) -> SystemMonitorStatusItemConfiguration {
+        switch style {
+        case "modules-twoLine":
+            return SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.cpu, .memory])
+        case "modules-iconOnly":
+            var config = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.cpu, .memory])
+            config.setDisplayMode(.iconOnly, for: .cpu)
+            config.setDisplayMode(.iconOnly, for: .memory)
+            config.layout = .singleLine
+            return config
+        case "combined-newInstall":
+            return .newInstall
+        case "combined-iconOnly":
+            var config = SystemMonitorStatusItemConfiguration.newInstall
+            for group in SystemMonitorStatusGroup.allCases {
+                config.setDisplayMode(.iconOnly, for: group)
+            }
+            return config
+        case "combined-valueOnly":
+            var config = SystemMonitorStatusItemConfiguration.newInstall
+            for group in SystemMonitorStatusGroup.allCases {
+                config.setDisplayMode(.valueOnly, for: group)
+            }
+            return config
+        default:
+            var config = SystemMonitorStatusItemConfiguration.newInstall
+            config.setDisplayMode(.valueOnly, for: .cpuGPU)
+            config.setDisplayMode(.iconOnly, for: .memoryDisk)
+            config.setDisplayMode(.iconAndValue, for: .networkWiFi)
+            config.setDisplayMode(.iconAndValue, for: .batteryThermal)
+            return config
+        }
+    }
+
     @Test func statusItemVisibleKeepsSamplingWhenMenuClosed() async throws {
         let suite = "test-status-sample-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

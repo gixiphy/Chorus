@@ -179,26 +179,160 @@ private struct NetDirectionField: NSViewRepresentable {
 
 struct SystemMonitorStatusItemView: View {
     var columns: [SystemMonitorStatusColumn]
+    var layout: SystemMonitorStatusLayout = .twoLine
+    var ring: SystemMonitorRingStyle = .default
+    var appearance: SystemMonitorStatusAppearance = .light
     var barHeight: CGFloat
     /// Isolates geometry reports per hosting refresh (tests read by this token).
     var reportToken: UUID = UUID()
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
-                if column.isBatteryCapsule {
-                    batteryCapsule(column)
-                        .frame(height: barHeight)
-                } else if let pair = column.pair {
-                    netPairColumn(pair)
-                } else {
-                    standardColumn(column)
-                }
+            ForEach(Array(columns.enumerated()), id: \.element.stableID) { _, column in
+                columnView(column)
             }
         }
         .padding(.horizontal, 4)
         .frame(height: barHeight)
         .modifier(StatusItemGeometryReporting(reportToken: reportToken))
+    }
+
+    @ViewBuilder
+    private func columnView(_ column: SystemMonitorStatusColumn) -> some View {
+        if column.group != nil {
+            combinedColumn(column)
+        } else if column.isBatteryCapsule || (column.metric == .battery && column.mode != .valueOnly) {
+            batteryCapsule(column)
+                .frame(height: barHeight)
+                .accessibilityLabel(accessibilityLabel(for: column))
+        } else if column.metric == .network, column.mode == .iconOnly, let gauge = column.gauge {
+            metricGlyph(metric: .network, gauge: gauge)
+                .accessibilityLabel(accessibilityLabel(for: column))
+        } else if let pair = column.pair, column.mode != .iconOnly {
+            HStack(spacing: 2) {
+                if column.mode == .iconAndValue, let gauge = column.gauge, let metric = column.metric {
+                    metricGlyph(metric: metric, gauge: gauge)
+                }
+                netPairColumn(pair)
+            }
+        } else {
+            moduleColumn(column)
+        }
+    }
+
+    @ViewBuilder
+    private func combinedColumn(_ column: SystemMonitorStatusColumn) -> some View {
+        HStack(spacing: 3) {
+            if column.mode != .valueOnly, let rings = column.rings, let group = column.group {
+                Image(nsImage: SystemMonitorStatusGlyphRenderer.image(for: .init(
+                    group: group,
+                    rings: rings,
+                    ring: ring,
+                    appearance: appearance,
+                    scale: displayScale
+                )))
+                .frame(width: CGFloat(ring.size.points), height: CGFloat(ring.size.points))
+            }
+            if column.mode != .iconOnly {
+                if layout == .twoLine {
+                    VStack(alignment: .leading, spacing: 0) {
+                        combinedValueRow(
+                            header: column.mode == .valueOnly ? column.header : nil,
+                            value: column.value,
+                            isNetwork: column.group == .networkWiFi,
+                            down: true
+                        )
+                        combinedValueRow(
+                            header: column.mode == .valueOnly ? column.secondaryHeader : nil,
+                            value: column.secondaryValue ?? "",
+                            isNetwork: column.group == .networkWiFi,
+                            down: false
+                        )
+                    }
+                } else {
+                    HStack(spacing: 2) {
+                        if column.mode == .valueOnly {
+                            Text(column.header)
+                                .font(.system(size: 9, weight: .regular))
+                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        }
+                        if column.group == .networkWiFi, let pair = column.pair {
+                            netInline(pair)
+                        } else {
+                            Text(column.value)
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(tintColor(column.tint))
+                            Text("·")
+                                .font(.system(size: 9))
+                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            if column.mode == .valueOnly, let secondaryHeader = column.secondaryHeader {
+                                Text(secondaryHeader)
+                                    .font(.system(size: 9, weight: .regular))
+                                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            }
+                            Text(column.secondaryValue ?? "")
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(Color(nsColor: .labelColor))
+                        }
+                    }
+                }
+            }
+        }
+        .frame(height: barHeight)
+        .accessibilityLabel(accessibilityLabel(for: column))
+    }
+
+    @ViewBuilder
+    private func combinedValueRow(
+        header: String?,
+        value: String,
+        isNetwork: Bool,
+        down: Bool
+    ) -> some View {
+        HStack(spacing: 2) {
+            if let header {
+                if isNetwork {
+                    Image(nsImage: down ? NetPairMetrics.downArrowImage : NetPairMetrics.upArrowImage)
+                        .renderingMode(.template)
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .frame(width: NetPairMetrics.arrowWidth)
+                } else {
+                    Text(header)
+                        .font(.system(size: 8, weight: .regular))
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                }
+            } else if isNetwork {
+                Image(nsImage: down ? NetPairMetrics.downArrowImage : NetPairMetrics.upArrowImage)
+                    .renderingMode(.template)
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .frame(width: NetPairMetrics.arrowWidth)
+            }
+            Text(isNetwork ? value.replacingOccurrences(of: "↓", with: "").replacingOccurrences(of: "↑", with: "") : value)
+                .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                .foregroundStyle(Color(nsColor: .labelColor))
+                .frame(width: isNetwork ? NetPairMetrics.valueWidth : nil, alignment: .trailing)
+                .lineLimit(1)
+        }
+        .frame(height: barHeight / 2, alignment: .center)
+        .accessibilityLabel(isNetwork ? (down ? "下行 \(value)" : "上行 \(value)") : "\(header ?? "") \(value)")
+    }
+
+    @ViewBuilder
+    private func netInline(_ pair: SystemMonitorStatusPair) -> some View {
+        HStack(spacing: 2) {
+            Image(nsImage: NetPairMetrics.downArrowImage)
+                .renderingMode(.template)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            Text(pair.down)
+                .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+            Image(nsImage: NetPairMetrics.upArrowImage)
+                .renderingMode(.template)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            Text(pair.up)
+                .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+        }
     }
 
     @ViewBuilder
@@ -245,32 +379,82 @@ struct SystemMonitorStatusItemView: View {
         #endif
     }
 
-    private func standardColumn(_ column: SystemMonitorStatusColumn) -> some View {
-        VStack(spacing: 0) {
-            Text(column.header)
-                .font(.system(size: 8, weight: .regular))
-                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                .accessibilityIdentifier("status-item-header-\(column.header)")
-            Text(column.value)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(tintColor(column.tint))
-                .multilineTextAlignment(.center)
-                .lineLimit(1)
-                .accessibilityIdentifier("status-item-value-\(column.header)")
-                .chorusRenderProbe("status-item-value-\(column.header):\(column.value)")
+    @ViewBuilder
+    private func moduleColumn(_ column: SystemMonitorStatusColumn) -> some View {
+        HStack(spacing: 2) {
+            if column.mode != .valueOnly, let gauge = column.gauge, let metric = column.metric {
+                metricGlyph(metric: metric, gauge: gauge)
+            }
+            if column.mode != .iconOnly {
+                if layout == .twoLine && column.mode == .valueOnly {
+                    VStack(spacing: 0) {
+                        Text(column.header)
+                            .font(.system(size: 8, weight: .regular))
+                            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                            .accessibilityIdentifier("status-item-header-\(column.header)")
+                        Text(column.value)
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(tintColor(column.tint))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("status-item-value-\(column.header)")
+                            .chorusRenderProbe("status-item-value-\(column.header):\(column.value)")
+                    }
+                    .frame(minWidth: 28)
+                } else if layout == .twoLine {
+                    VStack(spacing: 0) {
+                        Text(column.value)
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(tintColor(column.tint))
+                            .lineLimit(1)
+                    }
+                } else {
+                    HStack(spacing: 2) {
+                        if column.mode == .valueOnly {
+                            Text(column.header)
+                                .font(.system(size: 10, weight: .regular))
+                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        }
+                        Text(column.value)
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(tintColor(column.tint))
+                            .lineLimit(1)
+                    }
+                }
+            }
         }
-        .frame(minWidth: 28)
         .frame(height: barHeight)
+        .accessibilityLabel(accessibilityLabel(for: column))
+    }
+
+    private func metricGlyph(metric: SystemMonitorMetric, gauge: SystemMonitorStatusGauge) -> some View {
+        Image(nsImage: SystemMonitorStatusGlyphRenderer.image(for: .init(
+            metric: metric,
+            gauge: gauge,
+            ring: ring,
+            appearance: appearance,
+            scale: displayScale
+        )))
+        .frame(width: CGFloat(ring.size.points), height: CGFloat(ring.size.points))
     }
 
     private func batteryCapsule(_ column: SystemMonitorStatusColumn) -> some View {
         HStack(spacing: 2) {
-            Text(column.value)
-                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                .foregroundStyle(tintColor(column.tint))
+            if column.mode != .iconOnly {
+                Text(column.value)
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(tintColor(column.tint))
+            }
+            let fill = CGFloat(column.gauge?.level ?? 0) / 20.0
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .stroke(tintColor(column.tint), lineWidth: 1)
                 .frame(width: 18, height: 10)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(tintColor(column.tint))
+                        .frame(width: max(0, 14 * fill), height: 6)
+                        .padding(.leading, 2)
+                }
                 .overlay(alignment: .trailing) {
                     Capsule()
                         .fill(tintColor(column.tint))
@@ -286,6 +470,41 @@ struct SystemMonitorStatusItemView: View {
         case .secondary: return Color(nsColor: .secondaryLabelColor)
         case .warning: return Color(nsColor: .systemOrange)
         case .critical: return Color(nsColor: .systemRed)
+        case .unavailable: return Color(nsColor: .secondaryLabelColor)
         }
+    }
+
+    private func accessibilityLabel(for column: SystemMonitorStatusColumn) -> String {
+        if column.mode != .iconOnly {
+            if let secondary = column.secondaryValue, let secondaryHeader = column.secondaryHeader {
+                return "\(column.header) \(column.value) \(secondaryHeader) \(secondary)"
+            }
+            return "\(column.header) \(column.value)"
+        }
+        if let gauge = column.gauge {
+            switch gauge.kind {
+            case .percent, .battery:
+                let pct = (gauge.level ?? 0) * 5
+                return "\(column.header) 約 \(pct)%"
+            case .wifi:
+                return "Wi-Fi 訊號 \(gauge.level ?? 0)／4"
+            case .networkBars:
+                return "下行 等級 \(gauge.level ?? 0)／5 上行 等級 \(gauge.secondaryLevel ?? 0)／5"
+            case .thermal:
+                return "\(column.header) 等級 \(gauge.level ?? 0)"
+            }
+        }
+        if let rings = column.rings {
+            return "\(column.header) \(rings.outer.level ?? 0) \(column.secondaryHeader ?? "") \(rings.inner.level ?? 0)"
+        }
+        return column.header
+    }
+}
+
+private extension SystemMonitorStatusColumn {
+    var stableID: String {
+        if let group { return "group-\(group.rawValue)" }
+        if let metric { return "metric-\(metric.rawValue)" }
+        return "header-\(header)"
     }
 }
