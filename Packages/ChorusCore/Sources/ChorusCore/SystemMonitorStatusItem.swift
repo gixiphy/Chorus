@@ -681,7 +681,8 @@ public enum SystemMonitorStatusItemFormatting {
                         let used: Double = disk.totalBytes > 0
                             ? 100.0 * Double(disk.totalBytes - disk.availableBytes) / Double(disk.totalBytes)
                             : .nan
-                        return (SystemMonitorFormatting.bytes(disk.availableBytes), used)
+                        // Used percent (same integer+% shape as battery), not free capacity.
+                        return (SystemMonitorFormatting.percent(used), used)
                     }
                     return ("—", .nan)
                 }()
@@ -941,7 +942,8 @@ public enum SystemMonitorStatusItemFormatting {
                 let used: Double = disk.totalBytes > 0
                     ? 100.0 * Double(disk.totalBytes - disk.availableBytes) / Double(disk.totalBytes)
                     : .nan
-                return (SystemMonitorFormatting.bytes(disk.availableBytes), used)
+                // Used percent (same integer+% shape as battery 82%), not free capacity.
+                return (SystemMonitorFormatting.percent(used), used)
             }
             return ("—", .nan)
         }()

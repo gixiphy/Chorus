@@ -76,9 +76,8 @@ enum StatusValueMetrics {
     }
 
     static let percentSamples = ["100%", "N/A", "—"]
-    static let diskSamples = [
-        "999.9 TB", "999 GB", "99.9 GB", "9.9 GB", "1000 KB", "999 B", "—",
-    ]
+    /// Disk combined/module values are used percent (e.g. 76%), not free capacity.
+    static let diskSamples = ["100%", "—"]
     static let batterySamples = ["100%", "—"]
     static let thermalSamples = ["正常", "偏高", "過熱", "999°C", "—"]
 

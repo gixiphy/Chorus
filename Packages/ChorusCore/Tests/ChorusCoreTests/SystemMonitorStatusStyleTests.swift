@@ -283,6 +283,32 @@ struct SystemMonitorStatusStyleTests {
         #expect(ethCol?.rings?.outer.secondaryLevel == nil)
     }
 
+    @Test("memoryDisk disk value is used percent, not free capacity")
+    func memoryDiskDiskUsedPercent() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.memoryDisk]
+        config.setDisplayMode(.iconAndValue, for: .memoryDisk)
+        // Preview sample: 118 GB free of 500 GB → used 76.4% → "76%".
+        // Before this change the secondary value was "118 GB".
+        let snap = SystemMonitorSnapshot(
+            memory: MemoryUsage(
+                totalBytes: 18 * 1_073_741_824,
+                usedBytes: 10 * 1_073_741_824,
+                compressedBytes: 0,
+                swapUsedBytes: 0
+            ),
+            disk: DiskCapacity(availableBytes: 118_000_000_000, totalBytes: 500_000_000_000)
+        )
+        let col = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snap, configuration: config
+        ).first
+        #expect(col?.secondaryHeader == "DISK")
+        #expect(col?.secondaryValue == "76%")
+        #expect(col?.secondaryValue != SystemMonitorFormatting.bytes(118_000_000_000))
+        #expect(col?.value.hasSuffix("%") == true) // memory stays percent
+        #expect(col?.value != "76%") // memory text stays distinct from disk
+    }
+
     @Test("TH-1 status color thresholds")
     func th1Thresholds() {
         #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 69) == .primary)
