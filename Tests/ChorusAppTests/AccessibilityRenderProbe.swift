@@ -512,13 +512,16 @@ enum AccessibilityRenderProbe {
     static func invokeStatusItemListOnMove(
         fromOffsets: IndexSet,
         toOffset: Int,
-        in root: NSView
+        in root: NSView,
+        identifier: String = "status-item-list-onMove"
     ) -> Bool {
         guard formalListSupportsRowMove(in: root) else { return false }
         guard let from = fromOffsets.first else { return false }
 
         // Prefer AppKit data-source move (ObjC) — the hook SwiftUI List attaches.
-        if let table = firstStatusItemOrderTable(in: root),
+        // Modules list only (default identifier); group list uses its own anchor id.
+        if identifier == "status-item-list-onMove",
+           let table = firstStatusItemOrderTable(in: root),
            moveRowViaDataSource(table: table, from: from, toOffset: toOffset)
         {
             return true
@@ -530,7 +533,7 @@ enum AccessibilityRenderProbe {
         walk(root) { element in
             guard anchor == nil,
                   let view = element as? ChorusListMoveAnchor.AnchorView,
-                  identifier(of: view) == "status-item-list-onMove"
+                  self.identifier(of: view) == identifier
             else { return }
             anchor = view
         }

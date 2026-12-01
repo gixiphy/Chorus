@@ -32,3 +32,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Design inspiration: lingyired/status-trio
+
+Chorus's combined menu-bar ring icons (one small icon showing two metrics as
+concentric rings, arcs, or dots, with adjustable ring size, thickness, and
+status colors) take design inspiration from
+[lingyired/status-trio](https://github.com/lingyired/status-trio).
+Only the visual design idea was referenced; no source code from status-trio
+is used or included in Chorus.
+
+Chorus 選單列的合併圓環圖示只參考 status-trio 的設計概念，沒有採用或包含它的任何程式碼。

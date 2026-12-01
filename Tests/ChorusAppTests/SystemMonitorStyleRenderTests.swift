@@ -172,6 +172,77 @@ struct SystemMonitorStyleRenderTests {
         )
     }
 
+    @Test("F-1 combined and iconOnly status PNGs")
+    func combinedAndIconOnlyStatusPNGs() throws {
+        let dir = SystemMonitorStyleFixtures.evidenceDirectory()
+        let snapshot = SystemMonitorStatusPreviewSample.snapshot
+
+        func render(_ config: SystemMonitorStatusItemConfiguration, appearance: SystemMonitorStatusAppearance) -> NSImage {
+            let render = SystemMonitorStatusItemFormatting.statusRender(
+                snapshot: snapshot,
+                configuration: config,
+                appearance: appearance
+            )
+            return SystemMonitorStyleFixtures.renderView(
+                SystemMonitorStatusItemView(
+                    columns: render.columns,
+                    layout: render.layout,
+                    ring: render.ring,
+                    appearance: render.appearance,
+                    barHeight: 22
+                ),
+                appearance: appearance == .dark ? .darkAqua : .aqua
+            )
+        }
+
+        let combined = SystemMonitorStatusItemConfiguration.newInstall
+        for (appearance, name) in [
+            (SystemMonitorStatusAppearance.light, "f1-combined-iconAndValue-light.png"),
+            (.dark, "f1-combined-iconAndValue-dark.png"),
+        ] {
+            let image = render(combined, appearance: appearance)
+            #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(image))
+            try SystemMonitorStyleFixtures.writePNG(image, to: dir.appendingPathComponent(name))
+        }
+
+        var iconOnly = SystemMonitorStatusItemConfiguration.newInstall
+        for group in SystemMonitorStatusGroup.allCases {
+            iconOnly.setDisplayMode(.iconOnly, for: group)
+        }
+        let iconImage = render(iconOnly, appearance: .light)
+        #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(iconImage))
+        try SystemMonitorStyleFixtures.writePNG(
+            iconImage,
+            to: dir.appendingPathComponent("f1-combined-iconOnly.png")
+        )
+
+        var mixed = SystemMonitorStatusItemConfiguration.newInstall
+        mixed.setDisplayMode(.valueOnly, for: .cpuGPU)
+        mixed.setDisplayMode(.iconOnly, for: .memoryDisk)
+        mixed.setDisplayMode(.iconAndValue, for: .networkWiFi)
+        mixed.setDisplayMode(.iconAndValue, for: .batteryThermal)
+        let mixedImage = render(mixed, appearance: .light)
+        #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(mixedImage))
+        try SystemMonitorStyleFixtures.writePNG(
+            mixedImage,
+            to: dir.appendingPathComponent("f1-combined-mixed.png")
+        )
+
+        var modulesIcon = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .memory, .network, .battery]
+        )
+        for metric in modulesIcon.metrics {
+            modulesIcon.setDisplayMode(.iconOnly, for: metric)
+        }
+        let modulesImage = render(modulesIcon, appearance: .light)
+        #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(modulesImage))
+        try SystemMonitorStyleFixtures.writePNG(
+            modulesImage,
+            to: dir.appendingPathComponent("f1-modules-iconOnly.png")
+        )
+    }
+
     @Test("noStaleUnreadableText")
     func noStaleUnreadableText() {
         let metrics: Set<SystemMonitorMetric> = [

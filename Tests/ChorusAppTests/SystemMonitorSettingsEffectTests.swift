@@ -506,6 +506,49 @@ struct SystemMonitorSettingsEffectTests {
         // No .onAppear parallel publish of move/set — those bypass formal List/checkbox.
         #expect(!active.contains("SystemMonitorStatusItemReorderTesting"))
         #expect(!active.contains("SystemMonitorStatusItemToggleTesting"))
+        // S-5: list height must not stay hard-coded at 7 rows.
+        #expect(!active.contains(".frame(height: 7 * 28)"))
+        #expect(active.contains("allowedMetrics.count"))
+    }
+
+    @Test("S-4 no combinedShowsValues master switch")
+    func noCombinedShowsValuesMasterSwitch() throws {
+        let source = try SourceText.load(
+            repoRelative: "Chorus/UI/SystemMonitorSettingsView.swift"
+        )
+        let active = SourceText.withoutComments(source)
+        #expect(!active.contains("combinedShowsValues"))
+        #expect(!active.contains("顯示數字"))
+    }
+
+    @Test("R-1 release path has no feedback hosts")
+    func releasePathHasNoFeedbackHosts() throws {
+        for path in [
+            "Chorus/UI/SystemMonitorStatusItemView.swift",
+            "Chorus/UI/SystemMonitorStatusGlyphRenderer.swift",
+            "Chorus/UI/SystemMonitorStatusItemPreview.swift",
+        ] {
+            let source = try SourceText.load(repoRelative: path)
+            let stripped = SourceText.withoutComments(SourceText.withoutDebugBlocks(source))
+            #expect(!stripped.contains("NSViewRepresentable"), path)
+            #expect(!stripped.contains("NSTextField"), path)
+            #expect(!stripped.contains("TimelineView"), path)
+            #expect(!stripped.contains("Canvas"), path)
+            #expect(!stripped.contains("withAnimation"), path)
+            #expect(!stripped.contains(".animation("), path)
+            #expect(!stripped.contains("drawingHandler"), path)
+        }
+        let view = try SourceText.load(repoRelative: "Chorus/UI/SystemMonitorStatusItemView.swift")
+        let releaseView = SourceText.withoutDebugBlocks(view)
+        #expect(releaseView.contains("NetPairMetrics.downArrowImage"))
+        #expect(releaseView.contains("NetPairMetrics.upArrowImage"))
+    }
+
+    @Test("L-1 ThirdPartyNotices mentions status-trio design only")
+    func thirdPartyNoticesMentionsStatusTrio() throws {
+        let text = try SourceText.load(repoRelative: "ThirdPartyNotices.md")
+        #expect(text.contains("status-trio"))
+        #expect(text.contains("no source code"))
     }
 
     @Test("statusItemReorderDrivesFormalStatusItemColumns")

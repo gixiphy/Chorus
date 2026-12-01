@@ -83,6 +83,106 @@ enum SourceText {
             .joined()
     }
 
+    /// Drop `#if DEBUG` / `#if DEBUG || …` bodies (and their `#else`) so Release-path
+    /// string locks ignore test-only NSViewRepresentable helpers.
+    static func withoutDebugBlocks(_ source: String) -> String {
+        var result = ""
+        result.reserveCapacity(source.count)
+        var i = source.startIndex
+        var inString = false
+        while i < source.endIndex {
+            let ch = source[i]
+            let next = source.index(after: i)
+            if inString {
+                result.append(ch)
+                if ch == "\\" && next < source.endIndex {
+                    result.append(source[next])
+                    i = source.index(after: next)
+                    continue
+                }
+                if ch == "\"" { inString = false }
+                i = next
+                continue
+            }
+            if ch == "\"" {
+                inString = true
+                result.append(ch)
+                i = next
+                continue
+            }
+            if ch == "#", let directive = matchDirective(in: source, at: i),
+               directive.name == "if",
+               directive.condition == "DEBUG"
+                || directive.condition.hasPrefix("DEBUG ")
+                || directive.condition.contains(" DEBUG")
+            {
+                // Skip the DEBUG branch; keep `#else` body if present.
+                var depth = 1
+                var i2 = directive.bodyStart
+                var keptElse = ""
+                var inElse = false
+                var inStr = false
+                while i2 < source.endIndex, depth > 0 {
+                    let c = source[i2]
+                    let n = source.index(after: i2)
+                    if inStr {
+                        if inElse { keptElse.append(c) }
+                        if c == "\\" && n < source.endIndex {
+                            if inElse { keptElse.append(source[n]) }
+                            i2 = source.index(after: n)
+                            continue
+                        }
+                        if c == "\"" { inStr = false }
+                        i2 = n
+                        continue
+                    }
+                    if c == "\"" {
+                        inStr = true
+                        if inElse { keptElse.append(c) }
+                        i2 = n
+                        continue
+                    }
+                    if c == "#", let inner = matchDirective(in: source, at: i2) {
+                        switch inner.name {
+                        case "if":
+                            depth += 1
+                            if inElse { keptElse.append(contentsOf: source[i2..<inner.bodyStart]) }
+                            i2 = inner.bodyStart
+                            continue
+                        case "else" where depth == 1:
+                            inElse = true
+                            i2 = inner.bodyStart
+                            continue
+                        case "elseif" where depth == 1:
+                            inElse = false
+                            i2 = inner.bodyStart
+                            continue
+                        case "endif":
+                            depth -= 1
+                            if depth == 0 {
+                                i2 = inner.bodyStart
+                                continue
+                            }
+                            if inElse { keptElse.append(contentsOf: source[i2..<inner.bodyStart]) }
+                            i2 = inner.bodyStart
+                            continue
+                        default:
+                            break
+                        }
+                    }
+                    if inElse { keptElse.append(c) }
+                    i2 = n
+                }
+                result.append(keptElse)
+                i = i2
+                continue
+            }
+            result.append(ch)
+            i = next
+        }
+        return result
+    }
+
     /// Comment-stripped source as compiled for macOS: drop regions that are inactive
     /// on macOS (`os(iOS)`, `os(Linux)`, `os(iOS) || os(tvOS)`, any unrecognized
     /// `os(...)`, etc.) so a modifier that would not compile in cannot satisfy wiring.

@@ -116,7 +116,7 @@ struct SystemMonitorSettingsTab: View {
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
-            Section("選單列第二項目") {
+            Section("選單列系統狀態") {
                 Toggle(
                     "在選單列顯示系統狀態項目",
                     isOn: Binding(
@@ -130,36 +130,92 @@ struct SystemMonitorSettingsTab: View {
                         }
                     )
                 )
-                Text("選單列以小字堆疊顯示已勾選欄位；點一下打開模組面板。拖曳可調整順序。")
+                Text("選單列以小字堆疊顯示已勾選欄位；點一下打開模組面板。拖曳可調整順序。可選個別模組或合併圖示樣式。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                List {
-                    ForEach(
-                        appState.systemMonitorPreferences.statusItem.order,
-                        id: \.self
-                    ) { metric in
-                        statusItemOrderRow(metric)
+                SystemMonitorStatusItemPreview(
+                    snapshot: appState.systemMonitor.snapshot,
+                    configuration: appState.systemMonitorPreferences.statusItem,
+                    smcCelsius: appState.systemMonitorPreferences.smcEnabled
+                        ? appState.systemMonitor.snapshot?.smc?.temperatures.first?.celsius
+                        : nil
+                )
+                Picker(
+                    "樣式",
+                    selection: statusItemPresentationBinding
+                ) {
+                    Text("個別模組").tag(SystemMonitorStatusPresentation.modules)
+                    Text("合併圖示").tag(SystemMonitorStatusPresentation.combined)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("status-item-presentation")
+                Picker(
+                    "版面",
+                    selection: statusItemLayoutBinding
+                ) {
+                    Text("單行").tag(SystemMonitorStatusLayout.singleLine)
+                    Text("雙行（標籤在上）").tag(SystemMonitorStatusLayout.twoLine)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("status-item-layout")
+                if appState.systemMonitorPreferences.statusItem.presentation == .modules {
+                    List {
+                        ForEach(
+                            appState.systemMonitorPreferences.statusItem.order,
+                            id: \.self
+                        ) { metric in
+                            statusItemOrderRow(metric)
+                        }
+                        // Formal List reorder + probe anchor on the same ForEach chain.
+                        // `#if os(iOS)` around only `.onMove` leaves no macOS-active onMove
+                        // (SourceText.activeOnMacOS) and no List row-move hook at runtime.
+                        .onMove(perform: formalStatusItemMove)
+                        .background(alignment: .topLeading) {
+                            ChorusListMoveAnchor(action: formalStatusItemMove)
+                                .frame(width: 4, height: 4)
+                        }
                     }
-                    // Formal List reorder + probe anchor on the same ForEach chain.
-                    // `#if os(iOS)` around only `.onMove` leaves no macOS-active onMove
-                    // (SourceText.activeOnMacOS) and no List row-move hook at runtime.
-                    .onMove(perform: formalStatusItemMove)
-                    .background(alignment: .topLeading) {
-                        ChorusListMoveAnchor(action: formalStatusItemMove)
+                    .frame(height: CGFloat(SystemMonitorStatusItemConfiguration.allowedMetrics.count) * statusItemRowHeight)
+                    Button("恢復預設順序") {
+                        var statusItem = appState.systemMonitorPreferences.statusItem
+                        statusItem.restoreDefaultOrder()
+                        appState.systemMonitorPreferences.statusItem = statusItem
+                        appState.systemMonitor.preferencesChanged()
+                        appState.systemMonitorStatusItem.preferencesChanged()
+                    }
+                    Text("至少保留一項")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    List {
+                        ForEach(
+                            appState.systemMonitorPreferences.statusItem.groupOrder,
+                            id: \.self
+                        ) { group in
+                            statusItemGroupRow(group)
+                        }
+                        .onMove(perform: formalGroupMove)
+                        .background(alignment: .topLeading) {
+                            ChorusListMoveAnchor(
+                                identifier: "status-item-group-list-onMove",
+                                action: formalGroupMove
+                            )
                             .frame(width: 4, height: 4)
+                        }
                     }
+                    .frame(height: CGFloat(SystemMonitorStatusGroup.allCases.count) * statusItemRowHeight)
+                    Button("恢復預設順序") {
+                        var statusItem = appState.systemMonitorPreferences.statusItem
+                        statusItem.restoreDefaultGroupOrder()
+                        appState.systemMonitorPreferences.statusItem = statusItem
+                        appState.systemMonitor.preferencesChanged()
+                        appState.systemMonitorStatusItem.preferencesChanged()
+                    }
+                    Text("至少保留一組")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    ringAppearanceControls
                 }
-                .frame(height: 7 * 28)
-                Button("恢復預設順序") {
-                    var statusItem = appState.systemMonitorPreferences.statusItem
-                    statusItem.restoreDefaultOrder()
-                    appState.systemMonitorPreferences.statusItem = statusItem
-                    appState.systemMonitor.preferencesChanged()
-                    appState.systemMonitorStatusItem.preferencesChanged()
-                }
-                Text("至少保留一項")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
@@ -189,9 +245,95 @@ struct SystemMonitorSettingsTab: View {
         .formStyle(.grouped)
     }
 
+    private var statusItemRowHeight: CGFloat { 36 }
+
+    private var statusItemPresentationBinding: Binding<SystemMonitorStatusPresentation> {
+        Binding(
+            get: { appState.systemMonitorPreferences.statusItem.presentation },
+            set: { newValue in
+                var statusItem = appState.systemMonitorPreferences.statusItem
+                statusItem.presentation = newValue
+                appState.systemMonitorPreferences.statusItem = statusItem
+                appState.systemMonitor.preferencesChanged()
+                appState.systemMonitorStatusItem.preferencesChanged()
+            }
+        )
+    }
+
+    private var statusItemLayoutBinding: Binding<SystemMonitorStatusLayout> {
+        Binding(
+            get: { appState.systemMonitorPreferences.statusItem.layout },
+            set: { newValue in
+                var statusItem = appState.systemMonitorPreferences.statusItem
+                statusItem.layout = newValue
+                appState.systemMonitorPreferences.statusItem = statusItem
+                appState.systemMonitor.preferencesChanged()
+                appState.systemMonitorStatusItem.preferencesChanged()
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var ringAppearanceControls: some View {
+        Picker(
+            "大小",
+            selection: Binding(
+                get: { appState.systemMonitorPreferences.statusItem.ring.size },
+                set: { newValue in updateRing { $0.size = newValue } }
+            )
+        ) {
+            Text("小").tag(SystemMonitorRingSize.small)
+            Text("中").tag(SystemMonitorRingSize.medium)
+            Text("大").tag(SystemMonitorRingSize.large)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("status-item-ring-size")
+        Picker(
+            "粗細",
+            selection: Binding(
+                get: { appState.systemMonitorPreferences.statusItem.ring.thickness },
+                set: { newValue in updateRing { $0.thickness = newValue } }
+            )
+        ) {
+            Text("細").tag(SystemMonitorRingThickness.thin)
+            Text("標準").tag(SystemMonitorRingThickness.regular)
+            Text("粗").tag(SystemMonitorRingThickness.bold)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("status-item-ring-thickness")
+        Picker(
+            "顏色",
+            selection: Binding(
+                get: { appState.systemMonitorPreferences.statusItem.ring.colorMode },
+                set: { newValue in updateRing { $0.colorMode = newValue } }
+            )
+        ) {
+            Text("單色").tag(SystemMonitorRingColorMode.monochrome)
+            Text("狀態色").tag(SystemMonitorRingColorMode.status)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("status-item-ring-color")
+    }
+
+    private func updateRing(_ body: (inout SystemMonitorRingStyle) -> Void) {
+        var statusItem = appState.systemMonitorPreferences.statusItem
+        body(&statusItem.ring)
+        appState.systemMonitorPreferences.statusItem = statusItem
+        appState.systemMonitor.preferencesChanged()
+        appState.systemMonitorStatusItem.preferencesChanged()
+    }
+
     /// Single reorder entry used by `.onMove(perform:)` and the testing publish site.
     private func formalStatusItemMove(fromOffsets: IndexSet, toOffset: Int) {
         applyStatusItemMove(fromOffsets: fromOffsets, toOffset: toOffset)
+    }
+
+    private func formalGroupMove(fromOffsets: IndexSet, toOffset: Int) {
+        var statusItem = appState.systemMonitorPreferences.statusItem
+        statusItem.moveGroup(fromOffsets: fromOffsets, toOffset: toOffset)
+        appState.systemMonitorPreferences.statusItem = statusItem
+        appState.systemMonitor.preferencesChanged()
+        appState.systemMonitorStatusItem.preferencesChanged()
     }
 
     private func applyStatusItemMove(fromOffsets: IndexSet, toOffset: Int) {
@@ -241,6 +383,8 @@ struct SystemMonitorSettingsTab: View {
     private func statusItemOrderRow(_ metric: SystemMonitorMetric) -> some View {
         let title = statusItemTitle(metric)
         let canDisable = appState.systemMonitorPreferences.statusItem.canDisable(metric)
+        let order = appState.systemMonitorPreferences.statusItem.order
+        let index = order.firstIndex(of: metric) ?? 0
         return HStack {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(.secondary)
@@ -251,8 +395,141 @@ struct SystemMonitorSettingsTab: View {
                 identifier: "status-item-order-\(metric.rawValue)"
             )
             .disabled(!canDisable || !appState.systemMonitorPreferences.statusItem.enabled)
+            Picker(
+                "顯示方式",
+                selection: metricDisplayModeBinding(metric)
+            ) {
+                Text("只有數字").tag(SystemMonitorStatusDisplayMode.valueOnly)
+                Text("只有圖示").tag(SystemMonitorStatusDisplayMode.iconOnly)
+                Text("圖示加數字").tag(SystemMonitorStatusDisplayMode.iconAndValue)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("status-item-metric-mode-\(metric.rawValue)")
+            Button {
+                moveMetric(metric, by: -1)
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .buttonStyle(.borderless)
+            .disabled(index == 0)
+            .accessibilityLabel("上移 \(title)")
+            Button {
+                moveMetric(metric, by: 1)
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .buttonStyle(.borderless)
+            .disabled(index >= order.count - 1)
+            .accessibilityLabel("下移 \(title)")
         }
         .accessibilityIdentifier("status-item-order-row-\(metric.rawValue)")
+    }
+
+    private func statusItemGroupRow(_ group: SystemMonitorStatusGroup) -> some View {
+        let title = groupTitle(group)
+        let canDisable = appState.systemMonitorPreferences.statusItem.canDisableGroup(group)
+        let order = appState.systemMonitorPreferences.statusItem.groupOrder
+        let index = order.firstIndex(of: group) ?? 0
+        return HStack {
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.secondary)
+            StatusItemMetricToggle(
+                title: title,
+                isOn: groupEnabledBinding(group),
+                identifier: "status-item-group-\(group.rawValue)"
+            )
+            .disabled(!canDisable || !appState.systemMonitorPreferences.statusItem.enabled)
+            Picker(
+                "顯示方式",
+                selection: groupDisplayModeBinding(group)
+            ) {
+                Text("只有數字").tag(SystemMonitorStatusDisplayMode.valueOnly)
+                Text("只有圖示").tag(SystemMonitorStatusDisplayMode.iconOnly)
+                Text("圖示加數字").tag(SystemMonitorStatusDisplayMode.iconAndValue)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("status-item-group-mode-\(group.rawValue)")
+            Button {
+                moveGroup(group, by: -1)
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .buttonStyle(.borderless)
+            .disabled(index == 0)
+            .accessibilityLabel("上移 \(title)")
+            Button {
+                moveGroup(group, by: 1)
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .buttonStyle(.borderless)
+            .disabled(index >= order.count - 1)
+            .accessibilityLabel("下移 \(title)")
+        }
+        .accessibilityIdentifier("status-item-group-row-\(group.rawValue)")
+    }
+
+    private func metricDisplayModeBinding(
+        _ metric: SystemMonitorMetric
+    ) -> Binding<SystemMonitorStatusDisplayMode> {
+        Binding(
+            get: { appState.systemMonitorPreferences.statusItem.displayMode(for: metric) },
+            set: { newValue in
+                var statusItem = appState.systemMonitorPreferences.statusItem
+                statusItem.setDisplayMode(newValue, for: metric)
+                appState.systemMonitorPreferences.statusItem = statusItem
+                appState.systemMonitor.preferencesChanged()
+                appState.systemMonitorStatusItem.preferencesChanged()
+            }
+        )
+    }
+
+    private func groupDisplayModeBinding(
+        _ group: SystemMonitorStatusGroup
+    ) -> Binding<SystemMonitorStatusDisplayMode> {
+        Binding(
+            get: { appState.systemMonitorPreferences.statusItem.displayMode(for: group) },
+            set: { newValue in
+                var statusItem = appState.systemMonitorPreferences.statusItem
+                statusItem.setDisplayMode(newValue, for: group)
+                appState.systemMonitorPreferences.statusItem = statusItem
+                appState.systemMonitor.preferencesChanged()
+                appState.systemMonitorStatusItem.preferencesChanged()
+            }
+        )
+    }
+
+    private func groupEnabledBinding(_ group: SystemMonitorStatusGroup) -> Binding<Bool> {
+        Binding(
+            get: {
+                appState.systemMonitorPreferences.statusItem.enabledGroups.contains(group)
+            },
+            set: { enabled in
+                var statusItem = appState.systemMonitorPreferences.statusItem
+                _ = statusItem.setGroupEnabled(group, enabled)
+                appState.systemMonitorPreferences.statusItem = statusItem
+                appState.systemMonitor.preferencesChanged()
+                appState.systemMonitorStatusItem.preferencesChanged()
+            }
+        )
+    }
+
+    private func moveMetric(_ metric: SystemMonitorMetric, by delta: Int) {
+        var statusItem = appState.systemMonitorPreferences.statusItem
+        _ = statusItem.moveMetric(metric, by: delta)
+        appState.systemMonitorPreferences.statusItem = statusItem
+        appState.systemMonitor.preferencesChanged()
+        appState.systemMonitorStatusItem.preferencesChanged()
+    }
+
+    private func moveGroup(_ group: SystemMonitorStatusGroup, by delta: Int) {
+        var statusItem = appState.systemMonitorPreferences.statusItem
+        _ = statusItem.moveGroup(group, by: delta)
+        appState.systemMonitorPreferences.statusItem = statusItem
+        appState.systemMonitor.preferencesChanged()
+        appState.systemMonitorStatusItem.preferencesChanged()
     }
 
     private func applyStatusItemToggle(_ metric: SystemMonitorMetric, enabled: Bool) {
@@ -272,7 +549,17 @@ struct SystemMonitorSettingsTab: View {
         case .network: return "網路"
         case .battery: return "電池"
         case .thermal: return "熱狀態"
+        case .wifiSignal: return "Wi-Fi 訊號"
         default: return metric.rawValue
+        }
+    }
+
+    private func groupTitle(_ group: SystemMonitorStatusGroup) -> String {
+        switch group {
+        case .cpuGPU: return "CPU + GPU"
+        case .memoryDisk: return "記憶體 + 磁碟"
+        case .networkWiFi: return "網路 + Wi-Fi"
+        case .batteryThermal: return "電池 + 熱狀態"
         }
     }
 
@@ -302,19 +589,20 @@ struct SystemMonitorSettingsTab: View {
 /// Must sit on the same ForEach chain as `.onMove(perform:)`; a free-standing
 /// sibling outside List cannot satisfy the macOS List row-move runtime lock.
 struct ChorusListMoveAnchor: NSViewRepresentable {
+    var identifier: String = "status-item-list-onMove"
     var action: (IndexSet, Int) -> Void
 
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
         view.action = action
-        view.setAccessibilityIdentifier("status-item-list-onMove")
+        view.setAccessibilityIdentifier(identifier)
         view.setFrameSize(NSSize(width: 1, height: 1))
         return view
     }
 
     func updateNSView(_ nsView: AnchorView, context: Context) {
         nsView.action = action
-        nsView.setAccessibilityIdentifier("status-item-list-onMove")
+        nsView.setAccessibilityIdentifier(identifier)
     }
 
     final class AnchorView: NSView {
