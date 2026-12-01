@@ -72,9 +72,25 @@ final class MenuBarTidyController {
     var osSupportsForTesting: Bool?
     /// Test seam: pretend a hidden app is running so needsRestriction can become true.
     var runningBundleIDsForTesting: Set<String>?
+    /// Test seam: inject display names / paths for family collapse (no real apps required).
+    var familyMembersForTesting: [FamilyMember]?
+    /// Test seam: override whether a bundle resolves inside /Applications.
+    var resolvedApplicationsCopyForTesting: Bool?
+    /// Test seam: override same-app check used by the roomFor retry gate.
+    var sameAppForTesting: Bool?
+    /// Test seam: script press outcomes (first call, then roomFor retry).
+    var pressHandlerForTesting: (@MainActor (MenuBarItem, PressMethod) async -> PressOutcome)?
+    /// Bundle ID kept revealed while a press is in flight (survives workspace reevaluate).
+    private var pressingRevealedBundleID: String?
     /// Test seam: mark assertion held without waiting for MenuBarAgent.
     func forceHoldingForTesting(_ holding: Bool) {
         isHoldingAssertion = holding
+    }
+
+    struct FamilyMember: Equatable, Sendable {
+        var bundleID: String
+        var displayName: String
+        var bundlePath: String?
     }
 
     var hiddenBundleIDs: Set<String> { Set(settings.menuBarTidyHiddenBundleIDs) }
@@ -147,16 +163,14 @@ final class MenuBarTidyController {
             .union(settings.menuBarTidyKnownBundleIDs)
             .union(scannedBundleIDs)
             .union([bundleID])
-        let entries = pool
-            .filter { $0 != ownBundleID && !Allowlist.isAppleProcess($0) }
-            .map(MenuBarTidyAppEntry.init(bundleID:))
-        guard let primary = entries.first(where: { $0.bundleID == bundleID }) else {
+        let members = familyMembers(in: pool)
+        guard let primary = members.first(where: { $0.bundleID == bundleID }) else {
             return [bundleID]
         }
-        let family = DockAppDedupePolicy.familyKey(displayName: primary.name)
+        let family = DockAppDedupePolicy.familyKey(displayName: primary.displayName)
         var related: Set<String> = [bundleID]
-        for entry in entries where entry.bundleID != bundleID {
-            if DockAppDedupePolicy.familyKey(displayName: entry.name) == family {
+        for entry in members where entry.bundleID != bundleID {
+            if DockAppDedupePolicy.familyKey(displayName: entry.displayName) == family {
                 related.insert(entry.bundleID)
                 continue
             }
@@ -168,6 +182,26 @@ final class MenuBarTidyController {
             }
         }
         return related
+    }
+
+    private func familyMembers(in pool: Set<String>) -> [FamilyMember] {
+        if let familyMembersForTesting {
+            return familyMembersForTesting.filter {
+                pool.contains($0.bundleID)
+                    && $0.bundleID != ownBundleID
+                    && !Allowlist.isAppleProcess($0.bundleID)
+            }
+        }
+        return pool
+            .filter { $0 != ownBundleID && !Allowlist.isAppleProcess($0) }
+            .map { id in
+                let entry = MenuBarTidyAppEntry(bundleID: id)
+                return FamilyMember(
+                    bundleID: entry.bundleID,
+                    displayName: entry.name,
+                    bundlePath: entry.bundlePath
+                )
+            }
     }
 
     func shutdown() {
@@ -198,28 +232,37 @@ final class MenuBarTidyController {
         // Router owns busy/serialization; this path does the temporary reveal + press.
         let item = MenuBarItem(bundleID: bundleID, pid: pid, index: 0, label: nil)
         let previousRevealed = isTemporarilyRevealed
+        pressingRevealedBundleID = bundleID
         // Temporarily add to allowlist by revealing.
         var known = Set(settings.menuBarTidyKnownBundleIDs)
         known.insert(bundleID)
         settings.menuBarTidyKnownBundleIDs = Array(known).sorted()
 
-        let allow = Allowlist.compute(
-            running: runningBundleIDs(),
-            known: Set(settings.menuBarTidyKnownBundleIDs),
-            hidden: hiddenBundleIDs,
+        await applyAllowlist(
             revealed: [bundleID],
-            ownBundleID: ownBundleID
+            roomFor: nil
         )
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            restriction.apply(allowing: allow, force: true) { _ in cont.resume() }
+
+        var madeRoom = false
+        var outcome = await pressItem(item, preferred: preferred)
+
+        // Menu bar full: macOS folds the icon (HUD「資源耗盡 無法顯示區塊」). Make room once.
+        let isSameApp = sameAppForTesting
+            ?? (NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundleID)
+        let isResolvedCopy = resolvedApplicationsCopyForTesting
+            ?? Self.isResolvedApplicationsCopy(bundleID: bundleID)
+        if Allowlist.makesRoom(
+            after: outcome,
+            isSameApp: isSameApp,
+            isResolvedCopy: isResolvedCopy,
+            madeRoom: madeRoom
+        ) {
+            madeRoom = true
+            await applyAllowlist(revealed: [bundleID], roomFor: bundleID)
+            outcome = await pressItem(item, preferred: preferred)
         }
 
-        let outcome = await withCheckedContinuation { (cont: CheckedContinuation<PressOutcome, Never>) in
-            ItemPresser().press(item, preferred: preferred) { outcome in
-                cont.resume(returning: outcome)
-            }
-        }
-
+        pressingRevealedBundleID = nil
         // Restore hide after menu closes.
         if !previousRevealed {
             reevaluate(reason: "press-finished")
@@ -229,10 +272,43 @@ final class MenuBarTidyController {
         case .finished:
             return .activated
         case .notDrawn:
-            return .menuBarNotDrawn
+            return madeRoom ? .menuBarNoRoom : .menuBarNotDrawn
         case .noResponse:
             return .menuBarNoResponse
         }
+    }
+
+    private func applyAllowlist(revealed: Set<String>, roomFor: String?) async {
+        let allow = Allowlist.compute(
+            running: runningBundleIDs(),
+            known: Set(settings.menuBarTidyKnownBundleIDs),
+            hidden: hiddenBundleIDs,
+            revealed: revealed,
+            roomFor: roomFor,
+            ownBundleID: ownBundleID
+        )
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            restriction.apply(allowing: allow, force: true) { _ in cont.resume() }
+        }
+    }
+
+    private func pressItem(_ item: MenuBarItem, preferred: PressMethod) async -> PressOutcome {
+        if let pressHandlerForTesting {
+            return await pressHandlerForTesting(item, preferred)
+        }
+        return await withCheckedContinuation { (cont: CheckedContinuation<PressOutcome, Never>) in
+            ItemPresser().press(item, preferred: preferred) { outcome in
+                cont.resume(returning: outcome)
+            }
+        }
+    }
+
+    private static func isResolvedApplicationsCopy(bundleID: String) -> Bool {
+        let url = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .first { !$0.isTerminated }?.bundleURL
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        guard let path = url?.path else { return false }
+        return InstallLocation.isInApplications(path)
     }
 
     // MARK: - Evaluation
@@ -267,10 +343,15 @@ final class MenuBarTidyController {
             return
         }
 
+        var revealed = Set<String>()
+        if let pressingRevealedBundleID {
+            revealed.insert(pressingRevealedBundleID)
+        }
         let allow = Allowlist.compute(
             running: runningBundleIDs(),
             known: Set(settings.menuBarTidyKnownBundleIDs),
             hidden: hiddenBundleIDs,
+            revealed: revealed,
             ownBundleID: ownBundleID
         )
         restriction.apply(allowing: allow) { [weak self] failure in

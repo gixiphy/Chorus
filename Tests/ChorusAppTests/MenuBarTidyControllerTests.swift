@@ -135,4 +135,90 @@ struct MenuBarTidyControllerTests {
         #expect(state.menuBarTidy.pauseReason != .privateAPIUnavailable || true)
         state.menuBarTidy.shutdown()
     }
+
+    @Test func revealAndPressRetriesWithRoomForWhenNotDrawn() async {
+        let target = "com.example.hidden.icon"
+        let backend = MenuBarTidyRecordingBackend()
+        let (settings, controller, _, suite) = make(
+            hidden: [target],
+            backend: backend
+        )
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        settings.menuBarTidyKnownBundleIDs = [
+            target,
+            "com.example.clutter.a",
+            "com.example.clutter.b",
+            "com.apple.controlcenter",
+        ]
+        controller.runningBundleIDsForTesting = [
+            target,
+            "com.example.clutter.a",
+            "com.example.clutter.b",
+            "com.apple.controlcenter",
+            "com.hermes.Chorus",
+        ]
+        controller.resolvedApplicationsCopyForTesting = true
+        controller.sameAppForTesting = true
+        var pressCount = 0
+        controller.pressHandlerForTesting = { _, _ in
+            pressCount += 1
+            if pressCount == 1 { return .notDrawn }
+            return .finished(.accessibility)
+        }
+
+        let result = await controller.revealAndPress(bundleID: target, pid: 4242)
+        #expect(result == .activated)
+        #expect(pressCount == 2)
+        #expect(backend.activations >= 2)
+        let roomForLists = backend.allowlists.filter {
+            Set($0) == Set([target, "com.hermes.Chorus", "com.apple.controlcenter"])
+        }
+        #expect(!roomForLists.isEmpty)
+    }
+
+    @Test func revealAndPressReturnsNoRoomWhenRoomForStillNotDrawn() async {
+        let target = "com.example.hidden.folded"
+        let backend = MenuBarTidyRecordingBackend()
+        let (_, controller, _, suite) = make(hidden: [target], backend: backend)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        controller.runningBundleIDsForTesting = [
+            target,
+            "com.example.other",
+            "com.hermes.Chorus",
+        ]
+        controller.resolvedApplicationsCopyForTesting = true
+        controller.sameAppForTesting = true
+        controller.pressHandlerForTesting = { _, _ in .notDrawn }
+
+        let result = await controller.revealAndPress(bundleID: target, pid: 77)
+        #expect(result == .menuBarNoRoom)
+        #expect(backend.allowlists.contains {
+            Set($0) == Set([target, "com.hermes.Chorus"])
+        })
+    }
+
+    @Test func revealAndPressSkipsRoomForOutsideApplications() async {
+        let target = "com.example.hidden.outside"
+        let clutter = "com.example.clutter.visible"
+        let backend = MenuBarTidyRecordingBackend()
+        let (_, controller, _, suite) = make(hidden: [target], backend: backend)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        controller.runningBundleIDsForTesting = [target, clutter, "com.hermes.Chorus"]
+        controller.resolvedApplicationsCopyForTesting = false
+        controller.sameAppForTesting = true
+        var pressCount = 0
+        controller.pressHandlerForTesting = { _, _ in
+            pressCount += 1
+            return .notDrawn
+        }
+
+        let result = await controller.revealAndPress(bundleID: target, pid: 88)
+        #expect(result == .menuBarNotDrawn)
+        #expect(pressCount == 1)
+        // Without roomFor retry, clutter stays allowed — never collapses to just target+own.
+        #expect(!backend.allowlists.contains {
+            Set($0) == Set([target, "com.hermes.Chorus"])
+        })
+        #expect(backend.allowlists.contains { Set($0).contains(clutter) })
+    }
 }

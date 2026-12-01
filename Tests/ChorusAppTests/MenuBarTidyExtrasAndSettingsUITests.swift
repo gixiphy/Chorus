@@ -118,15 +118,28 @@ struct MenuBarTidyExtrasAndSettingsUITests {
             ownBundleID: "com.hermes.Chorus",
             backend: MenuBarTidyRecordingBackend()
         )
-        settings.menuBarTidyKnownBundleIDs = ["com.box.desktop", "com.box.desktop.ui"]
-        settings.menuBarTidyHiddenBundleIDs = ["com.box.desktop.ui"]
-        #expect(controller.isFamilyHidden("com.box.desktop"))
-        controller.setHidden("com.box.desktop", hidden: false)
-        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop"))
-        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop.ui"))
-        controller.setHidden("com.box.desktop", hidden: true)
-        #expect(settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop"))
-        #expect(settings.menuBarTidyHiddenBundleIDs.contains("com.box.desktop.ui"))
+        // Injected names/paths — do not require Box (or any real app) on the machine.
+        controller.familyMembersForTesting = [
+            .init(
+                bundleID: "com.example.foo",
+                displayName: "Foo",
+                bundlePath: "/Applications/Foo.app"
+            ),
+            .init(
+                bundleID: "com.example.foo.ui",
+                displayName: "Foo UI",
+                bundlePath: "/Applications/Foo.app/Contents/Resources/Foo UI.app"
+            ),
+        ]
+        settings.menuBarTidyKnownBundleIDs = ["com.example.foo", "com.example.foo.ui"]
+        settings.menuBarTidyHiddenBundleIDs = ["com.example.foo.ui"]
+        #expect(controller.isFamilyHidden("com.example.foo"))
+        controller.setHidden("com.example.foo", hidden: false)
+        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.example.foo"))
+        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.example.foo.ui"))
+        controller.setHidden("com.example.foo", hidden: true)
+        #expect(settings.menuBarTidyHiddenBundleIDs.contains("com.example.foo"))
+        #expect(settings.menuBarTidyHiddenBundleIDs.contains("com.example.foo.ui"))
     }
 
     @Test func settingsListShowsAppNameNotBundleIDAsTitle() throws {

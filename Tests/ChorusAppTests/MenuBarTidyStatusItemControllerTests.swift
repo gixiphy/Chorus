@@ -75,8 +75,10 @@ struct MenuBarTidyStatusItemControllerTests {
 final class MenuBarTidyRecordingBackend: AssertionBackend {
     var isAvailable = true
     private(set) var activations = 0
+    private(set) var allowlists: [[String]] = []
     func activate(allowing bundleIDs: [String], reply: @escaping @Sendable (String?) -> Void) -> AnyObject? {
         activations += 1
+        allowlists.append(bundleIDs)
         let token = NSObject()
         reply(nil)
         return token
