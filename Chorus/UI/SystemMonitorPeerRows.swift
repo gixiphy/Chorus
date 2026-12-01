@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import SwiftUI
 
@@ -5,62 +6,134 @@ struct SystemMonitorPeerRows: View {
     let show: Bool
     let peers: [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)]
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         if show, !peers.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.s) {
                 ForEach(peers, id: \.peerID) { peer in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(peer.deviceName)
-                            Spacer()
-                            Text(ageText(peer.ageSeconds))
-                                .foregroundStyle(.secondary)
-                        }
-                        HStack {
-                            Text(cpuText(peer.summary.cpu))
-                            Text(memoryText(peer.summary.memoryUsedPercent))
-                            Text(batteryText(peer.summary))
-                            Text(thermalText(peer.summary.thermal))
-                        }
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    }
+                    peerCard(peer)
                 }
             }
-            .font(SystemMonitorPanelDesign.Text.label)
         }
+    }
+
+    private var statusAppearance: SystemMonitorStatusAppearance {
+        colorScheme == .dark ? .dark : .light
+    }
+
+    private func peerCard(
+        _ peer: (peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)
+    ) -> some View {
+        let columns = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: peer.summary)
+        return VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xs) {
+            HStack(spacing: SystemMonitorPanelDesign.Space.s) {
+                Image(systemName: "laptopcomputer")
+                    .font(SystemMonitorPanelDesign.Text.sectionHeader)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                Text(peer.deviceName)
+                    .font(SystemMonitorPanelDesign.Text.label)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
+                    .lineLimit(1)
+                Spacer(minLength: SystemMonitorPanelDesign.Space.s)
+                Text(ageText(peer.ageSeconds))
+                    .font(SystemMonitorPanelDesign.Text.caption)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                    .monospacedDigit()
+            }
+            HStack(alignment: .center, spacing: SystemMonitorPanelDesign.Space.m) {
+                ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                    peerCombinedColumn(column)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .contain)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(peer.deviceName)，\(ageText(peer.ageSeconds))")
+    }
+
+    @ViewBuilder
+    private func peerCombinedColumn(_ column: SystemMonitorStatusColumn) -> some View {
+        HStack(spacing: 3) {
+            if let rings = column.rings, let group = column.group {
+                let glyph = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                    group: group,
+                    rings: rings,
+                    ring: .default,
+                    appearance: statusAppearance,
+                    scale: NSScreen.main?.backingScaleFactor ?? 2
+                ))
+                Image(nsImage: glyph)
+                    .renderingMode(usesAbsoluteCombinedColors(group) ? .original : .template)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
+                    .frame(
+                        width: SystemMonitorStatusGlyphRenderer.combinedSide,
+                        height: SystemMonitorStatusGlyphRenderer.combinedSide
+                    )
+            }
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(column.value)
+                    .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                    .foregroundStyle(primaryValueColor(column))
+                    .lineLimit(1)
+                Text(column.secondaryValue ?? "")
+                    .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                    .foregroundStyle(secondaryValueColor(column))
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityLabel(peerAccessibilityLabel(column))
+    }
+
+    private func usesAbsoluteCombinedColors(_ group: SystemMonitorStatusGroup) -> Bool {
+        group == .networkWiFi || group == .batteryThermal
+    }
+
+    private func primaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
+        if column.group == .networkWiFi {
+            return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkDownColor)
+        }
+        return SystemMonitorPanelDesign.Palette.primaryText
+    }
+
+    private func secondaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
+        if column.group == .networkWiFi {
+            return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkUpColor)
+        }
+        // Battery/thermal text: same threshold tint path as the local status item.
+        if column.group == .batteryThermal {
+            return tintColor(column.secondaryTint)
+        }
+        return SystemMonitorPanelDesign.Palette.primaryText
+    }
+
+    private func tintColor(_ tint: SystemMonitorStatusItemTint) -> Color {
+        switch tint {
+        case .primary:
+            return SystemMonitorPanelDesign.Palette.primaryText
+        case .secondary:
+            return SystemMonitorPanelDesign.Palette.secondaryText
+        case .warning:
+            return Color(nsColor: .systemOrange)
+        case .critical:
+            return Color(nsColor: .systemRed)
+        case .unavailable:
+            return SystemMonitorPanelDesign.Palette.tertiaryText
+        }
+    }
+
+    private func peerAccessibilityLabel(_ column: SystemMonitorStatusColumn) -> String {
+        let secondary = column.secondaryValue.map { " \($0)" } ?? ""
+        if column.group == .networkWiFi {
+            return "下行 \(column.value) 上行\(secondary)"
+        }
+        return "\(column.header) \(column.value)\(secondary)"
     }
 
     private func ageText(_ age: Double) -> String {
         let seconds = max(0, Int(age.rounded()))
         return "\(seconds) 秒前"
-    }
-
-    private func cpuText(_ value: Double?) -> String {
-        guard let value else { return "CPU —" }
-        return "CPU \(SystemMonitorFormatting.percent(value))"
-    }
-
-    private func memoryText(_ value: Double?) -> String {
-        guard let value else { return "記憶體 —" }
-        return "記憶體 \(SystemMonitorFormatting.percent(value))"
-    }
-
-    private func batteryText(_ summary: SystemSummary) -> String {
-        guard let percent = summary.batteryPercent else { return "電池 —" }
-        var text = "電池 \(percent)%"
-        if summary.isCharging == true { text += " 充電" }
-        return text
-    }
-
-    private func thermalText(_ thermal: SystemMonitorThermal?) -> String {
-        switch thermal {
-        case .nominal: return "熱 正常"
-        case .fair: return "熱 偏高"
-        case .serious: return "熱 高"
-        case .critical: return "熱 過熱"
-        case .unknown, nil: return "熱 —"
-        }
     }
 }
 
@@ -71,12 +144,16 @@ struct SystemMonitorPeerRows: View {
         peers: [
             (
                 peerID: "p1",
-                deviceName: "MacBook Pro",
+                deviceName: "書房的 Mac",
                 summary: SystemSummary(
                     sampledAt: Date(),
-                    cpu: 22,
-                    memoryUsedPercent: 48,
-                    batteryPercent: 70,
+                    cpu: 26,
+                    gpu: 31,
+                    memoryUsedPercent: 80,
+                    diskUsedPercent: 76,
+                    networkDown: 51_000,
+                    networkUp: 16_000,
+                    batteryPercent: 91,
                     isCharging: false,
                     thermal: .nominal
                 ),
@@ -84,7 +161,8 @@ struct SystemMonitorPeerRows: View {
             ),
         ]
     )
-    .frame(width: 280)
+    .frame(width: 420)
     .padding()
+    .chorusPanelSurface()
 }
 #endif

@@ -80,9 +80,15 @@ struct SystemSummaryMessageTests {
         #expect(summary.cpu == 10)
         #expect(summary.memoryUsedPercent == 40)
         #expect(summary.diskAvailableBytes == 50)
+        #expect(summary.diskUsedPercent == 50)
         #expect(summary.networkDown == 1)
         #expect(summary.batteryPercent == 70)
         #expect(summary.thermal == .fair)
+        let snap = summary.asStatusSnapshot()
+        #expect(snap.cpu == 10)
+        #expect(snap.memory?.usedBytes == 40)
+        #expect(snap.disk?.totalBytes == 100)
+        #expect(snap.primaryInterfaceIsEthernet == true)
 
         for child in Mirror(reflecting: summary).children {
             #expect(!(child.value is String))

@@ -201,6 +201,55 @@ struct SystemMonitorStatusItemTests {
         #expect(!columns[0].value.contains("\n"))
     }
 
+    @Test func peerSummaryColumnsMatchCombinedStatusTrio() {
+        let summary = SystemSummary(
+            sampledAt: Date(timeIntervalSince1970: 1_700_000_000),
+            cpu: 26,
+            gpu: 31,
+            memoryUsedPercent: 80,
+            diskUsedPercent: 76,
+            networkDown: 51_000,
+            networkUp: 16_000,
+            batteryPercent: 91,
+            isCharging: false,
+            thermal: .nominal
+        )
+        let columns = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: summary)
+        #expect(columns.map(\.group) == [
+            .cpuGPU, .memoryDisk, .networkWiFi, .batteryThermal,
+        ])
+        #expect(columns.map(\.mode) == Array(repeating: .iconAndValue, count: 4))
+        #expect(columns[0].value == "26%")
+        #expect(columns[0].secondaryValue == "31%")
+        #expect(columns[0].rings?.outer.level != nil)
+        #expect(columns[0].rings?.inner.level != nil)
+        #expect(columns[1].value == "80%")
+        #expect(columns[1].secondaryValue == "76%")
+        #expect(columns[2].value == "51 KB/s")
+        #expect(columns[2].secondaryValue == "16 KB/s")
+        #expect(columns[2].pair?.down == "51 KB/s")
+        #expect(columns[2].pair?.up == "16 KB/s")
+        // Peer rates use the network center glyph (no Wi-Fi RSSI on the wire).
+        #expect(columns[2].rings?.outer.centerFilled == true)
+        #expect(columns[3].value == "91%")
+        #expect(columns[3].secondaryValue == "正常")
+        #expect(columns[3].rings?.outer.level != nil)
+        #expect(columns[3].rings?.inner.shape == .segmented)
+    }
+
+    @Test func peerSummaryColumnsOmitMissingMetrics() {
+        let summary = SystemSummary(sampledAt: Date(), cpu: 12)
+        let columns = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: summary)
+        #expect(columns[0].value == "12%")
+        #expect(columns[0].secondaryValue == "—")
+        #expect(columns[1].value == "—")
+        #expect(columns[1].secondaryValue == "—")
+        #expect(columns[2].value == "—")
+        #expect(columns[2].secondaryValue == "—")
+        #expect(columns[3].value == "—")
+        #expect(columns[3].secondaryValue == "—")
+    }
+
     @Test func statusItemDetailOpenSchedulesFullSources() {
         let inputs = SystemMonitorCadenceInputs(
             enabled: true,

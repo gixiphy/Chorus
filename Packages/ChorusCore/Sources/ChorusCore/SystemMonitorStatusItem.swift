@@ -83,6 +83,21 @@ public struct SystemMonitorStatusItemConfiguration: Sendable, Equatable {
         schemaVersion: 2
     )
 
+    /// Menu peer-summary strip: always combined icon+value, default group order.
+    public static let peerSummaryCombined = SystemMonitorStatusItemConfiguration(
+        enabled: true,
+        order: defaultOrder,
+        enabledMetrics: Set(defaultOrder),
+        presentation: .combined,
+        layout: .twoLine,
+        displayModes: Self.legacyDisplayModes,
+        groupDisplayModes: Self.defaultGroupDisplayModes,
+        groupOrder: defaultGroupOrder,
+        enabledGroups: Set(defaultGroupOrder),
+        ring: .default,
+        schemaVersion: 2
+    )
+
     public static let legacyDisplayModes: [SystemMonitorMetric: SystemMonitorStatusDisplayMode] = [
         .cpu: .valueOnly,
         .gpu: .valueOnly,
@@ -573,6 +588,16 @@ public enum SystemMonitorStatusItemFormatting {
             layout: configuration.layout,
             ring: configuration.ring,
             appearance: appearance
+        )
+    }
+
+    /// Combined status-trio columns for a peer `SystemSummary` (menu「其他裝置」).
+    /// Uses the same rings / values as the local status item; does not change local config.
+    public static func peerSummaryColumns(from summary: SystemSummary) -> [SystemMonitorStatusColumn] {
+        stackColumns(
+            snapshot: summary.asStatusSnapshot(),
+            configuration: .peerSummaryCombined,
+            smcCelsius: nil
         )
     }
 
