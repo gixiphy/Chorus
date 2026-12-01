@@ -47,8 +47,16 @@ enum SystemMonitorStatusGlyphRenderer {
             self.innerTint = rings.inner.tint
             self.innerShape = rings.inner.shape
             self.innerCenterFilled = rings.inner.centerFilled
-            self.ring = ring
-            self.appearance = appearance
+            // Combined Status Trio glyphs ignore the size/thickness picker.
+            // Non-network groups are template images (menu bar tints them), so their
+            // cache key ignores appearance; network keeps absolute blue/orange.
+            _ = ring
+            self.ring = SystemMonitorRingStyle(
+                thickness: .regular,
+                size: .large,
+                colorMode: .monochrome
+            )
+            self.appearance = group == .networkWiFi ? appearance : .light
             self.scale = scale <= 1.5 ? 1 : 2
         }
 
@@ -98,8 +106,22 @@ enum SystemMonitorStatusGlyphRenderer {
         return image
     }
 
+    /// Combined groups always use Chorus Status Trio geometry (22pt), not the
+    /// 14–18pt concentric dual-ring size picker.
+    static let combinedSide: CGFloat = StatusIconRenderer.side
+
+    /// Downlink (main arc / primary value) for network combined groups.
+    static let networkDownColor = NSColor(calibratedRed: 0.20, green: 0.55, blue: 0.95, alpha: 1)
+    /// Uplink (bottom arc / secondary value) for network combined groups.
+    static let networkUpColor = NSColor(calibratedRed: 0.98, green: 0.55, blue: 0.18, alpha: 1)
+
     private static func render(_ key: GlyphKey) -> NSImage {
-        let size = CGFloat(key.ring.size.points)
+        let size: CGFloat = {
+            switch key.kind {
+            case .group: return combinedSide
+            case .metric: return CGFloat(key.ring.size.points)
+            }
+        }()
         let pixel = Int((size * key.scale).rounded())
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -134,11 +156,28 @@ enum SystemMonitorStatusGlyphRenderer {
 
         let image = NSImage(size: NSSize(width: size, height: size))
         image.addRepresentation(rep)
-        image.isTemplate = false
+        if case .group(let group) = key.kind, group != .networkWiFi {
+            // Match StatusIconRenderer: alpha-only template so light/dark menu bars
+            // tint correctly without a second cache entry.
+            image.isTemplate = true
+        } else {
+            image.isTemplate = false
+        }
         return image
     }
 
-    // MARK: - Combined groups
+    // MARK: - Combined groups (Status Trio: main arc + bottom arc + center)
+
+    private static var trioUnit: CGFloat { combinedSide / CGFloat(StatusIconGeometry.canvas) }
+    private static var trioCenter: CGPoint {
+        CGPoint(
+            x: CGFloat(StatusIconGeometry.ringCenterX) * trioUnit,
+            y: combinedSide - CGFloat(StatusIconGeometry.ringCenterY) * trioUnit
+        )
+    }
+    private static var trioRadius: CGFloat { CGFloat(StatusIconGeometry.ringRadius) * trioUnit }
+    private static var trioLineWidth: CGFloat { CGFloat(StatusIconGeometry.ringLineWidth) * trioUnit }
+    private static var trioInactiveAlpha: CGFloat { CGFloat(StatusIcon.inactiveTrackAlpha) }
 
     private static func drawGroup(
         _ group: SystemMonitorStatusGroup,
@@ -146,132 +185,193 @@ enum SystemMonitorStatusGlyphRenderer {
         in cg: CGContext,
         size: CGFloat
     ) {
-        let thickness = CGFloat(key.ring.thickness.points)
-        let outerRadius = size / 2 - thickness / 2 - 0.5
-        let center = CGPoint(x: size / 2, y: size / 2)
-        let trackAlpha: CGFloat = key.appearance == .dark ? 0.28 : 0.18
-        let label = NSColor.labelColor.withAlphaComponent(trackAlpha).cgColor
+        _ = size
+        let isNetwork = group == .networkWiFi
+        // Non-network: black alpha for template tinting. Network: absolute colors.
+        let label = isNetwork ? NSColor.labelColor : NSColor.black
+        let mainColor: NSColor = isNetwork ? networkDownColor : .black
+        let bottomColor: NSColor = isNetwork ? networkUpColor : .black
+        let mainProgress = trioProgress(
+            level: key.outerLevel,
+            shape: key.outerShape ?? .continuous,
+            group: group,
+            isOuter: true
+        )
+        let bottomProgress = trioProgress(
+            level: key.innerLevel,
+            shape: key.innerShape ?? .continuous,
+            group: group,
+            isOuter: false
+        )
 
-        // Outer ring
-        let outerShape = key.outerShape ?? .continuous
-        switch outerShape {
-        case .continuous:
-            strokeTrack(cg, center: center, radius: outerRadius, width: thickness, color: label)
-            if let level = key.outerLevel {
-                strokeArc(
-                    cg,
-                    center: center,
-                    radius: outerRadius,
-                    width: thickness,
-                    fraction: CGFloat(level) / 20.0,
-                    color: color(for: key.outerTint, mode: key.ring.colorMode, appearance: key.appearance)
-                )
-                if key.outerCharging {
-                    let angle = CGFloat.pi / 2 - 2 * .pi * CGFloat(level) / 20.0
-                    let tip = CGPoint(
-                        x: center.x + cos(angle) * outerRadius,
-                        y: center.y + sin(angle) * outerRadius
-                    )
-                    cg.setFillColor(color(for: key.outerTint, mode: key.ring.colorMode, appearance: key.appearance))
-                    cg.fillEllipse(in: CGRect(x: tip.x - 0.75, y: tip.y - 0.75, width: 1.5, height: 1.5))
-                }
-            }
+        cg.setLineCap(.round)
+        strokeTrioMainTrack(in: cg, color: mainColor)
+        if let mainProgress {
+            strokeTrioMainProgress(in: cg, progress: mainProgress, color: mainColor)
+        }
+        strokeTrioBottomTrack(in: cg, color: bottomColor)
+        if let bottomProgress {
+            strokeTrioBottomProgress(in: cg, progress: bottomProgress, color: bottomColor)
+        }
+
+        let (symbolName, variable) = trioCenterSymbol(group: group, key: key)
+        drawTrioCenterSymbol(name: symbolName, variable: variable, tint: label, in: cg)
+    }
+
+    private static func trioProgress(
+        level: Int?,
+        shape: SystemMonitorStatusRingShape,
+        group: SystemMonitorStatusGroup,
+        isOuter: Bool
+    ) -> Double? {
+        switch shape {
         case .dashedTrack:
-            strokeDashedTrack(cg, center: center, radius: outerRadius, width: thickness, color: label)
+            return nil
         case .networkHalves:
-            strokeTrack(cg, center: center, radius: outerRadius, width: thickness, color: label)
-            let down = CGFloat(key.outerLevel ?? 0) / 5.0
-            let up = CGFloat(key.outerSecondary ?? 0) / 5.0
-            let gap: CGFloat = 1.5 * .pi / 180 * size // ~1.5pt gap at default
-            let halfSpan = .pi - gap
-            // Left half (↓): from 6 o'clock toward 12, counterclockwise in UIKit? CG y-up: 6 o'clock = -π/2
-            // Plan: each half grows from 6 o'clock toward 12.
-            let downColor = color(
-                for: key.outerTint,
-                mode: key.ring.colorMode,
-                appearance: key.appearance
-            )
-            let upColor = color(
-                for: key.outerSecondaryTint ?? .primary,
-                mode: key.ring.colorMode,
-                appearance: key.appearance
-            )
-            // Left (↓): bottom → left → top (counterclockwise, positive delta).
-            strokeArcRange(
-                cg,
-                center: center,
-                radius: outerRadius,
-                width: thickness,
-                start: -.pi / 2,
-                delta: halfSpan * down,
-                color: downColor
-            )
-            // Right (↑): bottom → right → top (clockwise, negative delta).
-            strokeArcRange(
-                cg,
-                center: center,
-                radius: outerRadius,
-                width: thickness,
-                start: -.pi / 2,
-                delta: -halfSpan * up,
-                color: upColor
-            )
+            // Legacy shape retained for cache keys; map level 0…5 onto the arc.
+            guard let level else { return nil }
+            return min(1, max(0, Double(level) / 5.0))
+        case .segmented:
+            guard let level else { return nil }
+            return min(1, max(0, Double(level) / 4.0))
+        case .continuous:
+            guard let level else { return nil }
             if group == .networkWiFi {
-                // Corner ticks ▼ / ▲
-                drawTriangle(cg, at: CGPoint(x: center.x - outerRadius * 0.55, y: center.y - outerRadius * 0.55), up: false, size: 3, color: downColor)
-                drawTriangle(cg, at: CGPoint(x: center.x + outerRadius * 0.55, y: center.y + outerRadius * 0.55), up: true, size: 3, color: upColor)
+                return min(1, max(0, Double(level) / 5.0))
             }
-        case .segmented:
-            break
+            _ = isOuter
+            return min(1, max(0, Double(level) / 20.0))
         }
+    }
 
-        // Inner ring
-        let innerWidth = max(1, thickness * 0.75)
-        let innerRadius = outerRadius - thickness / 2 - 1 - innerWidth / 2
-        let innerShape = key.innerShape ?? .continuous
-        switch innerShape {
-        case .continuous:
-            strokeTrack(cg, center: center, radius: innerRadius, width: innerWidth, color: label)
-            if let level = key.innerLevel {
-                let denom: CGFloat = (group == .batteryThermal && key.innerShape == .continuous) ? 20 : 20
-                strokeArc(
-                    cg,
-                    center: center,
-                    radius: innerRadius,
-                    width: innerWidth,
-                    fraction: CGFloat(level) / denom,
-                    color: color(for: key.innerTint, mode: key.ring.colorMode, appearance: key.appearance)
-                )
-            }
-        case .segmented:
-            drawSegmentedRing(
-                cg,
-                center: center,
-                radius: innerRadius,
-                width: innerWidth,
-                lit: key.innerLevel ?? 0,
-                total: 4,
-                litColor: color(for: key.innerTint, mode: key.ring.colorMode, appearance: key.appearance),
-                trackColor: label
-            )
-        case .dashedTrack:
-            strokeDashedTrack(cg, center: center, radius: innerRadius, width: innerWidth, color: label)
-        case .networkHalves:
-            break
+    private static func trioCenterSymbol(
+        group: SystemMonitorStatusGroup,
+        key: GlyphKey
+    ) -> (String, Double?) {
+        switch group {
+        case .cpuGPU:
+            return ("cpu", nil)
+        case .memoryDisk:
+            return ("memorychip", nil)
+        case .networkWiFi:
+            // outer.secondaryLevel carries Wi-Fi 0…4 for the variable glyph.
+            let wifi = key.outerSecondary
+            let variable = wifi.map { Double($0) / 4.0 }
+            return ("wifi", variable)
+        case .batteryThermal:
+            return (batterySymbolName(level: key.outerLevel), nil)
         }
+    }
 
-        if let filled = key.innerCenterFilled {
-            let dot: CGFloat = 2
-            let rect = CGRect(x: center.x - dot / 2, y: center.y - dot / 2, width: dot, height: dot)
-            cg.setStrokeColor(color(for: .primary, mode: key.ring.colorMode, appearance: key.appearance))
-            if filled {
-                cg.setFillColor(color(for: .primary, mode: key.ring.colorMode, appearance: key.appearance))
-                cg.fillEllipse(in: rect)
-            } else {
-                cg.setLineWidth(0.8)
-                cg.strokeEllipse(in: rect)
-            }
+    private static func batterySymbolName(level: Int?) -> String {
+        guard let level else { return "battery.0" }
+        switch level {
+        case ...2: return "battery.0"
+        case 3...7: return "battery.25"
+        case 8...12: return "battery.50"
+        case 13...17: return "battery.75"
+        default: return "battery.100"
         }
+    }
+
+    private static func strokeTrioMainTrack(in cg: CGContext, color: NSColor) {
+        cg.setStrokeColor(color.withAlphaComponent(trioInactiveAlpha).cgColor)
+        cg.setLineWidth(trioLineWidth)
+        cg.addArc(
+            center: trioCenter,
+            radius: trioRadius,
+            startAngle: trioMainAngle(progress: 0),
+            endAngle: trioMainAngle(progress: 1),
+            clockwise: true
+        )
+        cg.strokePath()
+    }
+
+    private static func strokeTrioMainProgress(in cg: CGContext, progress: Double, color: NSColor) {
+        let clamped = min(max(progress, 0), 1)
+        guard clamped > 0.001 else { return }
+        cg.setStrokeColor(color.cgColor)
+        cg.setLineWidth(trioLineWidth)
+        cg.addArc(
+            center: trioCenter,
+            radius: trioRadius,
+            startAngle: trioMainAngle(progress: 0),
+            endAngle: trioMainAngle(progress: clamped),
+            clockwise: true
+        )
+        cg.strokePath()
+    }
+
+    private static func strokeTrioBottomTrack(in cg: CGContext, color: NSColor) {
+        cg.setStrokeColor(color.withAlphaComponent(trioInactiveAlpha).cgColor)
+        cg.setLineWidth(trioLineWidth)
+        cg.addArc(
+            center: trioCenter,
+            radius: trioRadius,
+            startAngle: -CGFloat(StatusIconGeometry.bottomArcStart),
+            endAngle: -CGFloat(StatusIconGeometry.bottomArcEnd),
+            clockwise: false
+        )
+        cg.strokePath()
+    }
+
+    private static func strokeTrioBottomProgress(in cg: CGContext, progress: Double, color: NSColor) {
+        let clamped = min(max(progress, 0), 1)
+        guard clamped > 0.001 else { return }
+        let start = StatusIconGeometry.bottomArcStart
+        let end = start - (start - StatusIconGeometry.bottomArcEnd) * clamped
+        cg.setStrokeColor(color.cgColor)
+        cg.setLineWidth(trioLineWidth)
+        cg.addArc(
+            center: trioCenter,
+            radius: trioRadius,
+            startAngle: -CGFloat(start),
+            endAngle: -CGFloat(end),
+            clockwise: false
+        )
+        cg.strokePath()
+    }
+
+    private static func trioMainAngle(progress: Double) -> CGFloat {
+        -CGFloat(StatusIconGeometry.mainArcStart + StatusIconGeometry.mainArcSweep * progress)
+    }
+
+    private static func drawTrioCenterSymbol(
+        name: String,
+        variable: Double?,
+        tint: NSColor,
+        in cg: CGContext
+    ) {
+        let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .medium)
+            .applying(.preferringMonochrome())
+        let base: NSImage?
+        if let variable,
+           let symbol = NSImage(systemSymbolName: name, variableValue: variable, accessibilityDescription: nil) {
+            base = symbol.withSymbolConfiguration(config)
+        } else {
+            base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config)
+        }
+        guard let symbol = base else { return }
+        let tinted = symbol.withSymbolConfiguration(.init(paletteColors: [tint])) ?? symbol
+        // Match StatusIconRenderer.symbolBox (~11.5×8.2 around ring center).
+        let box = CGRect(
+            x: trioCenter.x - 5.75,
+            y: trioCenter.y - 4.1,
+            width: 11.5,
+            height: 8.2
+        )
+        let scale = min(box.width / tinted.size.width, box.height / tinted.size.height)
+        let drawSize = CGSize(width: tinted.size.width * scale, height: tinted.size.height * scale)
+        let rect = CGRect(
+            x: box.midX - drawSize.width / 2,
+            y: box.midY - drawSize.height / 2,
+            width: drawSize.width,
+            height: drawSize.height
+        )
+        cg.saveGState()
+        tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        cg.restoreGState()
     }
 
     // MARK: - Single metrics

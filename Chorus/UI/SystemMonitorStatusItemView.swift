@@ -256,14 +256,19 @@ struct SystemMonitorStatusItemView: View {
     private func combinedColumn(_ column: SystemMonitorStatusColumn) -> some View {
         HStack(spacing: 3) {
             if column.mode != .valueOnly, let rings = column.rings, let group = column.group {
-                Image(nsImage: SystemMonitorStatusGlyphRenderer.image(for: .init(
+                let glyph = SystemMonitorStatusGlyphRenderer.image(for: .init(
                     group: group,
                     rings: rings,
                     ring: ring,
                     appearance: appearance,
                     scale: backingScale
-                )))
-                .frame(width: CGFloat(ring.size.points), height: CGFloat(ring.size.points))
+                ))
+                Image(nsImage: glyph)
+                    .renderingMode(group == .networkWiFi ? .original : .template)
+                    .frame(
+                        width: SystemMonitorStatusGlyphRenderer.combinedSide,
+                        height: SystemMonitorStatusGlyphRenderer.combinedSide
+                    )
             }
             if column.mode != .iconOnly {
                 if layout == .twoLine {
@@ -291,7 +296,7 @@ struct SystemMonitorStatusItemView: View {
                                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                         }
                         if column.group == .networkWiFi, let pair = column.pair {
-                            netInline(pair)
+                            netInlineCombined(pair)
                         } else {
                             Text(column.value)
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -356,27 +361,21 @@ struct SystemMonitorStatusItemView: View {
         isNetwork: Bool,
         down: Bool
     ) -> some View {
+        let valueColor: Color = {
+            guard isNetwork else { return Color(nsColor: .labelColor) }
+            return Color(nsColor: down
+                ? SystemMonitorStatusGlyphRenderer.networkDownColor
+                : SystemMonitorStatusGlyphRenderer.networkUpColor)
+        }()
         HStack(spacing: 2) {
             if let header {
-                if isNetwork {
-                    Image(nsImage: down ? NetPairMetrics.downArrowImage : NetPairMetrics.upArrowImage)
-                        .renderingMode(.template)
-                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                        .frame(width: NetPairMetrics.arrowWidth)
-                } else {
-                    Text(header)
-                        .font(.system(size: 8, weight: .regular))
-                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                }
-            } else if isNetwork {
-                Image(nsImage: down ? NetPairMetrics.downArrowImage : NetPairMetrics.upArrowImage)
-                    .renderingMode(.template)
+                Text(header)
+                    .font(.system(size: 8, weight: .regular))
                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                    .frame(width: NetPairMetrics.arrowWidth)
             }
-            Text(isNetwork ? value.replacingOccurrences(of: "↓", with: "").replacingOccurrences(of: "↑", with: "") : value)
+            Text(value)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
-                .foregroundStyle(Color(nsColor: .labelColor))
+                .foregroundStyle(valueColor)
                 .frame(width: valueWidth, alignment: .trailing)
                 .lineLimit(1)
         }
@@ -384,23 +383,18 @@ struct SystemMonitorStatusItemView: View {
         .accessibilityLabel(isNetwork ? (down ? "下行 \(value)" : "上行 \(value)") : "\(header ?? "") \(value)")
     }
 
+    /// Combined single-line network: color only, no ↑↓ arrows.
     @ViewBuilder
-    private func netInline(_ pair: SystemMonitorStatusPair) -> some View {
+    private func netInlineCombined(_ pair: SystemMonitorStatusPair) -> some View {
         HStack(spacing: 2) {
-            Image(nsImage: NetPairMetrics.downArrowImage)
-                .renderingMode(.template)
-                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                .frame(width: NetPairMetrics.arrowWidth)
             Text(pair.down)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                .foregroundStyle(Color(nsColor: SystemMonitorStatusGlyphRenderer.networkDownColor))
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
                 .lineLimit(1)
-            Image(nsImage: NetPairMetrics.upArrowImage)
-                .renderingMode(.template)
-                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                .frame(width: NetPairMetrics.arrowWidth)
             Text(pair.up)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
+                .foregroundStyle(Color(nsColor: SystemMonitorStatusGlyphRenderer.networkUpColor))
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
                 .lineLimit(1)
         }

@@ -392,10 +392,16 @@ struct SystemMonitorStatusItemControllerTests {
         let creates = controller.hostingViewCreateCountForTesting
         let lengths = controller.itemLengthSetCountForTesting
         let glyphs = controller.glyphRenderCountForTesting
+        let appearance = controller.statusRenderForTesting()?.appearance
         try await Task.sleep(for: .milliseconds(1_600))
         #expect(controller.hostingViewCreateCountForTesting == creates)
         #expect(controller.itemLengthSetCountForTesting == lengths)
-        #expect(controller.glyphRenderCountForTesting == glyphs)
+        // Status-item effectiveAppearance can still flip light↔dark during the
+        // idle window (replicant / menu-bar chrome). That legitimately misses the
+        // glyph cache; only treat glyph growth as a failure when appearance held.
+        if controller.statusRenderForTesting()?.appearance == appearance {
+            #expect(controller.glyphRenderCountForTesting == glyphs)
+        }
         await sampler.releaseSample()
     }
 

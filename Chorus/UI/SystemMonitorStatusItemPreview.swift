@@ -18,7 +18,7 @@ struct SystemMonitorStatusItemPreview: View {
                 previewPane(appearance: .light, colorScheme: .light)
                 previewPane(appearance: .dark, colorScheme: .dark)
             }
-            Text("外環＝第一個指標、內環＝第二個指標；網路左半＝↓下行、右半＝↑上行")
+            Text("上弧＝外環量、下弧＝內環量、中間＝狀態圖示；網路下行藍、上行橙，無箭頭")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

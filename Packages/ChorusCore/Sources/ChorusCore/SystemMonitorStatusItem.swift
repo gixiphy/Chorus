@@ -987,21 +987,22 @@ public enum SystemMonitorStatusItemFormatting {
         let wifiLevel = SystemMonitorWiFiLevel.from(rssi: snapshot?.wifi?.rssi)
         let wifiTint = SystemMonitorStatusThresholds.wifiLevel(wifiLevel)
 
+        // Status Trio combined glyph: main arc = down, bottom arc = up,
+        // center = Wi-Fi (level carried on outer.secondaryLevel). No arrows.
         let rings: SystemMonitorStatusRings? = mode == .valueOnly
             ? nil
             : SystemMonitorStatusRings(
                 outer: SystemMonitorStatusRingValue(
-                    shape: .networkHalves,
+                    shape: .continuous,
                     level: downLevel,
-                    secondaryLevel: upLevel,
+                    secondaryLevel: wifiLevel,
                     tint: .primary,
-                    secondaryTint: .primary
+                    secondaryTint: wifiTint
                 ),
                 inner: SystemMonitorStatusRingValue(
-                    shape: wifiLevel == nil ? .dashedTrack : .segmented,
-                    level: wifiLevel,
-                    tint: wifiTint,
-                    centerFilled: wifiLevel != nil
+                    shape: .continuous,
+                    level: upLevel,
+                    tint: .primary
                 )
             )
 
@@ -1010,13 +1011,13 @@ public enum SystemMonitorStatusItemFormatting {
             : SystemMonitorStatusPair(down: down, up: up)
 
         return SystemMonitorStatusColumn(
-            header: "NET",
-            value: mode == .iconOnly ? "" : "↓\(down)",
+            header: "下行",
+            value: mode == .iconOnly ? "" : down,
             pair: pair,
             group: .networkWiFi,
             mode: mode,
             rings: rings,
-            secondaryHeader: "↑",
+            secondaryHeader: "上行",
             secondaryValue: mode == .iconOnly ? nil : up
         )
     }

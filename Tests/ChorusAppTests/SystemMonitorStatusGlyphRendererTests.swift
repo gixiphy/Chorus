@@ -38,24 +38,24 @@ struct SystemMonitorStatusGlyphRendererTests {
         }
     }
 
-    @Test("G-4 network halves differ left/right")
-    func networkHalvesDiffer() async {
+    @Test("G-4 network Status Trio arcs differ main/bottom")
+    func networkTrioArcsDiffer() async {
         await withExclusiveGlyphAccess {
             SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
             let downHeavy = SystemMonitorStatusRings(
                 outer: SystemMonitorStatusRingValue(
-                    shape: .networkHalves, level: 5, secondaryLevel: 0, tint: .primary
+                    shape: .continuous, level: 5, secondaryLevel: 3, tint: .primary
                 ),
                 inner: SystemMonitorStatusRingValue(
-                    shape: .dashedTrack, level: nil, tint: .unavailable
+                    shape: .continuous, level: 0, tint: .primary
                 )
             )
             let upHeavy = SystemMonitorStatusRings(
                 outer: SystemMonitorStatusRingValue(
-                    shape: .networkHalves, level: 0, secondaryLevel: 5, tint: .primary
+                    shape: .continuous, level: 0, secondaryLevel: 3, tint: .primary
                 ),
                 inner: SystemMonitorStatusRingValue(
-                    shape: .dashedTrack, level: nil, tint: .unavailable
+                    shape: .continuous, level: 5, tint: .primary
                 )
             )
             let downImage = SystemMonitorStatusGlyphRenderer.image(for: .init(
@@ -65,12 +65,36 @@ struct SystemMonitorStatusGlyphRendererTests {
                 group: .networkWiFi, rings: upHeavy, ring: .default, appearance: .light, scale: 2
             ))
             #expect(downImage.tiffRepresentation != upImage.tiffRepresentation)
-            // Left/right may flip in TIFF space vs CG drawing space; require the
-            // two images to put ink on opposite halves relative to each other.
-            let downBias = opaqueLeftCount(downImage) - opaqueRightCount(downImage)
-            let upBias = opaqueLeftCount(upImage) - opaqueRightCount(upImage)
-            #expect(downBias != upBias)
-            #expect(downBias * upBias < 0 || abs(downBias - upBias) > 20)
+            #expect(downImage.size.width == SystemMonitorStatusGlyphRenderer.combinedSide)
+            #expect(upImage.size.height == SystemMonitorStatusGlyphRenderer.combinedSide)
+            let downTop = opaqueTopCount(downImage)
+            let downBottom = opaqueBottomCount(downImage)
+            let upTop = opaqueTopCount(upImage)
+            let upBottom = opaqueBottomCount(upImage)
+            #expect(downTop > downBottom || upBottom > upTop)
+            #expect(downTop != upTop || downBottom != upBottom)
+        }
+    }
+
+    @Test("combined groups ignore ring size picker and stay 22pt")
+    func combinedGroupsUseStatusTrioSide() async {
+        await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            let rings = SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(shape: .continuous, level: 8, tint: .primary),
+                inner: SystemMonitorStatusRingValue(shape: .continuous, level: 6, tint: .primary)
+            )
+            for size in SystemMonitorRingSize.allCases {
+                let image = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                    group: .cpuGPU,
+                    rings: rings,
+                    ring: SystemMonitorRingStyle(thickness: .regular, size: size, colorMode: .status),
+                    appearance: .light,
+                    scale: 2
+                ))
+                #expect(image.size.width == 22)
+                #expect(image.size.height == 22)
+            }
         }
     }
 
@@ -118,15 +142,34 @@ struct SystemMonitorStatusGlyphRendererTests {
                 outer: SystemMonitorStatusRingValue(shape: .continuous, level: 18, tint: .critical),
                 inner: SystemMonitorStatusRingValue(shape: .continuous, level: 10, tint: .warning)
             )
+            // Non-network combined glyphs are templates (black alpha). Simulate the
+            // menu-bar tint that AppKit applies for each appearance.
             for appearance in [SystemMonitorStatusAppearance.light, .dark] {
                 let image = SystemMonitorStatusGlyphRenderer.image(for: .init(
                     group: .cpuGPU, rings: rings, ring: .default, appearance: appearance, scale: 2
                 ))
+                #expect(image.isTemplate)
                 let bg = appearance == .light
                     ? NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.965, alpha: 1)
                     : NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
-                #expect(maxContrastRatio(image, against: bg) >= 3.0)
+                let tint = appearance == .light
+                    ? NSColor(calibratedWhite: 0.12, alpha: 1)
+                    : NSColor(calibratedWhite: 0.92, alpha: 1)
+                #expect(maxContrastRatio(image, against: bg, templateTint: tint) >= 3.0)
             }
+            // Network keeps absolute colors (not a template).
+            let network = SystemMonitorStatusRings(
+                outer: SystemMonitorStatusRingValue(
+                    shape: .continuous, level: 5, secondaryLevel: 3, tint: .primary
+                ),
+                inner: SystemMonitorStatusRingValue(shape: .continuous, level: 4, tint: .primary)
+            )
+            let networkImage = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                group: .networkWiFi, rings: network, ring: .default, appearance: .dark, scale: 2
+            ))
+            #expect(!networkImage.isTemplate)
+            let darkBG = NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
+            #expect(maxContrastRatio(networkImage, against: darkBG) >= 3.0)
         }
     }
 
@@ -158,38 +201,49 @@ struct SystemMonitorStatusGlyphRendererTests {
         return count
     }
 
-    private func opaqueLeftCount(_ image: NSImage) -> Int {
+    private func opaqueTopCount(_ image: NSImage) -> Int {
         guard let rep = bitmap(image) else { return 0 }
-        let mid = rep.pixelsWide / 2
-        var left = 0
-        for x in 0..<mid {
-            for y in 0..<rep.pixelsHigh {
-                if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 { left += 1 }
+        let mid = rep.pixelsHigh / 2
+        var top = 0
+        // NSBitmapImageRep y=0 is top in colorAt space for TIFF snapshots.
+        for y in 0..<mid {
+            for x in 0..<rep.pixelsWide {
+                if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 { top += 1 }
             }
         }
-        return left
+        return top
     }
 
-    private func opaqueRightCount(_ image: NSImage) -> Int {
+    private func opaqueBottomCount(_ image: NSImage) -> Int {
         guard let rep = bitmap(image) else { return 0 }
-        let mid = rep.pixelsWide / 2
-        var right = 0
-        for x in mid..<rep.pixelsWide {
-            for y in 0..<rep.pixelsHigh {
-                if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 { right += 1 }
+        let mid = rep.pixelsHigh / 2
+        var bottom = 0
+        for y in mid..<rep.pixelsHigh {
+            for x in 0..<rep.pixelsWide {
+                if (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 { bottom += 1 }
             }
         }
-        return right
+        return bottom
     }
 
-    private func maxContrastRatio(_ image: NSImage, against bg: NSColor) -> Double {
+    private func maxContrastRatio(
+        _ image: NSImage,
+        against bg: NSColor,
+        templateTint: NSColor? = nil
+    ) -> Double {
         guard let rep = bitmap(image) else { return 0 }
         let bgL = relativeLuminance(bg)
         var best = 0.0
         for x in 0..<rep.pixelsWide {
             for y in 0..<rep.pixelsHigh {
                 guard let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.2 else { continue }
-                let l = relativeLuminance(color)
+                let painted: NSColor
+                if let templateTint, image.isTemplate {
+                    painted = templateTint.withAlphaComponent(color.alphaComponent)
+                } else {
+                    painted = color
+                }
+                let l = relativeLuminance(painted)
                 let ratio = (max(l, bgL) + 0.05) / (min(l, bgL) + 0.05)
                 best = max(best, ratio)
             }
