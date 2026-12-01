@@ -361,6 +361,42 @@ struct DockCatalogTests {
         )
     }
 
+    @Test("mergeKeepsPinnedFooHelperAndFooAgentByPathOnly")
+    func mergeKeepsPinnedFooHelperAndFooAgentByPathOnly() {
+        let helper = entry(
+            bundle: "com.example.foo.helper",
+            path: "/Applications/Foo Helper.app",
+            name: "Foo Helper",
+            pinned: true
+        )
+        let agent = entry(
+            bundle: "com.example.foo.agent",
+            path: "/Applications/Foo Agent.app",
+            name: "Foo Agent",
+            pinned: true
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [helper, agent],
+            runningCandidates: [],
+            snapshotVersion: 42
+        )
+        let pinnedIDs = Set(snapshot.pinned.map(\.identity.bundleIdentifier))
+        #expect(pinnedIDs.contains("com.example.foo.helper"))
+        #expect(pinnedIDs.contains("com.example.foo.agent"))
+        #expect(
+            snapshot.pinned.contains(where: {
+                $0.identity.bundleIdentifier == "com.example.foo.helper"
+                    && $0.displayName == "Foo Helper"
+            })
+        )
+        #expect(
+            snapshot.pinned.contains(where: {
+                $0.identity.bundleIdentifier == "com.example.foo.agent"
+                    && $0.displayName == "Foo Agent"
+            })
+        )
+    }
+
     @Test("duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd")
     func duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd() {
         let safari = entry(

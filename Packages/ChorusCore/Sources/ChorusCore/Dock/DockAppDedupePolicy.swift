@@ -105,17 +105,18 @@ public enum DockAppDedupePolicy {
         return false
     }
 
-    /// Prefer a primary app over satellites; prefer `/Applications` over copies.
+    /// Prefer `/Applications` and shorter paths when two entries share a bundle id.
+    /// Path-only — never treat display names as satellites here (pinned user tiles).
     public static func preferred(_ lhs: DockAppEntry, _ rhs: DockAppEntry) -> DockAppEntry {
-        let lSat = isSatelliteDisplayName(lhs.displayName) || shouldOmitStandalone(
+        let lPath = shouldOmitPinned(
             displayName: lhs.displayName,
             appPath: lhs.identity.appURL.path
         )
-        let rSat = isSatelliteDisplayName(rhs.displayName) || shouldOmitStandalone(
+        let rPath = shouldOmitPinned(
             displayName: rhs.displayName,
             appPath: rhs.identity.appURL.path
         )
-        if lSat != rSat { return lSat ? rhs : lhs }
+        if lPath != rPath { return lPath ? rhs : lhs }
         let lApp = lhs.identity.appURL.path.hasPrefix("/Applications/")
         let rApp = rhs.identity.appURL.path.hasPrefix("/Applications/")
         if lApp != rApp { return lApp ? lhs : rhs }
@@ -126,12 +127,13 @@ public enum DockAppDedupePolicy {
     }
 
     /// Filter helpers / nested apps, then collapse duplicate bundle IDs and families.
-    /// - Parameter omitStandalone: when false (Menu Bar Tidy list), keep a solo nested /
-    ///   satellite row so the status-item owner remains controllable; still collapse when a
-    ///   primary family member is also present.
+    /// - Parameter omitStandalone: when false, keep solo nested / satellite rows.
+    /// - Parameter collapseFamilies: when false (pinned Dock tiles), only dedupe by
+    ///   bundle id — keep both "Foo Helper" and "Foo Agent" if the user pinned them.
     public static func collapsing(
         _ entries: [DockAppEntry],
-        omitStandalone: Bool = true
+        omitStandalone: Bool = true,
+        collapseFamilies: Bool = true
     ) -> [DockAppEntry] {
         let kept = omitStandalone
             ? entries.filter { entry in
@@ -154,6 +156,7 @@ public enum DockAppDedupePolicy {
             }
         }
         let bundleCollapsed = bundleOrder.compactMap { byBundle[$0] }
+        guard collapseFamilies else { return bundleCollapsed }
 
         var byFamily: [String: DockAppEntry] = [:]
         var familyOrder: [String] = []
@@ -165,7 +168,6 @@ public enum DockAppDedupePolicy {
                 continue
             }
             if let existing = byFamily[key] {
-                // If one is satellite and the other is not, keep primary.
                 let existingSat = isSatelliteDisplayName(existing.displayName)
                 let entrySat = isSatelliteDisplayName(entry.displayName)
                 if existingSat && !entrySat {

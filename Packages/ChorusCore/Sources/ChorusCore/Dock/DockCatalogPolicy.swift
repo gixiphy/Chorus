@@ -152,14 +152,28 @@ public enum DockCatalogPolicy {
             considerMenu(entry)
         }
 
-        // Collapse helpers / nested apps / family duplicates (Box UI, Teams WebView…).
-        // Keep Finder first in pinned.
+        // Pinned: path-only omit + bundle-id dedupe. Never drop user-pinned tiles just
+        // because the display name ends in Helper/Agent (R2-M1).
         let collapsedPinned: [DockAppEntry] = {
             guard let finder = pinned.first else {
-                return DockAppDedupePolicy.collapsing(pinned)
+                return DockAppDedupePolicy.collapsing(
+                    pinned,
+                    omitStandalone: false,
+                    collapseFamilies: false
+                )
             }
-            let rest = DockAppDedupePolicy.collapsing(Array(pinned.dropFirst()))
-                .filter { $0.identity.bundleIdentifier != finderBundleIdentifier }
+            let rest = DockAppDedupePolicy.collapsing(
+                Array(pinned.dropFirst()),
+                omitStandalone: false,
+                collapseFamilies: false
+            )
+            .filter { entry in
+                entry.identity.bundleIdentifier != finderBundleIdentifier
+                    && !DockAppDedupePolicy.shouldOmitPinned(
+                        displayName: entry.displayName,
+                        appPath: entry.identity.appURL.path
+                    )
+            }
             return [finder] + rest
         }()
         let collapsedRunning = DockAppDedupePolicy.collapsing(running)
