@@ -21,9 +21,6 @@ struct SystemMonitorExtendedRows: View {
             }
             if metrics.contains(.wifiSignal) {
                 row("Wi-Fi", wifiText(snapshot?.wifi))
-                Text(SystemMonitorPlainText.wifiSSIDOmitted())
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
             }
         }
     }

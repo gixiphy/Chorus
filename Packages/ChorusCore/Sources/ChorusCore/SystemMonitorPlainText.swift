@@ -58,10 +58,6 @@ public enum SystemMonitorPlainText {
         "無電池"
     }
 
-    public static func wifiSSIDOmitted() -> String {
-        "不顯示網路名稱（需要定位權限，Chorus 不讀）"
-    }
-
     public static func batteryTimeCalculating() -> String {
         "剩餘時間計算中"
     }
