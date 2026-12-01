@@ -196,24 +196,24 @@ enum SystemMonitorStatusGlyphRenderer {
                 mode: key.ring.colorMode,
                 appearance: key.appearance
             )
-            // Left (down): start at bottom, go counterclockwise (toward left then top)
+            // Left (↓): bottom → left → top (counterclockwise, positive delta).
             strokeArcRange(
                 cg,
                 center: center,
                 radius: outerRadius,
                 width: thickness,
                 start: -.pi / 2,
-                delta: -halfSpan * down,
+                delta: halfSpan * down,
                 color: downColor
             )
-            // Right (up): start at bottom, go clockwise
+            // Right (↑): bottom → right → top (clockwise, negative delta).
             strokeArcRange(
                 cg,
                 center: center,
                 radius: outerRadius,
                 width: thickness,
                 start: -.pi / 2,
-                delta: halfSpan * up,
+                delta: -halfSpan * up,
                 color: upColor
             )
             if group == .networkWiFi {

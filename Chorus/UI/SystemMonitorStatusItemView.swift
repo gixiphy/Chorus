@@ -183,10 +183,10 @@ struct SystemMonitorStatusItemView: View {
     var ring: SystemMonitorRingStyle = .default
     var appearance: SystemMonitorStatusAppearance = .light
     var barHeight: CGFloat
+    /// Locked from the status-item button window so glyph cache keys stay stable.
+    var backingScale: CGFloat = 2
     /// Isolates geometry reports per hosting refresh (tests read by this token).
     var reportToken: UUID = UUID()
-
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         HStack(spacing: 6) {
@@ -231,7 +231,7 @@ struct SystemMonitorStatusItemView: View {
                     rings: rings,
                     ring: ring,
                     appearance: appearance,
-                    scale: displayScale
+                    scale: backingScale
                 )))
                 .frame(width: CGFloat(ring.size.points), height: CGFloat(ring.size.points))
             }
@@ -433,7 +433,7 @@ struct SystemMonitorStatusItemView: View {
             gauge: gauge,
             ring: ring,
             appearance: appearance,
-            scale: displayScale
+            scale: backingScale
         )))
         .frame(width: CGFloat(ring.size.points), height: CGFloat(ring.size.points))
     }
