@@ -45,10 +45,46 @@ struct SystemMonitorReaderTests {
             kIOPSTypeKey as String: kIOPSUPSType as String,
             kIOPSCurrentCapacityKey as String: 90,
             kIOPSMaxCapacityKey as String: 100,
+            kIOPSPowerSourceStateKey as String: kIOPSACPowerValue as String,
+            kIOPSTimeToEmptyKey as String: 180,
+        ]
+        let result = BatteryDetailReader.parse(descriptions: [description])
+        #expect(result.hasInternalBattery == false)
+        #expect(result.detail?.percent == 90)
+        #expect(result.detail?.onAC == true)
+        #expect(result.detail?.minutesToEmpty == 180)
+    }
+
+    @Test func batteryParseNeitherInternalNorUPS() {
+        let description: [String: Any] = [
+            kIOPSTypeKey as String: "AC Power",
+            kIOPSPowerSourceStateKey as String: kIOPSACPowerValue as String,
         ]
         let result = BatteryDetailReader.parse(descriptions: [description])
         #expect(result.hasInternalBattery == false)
         #expect(result.detail == nil)
+    }
+
+    @Test func batteryParseInternalPreferredOverUPS() {
+        let ups: [String: Any] = [
+            kIOPSTypeKey as String: kIOPSUPSType as String,
+            kIOPSCurrentCapacityKey as String: 90,
+            kIOPSMaxCapacityKey as String: 100,
+            kIOPSPowerSourceStateKey as String: kIOPSACPowerValue as String,
+        ]
+        let internalBattery: [String: Any] = [
+            kIOPSTypeKey as String: kIOPSInternalBatteryType as String,
+            kIOPSCurrentCapacityKey as String: 70,
+            kIOPSMaxCapacityKey as String: 100,
+            kIOPSIsChargingKey as String: false,
+            kIOPSPowerSourceStateKey as String: kIOPSBatteryPowerValue as String,
+            kIOPSTimeToEmptyKey as String: 240,
+        ]
+        let result = BatteryDetailReader.parse(descriptions: [ups, internalBattery])
+        #expect(result.hasInternalBattery)
+        #expect(result.detail?.percent == 70)
+        #expect(result.detail?.onAC == false)
+        #expect(result.detail?.minutesToEmpty == 240)
     }
 
     @Test func batteryParseScalesWhenMaxNotHundred() {

@@ -34,7 +34,22 @@ struct SystemMonitorDetailView: View {
     }
 
     private var modules: [SystemMonitorMetric] {
-        Self.panelModules(metrics: metrics, smcEnabled: smcEnabled)
+        var result = Self.panelModules(metrics: metrics, smcEnabled: smcEnabled)
+        if shouldHideBatteryModule {
+            result.removeAll { $0 == .battery }
+        }
+        return result
+    }
+
+    /// Hide battery row when power has been sampled and there is neither internal battery nor UPS.
+    private var shouldHideBatteryModule: Bool {
+        guard let power = snapshot?.power else { return false }
+        return !power.hasInternalBattery && power.battery == nil
+    }
+
+    private var showsUPSBattery: Bool {
+        guard let power = snapshot?.power else { return false }
+        return !power.hasInternalBattery && power.battery != nil
     }
 
     /// Visible primary panel rows for the given settings (test seam for M2–M8 / M9–M13).
@@ -635,7 +650,7 @@ extension SystemMonitorDetailView {
         case .memory: return "記憶體"
         case .disk: return "磁碟"
         case .network: return "網路"
-        case .battery: return "電池"
+        case .battery: return showsUPSBattery ? "UPS" : "電池"
         case .thermal: return smcEnabled ? "溫度" : "熱狀態"
         case .cpuCores: return "分核心"
         case .diskIO: return "磁碟 I/O"
@@ -699,9 +714,6 @@ extension SystemMonitorDetailView {
             let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
             return "↓\(down) ↑\(up)"
         case .battery:
-            if let power = snapshot?.power, !power.hasInternalBattery {
-                return SystemMonitorPlainText.noInternalBatteryTitle()
-            }
             if let percent = snapshot?.power?.battery?.percent {
                 return "\(percent)%"
             }
@@ -881,7 +893,8 @@ extension SystemMonitorDetailView {
             }
         case .battery:
             batteryDetail
-            if metrics.contains(.batteryHealth) {
+            // Battery health needs AppleSmartBattery — skip on UPS-only / desktop Macs.
+            if metrics.contains(.batteryHealth), snapshot?.power?.hasInternalBattery == true {
                 SystemMonitorExtendedRows(metrics: [.batteryHealth], snapshot: snapshot)
                     .font(SystemMonitorPanelDesign.Text.label)
                     .accessibilityIdentifier("monitor-nested-batteryHealth")
@@ -921,11 +934,21 @@ extension SystemMonitorDetailView {
 
     @ViewBuilder
     private var batteryDetail: some View {
-        if let power = snapshot?.power, !power.hasInternalBattery {
+        if let power = snapshot?.power, !power.hasInternalBattery, let battery = power.battery {
+            // UPS via IOPowerSources: percent, power source, remaining time when provided.
+            if let percent = battery.percent {
+                usageBar(fraction: Double(percent) / 100)
+            }
             detailRow(
-                "電池",
-                SystemMonitorPlainText.text(for: .unavailable(.noInternalBattery), metric: .battery)
+                "電量",
+                battery.percent.map { "\($0)%" } ?? SystemMonitorPlainText.batteryTimeCalculating()
             )
+            detailRow("電力來源", upsPowerSourceText(battery))
+            if let minutes = upsRemainingMinutes(battery) {
+                detailRow("剩餘時間", Self.batteryTimeText(minutes: minutes))
+            }
+        } else if let power = snapshot?.power, !power.hasInternalBattery {
+            EmptyView()
         } else if let battery = snapshot?.power?.battery {
             if let percent = battery.percent {
                 usageBar(fraction: Double(percent) / 100)
@@ -943,6 +966,27 @@ extension SystemMonitorDetailView {
         } else {
             detailRow("電池", SystemMonitorPlainText.text(for: .warmingUp, metric: .battery))
         }
+    }
+
+    private func upsPowerSourceText(_ battery: BatteryDetail) -> String {
+        if battery.onAC == true {
+            return "電源轉接器"
+        }
+        if battery.onAC == false {
+            return "UPS 電池"
+        }
+        return "—"
+    }
+
+    /// Only surface remaining time when IOPowerSources provided a positive estimate.
+    private func upsRemainingMinutes(_ battery: BatteryDetail) -> Int? {
+        if battery.isCharging == true, let minutes = battery.minutesToFull, minutes > 0 {
+            return minutes
+        }
+        if battery.onAC != true, let minutes = battery.minutesToEmpty, minutes > 0 {
+            return minutes
+        }
+        return nil
     }
 
     private func usageBar(fraction: Double) -> some View {

@@ -19,51 +19,59 @@ struct BatteryDetailReader: Sendable {
         return Self.parse(descriptions: descriptions)
     }
 
+    /// Prefer internal battery when present; otherwise surface UPS detail via public IOPowerSources.
     static func parse(descriptions: [[String: Any]]) -> (hasInternalBattery: Bool, detail: BatteryDetail?) {
         var hasInternalBattery = false
-        var detail: BatteryDetail?
+        var internalDetail: BatteryDetail?
+        var upsDetail: BatteryDetail?
 
         for description in descriptions {
             let type = description[kIOPSTypeKey as String] as? String
-            guard type == (kIOPSInternalBatteryType as String) else { continue }
-            hasInternalBattery = true
-
-            var percent: Int?
-            if let current = intValue(description[kIOPSCurrentCapacityKey as String]) {
-                if let maxCapacity = intValue(description[kIOPSMaxCapacityKey as String]),
-                   maxCapacity > 0, maxCapacity != 100 {
-                    percent = min(
-                        100,
-                        Swift.max(0, Int((Double(current) / Double(maxCapacity) * 100).rounded()))
-                    )
-                } else {
-                    percent = min(100, Swift.max(0, current))
-                }
+            if type == (kIOPSInternalBatteryType as String) {
+                hasInternalBattery = true
+                internalDetail = detail(from: description)
+            } else if type == (kIOPSUPSType as String) {
+                upsDetail = detail(from: description)
             }
-
-            let isCharging = description[kIOPSIsChargingKey as String] as? Bool
-            var onAC: Bool?
-            if let state = description[kIOPSPowerSourceStateKey as String] as? String {
-                if state == (kIOPSACPowerValue as String) {
-                    onAC = true
-                } else if state == (kIOPSBatteryPowerValue as String) {
-                    onAC = false
-                }
-            }
-
-            let minutesToEmpty = positiveMinutes(description[kIOPSTimeToEmptyKey as String])
-            let minutesToFull = positiveMinutes(description[kIOPSTimeToFullChargeKey as String])
-
-            detail = BatteryDetail(
-                percent: percent,
-                isCharging: isCharging,
-                onAC: onAC,
-                minutesToEmpty: minutesToEmpty,
-                minutesToFull: minutesToFull
-            )
         }
 
-        return (hasInternalBattery, detail)
+        return (hasInternalBattery, hasInternalBattery ? internalDetail : upsDetail)
+    }
+
+    private static func detail(from description: [String: Any]) -> BatteryDetail {
+        var percent: Int?
+        if let current = intValue(description[kIOPSCurrentCapacityKey as String]) {
+            if let maxCapacity = intValue(description[kIOPSMaxCapacityKey as String]),
+               maxCapacity > 0, maxCapacity != 100 {
+                percent = min(
+                    100,
+                    Swift.max(0, Int((Double(current) / Double(maxCapacity) * 100).rounded()))
+                )
+            } else {
+                percent = min(100, Swift.max(0, current))
+            }
+        }
+
+        let isCharging = description[kIOPSIsChargingKey as String] as? Bool
+        var onAC: Bool?
+        if let state = description[kIOPSPowerSourceStateKey as String] as? String {
+            if state == (kIOPSACPowerValue as String) {
+                onAC = true
+            } else if state == (kIOPSBatteryPowerValue as String) {
+                onAC = false
+            }
+        }
+
+        let minutesToEmpty = positiveMinutes(description[kIOPSTimeToEmptyKey as String])
+        let minutesToFull = positiveMinutes(description[kIOPSTimeToFullChargeKey as String])
+
+        return BatteryDetail(
+            percent: percent,
+            isCharging: isCharging,
+            onAC: onAC,
+            minutesToEmpty: minutesToEmpty,
+            minutesToFull: minutesToFull
+        )
     }
 
     private static func positiveMinutes(_ raw: Any?) -> Int? {

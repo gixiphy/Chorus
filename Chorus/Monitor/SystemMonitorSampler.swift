@@ -279,9 +279,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                         rawThermalState: ProcessInfo.processInfo.thermalState.rawValue
                     )
                 }
-            if !battery.hasInternalBattery, request.metrics.contains(.battery) {
-                partial.states[.battery] = .unavailable(.noInternalBattery)
-            }
+            // No internal and no UPS: leave battery state unset — panel hides the row.
+            // UPS-only fills `battery.detail` with hasInternalBattery == false.
             partial.power = .sampled(PowerReading(
                 hasInternalBattery: battery.hasInternalBattery,
                 battery: request.metrics.contains(.battery) ? battery.detail : nil,
