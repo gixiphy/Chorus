@@ -6,6 +6,7 @@ import SwiftUI
 
 struct MenuBarTidySettingsSection: View {
     @Environment(AppState.self) private var appState
+    @State private var helpersExpanded = false
 
     var body: some View {
         @Bindable var settings = appState.settings
@@ -75,22 +76,28 @@ struct MenuBarTidySettingsSection: View {
                 .foregroundStyle(.secondary)
 
             if settings.menuBarTidyEnabled {
-                let apps = hideableApps
-                if apps.isEmpty {
+                let entries = hideableEntries
+                let primary = entries.filter { !$0.isHelper }
+                let helpers = entries.filter(\.isHelper)
+                if entries.isEmpty {
                     Text("目前沒有可整理的選單列 App")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(apps, id: \.self) { bundleID in
-                        Toggle(
-                            bundleID,
-                            isOn: Binding(
-                                get: { settings.menuBarTidyHiddenBundleIDs.contains(bundleID) },
-                                set: { hidden in
-                                    controller.setHidden(bundleID, hidden: hidden)
-                                }
-                            )
-                        )
+                    ForEach(primary) { entry in
+                        hideToggle(for: entry, controller: controller, settings: settings)
+                    }
+                    if !helpers.isEmpty {
+                        DisclosureGroup(isExpanded: $helpersExpanded) {
+                            ForEach(helpers) { entry in
+                                hideToggle(for: entry, controller: controller, settings: settings)
+                            }
+                        } label: {
+                            Text("輔助程式與背景項目（\(helpers.count)）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("menubar-tidy-helpers-group")
                     }
                 }
             }
@@ -103,6 +110,30 @@ struct MenuBarTidySettingsSection: View {
         }
     }
 
+    @ViewBuilder
+    private func hideToggle(
+        for entry: MenuBarTidyAppEntry,
+        controller: MenuBarTidyController,
+        settings: SettingsStore
+    ) -> some View {
+        Toggle(isOn: Binding(
+            get: { settings.menuBarTidyHiddenBundleIDs.contains(entry.bundleID) },
+            set: { hidden in
+                controller.setHidden(entry.bundleID, hidden: hidden)
+            }
+        )) {
+            HStack(spacing: 8) {
+                Image(nsImage: entry.icon)
+                    .resizable()
+                    .frame(width: 18, height: 18)
+                Text(entry.name)
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityIdentifier("menubar-tidy-app-\(entry.bundleID)")
+        .help(entry.bundleID)
+    }
+
     private var osSupports: Bool {
         if #available(macOS 27, *) { return true }
         return false
@@ -112,14 +143,67 @@ struct MenuBarTidySettingsSection: View {
         AXIsProcessTrusted()
     }
 
-    private var hideableApps: [String] {
+    private var hideableEntries: [MenuBarTidyAppEntry] {
         let own = Bundle.main.bundleIdentifier ?? "com.hermes.Chorus"
         let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
         let known = Set(appState.settings.menuBarTidyKnownBundleIDs)
         let scanned = Set(appState.menuBarTidy.scannedBundleIDs)
         return Array(hidden.union(known).union(scanned))
             .filter { $0 != own && !Allowlist.isAppleProcess($0) }
-            .sorted()
+            .map(MenuBarTidyAppEntry.init(bundleID:))
+            .sorted { lhs, rhs in
+                if lhs.isHelper != rhs.isHelper { return !lhs.isHelper && rhs.isHelper }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+    }
+}
+
+/// One hideable menu-bar app row: prefer localized name + icon over raw bundle id.
+struct MenuBarTidyAppEntry: Identifiable {
+    var bundleID: String
+    var name: String
+    var icon: NSImage
+    var isHelper: Bool
+
+    var id: String { bundleID }
+
+    init(bundleID: String) {
+        self.bundleID = bundleID
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        if let running, let localized = running.localizedName, !localized.isEmpty {
+            self.name = localized
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            self.name = FileManager.default.displayName(atPath: url.path)
+        } else if let tail = bundleID.split(separator: ".").last {
+            self.name = String(tail)
+        } else {
+            self.name = bundleID
+        }
+
+        if let running, let icon = running.icon {
+            self.icon = icon
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            self.icon = NSWorkspace.shared.icon(forFile: url.path)
+        } else {
+            self.icon = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
+                ?? NSImage(size: NSSize(width: 18, height: 18))
+        }
+
+        if let running {
+            self.isHelper = running.activationPolicy != .regular
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+                  let bundle = Bundle(url: url) {
+            if let flag = bundle.object(forInfoDictionaryKey: "LSUIElement") as? Bool {
+                self.isHelper = flag
+            } else if let number = bundle.object(forInfoDictionaryKey: "LSUIElement") as? NSNumber {
+                self.isHelper = number.boolValue
+            } else {
+                self.isHelper = false
+            }
+        } else {
+            // Unknown install location: keep in the primary list so the user can still find it.
+            self.isHelper = false
+        }
     }
 }
 

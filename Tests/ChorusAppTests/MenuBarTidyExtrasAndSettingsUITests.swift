@@ -96,4 +96,15 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         #expect(active.contains("menubar-tidy-status-item-toggle"))
         #expect(active.contains("在選單列顯示『選單列整理』圖示"))
     }
+
+    @Test func settingsListShowsAppNameNotBundleIDAsTitle() throws {
+        let source = try SourceText.load(repoRelative: "Chorus/MenuBarTidy/MenuBarTidySettingsSection.swift")
+        let active = SourceText.withoutComments(source)
+        #expect(active.contains("Text(entry.name)"))
+        #expect(active.contains("Image(nsImage: entry.icon)"))
+        #expect(active.contains("輔助程式與背景項目"))
+        #expect(active.contains("menubar-tidy-helpers-group"))
+        #expect(!active.contains("Toggle(\n                            bundleID"))
+        #expect(active.contains("activationPolicy != .regular") || active.contains("LSUIElement"))
+    }
 }
