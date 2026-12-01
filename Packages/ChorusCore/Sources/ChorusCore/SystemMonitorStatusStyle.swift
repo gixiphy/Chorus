@@ -91,7 +91,7 @@ public enum SystemMonitorRingColorMode: String, Sendable, Equatable, Codable, Ca
     case status
 }
 
-public struct SystemMonitorRingStyle: Sendable, Equatable, Codable {
+public struct SystemMonitorRingStyle: Sendable, Equatable, Hashable, Codable {
     public var thickness: SystemMonitorRingThickness
     public var size: SystemMonitorRingSize
     public var colorMode: SystemMonitorRingColorMode
@@ -152,7 +152,7 @@ public struct SystemMonitorStatusGauge: Sendable, Equatable {
     }
 }
 
-public enum SystemMonitorStatusRingShape: String, Sendable, Equatable {
+public enum SystemMonitorStatusRingShape: String, Sendable, Equatable, Hashable {
     case continuous
     case segmented
     case networkHalves

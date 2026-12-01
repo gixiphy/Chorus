@@ -448,7 +448,7 @@ extension SystemMonitorStatusItemConfiguration: Codable {
     }
 }
 
-public enum SystemMonitorStatusItemTint: String, Sendable, Equatable {
+public enum SystemMonitorStatusItemTint: String, Sendable, Equatable, Hashable {
     case primary
     case secondary
     case warning
