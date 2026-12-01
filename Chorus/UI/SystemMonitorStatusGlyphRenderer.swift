@@ -21,6 +21,7 @@ enum SystemMonitorStatusGlyphRenderer {
         var outerSecondaryTint: SystemMonitorStatusItemTint?
         var outerShape: SystemMonitorStatusRingShape?
         var outerCharging: Bool
+        var outerOnAC: Bool
         var innerLevel: Int?
         var innerTint: SystemMonitorStatusItemTint
         var innerShape: SystemMonitorStatusRingShape?
@@ -43,6 +44,7 @@ enum SystemMonitorStatusGlyphRenderer {
             self.outerSecondaryTint = rings.outer.secondaryTint
             self.outerShape = rings.outer.shape
             self.outerCharging = rings.outer.isCharging
+            self.outerOnAC = rings.outer.isOnAC
             self.innerLevel = rings.inner.level
             self.innerTint = rings.inner.tint
             self.innerShape = rings.inner.shape
@@ -74,6 +76,7 @@ enum SystemMonitorStatusGlyphRenderer {
             self.outerSecondaryTint = gauge.secondaryTint
             self.outerShape = nil
             self.outerCharging = gauge.isCharging
+            self.outerOnAC = gauge.isOnAC
             self.innerLevel = nil
             self.innerTint = .primary
             self.innerShape = nil
@@ -259,18 +262,31 @@ enum SystemMonitorStatusGlyphRenderer {
             let variable = wifi.map { Double($0) / 4.0 }
             return ("wifi", variable)
         case .batteryThermal:
-            return (batterySymbolName(level: key.outerLevel), nil)
+            return (
+                batterySymbolName(
+                    level: key.outerLevel,
+                    isCharging: key.outerCharging,
+                    isOnAC: key.outerOnAC
+                ),
+                nil
+            )
         }
     }
 
-    private static func batterySymbolName(level: Int?) -> String {
-        guard let level else { return "battery.0" }
+    private static func batterySymbolName(
+        level: Int?,
+        isCharging: Bool,
+        isOnAC: Bool
+    ) -> String {
+        if isCharging { return "bolt.fill" }
+        if isOnAC { return "powerplug.fill" }
+        guard let level else { return "battery.0percent" }
         switch level {
-        case ...2: return "battery.0"
-        case 3...7: return "battery.25"
-        case 8...12: return "battery.50"
-        case 13...17: return "battery.75"
-        default: return "battery.100"
+        case ...2: return "battery.0percent"
+        case 3...7: return "battery.25percent"
+        case 8...12: return "battery.50percent"
+        case 13...17: return "battery.75percent"
+        default: return "battery.100percent"
         }
     }
 

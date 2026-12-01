@@ -79,7 +79,7 @@ enum StatusValueMetrics {
     static let diskSamples = [
         "999.9 TB", "999 GB", "99.9 GB", "9.9 GB", "1000 KB", "999 B", "—",
     ]
-    static let batterySamples = ["100", "—"]
+    static let batterySamples = ["100%", "—"]
     static let thermalSamples = ["正常", "偏高", "過熱", "999°C", "—"]
 
     static let percentWidth = width(samples: percentSamples, fontSize: twoLineFontSize)

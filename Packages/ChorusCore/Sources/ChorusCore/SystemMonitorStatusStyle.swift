@@ -131,6 +131,7 @@ public struct SystemMonitorStatusGauge: Sendable, Equatable {
     public var tint: SystemMonitorStatusItemTint
     public var secondaryTint: SystemMonitorStatusItemTint?
     public var isCharging: Bool
+    public var isOnAC: Bool
     public var isUnavailable: Bool
 
     public init(
@@ -140,6 +141,7 @@ public struct SystemMonitorStatusGauge: Sendable, Equatable {
         tint: SystemMonitorStatusItemTint = .primary,
         secondaryTint: SystemMonitorStatusItemTint? = nil,
         isCharging: Bool = false,
+        isOnAC: Bool = false,
         isUnavailable: Bool = false
     ) {
         self.kind = kind
@@ -148,6 +150,7 @@ public struct SystemMonitorStatusGauge: Sendable, Equatable {
         self.tint = tint
         self.secondaryTint = secondaryTint
         self.isCharging = isCharging
+        self.isOnAC = isOnAC
         self.isUnavailable = isUnavailable
     }
 }
@@ -167,6 +170,7 @@ public struct SystemMonitorStatusRingValue: Sendable, Equatable {
     public var tint: SystemMonitorStatusItemTint
     public var secondaryTint: SystemMonitorStatusItemTint?
     public var isCharging: Bool
+    public var isOnAC: Bool
     public var centerFilled: Bool?
 
     public init(
@@ -176,6 +180,7 @@ public struct SystemMonitorStatusRingValue: Sendable, Equatable {
         tint: SystemMonitorStatusItemTint = .primary,
         secondaryTint: SystemMonitorStatusItemTint? = nil,
         isCharging: Bool = false,
+        isOnAC: Bool = false,
         centerFilled: Bool? = nil
     ) {
         self.shape = shape
@@ -184,6 +189,7 @@ public struct SystemMonitorStatusRingValue: Sendable, Equatable {
         self.tint = tint
         self.secondaryTint = secondaryTint
         self.isCharging = isCharging
+        self.isOnAC = isOnAC
         self.centerFilled = centerFilled
     }
 }

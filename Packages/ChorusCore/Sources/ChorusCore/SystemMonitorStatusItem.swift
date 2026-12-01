@@ -707,17 +707,19 @@ public enum SystemMonitorStatusItemFormatting {
                 else { return nil }
                 let tint = SystemMonitorStatusThresholds.batteryModules(percent: percent)
                 let isCharging = snapshot?.power?.battery?.isCharging == true
+                let isOnAC = snapshot?.power?.battery?.onAC == true
                 let gauge = mode == .valueOnly
                     ? nil
                     : SystemMonitorStatusGauge(
                         kind: .battery,
                         level: SystemMonitorStatusQuantization.percentBucket(Double(percent)),
                         tint: tint,
-                        isCharging: isCharging
+                        isCharging: isCharging,
+                        isOnAC: isOnAC
                     )
                 return SystemMonitorStatusColumn(
                     header: "BAT",
-                    value: mode == .iconOnly ? "" : "\(percent)",
+                    value: mode == .iconOnly ? "" : "\(percent)%",
                     tint: tint,
                     isBatteryCapsule: mode != .valueOnly,
                     metric: .battery,
@@ -1030,11 +1032,12 @@ public enum SystemMonitorStatusItemFormatting {
         let hasBattery = snapshot?.power?.hasInternalBattery == true
         let percent = snapshot?.power?.battery?.percent
         let isCharging = snapshot?.power?.battery?.isCharging == true
+        let isOnAC = snapshot?.power?.battery?.onAC == true
         let batText: String
         let batTint: SystemMonitorStatusItemTint
         let batLevel: Int?
         if hasBattery, let percent {
-            batText = "\(percent)"
+            batText = "\(percent)%"
             batTint = SystemMonitorStatusThresholds.batteryCombined(
                 percent: percent,
                 isCharging: isCharging
@@ -1081,7 +1084,8 @@ public enum SystemMonitorStatusItemFormatting {
                     shape: hasBattery ? .continuous : .dashedTrack,
                     level: batLevel,
                     tint: batTint,
-                    isCharging: isCharging && hasBattery
+                    isCharging: isCharging && hasBattery,
+                    isOnAC: isOnAC && hasBattery
                 ),
                 inner: inner
             )
