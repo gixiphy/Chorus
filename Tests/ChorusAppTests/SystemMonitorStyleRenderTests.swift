@@ -364,14 +364,15 @@ struct SystemMonitorStyleRenderTests {
                         forIdentifier: "monitor-headline-\(metric.rawValue)",
                         in: hosting
                     )
-                    // Battery headline uses short title「無電池」when no internal battery.
+                    // No internal battery and no UPS: battery row is hidden (nil headline; no empty-battery copy).
                     if metric == .battery, case .unavailable(.noInternalBattery) = state {
                         let short = SystemMonitorPlainText.noInternalBatteryTitle()
                         #expect(
-                            headline == short || headline == expected,
-                            "headline battery want \(short)/\(expected) got \(String(describing: headline))"
+                            headline == nil,
+                            "headline battery want nil got \(String(describing: headline))"
                         )
-                        #expect(drawn.contains(short) || drawn.contains(expected))
+                        #expect(!drawn.contains(short), "unexpected short battery copy in \(drawn)")
+                        #expect(!drawn.contains(expected), "unexpected battery copy in \(drawn)")
                     } else if metric == .gpu, case .unavailable = state {
                         // P: GPU unavailable uses short headline; long copy is the detail note.
                         #expect(

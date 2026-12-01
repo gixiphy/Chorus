@@ -137,12 +137,20 @@ struct SystemMonitorSettingsEffectTests {
             sampler: FakeSystemMonitorSampler()
         )
         preferences.panelExpanded = [.cpu, .memory, .disk, .network, .battery, .processes]
+        // Product only emits monitor-nested-batteryHealth after power confirms an internal battery.
+        store.statusItemDetailChanged(open: true)
 
         let nestedID = "monitor-nested-\(advanced.rawValue)"
         let before = await collectPopoverTokens(store: store, preferences: preferences)
         #expect(!before.contains(nestedID))
 
         setPanelMetric(advanced, enabled: true, preferences: preferences, store: store)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while store.snapshot?.power?.hasInternalBattery != true, ContinuousClock.now < deadline {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(store.snapshot?.power?.hasInternalBattery == true)
         let after = await collectPopoverTokens(store: store, preferences: preferences)
         // Nested token is emitted from detail(for:) — removing that call drops it.
         #expect(after.contains(nestedID))
