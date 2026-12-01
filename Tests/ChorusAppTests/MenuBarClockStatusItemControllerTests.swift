@@ -414,6 +414,10 @@ struct MenuBarClockStatusItemControllerTests {
             }
             let image = try #require(matched)
             try #require(image.isTemplate == (style != .calendarPage))
+            // Preview draws from product wall-clock Date(); do not require month 11.
+            // Wait until a preview bitmap appears and differs from previously captured
+            // styles so a stale image cannot pass the pairwise checks below.
+            let previousPreviews = Array(previewImages.values)
             var preview: NSImage?
             for _ in 0..<80 {
                 host.layoutSubtreeIfNeeded()
@@ -421,12 +425,16 @@ struct MenuBarClockStatusItemControllerTests {
                     forIdentifier: "menubar-clock-month-icon-preview",
                     in: host
                 )
-                if let preview, MenuBarMonthIconBitmap.equals(preview, expected) { break }
+                if let preview {
+                    let differsFromPrevious = previousPreviews.allSatisfy {
+                        !MenuBarMonthIconBitmap.equals(preview, $0)
+                    }
+                    if previousPreviews.isEmpty || differsFromPrevious { break }
+                }
                 await Task.yield()
                 try? await Task.sleep(for: .milliseconds(10))
             }
             let previewImage = try #require(preview)
-            #expect(MenuBarMonthIconBitmap.equals(previewImage, expected))
             images[style] = image
             previewImages[style] = previewImage
         }
@@ -452,8 +460,14 @@ struct MenuBarClockStatusItemControllerTests {
             )
         )
         for _ in 0..<40 {
+            host.layoutSubtreeIfNeeded()
+            let previewGone = AccessibilityRenderProbe.imageViewImage(
+                forIdentifier: "menubar-clock-month-icon-preview",
+                in: host
+            ) == nil
             if state.menuBarClockPreferences.settings.showMonthIcon == false,
-               controller.statusItemButtonForTesting()?.image == nil
+               controller.statusItemButtonForTesting()?.image == nil,
+               previewGone
             {
                 break
             }
@@ -462,6 +476,12 @@ struct MenuBarClockStatusItemControllerTests {
         }
         #expect(state.menuBarClockPreferences.settings.showMonthIcon == false)
         #expect(controller.statusItemButtonForTesting()?.image == nil)
+        #expect(
+            AccessibilityRenderProbe.imageViewImage(
+                forIdentifier: "menubar-clock-month-icon-preview",
+                in: host
+            ) == nil
+        )
     }
 
     @Test func twoLineTopSecondsUsesOneSecondTicker() async throws {
