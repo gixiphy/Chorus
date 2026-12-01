@@ -123,6 +123,10 @@ public enum DockActionResult: String, Codable, Sendable, Equatable {
     case activated
     case unavailable
     case failed
+    case menuBarNotDrawn
+    case menuBarNoResponse
+    case menuBarNoRoom
+    case menuBarBusy
 }
 
 public enum DockPreferencesReadStatus: String, Codable, Sendable, Equatable {

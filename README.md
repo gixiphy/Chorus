@@ -366,3 +366,4 @@ python3 scripts/symbolicate-diagnostics.py <診斷包解開的 diagnostics/xxx-c
   [proxy-audio-device](https://github.com/briankendall/proxy-audio-device)（Unlicense）。
 - 系統狀態的收集策略參考 [exelban/stats](https://github.com/exelban/stats)（MIT）與
   [byrencheema/airstats](https://github.com/byrencheema/airstats)（MIT）的設計，程式為自行撰寫。
+- 選單列整理（MenuBarTidyKit）移植自 [stepn1k/CapyBar](https://github.com/stepn1k/CapyBar)（MIT）核心邏輯；完整聲明見 `ThirdPartyNotices.md`。

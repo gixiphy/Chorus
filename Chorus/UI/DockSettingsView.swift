@@ -28,6 +28,8 @@ struct DockSettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            MenuBarTidySettingsSection()
+
             Section("對應預覽") {
                 let layout = DockOverlayLayout(
                     entries: appState.dockCoordinator.overlayEntries,

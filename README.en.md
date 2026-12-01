@@ -455,3 +455,6 @@ python3 scripts/symbolicate-diagnostics.py <unzipped diagnostics/xxx-crash.json>
   [exelban/stats](https://github.com/exelban/stats) (MIT) and
   [byrencheema/airstats](https://github.com/byrencheema/airstats) (MIT);
   the code is original.
+- Menu Bar Tidy (MenuBarTidyKit) ports core logic from
+  [stepn1k/CapyBar](https://github.com/stepn1k/CapyBar) (MIT); see
+  `ThirdPartyNotices.md` for the full notice.

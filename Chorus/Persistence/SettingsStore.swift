@@ -91,6 +91,12 @@ final class SettingsStore {
         static let builtinLanguage = "chorus.ui.builtinLanguage"
         static let windowArrangementEnabled = "chorus.windowArrangement.enabled"
         static let windowArrangementStatusItemVisible = "chorus.windowArrangement.statusItemVisible"
+        static let menuBarTidyEnabled = "chorus.menuBarTidy.enabled"
+        static let menuBarTidyStatusItemVisible = "chorus.menuBarTidy.statusItemVisible"
+        static let menuBarTidyHiddenBundleIDs = "chorus.menuBarTidy.hiddenBundleIDs"
+        static let menuBarTidyKnownBundleIDs = "chorus.menuBarTidy.knownBundleIDs"
+        static let menuBarTidyIconlessBundleIDs = "chorus.menuBarTidy.iconlessBundleIDs"
+        static let menuBarTidyPressMethods = "chorus.menuBarTidy.pressMethods"
         static let windowArrangementGap = "chorus.windowArrangement.gap"
         static let windowArrangementDragEnabled = "chorus.windowArrangement.dragEnabled"
         static let windowArrangementExcludedBundleIDs = "chorus.windowArrangement.excludedBundleIDs"
@@ -255,6 +261,49 @@ final class SettingsStore {
                 windowArrangementStatusItemVisible,
                 forKey: Key.windowArrangementStatusItemVisible
             )
+        }
+    }
+
+    /// 選單列整理總開關（預設關）。
+    var menuBarTidyEnabled: Bool {
+        didSet { defaults.set(menuBarTidyEnabled, forKey: Key.menuBarTidyEnabled) }
+    }
+
+    /// 是否在選單列顯示『選單列整理』圖示（預設顯示）。
+    var menuBarTidyStatusItemVisible: Bool {
+        didSet {
+            defaults.set(menuBarTidyStatusItemVisible, forKey: Key.menuBarTidyStatusItemVisible)
+        }
+    }
+
+    /// 使用者選擇隱藏的 App bundle ID（已過濾自己與 com.apple.*）。
+    var menuBarTidyHiddenBundleIDs: [String] {
+        didSet {
+            defaults.set(
+                Self.sanitizedMenuBarTidyBundleIDs(menuBarTidyHiddenBundleIDs),
+                forKey: Key.menuBarTidyHiddenBundleIDs
+            )
+        }
+    }
+
+    /// 曾見過的 App bundle ID（只增不減）。
+    var menuBarTidyKnownBundleIDs: [String] {
+        didSet {
+            defaults.set(menuBarTidyKnownBundleIDs, forKey: Key.menuBarTidyKnownBundleIDs)
+        }
+    }
+
+    /// 確認沒有選單列圖示的 App。
+    var menuBarTidyIconlessBundleIDs: [String] {
+        didSet {
+            defaults.set(menuBarTidyIconlessBundleIDs, forKey: Key.menuBarTidyIconlessBundleIDs)
+        }
+    }
+
+    /// 各 App 偏好的按下方式（accessibility / click）。
+    var menuBarTidyPressMethods: [String: String] {
+        didSet {
+            defaults.set(menuBarTidyPressMethods, forKey: Key.menuBarTidyPressMethods)
         }
     }
 
@@ -751,6 +800,17 @@ final class SettingsStore {
         windowArrangementEnabled = defaults.bool(forKey: Key.windowArrangementEnabled)
         windowArrangementStatusItemVisible =
             defaults.object(forKey: Key.windowArrangementStatusItemVisible) as? Bool ?? true
+        menuBarTidyEnabled = defaults.bool(forKey: Key.menuBarTidyEnabled)
+        menuBarTidyStatusItemVisible =
+            defaults.object(forKey: Key.menuBarTidyStatusItemVisible) as? Bool ?? true
+        menuBarTidyHiddenBundleIDs = Self.sanitizedMenuBarTidyBundleIDs(
+            defaults.stringArray(forKey: Key.menuBarTidyHiddenBundleIDs) ?? []
+        )
+        menuBarTidyKnownBundleIDs = defaults.stringArray(forKey: Key.menuBarTidyKnownBundleIDs) ?? []
+        menuBarTidyIconlessBundleIDs =
+            defaults.stringArray(forKey: Key.menuBarTidyIconlessBundleIDs) ?? []
+        menuBarTidyPressMethods =
+            (defaults.dictionary(forKey: Key.menuBarTidyPressMethods) as? [String: String]) ?? [:]
         if defaults.object(forKey: Key.windowArrangementGap) != nil {
             windowArrangementGap = min(24, max(0, defaults.double(forKey: Key.windowArrangementGap)))
         } else {
@@ -922,4 +982,25 @@ final class SettingsStore {
     }
 
     private static func digitalVolumeKey(_ uid: String) -> String { "digital:" + uid }
+
+    /// Drops Chorus itself, Apple agents, empties and duplicates; caps at 500.
+    static func sanitizedMenuBarTidyBundleIDs(
+        _ raw: [String],
+        ownBundleID: String = Bundle.main.bundleIdentifier ?? "com.hermes.Chorus"
+    ) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for id in raw {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  trimmed != ownBundleID,
+                  !trimmed.hasPrefix("com.apple."),
+                  !seen.contains(trimmed)
+            else { continue }
+            seen.insert(trimmed)
+            result.append(trimmed)
+            if result.count >= 500 { break }
+        }
+        return result
+    }
 }

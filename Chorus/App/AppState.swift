@@ -1,6 +1,7 @@
 import AppKit
 import ChorusCore
 import Foundation
+import MenuBarTidyKit
 import Observation
 
 /// App 的根狀態，只在 MainActor 上讀寫。
@@ -58,6 +59,8 @@ final class AppState {
     let menuBarClockStatusItem: MenuBarClockStatusItemController
     let windowArrangementStatusItem: WindowArrangementStatusItemController
     let dockStatusItem: DockStatusItemController
+    let menuBarTidy: MenuBarTidyController
+    let menuBarTidyStatusItem: MenuBarTidyStatusItemController
     let menuBarExtrasInstaller: MenuBarExtrasInstaller
     let systemSummaryResponder: SystemSummaryResponder
     let peerSystemSummaries: PeerSystemSummaryStore
@@ -278,7 +281,7 @@ final class AppState {
             },
             perform: { [weak dockCoordinator] entry in
                 guard let dockCoordinator else { return .failed }
-                return await dockCoordinator.actionExecutor.perform(entry)
+                return await dockCoordinator.perform(entry)
             },
             notice: { title in
                 sharedKeyOSD.show(icon: "exclamationmark.triangle", level: nil, title: title)
@@ -343,6 +346,45 @@ final class AppState {
         let underTestHost = false
         let tapBackend: any TapBackend = CoreAudioTapBackend()
         #endif
+
+        // Menu-bar tidy must be created after underTestHost is known (fake backend under tests).
+        let tidyBackend: (any AssertionBackend)?
+        #if DEBUG
+        if underTestHost {
+            tidyBackend = MenuBarTidyTestAssertionBackend()
+        } else {
+            tidyBackend = nil
+        }
+        #else
+        tidyBackend = nil
+        #endif
+        let menuBarTidyController = MenuBarTidyController(
+            settings: settings,
+            isPrimaryInstance: instance.name == nil,
+            ownBundleID: Bundle.main.bundleIdentifier ?? "com.hermes.Chorus",
+            backend: tidyBackend
+        )
+        #if DEBUG
+        if underTestHost {
+            menuBarTidyController.installLocationOKForTesting = true
+            menuBarTidyController.accessibilityTrustedForTesting = true
+            menuBarTidyController.privateAPIAvailableForTesting = true
+            menuBarTidyController.clockTapOKForTesting = true
+            menuBarTidyController.osSupportsForTesting = true
+        }
+        #endif
+        self.menuBarTidy = menuBarTidyController
+        AppStateRegistry.menuBarTidy = menuBarTidyController
+        let tidyRouter = MenuBarTidyOverlayRouter(controller: menuBarTidyController)
+        dockCoordinator.menuBarTidyRouter = tidyRouter
+        overlayPresenter.hiddenMenuBarBundleIDs = { [weak menuBarTidyController] in
+            guard let menuBarTidyController, menuBarTidyController.isHoldingAssertion else {
+                return []
+            }
+            return menuBarTidyController.hiddenBundleIDs
+        }
+        menuBarTidyController.start()
+
         tapEngine = TapEngine(backend: tapBackend, registry: tapRegistry, settings: settings)
         timeline.mark("tapEngine")
         autoEq = AutoEqCatalog(instance: instance)
@@ -398,6 +440,7 @@ final class AppState {
         menuBarClockStatusItem = extras.clockController
         windowArrangementStatusItem = extras.windowArrangementController
         dockStatusItem = extras.dockController
+        menuBarTidyStatusItem = extras.menuBarTidyController
         #if DEBUG
         if underTestHost {
             // Never present a real EventKit TCC sheet from the XCTest host.
@@ -618,6 +661,28 @@ final class AppState {
         case .activated: String(localized: "已啟用")
         case .unavailable: String(localized: "無法使用")
         case .failed: String(localized: "失敗")
+        case .menuBarNotDrawn: "選單列圖示沒有出現"
+        case .menuBarNoResponse: "某 App 沒有回應"
+        case .menuBarNoRoom: "選單列沒有空間"
+        case .menuBarBusy: "選單列整理忙碌中"
         }
     }
 }
+
+#if DEBUG
+/// Fake assertion backend for the XCTest host — never dlopens MenuBarClientCore.
+@MainActor
+final class MenuBarTidyTestAssertionBackend: AssertionBackend {
+    var isAvailable = true
+    private(set) var activations = 0
+
+    func activate(allowing bundleIDs: [String], reply: @escaping @Sendable (String?) -> Void) -> AnyObject? {
+        activations += 1
+        let token = NSObject()
+        reply(nil)
+        return token
+    }
+
+    func invalidate(_ assertion: AnyObject?) {}
+}
+#endif

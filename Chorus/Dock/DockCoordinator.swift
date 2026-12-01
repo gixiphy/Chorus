@@ -14,6 +14,7 @@ final class DockCoordinator {
 
     @ObservationIgnored private var overlayController: DockOverlayController?
     @ObservationIgnored var onSettingsChange: ((DockSettings) -> Void)?
+    @ObservationIgnored var menuBarTidyRouter: MenuBarTidyOverlayRouter?
 
     var overlayTriggerStatus: DockOverlayTriggerStatus? { overlayController?.triggerStatus }
     var overlayMissingPermissions: Set<DockOverlayPermission> {
@@ -62,6 +63,14 @@ final class DockCoordinator {
 
     func previewOverlay() {
         overlayController?.previewOverlay()
+    }
+
+    /// Overlay activation: hidden menu-bar-only apps go through menu-bar tidy when active.
+    func perform(_ entry: DockAppEntry) async -> DockActionResult {
+        if let router = menuBarTidyRouter, router.shouldHandle(entry) {
+            return await router.perform(entry)
+        }
+        return await actionExecutor.perform(entry)
     }
 
     func suspendOverlayTrigger() {

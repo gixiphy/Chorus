@@ -1,0 +1,99 @@
+import Foundation
+import SwiftUI
+import Testing
+@testable import Chorus
+
+@Suite("MenuBarTidyExtrasAndSettingsUI", .serialized)
+@MainActor
+struct MenuBarTidyExtrasAndSettingsUITests {
+    @Test func installerOrderDefaultAndWhenEnabled() {
+        let monitorHost = RecordingStatusHosting(label: "monitor") { _ in }
+        let clockHost = RecordingStatusHosting(label: "clock") { _ in }
+        let windowHost = RecordingStatusHosting(label: "windowArrangement") { _ in }
+        let dockHost = RecordingStatusHosting(label: "dock") { _ in }
+        let tidyHost = RecordingStatusHosting(label: "menuBarTidy") { _ in }
+        let installer = MenuBarExtrasInstaller(
+            monitorHosting: monitorHost,
+            clockHosting: clockHost,
+            windowArrangementHosting: windowHost,
+            dockHosting: dockHost,
+            menuBarTidyHosting: tidyHost
+        )
+        let suite = "test-mbt-extras-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        let clockPreferences = MenuBarClockPreferences(defaults: defaults)
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: FakeSystemMonitorSampler()
+        )
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", "extras-mbt-\(UUID().uuidString)", "--fake-taps"])
+        )
+        installer.install(
+            store: store,
+            preferences: preferences,
+            peerProvider: nil,
+            clockPreferences: clockPreferences,
+            appState: state,
+            settings: state.settings
+        )
+        #expect(installer.makeOrder == ["monitor", "clock"])
+
+        state.settings.menuBarTidyEnabled = true
+        state.settings.menuBarTidyStatusItemVisible = true
+        installer.menuBarTidyController.attach(
+            appState: state,
+            settings: state.settings,
+            controller: state.menuBarTidy,
+            isPrimaryInstance: true
+        )
+        #expect(installer.makeOrder.last == "menuBarTidy")
+    }
+
+    @Test func temporaryLiftDoesNotRecreateOtherStatusItems() {
+        let monitorHost = RecordingStatusHosting(label: "monitor") { _ in }
+        let clockHost = RecordingStatusHosting(label: "clock") { _ in }
+        let windowHost = RecordingStatusHosting(label: "windowArrangement") { _ in }
+        let dockHost = RecordingStatusHosting(label: "dock") { _ in }
+        let tidyHost = RecordingStatusHosting(label: "menuBarTidy") { _ in }
+        let installer = MenuBarExtrasInstaller(
+            monitorHosting: monitorHost,
+            clockHosting: clockHost,
+            windowArrangementHosting: windowHost,
+            dockHosting: dockHost,
+            menuBarTidyHosting: tidyHost
+        )
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", "lift-\(UUID().uuidString)", "--fake-taps"])
+        )
+        let suite = "test-mbt-lift-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        let clockPreferences = MenuBarClockPreferences(defaults: defaults)
+        let store = SystemMonitorStore(preferences: preferences, sampler: FakeSystemMonitorSampler())
+        installer.install(
+            store: store,
+            preferences: preferences,
+            peerProvider: nil,
+            clockPreferences: clockPreferences,
+            appState: state,
+            settings: state.settings
+        )
+        let createdBefore = monitorHost.created + clockHost.created + windowHost.created + dockHost.created
+        state.menuBarTidy.setTemporarilyRevealed(true)
+        let createdAfter = monitorHost.created + clockHost.created + windowHost.created + dockHost.created
+        #expect(createdAfter == createdBefore)
+    }
+
+    @Test func statusItemToggleDisabledWhenFeatureOff() throws {
+        let source = try SourceText.load(repoRelative: "Chorus/MenuBarTidy/MenuBarTidySettingsSection.swift")
+        let active = SourceText.withoutComments(source)
+        #expect(active.contains(".disabled(!settings.menuBarTidyEnabled)"))
+        #expect(active.contains("preferencesChanged()"))
+        #expect(active.contains("menubar-tidy-status-item-toggle"))
+        #expect(active.contains("在選單列顯示『選單列整理』圖示"))
+    }
+}

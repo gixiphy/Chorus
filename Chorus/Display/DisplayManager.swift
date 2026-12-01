@@ -935,4 +935,6 @@ enum AppStateRegistry {
     static var cloudBackup: CloudBackup?
     /// Dock overlay coordinator — dismissed on terminate.
     static var dockCoordinator: DockCoordinator?
+    /// 選單列整理 — clear assertion on terminate.
+    static var menuBarTidy: MenuBarTidyController?
 }

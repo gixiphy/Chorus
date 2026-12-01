@@ -10,6 +10,8 @@ options:
 packages:
   ChorusCore:
     path: Packages/ChorusCore
+  MenuBarTidyKit:
+    path: Packages/MenuBarTidyKit
 
 settings:
   base:
@@ -107,6 +109,7 @@ targets:
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     dependencies:
       - package: ChorusCore
+      - package: MenuBarTidyKit
       - sdk: CoreDisplay.framework
       - sdk: MetricKit.framework
       - target: ChorusAudioDevice
@@ -181,6 +184,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: Chorus
+      - package: MenuBarTidyKit
 
   # Helper 單元測試：注入 fake pmset／store／clock，不跑 root、不碰真實 pmset。
   # tool target 無法被 @testable link，因此直接編進同一份 helper 源碼（排除 main）。

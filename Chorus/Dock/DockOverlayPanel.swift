@@ -48,6 +48,8 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
     /// Formal panel used by show/hide — tests must inspect this, not a stand-in NSPanel.
     var panelForTesting: NSPanel? { panel }
     var onSelect: ((DockAppEntry) -> Void)?
+    /// Bundle IDs currently hidden by menu-bar tidy (for overlay badge).
+    var hiddenMenuBarBundleIDs: () -> Set<String> = { [] }
 
     func show(_ layout: DockOverlayLayout) {
         let screen = Self.screenUnderCursor()
@@ -61,8 +63,13 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
             scale = 1
         }
         let contentSize = CGSize(width: base.width * scale, height: base.height * scale)
+        let hiddenIDs = hiddenMenuBarBundleIDs()
 
-        let view = DockOverlayView(layout: layout, scale: scale) { [weak self] entry in
+        let view = DockOverlayView(
+            layout: layout,
+            scale: scale,
+            hiddenMenuBarBundleIDs: hiddenIDs
+        ) { [weak self] entry in
             self?.onSelect?(entry)
         }
         let hosting: NSHostingView<AnyView>
@@ -118,6 +125,7 @@ final class DockOverlayPanelPresenter: DockOverlayPresenting {
 struct DockOverlayView: View {
     let layout: DockOverlayLayout
     var scale: CGFloat = 1
+    var hiddenMenuBarBundleIDs: Set<String> = []
     var onSelect: (DockAppEntry) -> Void
 
     private let iconSize: CGFloat = 64
@@ -236,6 +244,15 @@ struct DockOverlayView: View {
                             .chorusRenderProbe("dock-overlay-badge-\(badge)")
                             .accessibilityIdentifier("dock-overlay-badge-\(badge)")
                     }
+                    if hiddenMenuBarBundleIDs.contains(tile.entry.identity.bundleIdentifier) {
+                        Image(systemName: "menubar.rectangle")
+                            .font(.system(size: 9, weight: .semibold))
+                            .padding(3)
+                            .background(.thinMaterial, in: Circle())
+                            .offset(x: badge == nil ? 6 : -10, y: badge == nil ? -6 : 10)
+                            .accessibilityLabel("選單列整理：顯示並按下")
+                            .accessibilityIdentifier("dock-overlay-menubar-tidy-badge")
+                    }
                 }
                 Text(tile.entry.displayName)
                     .font(.caption2)
@@ -252,6 +269,11 @@ struct DockOverlayView: View {
         }
         .buttonStyle(.plain)
         .modifier(DockOverlayOverflowBadgeProbe(index: overflowIndex, badge: badge))
+        .accessibilityLabel(
+            hiddenMenuBarBundleIDs.contains(tile.entry.identity.bundleIdentifier)
+                ? "選單列整理：顯示並按下"
+                : tile.entry.displayName
+        )
     }
 }
 
