@@ -595,13 +595,23 @@ enum MonitorColumnTextSizing {
     }
 }
 
+/// Headline label whose VoiceOver value can differ from the drawn text
+/// (stacked network rate reads as one phrase).
+final class MonitorHeadlineNSTextField: NSTextField {
+    var spokenValue: String?
+
+    override func accessibilityValue() -> String? {
+        spokenValue ?? super.accessibilityValue()
+    }
+}
+
 /// Module headline as `NSTextField` so formal AX / stringValue reads lock plain text.
 private struct MonitorHeadlineTextField: NSViewRepresentable {
     var value: String
     var identifier: String
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(labelWithString: value)
+    func makeNSView(context: Context) -> MonitorHeadlineNSTextField {
+        let field = MonitorHeadlineNSTextField(labelWithString: value)
         field.isEditable = false
         field.isSelectable = false
         field.isBordered = false
@@ -610,26 +620,45 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
         field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         field.textColor = .labelColor
         field.lineBreakMode = .byTruncatingTail
-        field.maximumNumberOfLines = 1
+        field.maximumNumberOfLines = Self.lineCount(value)
         field.cell?.truncatesLastVisibleLine = true
         field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
+        field.spokenValue = Self.spokenValue(value)
         field.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         field.setContentCompressionResistancePriority(.required, for: .horizontal)
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) {
+    func updateNSView(_ field: MonitorHeadlineNSTextField, context: Context) {
         if field.stringValue != value {
             field.stringValue = value
+            field.maximumNumberOfLines = Self.lineCount(value)
             field.invalidateIntrinsicContentSize()
         }
         field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
+        field.spokenValue = Self.spokenValue(value)
+    }
+
+    /// One line per `\n`-separated part (the network row stacks ↓ above ↑).
+    static func lineCount(_ value: String) -> Int {
+        max(1, value.split(separator: "\n", omittingEmptySubsequences: false).count)
+    }
+
+    /// VoiceOver reads the stacked network rate as one phrase, not two arrow glyphs.
+    /// nil keeps AppKit's default (the drawn text) for single-line values.
+    static func spokenValue(_ value: String) -> String? {
+        let lines = value.split(separator: "\n").map(String.init)
+        guard lines.count == 2, lines[0].hasPrefix("↓"), lines[1].hasPrefix("↑") else {
+            return nil
+        }
+        return "下行 \(lines[0].dropFirst())，上行 \(lines[1].dropFirst())"
     }
 
     /// Stays inside the value column; long values truncate (full text in the tooltip).
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
+    /// Multi-line values (network ↓/↑) get one line of height per part.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: MonitorHeadlineNSTextField, context: Context) -> CGSize? {
         MonitorColumnTextSizing.size(for: field, proposal: proposal)
     }
 }
@@ -703,15 +732,21 @@ extension SystemMonitorDetailView {
         )
     }
 
+    /// Network headline on two lines (↓ above ↑) so the longest rates
+    /// (「↓1000 MB/s」) show in full inside the value column instead of truncating.
+    static func networkHeadline(_ network: NetworkRate) -> String {
+        let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
+        let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
+        return "↓\(down)\n↑\(up)"
+    }
+
     private func headline(for module: SystemMonitorMetric) -> String {
         if let state = snapshot?.states[module] {
             switch module {
             case .network:
                 // Retained rate wins over warmingUp; only never-sampled shows「取樣中…」.
                 if case .warmingUp = state, let network = snapshot?.network {
-                    let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
-                    let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
-                    return "↓\(down) ↑\(up)"
+                    return Self.networkHeadline(network)
                 }
                 return SystemMonitorPlainText.text(for: state, metric: module)
             case .gpu:
@@ -757,9 +792,7 @@ extension SystemMonitorDetailView {
             guard let network = snapshot?.network else {
                 return SystemMonitorPlainText.text(for: .warmingUp, metric: .network)
             }
-            let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
-            let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
-            return "↓\(down) ↑\(up)"
+            return Self.networkHeadline(network)
         case .battery:
             if let percent = snapshot?.power?.battery?.percent {
                 return "\(percent)%"

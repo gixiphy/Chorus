@@ -288,7 +288,7 @@ struct SystemMonitorStoreTests {
         guard let network = store.snapshot?.network else { return }
         let expectedHeadline =
             "↓\(SystemMonitorFormatting.rate(network.downBytesPerSecond))"
-            + " ↑\(SystemMonitorFormatting.rate(network.upBytesPerSecond))"
+            + "\n↑\(SystemMonitorFormatting.rate(network.upBytesPerSecond))"
 
         let view = SystemMonitorDetailView(
             enabled: true,
