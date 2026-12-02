@@ -583,6 +583,52 @@ final class LidSleepGuardController {
         helper.openApprovalSettings()
     }
 
+    /// b158: register() 被 BTM 擋下（SMAppServiceErrorDomain Code=1）後等使用者在
+    /// 「登入項目與延伸功能」允許。只活在記憶體；App 重開後由使用者再按一次開關。
+    private(set) var awaitingHelperApproval = false
+
+    func beginAwaitingHelperApproval() {
+        guard !e2eNamedInstance, !shutDown else { return }
+        awaitingHelperApproval = true
+    }
+
+    func endAwaitingHelperApproval() {
+        awaitingHelperApproval = false
+    }
+
+    /// 等待允許時由設定頁輪詢呼叫：允許前 register 會再被擋（維持等待）；
+    /// 允許後 register 成功、SM 變 enabled 就自動打開功能。
+    /// - Returns: 這次是否打開了功能。
+    @discardableResult
+    func resumeAwaitingHelperApproval() async throws -> Bool {
+        guard awaitingHelperApproval, !isConfirmedNoLid, !e2eNamedInstance, !shutDown else { return false }
+        _ = await refreshHelper(reason: .settingsOpened)
+        var step = LidSleepSettingsPresentation.approvalWaitStep(availability: helperAvailability)
+        if step == .retryRegister {
+            do {
+                try await registerHelper()
+            } catch where LidSleepSettingsPresentation.isAwaitingApproval(error) {
+                return false
+            } catch {
+                awaitingHelperApproval = false
+                throw error
+            }
+            step = LidSleepSettingsPresentation.approvalWaitStep(availability: helperAvailability)
+        }
+        guard awaitingHelperApproval else { return false }
+        switch step {
+        case .enableFeature:
+            awaitingHelperApproval = false
+            if !isConfirmedNoLid { settings.enabled = true }
+            return settings.enabled
+        case .stopWaiting:
+            awaitingHelperApproval = false
+            return false
+        case .keepWaiting, .retryRegister:
+            return false
+        }
+    }
+
     func refreshHelperAvailability() {
         guard !e2eNamedInstance else { return }
         Task { @MainActor [weak self] in

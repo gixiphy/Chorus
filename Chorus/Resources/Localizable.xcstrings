@@ -18073,6 +18073,22 @@
           }
         }
       }
+    },
+    "macOS 擋下了輔助程序的註冊。按右邊的按鈕會打開「系統設定 › 一般 › 登入項目與延伸功能」，在「允許在背景執行」找到 Chorus 並打開開關；回到這裡後狀態會自動更新。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS blocked the helper's registration. The button on the right opens System Settings › General › Login Items & Extensions; under “Allow in the Background”, find Chorus and turn it on. The status updates automatically when you come back."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 拦下了辅助程序的注册。按右边的按钮会打开“系统设置 › 通用 › 登录项与扩展”，在“允许在后台”找到 Chorus 并打开开关；回到这里后状态会自动更新。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

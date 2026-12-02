@@ -1,5 +1,6 @@
 import ChorusCore
 import Foundation
+import ServiceManagement
 import Testing
 @testable import Chorus
 
@@ -124,5 +125,51 @@ struct LidSleepSettingsPresentationTests {
         #expect(!LidSleepSettingsPresentation.repairRequiresReplace(availability: .notRegistered))
         #expect(!LidSleepSettingsPresentation.repairRequiresReplace(availability: .ready))
         #expect(!LidSleepSettingsPresentation.repairRequiresReplace(availability: .connecting))
+    }
+
+    /// 2026-12-02 實測的錯誤（Fi 截圖原文）：
+    /// `Error Domain=SMAppServiceErrorDomain Code=1 "Operation not permitted"`。
+    static let observedRegisterError = NSError(
+        domain: SMAppServiceErrorDomain, code: 1,
+        userInfo: [NSLocalizedFailureReasonErrorKey: "Operation not permitted"]
+    )
+
+    @Test("b158 SMAppServiceErrorDomain Code=1 (EPERM) becomes awaiting approval")
+    func observedEPERMBecomesAwaitingApproval() {
+        #expect(LidSleepSettingsPresentation.isAwaitingApproval(Self.observedRegisterError))
+        // 只對應實際出現的那一個：其他 domain／code 仍走原本的錯誤顯示。
+        #expect(!LidSleepSettingsPresentation.isAwaitingApproval(NSError(domain: NSPOSIXErrorDomain, code: 1)))
+        #expect(!LidSleepSettingsPresentation.isAwaitingApproval(NSError(domain: SMAppServiceErrorDomain, code: 2)))
+        #expect(!LidSleepSettingsPresentation.isAwaitingApproval(PowerHelperClientError.timedOut))
+
+        // 擋下後 SM 狀態是 notRegistered（smd「Found status: 0」）；畫面顯示等待允許，不是安裝。
+        let shown = LidSleepSettingsPresentation.displayedAvailability(.notRegistered, awaitingApproval: true)
+        #expect(shown == .requiresApproval)
+        let row = LidSleepSettingsPresentation.helper(availability: shown, build: nil)
+        #expect(row.action == .allow)
+        #expect(row.text == String(localized: "輔助程序等待允許"))
+        #expect(!row.text.contains("SMAppServiceErrorDomain"))
+        #expect(LidSleepSettingsPresentation.displayedAvailability(.notRegistered, awaitingApproval: false) == .notRegistered)
+    }
+
+    @Test("b158 awaiting-approval row shows while the feature switch is off")
+    func awaitingApprovalRowShowsWhileSwitchOff() {
+        let shown = LidSleepSettingsPresentation.displayedAvailability(.notRegistered, awaitingApproval: true)
+        #expect(LidSleepSettingsPresentation.showsHelperStatusRow(featureEnabled: false, availability: shown))
+        #expect(LidSleepSettingsPresentation.showsHelperStatusRow(featureEnabled: false, availability: .requiresApproval))
+        #expect(LidSleepSettingsPresentation.showsApprovalExplanation(awaitingApproval: true, availability: .notRegistered))
+        #expect(!LidSleepSettingsPresentation.showsApprovalExplanation(awaitingApproval: false, availability: .notRegistered))
+        #expect(!LidSleepSettingsPresentation.showsApprovalExplanation(awaitingApproval: true, availability: .ready))
+        // 沒在等待時，開關關著仍不顯示 install／repair（b152 行為不變）。
+        #expect(!LidSleepSettingsPresentation.showsHelperStatusRow(featureEnabled: false, availability: .notRegistered))
+    }
+
+    @Test("b158 approval wait steps")
+    func approvalWaitSteps() {
+        #expect(LidSleepSettingsPresentation.approvalWaitStep(availability: .notRegistered) == .retryRegister)
+        #expect(LidSleepSettingsPresentation.approvalWaitStep(availability: .requiresApproval) == .keepWaiting)
+        #expect(LidSleepSettingsPresentation.approvalWaitStep(availability: .connecting) == .enableFeature)
+        #expect(LidSleepSettingsPresentation.approvalWaitStep(availability: .ready) == .enableFeature)
+        #expect(LidSleepSettingsPresentation.approvalWaitStep(availability: .notFound) == .stopWaiting)
     }
 }

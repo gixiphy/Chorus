@@ -1,5 +1,6 @@
 import ChorusCore
 import Foundation
+import ServiceManagement
 import Synchronization
 import Testing
 @testable import Chorus
@@ -2685,5 +2686,65 @@ struct LidSleepGuardControllerTests {
         }
         #expect(pubs > beforeDrop)
         #expect(identical <= 1)
+    }
+
+    @Test("b158 EPERM register waits for approval, then auto-enables the feature", .timeLimit(.minutes(1)))
+    func epermRegisterWaitsForApprovalThenEnables() async throws {
+        var clock = 0.0
+        let service = Mutex(PowerHelperServiceStatusValue.notRegistered)
+        let allowed = Mutex(false)
+        let registerCalls = Mutex(0)
+        let read: @Sendable () -> PowerHelperServiceStatusValue = { service.withLock { $0 } }
+        let reader = LockCountedStatusReader(read: read)
+        let proxy = FakePowerHelperProxy()
+        let client = PowerHelperClient(appBuild: "158", now: { clock }, makeProxy: { proxy }, statusReader: reader,
+            registerService: {
+                registerCalls.withLock { $0 += 1 }
+                // BTM 擋下時的實際錯誤；允許後 register 成功、SM 變 enabled。
+                guard allowed.withLock({ $0 }) else { throw LidSleepSettingsPresentationTests.observedRegisterError }
+                service.withLock { $0 = .enabled }
+            },
+            unregisterService: {}, openSettings: {})
+        let retry = PERF1EvidenceSleepGate()
+        defer { retry.cancelAll() }
+        let store = makeSettings()
+        #expect(!store.keepAwakeLidGuard.enabled)
+        let controller = LidSleepGuardController(settings: store, helper: client, lid: FakeLid(),
+            notifier: FakeNotifier(), sessionStore: LidClosedSessionStore(suiteName: UUID().uuidString),
+            sleepDisabledProbe: { nil }, heartbeatInterval: 3_600, evidenceSleep: { await retry.sleep($0) })
+        defer { controller.shutdown() }
+        await controller.refreshHelperAvailabilityAsync(reason: .launch)
+
+        // 使用者在說明頁按「安裝並開啟」：register 被擋下。
+        do {
+            try await controller.registerHelper()
+            Issue.record("register should be blocked before approval")
+        } catch {
+            #expect(LidSleepSettingsPresentation.isAwaitingApproval(error))
+            controller.beginAwaitingHelperApproval()
+        }
+        #expect(controller.awaitingHelperApproval)
+        #expect(!controller.settings.enabled)
+        let shown = LidSleepSettingsPresentation.displayedAvailability(
+            controller.helperAvailability, awaitingApproval: controller.awaitingHelperApproval
+        )
+        #expect(shown == .requiresApproval)
+        #expect(LidSleepSettingsPresentation.showsHelperStatusRow(featureEnabled: controller.settings.enabled, availability: shown))
+
+        // 還沒允許：輪詢再試一次仍被擋，維持等待，功能不打開。
+        clock = 10
+        #expect(try await controller.resumeAwaitingHelperApproval() == false)
+        #expect(controller.awaitingHelperApproval)
+        #expect(!controller.settings.enabled)
+
+        // 使用者在系統設定允許後：下一次輪詢 register 成功，自動打開功能。
+        allowed.withLock { $0 = true }
+        clock = 20
+        #expect(try await controller.resumeAwaitingHelperApproval())
+        #expect(controller.settings.enabled)
+        #expect(store.keepAwakeLidGuard.enabled)
+        #expect(!controller.awaitingHelperApproval)
+        #expect(registerCalls.withLock { $0 } == 3)
+        #expect(controller.helperAvailability == .ready || controller.helperAvailability == .connecting)
     }
 }

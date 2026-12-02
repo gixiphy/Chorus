@@ -341,7 +341,13 @@ final class PowerHelperClient: PowerHelperClienting {
     var handshakeCompleteForTesting: Bool { handshakeComplete }
 
     init(
-        plistName: String = PowerHelperConstants.daemonPlistName,
+        plistName: String = {
+            #if DEBUG
+            PowerHelperConstants.daemonPlistName(forRelease: false)
+            #else
+            PowerHelperConstants.daemonPlistName(forRelease: true)
+            #endif
+        }(),
         appBuild: String = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0",
         isRelease: Bool = {
             #if DEBUG
@@ -374,7 +380,7 @@ final class PowerHelperClient: PowerHelperClienting {
         self.statusQueue = DispatchQueue(label: "com.hermes.Chorus.PowerHelper.smStatus.\(plistName)")
         self.makeProxy = makeProxy ?? {
             RealPowerHelperXPCProxy(
-                machServiceName: PowerHelperConstants.machServiceName,
+                machServiceName: PowerHelperConstants.machServiceName(forRelease: isRelease),
                 requirement: PowerHelperConstants.helperRequirement(forRelease: isRelease)
             )
         }

@@ -418,6 +418,14 @@ struct PowerHelperXPCTests {
     @Test("W0-5 Release/Debug requirement selection and SecRequirement syntax")
     func requirementsReleaseDebug() {
         #expect(PowerHelperConstants.machServiceName == "com.hermes.Chorus.PowerHelper")
+        // b158: Debug 與正式版的 launchd label／plist／bundle id 分開；Release 字串不變。
+        #expect(PowerHelperConstants.machServiceName(forRelease: true) == "com.hermes.Chorus.PowerHelper")
+        #expect(PowerHelperConstants.machServiceName(forRelease: false) == "com.hermes.Chorus.debug.PowerHelper")
+        #expect(PowerHelperConstants.daemonPlistName(forRelease: true) == "com.hermes.Chorus.PowerHelper.plist")
+        #expect(PowerHelperConstants.daemonPlistName(forRelease: false) == "com.hermes.Chorus.debug.PowerHelper.plist")
+        #expect(PowerHelperConstants.debugAppBundleIdentifier == "com.hermes.Chorus.debug")
+        #expect(PowerHelperConstants.releaseHelperRequirement.hasPrefix(#"identifier "com.hermes.Chorus.PowerHelper" "#))
+        #expect(PowerHelperConstants.validateRequirementSyntax(PowerHelperConstants.debugHelperRequirement))
         #expect(PowerHelperConstants.teamID == "2ENEDJHX95")
         #expect(PowerHelperConstants.clientRequirement == PowerHelperConstants.debugClientRequirement)
         #expect(PowerHelperConstants.helperRequirement == PowerHelperConstants.debugHelperRequirement)
@@ -460,11 +468,11 @@ struct PowerHelperXPCTests {
     func requirementsVerbatim() {
         #expect(
             PowerHelperConstants.debugClientRequirement
-                == #"identifier "com.hermes.Chorus" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
+                == #"identifier "com.hermes.Chorus.debug" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
         )
         #expect(
             PowerHelperConstants.debugHelperRequirement
-                == #"identifier "com.hermes.Chorus.PowerHelper" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
+                == #"identifier "com.hermes.Chorus.debug.PowerHelper" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
         )
         #expect(PowerHelperConstants.protocolVersion == 1)
         #expect(PowerHelperConstants.heartbeatInterval == 20)

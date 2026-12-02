@@ -5,12 +5,24 @@ import Security
 public enum PowerHelperConstants {
     public static let machServiceName = "com.hermes.Chorus.PowerHelper"
     public static let daemonPlistName = "com.hermes.Chorus.PowerHelper.plist"
+    /// Debug build 用自己的 bundle id 與 launchd label，不和正式版共用 BTM 紀錄（b158）。
+    public static let debugAppBundleIdentifier = "com.hermes.Chorus.debug"
+    public static let debugMachServiceName = "com.hermes.Chorus.debug.PowerHelper"
+    public static let debugDaemonPlistName = "com.hermes.Chorus.debug.PowerHelper.plist"
+
+    public static func machServiceName(forRelease: Bool) -> String {
+        forRelease ? machServiceName : debugMachServiceName
+    }
+
+    public static func daemonPlistName(forRelease: Bool) -> String {
+        forRelease ? daemonPlistName : debugDaemonPlistName
+    }
     public static let protocolVersion = 1
     public static let teamID = "2ENEDJHX95"
 
-    /// Debug／開發互通：同 Team＋identifier 即可（含 Apple Development）。E24。
+    /// Debug：同 Team＋Debug identifier 即可（含 Apple Development）。E24；b158 起 Debug 有自己的 bundle id。
     public static let debugClientRequirement =
-        #"identifier "com.hermes.Chorus" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
+        #"identifier "com.hermes.Chorus.debug" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
 
     /// Release helper 驗證呼叫端：Developer ID Application only，排除 get-task-allow（Fi A6／W0-5）。
     /// OID 1.2.840.113635.100.6.1.13 = Developer ID Application。
@@ -22,7 +34,7 @@ public enum PowerHelperConstants {
 
     /// App 驗證 helper（雙向）。Release 發行時 helper 亦為 Developer ID。
     public static let debugHelperRequirement =
-        #"identifier "com.hermes.Chorus.PowerHelper" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
+        #"identifier "com.hermes.Chorus.debug.PowerHelper" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
 
     public static let releaseHelperRequirement =
         #"identifier "com.hermes.Chorus.PowerHelper" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95" and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and !(entitlement["com.apple.security.get-task-allow"] exists)"#

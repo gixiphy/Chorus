@@ -21,7 +21,9 @@ private let service = PowerHelperService(
 )
 
 private let delegate = PowerHelperListenerDelegate(service: service)
-private let listener = NSXPCListener(machServiceName: PowerHelperConstants.machServiceName)
+private let listener = NSXPCListener(
+    machServiceName: PowerHelperConstants.machServiceName(forRelease: isReleaseBuild)
+)
 
 // Dual code-signing: verify the App before accepting any connection (spec §6.3).
 // Release installs the Developer ID + no get-task-allow requirement (Fi A6).

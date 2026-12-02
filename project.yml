@@ -56,19 +56,25 @@ targets:
           - "*.plist"
           - "*.entitlements"
     settings:
+      # Debug 的 helper 用自己的 identifier，不和正式版共用 BTM／launchd 紀錄（b158）。
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.debug.PowerHelper
+          INFOPLIST_KEY_CFBundleIdentifier: com.hermes.Chorus.debug.PowerHelper
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.PowerHelper
+          INFOPLIST_KEY_CFBundleIdentifier: com.hermes.Chorus.PowerHelper
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.PowerHelper
         PRODUCT_NAME: ChorusPowerHelper
         PRODUCT_MODULE_NAME: ChorusPowerHelper
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: YES
         # 與 App 的 CFBundleVersion 對齊；package.sh 會同步更新。
-        CURRENT_PROJECT_VERSION: "143"
+        CURRENT_PROJECT_VERSION: "159"
         MARKETING_VERSION: "1.16.1"
-        INFOPLIST_KEY_CFBundleIdentifier: com.hermes.Chorus.PowerHelper
         INFOPLIST_KEY_CFBundleName: ChorusPowerHelper
-        INFOPLIST_KEY_CFBundleVersion: "142"
+        INFOPLIST_KEY_CFBundleVersion: "159"
         INFOPLIST_KEY_CFBundleShortVersionString: "1.16.1"
         CODE_SIGN_ENTITLEMENTS: PowerHelper/ChorusPowerHelper.entitlements
         SWIFT_VERSION: "6.0"
@@ -102,6 +108,15 @@ targets:
     type: application
     platform: macOS
     settings:
+      # Debug build 用 com.hermes.Chorus.debug：BTM 以 bundle id 記 App 路徑，
+      # 共用正式版的 id 會把正式版 helper 的 parent URL 改寫成 DerivedData（2026-12-02 EPERM 事件）。
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.debug
+          CHORUS_POWER_HELPER_LABEL: com.hermes.Chorus.debug.PowerHelper
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus
+          CHORUS_POWER_HELPER_LABEL: com.hermes.Chorus.PowerHelper
       base:
         SWIFT_OBJC_BRIDGING_HEADER: Chorus/Support/Chorus-Bridging-Header.h
         # 建置時把 SwiftUI 字面值與 String(localized:) 抽進 Chorus/Resources/*.xcstrings
@@ -129,15 +144,24 @@ targets:
         embed: true
         copy:
           destination: executables
-    # LaunchDaemon plist → Contents/Library/LaunchDaemons（SMAppService.daemon）
-    # XcodeGen 2.46：copyFiles 只能寫在 source 的 buildPhase 物件裡，沒有 target 級 copyFiles。
+    # LaunchDaemon plist → Contents/Library/LaunchDaemons（SMAppService.daemon）。
+    # 依組態只放一份：Release 是 com.hermes.Chorus.PowerHelper.plist，
+    # Debug 是 com.hermes.Chorus.debug.PowerHelper.plist。XcodeGen 的 copyFiles
+    # 不能分組態，所以改用 build phase 腳本複製（簽章在所有 build phase 之後）。
     sources:
       - path: Chorus
-      - path: PowerHelper/com.hermes.Chorus.PowerHelper.plist
-        buildPhase:
-          copyFiles:
-            destination: wrapper
-            subpath: Contents/Library/LaunchDaemons
+    postBuildScripts:
+      - name: Embed LaunchDaemon plist
+        basedOnDependencyAnalysis: true
+        inputFiles:
+          - $(SRCROOT)/PowerHelper/$(CHORUS_POWER_HELPER_LABEL).plist
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchDaemons/$(CHORUS_POWER_HELPER_LABEL).plist
+        script: |
+          set -euo pipefail
+          dest="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchDaemons"
+          mkdir -p "$dest"
+          cp "${SRCROOT}/PowerHelper/${CHORUS_POWER_HELPER_LABEL}.plist" "$dest/${CHORUS_POWER_HELPER_LABEL}.plist"
     resources:
       - path: ThirdPartyNotices.md
     info:
@@ -146,7 +170,7 @@ targets:
         CFBundleDisplayName: Chorus
         CFBundleIconFile: Chorus
         CFBundleShortVersionString: "1.16.1"
-        CFBundleVersion: "142"
+        CFBundleVersion: "158"
         LSUIElement: true
         NSLocalNetworkUsageDescription: Chorus 會在區域網路上尋找你的其他 Mac，以同步亮度與音量。
         # 系統音訊擷取（CoreAudio process taps，B6）。這個 key 不在 Xcode 的

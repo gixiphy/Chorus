@@ -1,5 +1,6 @@
 import AppKit
 import ChorusCore
+import ServiceManagement
 import SwiftUI
 
 /// Pure presentation decisions; no helper, filesystem, or clock side effects (V-U01-1).
@@ -43,9 +44,41 @@ enum LidSleepSettingsPresentation {
     }
     /// Feature off: never show timedOut／connecting／install／repair — those belong to enable/repair.
     /// Advanced options (remove) stay available separately when SM still looks registered.
+    /// 例外：「等待允許」在開關關著時也要顯示，否則使用者看不到下一步（b158）。
     static func showsHelperStatusRow(featureEnabled: Bool, availability: LidHelperAvailability) -> Bool {
-        _ = availability
-        return featureEnabled
+        featureEnabled || availability == .requiresApproval
+    }
+
+    /// `SMAppService.daemon.register()` 被 BTM 擋下時的錯誤（2026-12-02 實測）：
+    /// `Error Domain=SMAppServiceErrorDomain Code=1 "Operation not permitted"`。
+    /// Code 1 是 POSIX `EPERM`，不是 `kSMError*`（SM 列舉從 2 開始）。只對應這一個錯誤。
+    static func isAwaitingApproval(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == SMAppServiceErrorDomain && nsError.code == Int(EPERM)
+    }
+
+    /// 註冊被擋下後，SM 狀態仍是 `.notRegistered`；等待期間把它顯示成「等待允許」。
+    static func displayedAvailability(
+        _ availability: LidHelperAvailability, awaitingApproval: Bool
+    ) -> LidHelperAvailability {
+        guard awaitingApproval, availability == .notRegistered else { return availability }
+        return .requiresApproval
+    }
+
+    static func showsApprovalExplanation(awaitingApproval: Bool, availability: LidHelperAvailability) -> Bool {
+        awaitingApproval && displayedAvailability(availability, awaitingApproval: true) == .requiresApproval
+    }
+
+    enum ApprovalWaitStep: Equatable { case retryRegister, keepWaiting, enableFeature, stopWaiting }
+
+    /// 等待允許時每次輪詢要做的事。允許後 register 成功、SM 變 enabled（connecting／ready）就打開功能。
+    static func approvalWaitStep(availability: LidHelperAvailability) -> ApprovalWaitStep {
+        switch availability {
+        case .notRegistered: .retryRegister
+        case .requiresApproval: .keepWaiting
+        case .connecting, .ready: .enableFeature
+        case .notFound, .versionMismatch, .error: .stopWaiting
+        }
     }
     /// Stale SM registration (spawn failed / timedOut) and missing/mismatched binaries need
     /// unregister-then-register; plain register() leaves the broken registration in place.
@@ -146,6 +179,11 @@ struct LidSleepSettingsSection: View {
             serviceAvailability = guardController.helperAvailability
             while !Task.isCancelled {
                 activeLeaseCount = appState.keepAwake.sourceHub.leases.snapshot().active.count
+                if guardController.awaitingHelperApproval, !operationInProgress {
+                    do { try await guardController.resumeAwaitingHelperApproval() } catch {
+                        operationError = String(localized: "輔助程序操作失敗：\(String(describing: error))")
+                    }
+                }
                 serviceAvailability = guardController.helperAvailability
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
@@ -191,15 +229,18 @@ struct LidSleepSettingsSection: View {
     }
 
     private var helperControls: some View {
-        let row = LidSleepSettingsPresentation.helper(availability: availability, build: guardController.helperStatus?.helperBuild)
+        let awaiting = guardController.awaitingHelperApproval
+        let shown = LidSleepSettingsPresentation.displayedAvailability(availability, awaitingApproval: awaiting)
+        let row = LidSleepSettingsPresentation.helper(availability: shown, build: guardController.helperStatus?.helperBuild)
         let featureEnabled = guardController.settings.enabled
         return VStack(alignment: .leading, spacing: 6) {
             if LidSleepSettingsPresentation.showsHelperStatusRow(
                 featureEnabled: featureEnabled,
-                availability: availability
+                availability: shown
             ) {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Label(row.text, systemImage: row.symbol).font(.caption)
+                        .foregroundStyle(shown == .requiresApproval ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
                     Spacer()
                     switch row.action {
                     case .install: Button("安裝輔助程序…") { enableAfterHelperOp = false; explanation = .enable }
@@ -207,6 +248,11 @@ struct LidSleepSettingsSection: View {
                     case .repair: Button("修復…") { enableAfterHelperOp = false; explanation = .repair }
                     case nil: EmptyView()
                     }
+                }
+                if LidSleepSettingsPresentation.showsApprovalExplanation(awaitingApproval: awaiting, availability: availability) {
+                    Text("macOS 擋下了輔助程序的註冊。按右邊的按鈕會打開「系統設定 › 一般 › 登入項目與延伸功能」，在「允許在背景執行」找到 Chorus 並打開開關；回到這裡後狀態會自動更新。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if availability != .notRegistered {
@@ -399,6 +445,13 @@ struct LidSleepSettingsSection: View {
                     guardController.settings.enabled = true
                 }
                 enableAfterHelperOp = false
+                guardController.endAwaitingHelperApproval()
+                await guardController.refreshHelperAvailabilityAsync(reason: .userAction)
+                serviceAvailability = guardController.helperAvailability
+            } catch where LidSleepSettingsPresentation.isAwaitingApproval(error) {
+                // BTM 擋下 register：不顯示 NSError 原文，改成「等待允許」並在允許後自動打開功能。
+                enableAfterHelperOp = false
+                guardController.beginAwaitingHelperApproval()
                 await guardController.refreshHelperAvailabilityAsync(reason: .userAction)
                 serviceAvailability = guardController.helperAvailability
             } catch {
@@ -416,6 +469,7 @@ struct LidSleepSettingsSection: View {
                 // C06 verifies release/readback, other holders, and recovery before unregister.
                 // Stop new policy acquisitions before removal; preserve disabled state on failure.
                 guardController.settings.enabled = false
+                guardController.endAwaitingHelperApproval()
                 try await guardController.unregisterHelper()
                 confirmingRemoval = false
                 serviceAvailability = .notRegistered
