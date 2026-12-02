@@ -170,6 +170,19 @@ final class ClockBoundTicker: @unchecked Sendable {
             waiter.continuation.resume()
         }
     }
+
+    /// Event-driven advance: only when someone is parked in sleep(), jump the
+    /// fake clock to the earliest deadline and resume it. Returns false if idle.
+    @discardableResult
+    func advanceToNextDeadline() -> Bool {
+        lock.lock()
+        let next = waiters.map(\.deadline).min()
+        lock.unlock()
+        guard let next else { return false }
+        if clock.now < next { clock.now = next }
+        releaseDue()
+        return true
+    }
 }
 
 final class MutableClock: @unchecked Sendable {
@@ -386,21 +399,25 @@ struct SystemMonitorStoreTests {
             metrics: [.cpu]
         )
         prefs.panelExpanded = [.cpu]
+        prefs.showPeerSummaries = false
         let clock = MutableClock(0)
         let coreTicks = CounterBox(0)
         let cpuTicks = CounterBox(10)
         let coreCount = 4
-        final class CoreSampleTimes: @unchecked Sendable {
+        struct CoreRead: Sendable { let at: Double; let sleepsBefore: Int }
+        final class CoreReads: @unchecked Sendable {
             private let lock = NSLock()
-            private var values: [Double] = []
-            func append(_ value: Double) {
+            private var values: [CoreRead] = []
+            func append(_ value: CoreRead) {
                 lock.lock(); values.append(value); lock.unlock()
             }
-            func snapshot() -> [Double] {
+            func snapshot() -> [CoreRead] {
                 lock.lock(); defer { lock.unlock() }; return values
             }
         }
-        let coreSampleTimes = CoreSampleTimes()
+        let coreReads = CoreReads()
+        // Duration-honoring, event-driven ticker: swapping warmupFollowUp sleep for 0.5s or 5s fails.
+        let ticker = ClockBoundTicker(clock: clock)
         let sampler = SystemMonitorSampler(
             now: clock.value,
             cpuReadHook: {
@@ -408,15 +425,16 @@ struct SystemMonitorStoreTests {
                 return CPUTicks(user: base, system: base, nice: 0, idle: base)
             },
             coreLoadReadHook: {
-                coreSampleTimes.append(clock.now)
+                coreReads.append(CoreRead(
+                    at: clock.now,
+                    sleepsBefore: ticker.recordedSleepSeconds.count
+                ))
                 let base = coreTicks.bump(by: 5)
                 return (0..<coreCount).map { _ in
                     CPUTicks(user: base, system: base, nice: 0, idle: base)
                 }
             }
         )
-        // Duration-honoring ticker: swapping warmupFollowUp sleep for 0.5s or 5s fails.
-        let ticker = ClockBoundTicker(clock: clock)
         let store = SystemMonitorStore(
             preferences: prefs,
             sampler: sampler,
@@ -433,53 +451,66 @@ struct SystemMonitorStoreTests {
         }
         store.statusItemVisibilityChanged(visible: true, occluded: false)
         // Warm status-item CPU first (cores are panel-only until detail opens).
-        for step in 0..<800 {
+        for _ in 0..<800 {
             if store.snapshot?.cpu != nil { break }
-            clock.now = Double(step) * 0.25
-            ticker.releaseDue()
+            ticker.advanceToNextDeadline()
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(store.snapshot?.cpu != nil)
-        let timeAtCPU = clock.now
 
+        let sleepsAtOpen = ticker.recordedSleepSeconds.count
         // Formal button opens the popover — adds cpuCores and arms 1s warmup follow-up.
         statusItem.performClickForTesting()
         let content = try #require(statusItem.popoverContentViewForTesting())
         #expect(content is NSHostingView<SystemMonitorPopoverRoot>)
 
-        for step in 0..<800 {
+        for _ in 0..<800 {
             if store.snapshot?.cpuCores?.values.count == coreCount,
                store.snapshot?.states[.cpuCores] != .warmingUp
             {
                 break
             }
-            clock.now = timeAtCPU + Double(step) * 0.25
-            ticker.releaseDue()
+            ticker.advanceToNextDeadline()
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(store.snapshot?.cpuCores?.values.count == coreCount)
         #expect(store.snapshot?.states[.cpuCores] != .warmingUp)
 
-        let times = coreSampleTimes.snapshot()
-        #expect(times.count >= 2)
-        // Lock the Duration passed to sleep — not only fake-clock gaps between
-        // reader hooks (advancing 0.25s before a 0.5s sleep can invent a 0.75
-        // interval). 0.5s or a full 5s tick must fail this.
+        // Event-driven advance only moves the fake clock while the store is parked in sleep, so hook gaps equal the requested Duration exactly.
+        // Snapshot reads first, then sleeps, so every read's stamp ≤ sleeps.count.
+        let reads = coreReads.snapshot()
         let sleeps = ticker.recordedSleepSeconds
-        #expect(
-            sleeps.contains { abs($0 - 1.0) < 1e-9 },
-            "warmup follow-up must sleep exactly 1s; recorded \(sleeps)"
+        let context = "reads=\(reads.map { ($0.at, $0.sleepsBefore) }) sleeps=\(sleeps) sleepsAtOpen=\(sleepsAtOpen)"
+
+        // A1: baseline + value read, all after panel open (cores are panel-only).
+        try #require(reads.count >= 2, "\(context)")
+        let lastRead = try #require(reads.last, "\(context)")
+        try #require(reads.allSatisfy { $0.sleepsBefore >= sleepsAtOpen }, "\(context)")
+        try #require(
+            zip(reads, reads.dropFirst()).allSatisfy { $0.sleepsBefore <= $1.sleepsBefore },
+            "\(context)"
         )
-        #expect(!sleeps.contains { abs($0 - 0.5) < 1e-9 })
-        // Under suite load an extra core sample can precede the 1s pair — accept any
-        // consecutive ~1s gap rather than only times[0]→times[1]. Fake-clock
-        // advances of 0.25s can stretch a true 1s sleep to ~1.5 in the hook times.
-        let oneSecondGaps = zip(times, times.dropFirst()).map { $1 - $0 }
+        try #require(lastRead.sleepsBefore <= sleeps.count, "\(context)")
+
+        // A2: some consecutive core-read pair is separated by exactly one 1.0s sleep
+        // (the warmup follow-up wake itself produced the core read).
+        let warmupPairs = zip(reads, reads.dropFirst()).filter { a, b in
+            let between = sleeps[a.sleepsBefore..<b.sleepsBefore]
+            return between.count == 1 && between.allSatisfy { abs($0 - 1.0) < 1e-9 }
+        }
+        #expect(!warmupPairs.isEmpty, "A2 expected one exact 1s sleep between core reads; \(context)")
+
+        // A3: with event-driven advance the hook-time gap equals the Duration exactly.
         #expect(
-            oneSecondGaps.contains { abs($0 - 1.0) < 0.35 },
-            "expected ~1s core sample gap; gaps=\(oneSecondGaps) sleeps=\(sleeps)"
+            warmupPairs.allSatisfy { abs(($1.at - $0.at) - 1.0) < 1e-9 },
+            "A3 expected exact 1s core sample gap; \(context)"
         )
-        #expect(!oneSecondGaps.contains { abs($0 - 5.0) < 0.3 })
+
+        // A4: "within two seconds" — fake time slept from open to the resolving read.
+        let postOpen = Array(sleeps[sleepsAtOpen..<lastRead.sleepsBefore])
+        #expect(postOpen.reduce(0, +) <= 2.0 + 1e-9, "A4 budget; postOpen=\(postOpen) \(context)")
+        #expect(!postOpen.contains { abs($0 - 0.5) < 1e-9 }, "A4 no 0.5s; \(context)")
+        #expect(!postOpen.contains { abs($0 - 5.0) < 1e-9 }, "A4 no 5s tick; \(context)")
 
         // Core count must appear on the formal panel row — not store-only.
         let warming = SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores)
