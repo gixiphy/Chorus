@@ -99,6 +99,159 @@ struct SystemSummaryMessageTests {
         }
     }
 
+    @Test func upsSummaryFromReportPreservesIdentityAndAC() {
+        let report = SystemStatsReport(
+            sampledAt: Date(timeIntervalSince1970: 1_700_000_000),
+            battery: .init(
+                percent: 100, isCharging: false, onAC: true,
+                minutesToEmpty: nil, minutesToFull: nil, isUPS: true
+            ),
+            thermal: .nominal
+        )
+        let summary = SystemSummary(report: report)
+        #expect(summary.isUPS == true)
+        #expect(summary.onAC == true)
+        #expect(summary.isCharging == false)
+        #expect(summary.batteryPercent == 100)
+        let snap = summary.asStatusSnapshot()
+        #expect(snap.power?.hasInternalBattery == false)
+        #expect(snap.power?.battery?.percent == 100)
+        #expect(snap.power?.battery?.onAC == true)
+        #expect(snap.power?.battery?.isCharging == false)
+        let col = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: summary)
+            .first(where: { $0.group == .batteryThermal })
+        #expect(col?.header == "UPS")
+        #expect(col?.value == "100%")
+        #expect(col?.rings?.outer.isOnAC == true)
+        #expect(col?.rings?.outer.isCharging == false)
+    }
+
+    @Test func nonUPSSummaryFromReportAlwaysCarriesOnAC() {
+        let report = SystemStatsReport(
+            sampledAt: Date(timeIntervalSince1970: 1_700_000_000),
+            battery: .init(
+                percent: 70, isCharging: false, onAC: true,
+                minutesToEmpty: 60, minutesToFull: nil
+            ),
+            thermal: .fair
+        )
+        let summary = SystemSummary(report: report)
+        #expect(summary.isUPS == nil)
+        #expect(summary.onAC == true)
+        #expect(summary.isCharging == false)
+        let snap = summary.asStatusSnapshot()
+        #expect(snap.power?.hasInternalBattery == true)
+        #expect(snap.power?.battery?.onAC == true)
+        let col = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: summary)
+            .first(where: { $0.group == .batteryThermal })
+        #expect(col?.header == "BAT")
+        #expect(col?.value == "70%")
+        #expect(col?.rings?.outer.isOnAC == true)
+    }
+
+    @Test func upsDischargingAndMissingPercentPeerColumns() {
+        let discharging = SystemSummary(
+            sampledAt: Date(timeIntervalSince1970: 1_700_000_000),
+            batteryPercent: 62, isCharging: false, thermal: .nominal,
+            isUPS: true, onAC: false
+        )
+        let dischargeCol = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: discharging)
+            .first(where: { $0.group == .batteryThermal })
+        #expect(dischargeCol?.header == "UPS")
+        #expect(dischargeCol?.value == "62%")
+        #expect(dischargeCol?.rings?.outer.isOnAC == false)
+        #expect(dischargeCol?.rings?.outer.level
+            == SystemMonitorStatusQuantization.percentBucket(62))
+
+        let missing = SystemSummary(
+            sampledAt: Date(timeIntervalSince1970: 1_700_000_000),
+            batteryPercent: nil, isCharging: false, thermal: .nominal,
+            isUPS: true, onAC: true
+        )
+        let missingSnap = missing.asStatusSnapshot()
+        #expect(missingSnap.power?.hasInternalBattery == false)
+        #expect(missingSnap.power?.battery != nil)
+        #expect(missingSnap.power?.battery?.percent == nil)
+        #expect(missingSnap.power?.battery?.onAC == true)
+        let missingCol = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: missing)
+            .first(where: { $0.group == .batteryThermal })
+        #expect(missingCol?.header == "UPS")
+        #expect(missingCol?.value == "—")
+    }
+
+    @Test func upsSummaryPreservesUnknownAC() {
+        let summary = SystemSummary(
+            sampledAt: Date(timeIntervalSince1970: 1_700_000_000),
+            batteryPercent: 50, isCharging: false, thermal: .nominal,
+            isUPS: true, onAC: nil
+        )
+        let snap = summary.asStatusSnapshot()
+        #expect(snap.power?.battery?.onAC == nil)
+        #expect(snap.power?.hasInternalBattery == false)
+    }
+
+    @Test func legacySummaryJSONFallsBackToIsChargingForAC() throws {
+        let json = Data(#"{"sampledAt":700000000,"batteryPercent":80,"isCharging":true,"thermal":"nominal"}"#.utf8)
+        let summary = try JSONDecoder().decode(SystemSummary.self, from: json)
+        #expect(summary.isUPS == nil)
+        #expect(summary.onAC == nil)
+        let snap = summary.asStatusSnapshot()
+        #expect(snap.power?.hasInternalBattery == true)
+        #expect(snap.power?.battery?.onAC == true)
+        let col = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: summary)
+            .first(where: { $0.group == .batteryThermal })
+        #expect(col?.header == "BAT")
+        #expect(col?.value == "80%")
+    }
+
+    @Test func newSummaryJSONReadableByLegacyShape() throws {
+        struct LegacyShape: Decodable {
+            var batteryPercent: Int?
+            var isCharging: Bool?
+        }
+        let summary = SystemSummary(
+            sampledAt: Date(timeIntervalSince1970: 1_700_000_000),
+            batteryPercent: 62, isCharging: false, thermal: .nominal,
+            isUPS: true, onAC: false
+        )
+        let data = try JSONEncoder().encode(summary)
+        let legacy = try JSONDecoder().decode(LegacyShape.self, from: data)
+        #expect(legacy.batteryPercent == 62)
+        #expect(legacy.isCharging == false)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?["isUPS"] as? Bool == true)
+        #expect(object?["onAC"] as? Bool == false)
+    }
+
+    @Test func localAndPeerUPSColumnsMatchThroughReportAndSummary() throws {
+        let snapshot = SystemMonitorSnapshot(
+            cpu: 10,
+            power: PowerReading(
+                hasInternalBattery: false,
+                battery: BatteryDetail(
+                    percent: 62, isCharging: false, onAC: false,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: .fair
+            )
+        )
+        let report = SystemStatsReport(
+            snapshot: snapshot, metrics: SystemMonitorMetric.peerSummaryMetrics
+        ).filtered(to: SystemMonitorMetric.peerSummaryMetrics)
+        let summary = SystemSummary(report: report)
+        let data = try JSONEncoder().encode(summary)
+        let decoded = try JSONDecoder().decode(SystemSummary.self, from: data)
+        let peerCol = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: decoded)
+            .first(where: { $0.group == .batteryThermal })
+        let localCol = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snapshot, configuration: .peerSummaryCombined
+        ).first(where: { $0.group == .batteryThermal })
+        #expect(peerCol?.header == localCol?.header)
+        #expect(peerCol?.header == "UPS")
+        #expect(peerCol?.value == localCol?.value)
+        #expect(peerCol?.rings?.outer == localCol?.rings?.outer)
+    }
+
     @Test func legacyPingStillDecodes() throws {
         let data = try EnvelopeCoding.encode(Envelope(msg: .ping(42)))
         guard case let .success(decoded) = EnvelopeCoding.decode(data) else {

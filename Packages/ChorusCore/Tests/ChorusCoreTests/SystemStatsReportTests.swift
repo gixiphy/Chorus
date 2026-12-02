@@ -84,4 +84,72 @@ struct SystemStatsReportTests {
         #expect(filtered.memory == nil)
         #expect(filtered.thermal == nil)
     }
+
+    @Test func upsReportRetainsSourceThroughFilter() throws {
+        let snapshot = SystemMonitorSnapshot(
+            power: PowerReading(
+                hasInternalBattery: false,
+                battery: BatteryDetail(
+                    percent: 100, isCharging: false, onAC: true,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: .nominal
+            )
+        )
+        let report = SystemStatsReport(snapshot: snapshot, metrics: [.battery, .thermal])
+        #expect(report.battery?.percent == 100)
+        #expect(report.battery?.isUPS == true)
+        #expect(report.battery?.onAC == true)
+
+        let data = try JSONEncoder().encode(report)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let batteryObject = object?["battery"] as? [String: Any]
+        #expect(batteryObject?["isUPS"] as? Bool == true)
+
+        let filtered = report.filtered(to: [.battery])
+        #expect(filtered.battery?.isUPS == true)
+        #expect(filtered.battery?.percent == 100)
+        #expect(filtered.battery?.onAC == true)
+        #expect(filtered.battery?.isCharging == false)
+
+        let removed = report.filtered(to: [.thermal])
+        #expect(removed.battery == nil)
+        #expect(removed.thermal == .nominal)
+    }
+
+    @Test func internalBatteryReportOmitsUPSFlag() throws {
+        let snapshot = SystemMonitorSnapshot(
+            power: PowerReading(
+                hasInternalBattery: true,
+                battery: BatteryDetail(
+                    percent: 80, isCharging: false, onAC: true,
+                    minutesToEmpty: 60, minutesToFull: nil
+                ),
+                thermal: .nominal
+            )
+        )
+        let report = SystemStatsReport(snapshot: snapshot, metrics: [.battery])
+        #expect(report.battery?.isUPS == nil)
+        let data = try JSONEncoder().encode(report)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let batteryObject = object?["battery"] as? [String: Any]
+        #expect(batteryObject?["isUPS"] == nil)
+        let filtered = report.filtered(to: [.battery])
+        #expect(filtered.battery?.isUPS == nil)
+        #expect(filtered.battery?.percent == 80)
+    }
+
+    @Test func legacyBatteryDTOWithoutUPSKeyDecodes() throws {
+        let dtoJSON = Data(#"{"percent":80,"isCharging":false,"onAC":true}"#.utf8)
+        let dto = try JSONDecoder().decode(SystemStatsReport.BatteryDetailDTO.self, from: dtoJSON)
+        #expect(dto.percent == 80)
+        #expect(dto.isUPS == nil)
+
+        let reportJSON = Data(#"{"schema":1,"sampledAt":0,"battery":{"percent":62,"isCharging":false,"onAC":false}}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        let report = try decoder.decode(SystemStatsReport.self, from: reportJSON)
+        #expect(report.battery?.percent == 62)
+        #expect(report.battery?.isUPS == nil)
+    }
 }

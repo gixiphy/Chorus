@@ -28,6 +28,10 @@ public struct SystemSummary: Codable, Sendable, Equatable {
     public var batteryPercent: Int?
     public var isCharging: Bool?
     public var thermal: SystemMonitorThermal?
+    /// Only `true` for a UPS source; absent for internal battery / legacy peers.
+    public var isUPS: Bool?
+    /// Actual AC state; absent from legacy peers, which fall back to `isCharging`.
+    public var onAC: Bool?
 
     public init(
         queryID: UUID? = nil,
@@ -41,7 +45,9 @@ public struct SystemSummary: Codable, Sendable, Equatable {
         networkUp: Double? = nil,
         batteryPercent: Int? = nil,
         isCharging: Bool? = nil,
-        thermal: SystemMonitorThermal? = nil
+        thermal: SystemMonitorThermal? = nil,
+        isUPS: Bool? = nil,
+        onAC: Bool? = nil
     ) {
         self.queryID = queryID
         self.sampledAt = sampledAt
@@ -55,6 +61,8 @@ public struct SystemSummary: Codable, Sendable, Equatable {
         self.batteryPercent = batteryPercent
         self.isCharging = isCharging
         self.thermal = thermal
+        self.isUPS = isUPS
+        self.onAC = onAC
     }
 
     public init(report: SystemStatsReport, queryID: UUID? = nil) {
@@ -79,6 +87,8 @@ public struct SystemSummary: Codable, Sendable, Equatable {
         self.batteryPercent = report.battery?.percent
         self.isCharging = report.battery?.isCharging
         self.thermal = report.thermal
+        self.isUPS = report.battery?.isUPS
+        self.onAC = report.battery?.onAC
     }
 
     /// Snapshot shape for the same combined-column pipeline as the local status item.
@@ -113,20 +123,22 @@ public struct SystemSummary: Codable, Sendable, Equatable {
             )
         }()
         let power: PowerReading? = {
-            let hasBattery = batteryPercent != nil
+            let isUPS = isUPS == true
             let battery: BatteryDetail? = {
-                guard let batteryPercent else { return nil }
+                guard batteryPercent != nil || isUPS else { return nil }
                 return BatteryDetail(
                     percent: batteryPercent,
                     isCharging: isCharging,
-                    onAC: isCharging,
+                    // UPS keeps its actual (possibly unknown) AC state;
+                    // other sources fall back to `isCharging` for legacy peers.
+                    onAC: isUPS ? onAC : (onAC ?? isCharging),
                     minutesToEmpty: nil,
                     minutesToFull: nil
                 )
             }()
-            guard hasBattery || thermal != nil else { return nil }
+            guard battery != nil || thermal != nil else { return nil }
             return PowerReading(
-                hasInternalBattery: hasBattery,
+                hasInternalBattery: isUPS ? false : batteryPercent != nil,
                 battery: battery,
                 thermal: thermal ?? .unknown
             )

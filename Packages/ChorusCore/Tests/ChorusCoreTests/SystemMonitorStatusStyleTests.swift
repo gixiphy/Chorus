@@ -717,6 +717,229 @@ struct SystemMonitorStatusStyleTests {
         ))
     }
 
+    // MARK: - UPS (menubar UPS)
+
+    private func upsSnapshot(
+        percent: Int?,
+        isCharging: Bool? = false,
+        onAC: Bool? = true,
+        thermal: SystemMonitorThermal = .fair
+    ) -> SystemMonitorSnapshot {
+        SystemMonitorSnapshot(
+            power: PowerReading(
+                hasInternalBattery: false,
+                battery: BatteryDetail(
+                    percent: percent, isCharging: isCharging, onAC: onAC,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: thermal
+            )
+        )
+    }
+
+    @Test("UPS-only combined shows percent, ring and AC plug state")
+    func upsCombinedAC() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.batteryThermal]
+        let col = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: upsSnapshot(percent: 100, isCharging: false, onAC: true),
+            configuration: config
+        ).first
+        #expect(col?.header == "UPS")
+        #expect(col?.value == "100%")
+        #expect(col?.rings?.outer.shape == .continuous)
+        #expect(col?.rings?.outer.level == SystemMonitorStatusQuantization.percentBucket(100))
+        #expect(col?.rings?.outer.isOnAC == true)
+        #expect(col?.rings?.outer.isCharging == false)
+        #expect(col?.secondaryHeader == "TEMP")
+        #expect(col?.secondaryValue == "偏高")
+        #expect(col?.rings?.inner.level == 2)
+
+        let title = SystemMonitorStatusItemFormatting.statusTitle(
+            snapshot: upsSnapshot(percent: 100, isCharging: false, onAC: true),
+            configuration: config
+        )
+        #expect(title.contains("UPS 100%"))
+    }
+
+    @Test("UPS-only combined discharging and low percent")
+    func upsCombinedDischarging() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.batteryThermal]
+        let discharging = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: upsSnapshot(percent: 62, isCharging: false, onAC: false),
+            configuration: config
+        ).first
+        #expect(discharging?.header == "UPS")
+        #expect(discharging?.value == "62%")
+        #expect(discharging?.rings?.outer.shape == .continuous)
+        #expect(discharging?.rings?.outer.level == SystemMonitorStatusQuantization.percentBucket(62))
+        #expect(discharging?.rings?.outer.isOnAC == false)
+        #expect(discharging?.rings?.outer.isCharging == false)
+
+        let low = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: upsSnapshot(percent: 12, isCharging: false, onAC: false),
+            configuration: config
+        ).first
+        #expect(low?.header == "UPS")
+        #expect(low?.value == "12%")
+        #expect(low?.rings?.outer.level == SystemMonitorStatusQuantization.percentBucket(12))
+        #expect(low?.tint == .critical)
+
+        let zero = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: upsSnapshot(percent: 0, isCharging: false, onAC: false),
+            configuration: config
+        ).first
+        #expect(zero?.value == "0%")
+        #expect(zero?.rings?.outer.level == 0)
+    }
+
+    @Test("UPS-only modules shows percent column in all modes")
+    func upsModules() {
+        for mode in SystemMonitorStatusDisplayMode.allCases {
+            var config = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.battery])
+            config.setDisplayMode(mode, for: .battery)
+            let col = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: upsSnapshot(percent: 100, isCharging: false, onAC: true),
+                configuration: config
+            ).first
+            #expect(col?.header == "UPS")
+            #expect(col?.metric == .battery)
+            if mode == .iconOnly {
+                #expect(col?.value == "")
+            } else {
+                #expect(col?.value == "100%")
+            }
+            if mode == .valueOnly {
+                #expect(col?.gauge == nil)
+                #expect(col?.isBatteryCapsule == false)
+            } else {
+                #expect(col?.gauge?.kind == .battery)
+                #expect(col?.gauge?.level == SystemMonitorStatusQuantization.percentBucket(100))
+                #expect(col?.gauge?.isOnAC == true)
+                #expect(col?.gauge?.isCharging == false)
+                #expect(col?.isBatteryCapsule == true)
+            }
+        }
+        var zeroConfig = SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.battery])
+        zeroConfig.setDisplayMode(.valueOnly, for: .battery)
+        let zero = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: upsSnapshot(percent: 0, isCharging: false, onAC: false),
+            configuration: zeroConfig
+        ).first
+        #expect(zero?.header == "UPS")
+        #expect(zero?.value == "0%")
+
+        let title = SystemMonitorStatusItemFormatting.statusTitle(
+            snapshot: upsSnapshot(percent: 100, isCharging: false, onAC: true),
+            configuration: SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.battery])
+        )
+        #expect(title.contains("UPS 100%"))
+    }
+
+    @Test("UPS without percent keeps UPS in combined and omits modules column")
+    func upsMissingPercent() {
+        var combined = SystemMonitorStatusItemConfiguration.newInstall
+        combined.enabledGroups = [.batteryThermal]
+        let col = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: upsSnapshot(percent: nil, isCharging: false, onAC: true),
+            configuration: combined
+        ).first
+        #expect(col?.header == "UPS")
+        #expect(col?.value == "—")
+        #expect(col?.rings?.outer.level == nil)
+        #expect(col?.tint == .unavailable)
+        #expect(col?.secondaryValue == "偏高")
+        #expect(col?.rings?.inner.level == 2)
+
+        let modules = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: upsSnapshot(percent: nil, isCharging: false, onAC: true),
+            configuration: SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.battery])
+        )
+        #expect(modules.isEmpty)
+    }
+
+    @Test("no battery and no UPS keeps placeholder; internal battery keeps BAT")
+    func noSourceAndInternalBattery() {
+        var combined = SystemMonitorStatusItemConfiguration.newInstall
+        combined.enabledGroups = [.batteryThermal]
+        let noSource = SystemMonitorSnapshot(
+            power: PowerReading(hasInternalBattery: false, battery: nil, thermal: .fair)
+        )
+        let col = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: noSource, configuration: combined
+        ).first
+        #expect(col?.header == "BAT")
+        #expect(col?.value == "—")
+        #expect(col?.rings?.outer.shape == .dashedTrack)
+        #expect(col?.rings?.inner.level == 2)
+
+        let emptyCombined = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: nil, configuration: combined
+        )
+        #expect(emptyCombined.first(where: { $0.group == .batteryThermal })?.value == "—")
+        #expect(emptyCombined.first(where: { $0.group == .batteryThermal })?.header == "BAT")
+
+        let modules = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: noSource,
+            configuration: SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.battery])
+        )
+        #expect(modules.isEmpty)
+
+        let internalSnap = SystemMonitorSnapshot(
+            power: PowerReading(
+                hasInternalBattery: true,
+                battery: BatteryDetail(
+                    percent: 82, isCharging: false, onAC: false,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: .fair
+            )
+        )
+        let internalCombined = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: internalSnap, configuration: combined
+        ).first
+        #expect(internalCombined?.header == "BAT")
+        #expect(internalCombined?.value == "82%")
+        let internalModules = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: internalSnap,
+            configuration: SystemMonitorStatusItemConfiguration(enabled: true, metrics: [.battery])
+        ).first
+        #expect(internalModules?.header == "BAT")
+    }
+
+    @Test("switching same percent from internal battery to UPS updates render and title")
+    func internalToUPSUpdatesRender() {
+        var combined = SystemMonitorStatusItemConfiguration.newInstall
+        combined.enabledGroups = [.batteryThermal]
+        let internalSnap = SystemMonitorSnapshot(
+            power: PowerReading(
+                hasInternalBattery: true,
+                battery: BatteryDetail(
+                    percent: 82, isCharging: false, onAC: false,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: .fair
+            )
+        )
+        let upsSnap = upsSnapshot(percent: 82, isCharging: false, onAC: false)
+        let internalRender = SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: internalSnap, configuration: combined, appearance: .light
+        )
+        let upsRender = SystemMonitorStatusItemFormatting.statusRender(
+            snapshot: upsSnap, configuration: combined, appearance: .light
+        )
+        #expect(internalRender != upsRender)
+        #expect(internalRender.columns.first?.header == "BAT")
+        #expect(upsRender.columns.first?.header == "UPS")
+        #expect(SystemMonitorStatusItemFormatting.statusTitle(
+            snapshot: internalSnap, configuration: combined
+        ).contains("BAT 82%"))
+        #expect(SystemMonitorStatusItemFormatting.statusTitle(
+            snapshot: upsSnap, configuration: combined
+        ).contains("UPS 82%"))
+    }
+
     // MARK: - Cadence
 
     @Test("C-1 wifi scheduled only when required")
