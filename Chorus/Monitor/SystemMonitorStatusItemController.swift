@@ -106,6 +106,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var hostedStatusView: NSHostingView<SystemMonitorStatusItemView>?
     private var lastDisplayedRender: SystemMonitorStatusRender?
     private var lastAppliedLength: CGFloat?
+    private var lastBackingScale: CGFloat?
     private var currentAppearance: SystemMonitorStatusAppearance = .light
     /// Test seam: counts `refreshTitle` invocations after appearance KVO.
     private(set) var refreshTitleCountForTesting = 0
@@ -521,14 +522,18 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             handle.title = ""
             // Unchanged content: keep the existing hosting view and length.
-            if render == lastDisplayedRender, hostedStatusView != nil {
+            let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            // A status window that moved to a display of another scale must
+            // re-rasterise its glyphs and re-snap its frame.
+            if render == lastDisplayedRender, hostedStatusView != nil, scale == lastBackingScale {
                 return
             }
-            let barHeight = max(
+            lastBackingScale = scale
+            let buttonHeight = max(
                 button.bounds.height > 0 ? button.bounds.height : NSStatusBar.system.thickness,
                 NSStatusBar.system.thickness
             )
-            let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            let barHeight = SystemMonitorStatusItemPlacement.contentHeight(buttonHeight: buttonHeight)
             let root = SystemMonitorStatusItemView(
                 columns: render.columns,
                 layout: render.layout,
@@ -550,17 +555,16 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 hostedStatusView = created
                 hosting = created
             }
-            let fitting = hosting.fittingSize
-            let buttonHeight = max(button.bounds.height, barHeight)
-            let height = min(fitting.height, buttonHeight)
-            let originY = button.bounds.height > 0
-                ? (button.bounds.height - height) / 2
-                : 0
-            let nextFrame = CGRect(x: 0, y: originY, width: fitting.width, height: height)
+            let placement = SystemMonitorStatusItemPlacement(
+                fitting: hosting.fittingSize,
+                buttonHeight: button.bounds.height > 0 ? button.bounds.height : buttonHeight,
+                backingScale: scale
+            )
+            let nextFrame = placement.hostingFrame
             if hosting.frame != nextFrame {
                 hosting.frame = nextFrame
             }
-            let nextLength = max(fitting.width + 8, NSStatusItem.variableLength)
+            let nextLength = placement.itemLength
             if lastAppliedLength != nextLength {
                 real.item.length = nextLength
                 lastAppliedLength = nextLength
@@ -662,5 +666,38 @@ struct SystemMonitorPopoverRoot: View {
         detailView
             .padding(.vertical, 4)
             .chorusPanelSurface()
+    }
+}
+
+/// Where the formal status-item hosting view sits on the status-item button.
+///
+/// Every edge lands on the pixel grid of the button's own display *and* of
+/// the replicant macOS shows on other displays (the main display's 2x pixels
+/// downsampled, centred on that display's menu bar):
+/// - content height is an even number of points, so centring it on any
+///   even-height menu bar (replicants) leaves a whole-point top;
+/// - the vertical offset on the button itself is snapped to the button's
+///   backing pixels (a 33pt notch bar keeps its exact .5pt centre at 2x,
+///   a 1x bar rounds it);
+/// - width and item length are whole points, so the hosted columns and every
+///   status item to the left of this one stay on whole points.
+struct SystemMonitorStatusItemPlacement: Equatable {
+    var hostingFrame: CGRect
+    var itemLength: CGFloat
+
+    /// Height the SwiftUI root lays out in (`barHeight`): the largest even
+    /// whole-point height that fits the button.
+    static func contentHeight(buttonHeight: CGFloat) -> CGFloat {
+        max(2, (buttonHeight / 2).rounded(.down) * 2)
+    }
+
+    init(fitting: CGSize, buttonHeight: CGFloat, backingScale: CGFloat = 2) {
+        let scale = max(1, backingScale.rounded())
+        let width = fitting.width.rounded(.up)
+        let height = min(fitting.height.rounded(.up), Self.contentHeight(buttonHeight: buttonHeight))
+        let centred = buttonHeight > 0 ? (buttonHeight - height) / 2 : 0
+        let originY = (centred * scale).rounded() / scale
+        hostingFrame = CGRect(x: 0, y: originY, width: width, height: height)
+        itemLength = max(width + 8, NSStatusItem.variableLength)
     }
 }
