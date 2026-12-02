@@ -151,8 +151,8 @@ struct SystemMonitorPanelOrderTests {
         #expect(config.panelModuleOrder.suffix(2) == [.processes, .wifiSignal])
     }
 
-    @Test("panelRowsIgnoreTrailingModulePosition")
-    func panelRowsIgnoreTrailingModulePosition() {
+    @Test("panelRowsFollowProcessesPosition")
+    func panelRowsFollowProcessesPosition() {
         let config = SystemMonitorConfiguration(
             enabledMetrics: [.cpu, .network, .processes, .wifiSignal],
             interval: .two,
@@ -160,6 +160,7 @@ struct SystemMonitorPanelOrderTests {
         )
         #expect(config.primaryPanelModuleOrder.first == .network)
         #expect(config.orderedPanelModules(includingProcesses: false) == [.network, .cpu])
-        #expect(config.orderedPanelModules() == [.network, .cpu, .processes])
+        // 高佔用程序 keeps its dragged position; Wi-Fi stays nested in 網路.
+        #expect(config.orderedPanelModules() == [.processes, .network, .cpu])
     }
 }

@@ -71,10 +71,10 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: YES
         # 與 App 的 CFBundleVersion 對齊；package.sh 會同步更新。
-        CURRENT_PROJECT_VERSION: "159"
+        CURRENT_PROJECT_VERSION: "161"
         MARKETING_VERSION: "1.16.1"
         INFOPLIST_KEY_CFBundleName: ChorusPowerHelper
-        INFOPLIST_KEY_CFBundleVersion: "159"
+        INFOPLIST_KEY_CFBundleVersion: "161"
         INFOPLIST_KEY_CFBundleShortVersionString: "1.16.1"
         CODE_SIGN_ENTITLEMENTS: PowerHelper/ChorusPowerHelper.entitlements
         SWIFT_VERSION: "6.0"
@@ -170,7 +170,7 @@ targets:
         CFBundleDisplayName: Chorus
         CFBundleIconFile: Chorus
         CFBundleShortVersionString: "1.16.1"
-        CFBundleVersion: "158"
+        CFBundleVersion: "160"
         LSUIElement: true
         NSLocalNetworkUsageDescription: Chorus 會在區域網路上尋找你的其他 Mac，以同步亮度與音量。
         # 系統音訊擷取（CoreAudio process taps，B6）。這個 key 不在 Xcode 的

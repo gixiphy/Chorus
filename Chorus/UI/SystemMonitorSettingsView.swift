@@ -369,22 +369,10 @@ struct SystemMonitorSettingsTab: View {
         }
     }
 
+    /// Shared with the panel (`SystemMonitorPanelLayout`): each title starts with the
+    /// panel row label, e.g.「高佔用程序（本使用者行程 Top）」↔ 高佔用程序.
     private func panelModuleTitle(_ metric: SystemMonitorMetric) -> String {
-        switch metric {
-        case .cpu: return "CPU"
-        case .gpu: return "GPU"
-        case .memory: return "記憶體"
-        case .disk: return "磁碟可用空間"
-        case .network: return "網路速率"
-        case .battery: return "電池"
-        case .thermal: return "熱狀態"
-        case .cpuCores: return "分核心 CPU"
-        case .diskIO: return "磁碟 I/O"
-        case .batteryHealth: return "電池健康度與循環次數"
-        case .processes: return "本使用者行程 Top"
-        case .wifiSignal: return "Wi-Fi 訊號與頻道"
-        default: return metric.rawValue
-        }
+        SystemMonitorPanelLayout.settingsTitle(for: metric)
     }
 
     private func formalGroupMove(fromOffsets: IndexSet, toOffset: Int) {

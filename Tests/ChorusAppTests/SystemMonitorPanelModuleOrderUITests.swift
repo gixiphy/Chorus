@@ -13,15 +13,19 @@ struct SystemMonitorPanelModuleOrderUITests {
         #expect(active.contains("panel-module-restore-default-order"))
         #expect(active.contains("formalPanelModuleMove"))
         #expect(active.contains("line.3.horizontal"))
-        #expect(active.contains("網路速率"))
         #expect(!active.contains("網路比率"))
         #expect(!active.contains("視密排列"))
         #expect(active.contains("panelModuleOrder"))
-        #expect(active.contains("分核心 CPU"))
-        #expect(active.contains("磁碟 I/O"))
-        #expect(active.contains("電池健康度與循環次數"))
-        #expect(active.contains("本使用者行程 Top"))
-        #expect(active.contains("Wi-Fi 訊號與頻道"))
+        // Titles come from ChorusCore so settings and the panel share one naming table.
+        #expect(active.contains("SystemMonitorPanelLayout.settingsTitle(for: metric)"))
+        let titles = SystemMonitorConfiguration.defaultPanelModuleOrder
+            .map(SystemMonitorPanelLayout.settingsTitle(for:))
+        #expect(titles.contains("網路速率"))
+        #expect(titles.contains { $0.hasPrefix("分核心 CPU") })
+        #expect(titles.contains { $0.hasPrefix("磁碟 I/O") })
+        #expect(titles.contains { $0.hasPrefix("電池健康度與循環次數") })
+        #expect(titles.contains { $0.contains("本使用者行程 Top") })
+        #expect(titles.contains { $0.hasPrefix("Wi-Fi 訊號與頻道") })
         #expect(!active.contains("metricToggle("))
         #expect(!active.contains("Section(\"進階指標\")"))
         #expect(!active.contains("不讀取網路名稱，不需要定位權限"))
@@ -51,7 +55,7 @@ struct SystemMonitorPanelModuleOrderUITests {
         #expect(modules == [.network, .cpu, .gpu, .memory, .disk, .battery, .thermal])
     }
 
-    @Test func detailViewKeepsTrailingModulesInFixedSpots() {
+    @Test func detailViewFollowsProcessesPositionAndNestsWiFi() {
         let order: [SystemMonitorMetric] = [
             .processes, .wifiSignal, .network, .cpu, .gpu, .memory, .disk, .battery, .thermal,
         ]
@@ -60,6 +64,6 @@ struct SystemMonitorPanelModuleOrderUITests {
             smcEnabled: false,
             order: order
         )
-        #expect(modules == [.network, .cpu, .gpu, .memory, .disk, .battery, .thermal, .processes])
+        #expect(modules == [.processes, .network, .cpu, .gpu, .memory, .disk, .battery, .thermal])
     }
 }

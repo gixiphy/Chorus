@@ -7,7 +7,7 @@ struct SystemMonitorDetailView: View {
     var enabled: Bool
     var sectionExpanded: Bool
     var metrics: Set<SystemMonitorMetric>
-    /// Primary panel module order from settings; defaults to CPU…熱狀態.
+    /// Settings panel module order (including user drags); rows follow it.
     var panelModuleOrder: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
     var snapshot: SystemMonitorSnapshot?
     var history: SystemMonitorHistory = SystemMonitorHistory()
@@ -35,14 +35,14 @@ struct SystemMonitorDetailView: View {
         panelExpanded ?? $localExpanded
     }
 
-    private var modules: [SystemMonitorMetric] {
-        var result = Self.panelModules(
+    private var rows: [SystemMonitorPanelRow] {
+        var result = Self.panelRows(
             metrics: metrics,
             smcEnabled: smcEnabled,
             order: panelModuleOrder
         )
         if shouldHideBatteryModule {
-            result.removeAll { $0 == .battery }
+            result.removeAll { $0 == .module(.battery) }
         }
         return result
     }
@@ -58,23 +58,23 @@ struct SystemMonitorDetailView: View {
         return !power.hasInternalBattery && power.battery != nil
     }
 
-    /// Visible primary panel rows for the given settings (test seam for M2–M8 / M9–M13).
+    /// Visible header rows (modules plus the SMC row) in settings order.
+    /// Nested modules (分核心 CPU／磁碟 I/O／電池健康／Wi-Fi) stay inside their parent rows.
+    static func panelRows(
+        metrics: Set<SystemMonitorMetric>,
+        smcEnabled: Bool,
+        order: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
+    ) -> [SystemMonitorPanelRow] {
+        SystemMonitorPanelLayout.rows(order: order, enabledMetrics: metrics, smcEnabled: smcEnabled)
+    }
+
+    /// Visible module rows for the given settings (test seam for M2–M8 / M9–M13).
     static func panelModules(
         metrics: Set<SystemMonitorMetric>,
         smcEnabled: Bool,
         order: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
     ) -> [SystemMonitorMetric] {
-        // Nested modules (分核心 CPU／磁碟 I/O／電池健康) stay inside their parent rows.
-        let primary = SystemMonitorConfiguration.primaryPanelModuleOrder(order)
-        var result = primary.filter { metrics.contains($0) }
-        if metrics.contains(.processes) {
-            result.append(.processes)
-        }
-        // Temperature row uses thermal metric; SMC still optional below.
-        if smcEnabled, !result.contains(.thermal) {
-            result.append(.thermal)
-        }
-        return result
+        panelRows(metrics: metrics, smcEnabled: smcEnabled, order: order).compactMap(\.metric)
     }
 
     static func footerIntervalText(seconds: Int) -> String {
@@ -116,17 +116,16 @@ struct SystemMonitorDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(modules.enumerated()), id: \.element) { index, module in
+                    ForEach(Array(rows.enumerated()), id: \.element) { index, row in
                         if index > 0 {
                             separator(before: index)
                         }
-                        moduleRow(module)
-                    }
-                    if smcEnabled {
-                        if let last = modules.last {
-                            panelSeparator(visible: !smcCollapsed || expandedBinding.wrappedValue.contains(last))
+                        switch row {
+                        case .module(let module):
+                            moduleRow(module)
+                        case .smc:
+                            smcModule
                         }
-                        smcModule
                     }
                     if showPeerSummaries {
                         panelSeparator(visible: true)
@@ -171,11 +170,15 @@ struct SystemMonitorDetailView: View {
     }
 
     private func separator(before index: Int) -> some View {
-        let previous = modules[index - 1]
-        let current = modules[index]
-        let visible = expandedBinding.wrappedValue.contains(previous)
-            || expandedBinding.wrappedValue.contains(current)
+        let visible = isExpanded(rows[index - 1]) || isExpanded(rows[index])
         return panelSeparator(visible: visible)
+    }
+
+    private func isExpanded(_ row: SystemMonitorPanelRow) -> Bool {
+        switch row {
+        case .module(let module): return expandedBinding.wrappedValue.contains(module)
+        case .smc: return !smcCollapsed
+        }
     }
 
     private func panelSeparator(visible: Bool) -> some View {
@@ -189,70 +192,27 @@ struct SystemMonitorDetailView: View {
     private func moduleRow(_ module: SystemMonitorMetric) -> some View {
         let expanded = expandedBinding.wrappedValue.contains(module)
         return VStack(alignment: .leading, spacing: 0) {
-            // Formal NSButton hosts AX id so height / geometry tests can pressControl + frame.
-            ZStack(alignment: .leading) {
-                MonitorModuleDisclosureButton(
-                    identifier: "monitor-module-\(module.rawValue)",
-                    accessibilityLabel: label(for: module),
-                    action: {
-                        withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
-                            SystemMonitorPanelDesign.Motion.disclosure
-                        )) {
-                            var next = expandedBinding.wrappedValue
-                            if expanded {
-                                next.remove(module)
-                            } else {
-                                next.insert(module)
-                            }
-                            expandedBinding.wrappedValue = next
+            rowHeader(
+                identifier: module.rawValue,
+                label: label(for: module),
+                symbol: symbolName(for: module),
+                expanded: expanded,
+                value: headline(for: module),
+                action: {
+                    withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
+                        SystemMonitorPanelDesign.Motion.disclosure
+                    )) {
+                        var next = expandedBinding.wrappedValue
+                        if expanded {
+                            next.remove(module)
+                        } else {
+                            next.insert(module)
                         }
+                        expandedBinding.wrappedValue = next
                     }
-                )
-                HStack(spacing: SystemMonitorPanelDesign.Space.m) {
-                    Image(systemName: "chevron.right")
-                        .font(SystemMonitorPanelDesign.Text.micro.weight(.semibold))
-                        .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: SystemMonitorPanelDesign.Space.m)
-                    Image(systemName: symbolName(for: module))
-                        .font(SystemMonitorPanelDesign.Text.sectionHeader)
-                        .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                        .frame(width: SystemMonitorPanelDesign.Space.xl)
-                    MonitorModuleLabelTextField(
-                        value: label(for: module),
-                        identifier: "monitor-label-\(module.rawValue)"
-                    )
-                    if module != .processes {
-                        sparkline(for: module)
-                            .frame(width: SystemMonitorPanelDesign.sparklineWidth)
-                            .clipped()
-                            .background {
-                                MonitorSparklineFrameAnchor(
-                                    identifier: "monitor-sparkline-\(module.rawValue)",
-                                    label: "\(label(for: module)) 趨勢"
-                                )
-                            }
-                    }
-                    Spacer(minLength: SystemMonitorPanelDesign.Space.s)
-                    if module == .processes {
-                        // Whole-Mac task count (all accounts), not the Top-5 list length.
-                        Text("行程總數")
-                            .font(SystemMonitorPanelDesign.Text.caption)
-                            .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                            .fixedSize()
-                            .accessibilityIdentifier("monitor-headline-caption-processes")
-                    }
-                    MonitorHeadlineTextField(
-                        value: headline(for: module),
-                        identifier: "monitor-headline-\(module.rawValue)"
-                    )
-                    .frame(maxWidth: SystemMonitorPanelDesign.headlineMaxWidth, alignment: .trailing)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
                 }
-                .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
-                .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
-                .allowsHitTesting(false)
+            ) {
+                trendColumn(for: module)
             }
             .contentShape(Rectangle())
             .chorusRenderProbe("monitor-module-\(module.rawValue)")
@@ -267,6 +227,87 @@ struct SystemMonitorDetailView: View {
             }
         }
         .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
+    }
+
+    /// Trend column content: sparkline, or the 行程總數 caption for 高佔用程序 so the
+    /// caption never pushes the task total out of the value column.
+    @ViewBuilder
+    private func trendColumn(for module: SystemMonitorMetric) -> some View {
+        if module == .processes {
+            // Whole-Mac task count (all accounts), not the Top-5 list length.
+            Text("行程總數")
+                .font(SystemMonitorPanelDesign.Text.caption)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityIdentifier("monitor-headline-caption-processes")
+                .frame(width: SystemMonitorPanelDesign.Row.trendWidth, alignment: .trailing)
+        } else {
+            sparkline(for: module)
+                .frame(width: SystemMonitorPanelDesign.Row.trendWidth)
+                .clipped()
+                .background {
+                    MonitorSparklineFrameAnchor(
+                        identifier: "monitor-sparkline-\(module.rawValue)",
+                        label: "\(label(for: module)) 趨勢"
+                    )
+                }
+        }
+    }
+
+    /// Shared header for every panel row: fixed label, trend and value columns
+    /// (`SystemMonitorPanelDesign.Row`). `expanded == nil` draws no chevron.
+    private func rowHeader<Trend: View>(
+        identifier: String,
+        label: String,
+        symbol: String,
+        expanded: Bool?,
+        value: String,
+        action: (() -> Void)?,
+        @ViewBuilder trend: () -> Trend
+    ) -> some View {
+        // Formal NSView hosts the AX id so height / geometry tests can pressControl + frame.
+        ZStack(alignment: .leading) {
+            if let action {
+                MonitorModuleDisclosureButton(
+                    identifier: "monitor-module-\(identifier)",
+                    accessibilityLabel: label,
+                    action: action
+                )
+            }
+            HStack(spacing: SystemMonitorPanelDesign.Row.columnGap) {
+                Group {
+                    if let expanded {
+                        Image(systemName: "chevron.right")
+                            .font(SystemMonitorPanelDesign.Text.micro.weight(.semibold))
+                            .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: SystemMonitorPanelDesign.Row.chevronWidth)
+                Image(systemName: symbol)
+                    .font(SystemMonitorPanelDesign.Text.sectionHeader)
+                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                    .frame(width: SystemMonitorPanelDesign.Row.iconWidth)
+                MonitorModuleLabelTextField(
+                    value: label,
+                    identifier: "monitor-label-\(identifier)"
+                )
+                .frame(width: SystemMonitorPanelDesign.Row.labelWidth, alignment: .leading)
+                trend()
+                    .frame(width: SystemMonitorPanelDesign.Row.trendWidth, alignment: .trailing)
+                MonitorHeadlineTextField(
+                    value: value,
+                    identifier: "monitor-headline-\(identifier)"
+                )
+                .frame(width: SystemMonitorPanelDesign.Row.valueWidth, alignment: .trailing)
+            }
+            .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
+            .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
+            .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder
@@ -299,93 +340,58 @@ struct SystemMonitorDetailView: View {
 
     @ViewBuilder
     private var smcModule: some View {
-        disclosureHeader(
-            title: "SMC",
-            symbol: "thermometer.medium",
-            value: smcHeadline,
-            expanded: !smcCollapsed
-        ) {
-            smcCollapsed.toggle()
+        VStack(alignment: .leading, spacing: 0) {
+            rowHeader(
+                identifier: "smc",
+                label: SystemMonitorPanelLayout.smcLabel,
+                symbol: "thermometer.medium",
+                expanded: !smcCollapsed,
+                value: smcHeadline,
+                action: {
+                    withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
+                        SystemMonitorPanelDesign.Motion.disclosure
+                    )) {
+                        smcCollapsed.toggle()
+                    }
+                }
+            ) {
+                Color.clear
+            }
+            .contentShape(Rectangle())
+            .chorusRenderProbe("monitor-module-smc")
+            if !smcCollapsed {
+                SystemMonitorSMCRows(
+                    smcEnabled: smcEnabled,
+                    reading: snapshot?.smc,
+                    unavailable: smcUnavailable
+                        ? (smcUnavailableReason ?? .openFailed)
+                        : snapshot?.smcUnavailable
+                )
+                .font(SystemMonitorPanelDesign.Text.label)
+                .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
+                .padding(.top, SystemMonitorPanelDesign.Space.xxs)
+                .padding(.bottom, SystemMonitorPanelDesign.Space.xs)
+            }
         }
-        if !smcCollapsed {
-            SystemMonitorSMCRows(
-                smcEnabled: smcEnabled,
-                reading: snapshot?.smc,
-                unavailable: smcUnavailable
-                    ? (smcUnavailableReason ?? .openFailed)
-                    : snapshot?.smcUnavailable
-            )
-            .font(SystemMonitorPanelDesign.Text.label)
-            .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
-            .padding(.bottom, SystemMonitorPanelDesign.Space.xs)
-        }
+        .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
     }
 
     @ViewBuilder
     private var peersModule: some View {
         // Fixed open: no disclosure chevron / collapse (b153 peers).
-        HStack(spacing: SystemMonitorPanelDesign.Space.m) {
+        rowHeader(
+            identifier: "peers",
+            label: "其他裝置",
+            symbol: "laptopcomputer.and.iphone",
+            expanded: nil,
+            value: peers.isEmpty ? "—" : "\(peers.count)",
+            action: nil
+        ) {
             Color.clear
-                .frame(width: SystemMonitorPanelDesign.Space.m)
-            Image(systemName: "laptopcomputer.and.iphone")
-                .font(SystemMonitorPanelDesign.Text.sectionHeader)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                .frame(width: SystemMonitorPanelDesign.Space.xl)
-            Text("其他裝置")
-                .font(SystemMonitorPanelDesign.Text.sectionHeader)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-            Spacer()
-            Text(peers.isEmpty ? "—" : "\(peers.count)")
-                .font(SystemMonitorPanelDesign.Text.headline)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
-                .monospacedDigit()
         }
-        .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
-        .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
         SystemMonitorPeerRows(show: true, peers: peers)
             .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
             .padding(.bottom, SystemMonitorPanelDesign.Space.xs)
-    }
-
-    private func disclosureHeader(
-        title: String,
-        symbol: String,
-        value: String,
-        expanded: Bool,
-        toggle: @escaping () -> Void
-    ) -> some View {
-        Button {
-            withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
-                SystemMonitorPanelDesign.Motion.disclosure
-            )) {
-                toggle()
-            }
-        } label: {
-            HStack(spacing: SystemMonitorPanelDesign.Space.m) {
-                Image(systemName: "chevron.right")
-                    .font(SystemMonitorPanelDesign.Text.micro.weight(.semibold))
-                    .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .frame(width: SystemMonitorPanelDesign.Space.m)
-                Image(systemName: symbol)
-                    .font(SystemMonitorPanelDesign.Text.sectionHeader)
-                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                    .frame(width: SystemMonitorPanelDesign.Space.xl)
-                Text(title)
-                    .font(SystemMonitorPanelDesign.Text.sectionHeader)
-                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                Spacer()
-                Text(value)
-                    .font(SystemMonitorPanelDesign.Text.headline)
-                    .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
-                    .monospacedDigit()
-                    .accessibilityLabel(value)
-            }
-            .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
-            .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var footer: some View {
@@ -566,6 +572,27 @@ private struct MonitorModuleLabelTextField: NSViewRepresentable {
         }
         field.setAccessibilityIdentifier(identifier)
     }
+
+    /// Never wider than the label column; long text truncates inside it.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
+        MonitorColumnTextSizing.size(for: field, proposal: proposal)
+    }
+}
+
+/// Column-bounded sizing for row text fields: intrinsic width capped by the proposed
+/// column width, so a long string truncates instead of pushing past its column.
+enum MonitorColumnTextSizing {
+    @MainActor
+    static func size(for field: NSTextField, proposal: ProposedViewSize) -> CGSize {
+        let intrinsic = field.intrinsicContentSize
+        let width: CGFloat
+        if let proposed = proposal.width, proposed.isFinite {
+            width = min(ceil(intrinsic.width), max(0, proposed))
+        } else {
+            width = ceil(intrinsic.width)
+        }
+        return CGSize(width: width, height: ceil(intrinsic.height))
+    }
 }
 
 /// Module headline as `NSTextField` so formal AX / stringValue reads lock plain text.
@@ -599,6 +626,11 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
         }
         field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
+    }
+
+    /// Stays inside the value column; long values truncate (full text in the tooltip).
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
+        MonitorColumnTextSizing.size(for: field, proposal: proposal)
     }
 }
 
@@ -664,21 +696,11 @@ extension SystemMonitorDetailView {
     }
 
     private func label(for module: SystemMonitorMetric) -> String {
-        switch module {
-        case .cpu: return "CPU"
-        case .gpu: return "GPU"
-        case .memory: return "記憶體"
-        case .disk: return "磁碟"
-        case .network: return "網路"
-        case .battery: return showsUPSBattery ? "UPS" : "電池"
-        case .thermal: return smcEnabled ? "溫度" : "熱狀態"
-        case .cpuCores: return "分核心"
-        case .diskIO: return "磁碟 I/O"
-        case .batteryHealth: return "電池健康"
-        case .processes: return "高佔用程序"
-        case .wifiSignal: return "Wi-Fi"
-        default: return module.rawValue
-        }
+        SystemMonitorPanelLayout.panelLabel(
+            for: module,
+            smcEnabled: smcEnabled,
+            upsOnly: showsUPSBattery
+        )
     }
 
     private func headline(for module: SystemMonitorMetric) -> String {

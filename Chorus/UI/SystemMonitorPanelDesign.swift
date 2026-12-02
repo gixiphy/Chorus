@@ -68,9 +68,35 @@ enum SystemMonitorPanelDesign {
     }
 
     static let panelWidth: CGFloat = 320
-    /// Headline / value column upper bound so long plain-language copy cannot
+    /// Headline / value column width so long plain-language copy cannot
     /// expand the 320pt panel past its fixed width.
-    static let headlineMaxWidth: CGFloat = 120
+    static var headlineMaxWidth: CGFloat { Row.valueWidth }
     static let detailValueMaxWidth: CGFloat = 160
     static let sparklineWidth: CGFloat = 48
+
+    /// Fixed columns of a panel header row:
+    /// `inset | chevron | icon | label | trend | value | inset`, separated by `columnGap`.
+    /// Every row (modules, SMC, other devices) uses the same columns, so trend lines
+    /// start at the same x with the same width and values share one trailing edge.
+    enum Row {
+        static let columnGap: CGFloat = Space.s
+        static let chevronWidth: CGFloat = Space.m
+        static let iconWidth: CGFloat = Space.xl
+        /// Fits the longest label (「高佔用程序」, 13pt semibold) without truncation.
+        static let labelWidth: CGFloat = 70
+        static let trendWidth: CGFloat = sparklineWidth
+
+        /// Panel x where the trend column (sparkline or caption) starts.
+        static var trendLeading: CGFloat {
+            Space.panelInset + chevronWidth + iconWidth + labelWidth + 3 * columnGap
+        }
+
+        /// Panel x where the value column starts.
+        static var valueLeading: CGFloat { trendLeading + trendWidth + columnGap }
+
+        /// Panel x where every value ends (trailing aligned).
+        static var valueTrailing: CGFloat { panelWidth - Space.panelInset }
+
+        static var valueWidth: CGFloat { valueTrailing - valueLeading }
+    }
 }

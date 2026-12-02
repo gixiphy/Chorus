@@ -32,9 +32,9 @@ public struct SystemMonitorConfiguration: Sendable, Equatable {
         .cpuCores, .diskIO, .batteryHealth,
     ]
 
-    /// Former stand-alone switches (本使用者行程 Top／Wi-Fi 訊號與頻道), now listed in the same
-    /// settings list. The monitor panel keeps their fixed spots: Top processes after the
-    /// module rows, Wi-Fi inside the 網路 row.
+    /// Former stand-alone switches (高佔用程序／Wi-Fi 訊號與頻道), now listed in the same
+    /// settings list. 高佔用程序 is its own panel row at its configured position; Wi-Fi
+    /// stays inside the 網路 row (see `SystemMonitorPanelLayout.placement(of:)`).
     public static let trailingPanelModules: [SystemMonitorMetric] = [
         .processes, .wifiSignal,
     ]
@@ -107,15 +107,18 @@ public struct SystemMonitorConfiguration: Sendable, Equatable {
         panelModuleOrder = Self.defaultPanelModuleOrder
     }
 
-    /// Enabled primary panel modules in the configured order (plus trailing extras if enabled).
+    /// Enabled panel row modules in the configured order. 高佔用程序 keeps its configured
+    /// position instead of being pinned to the end.
     public func orderedPanelModules(
         includingProcesses: Bool = true
     ) -> [SystemMonitorMetric] {
-        var result = primaryPanelModuleOrder.filter { enabledMetrics.contains($0) }
-        if includingProcesses, enabledMetrics.contains(.processes) {
-            result.append(.processes)
-        }
-        return result
+        SystemMonitorPanelLayout.rows(
+            order: panelModuleOrder,
+            enabledMetrics: enabledMetrics,
+            smcEnabled: false
+        )
+        .compactMap(\.metric)
+        .filter { includingProcesses || $0 != .processes }
     }
 }
 
