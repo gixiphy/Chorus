@@ -40,6 +40,13 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
     private var upcomingEvents: [MenuBarUpcomingEvent] = []
     private var upcomingSections: [MenuBarUpcomingDaySection] = []
     private var calendarAccess: MenuBarCalendarAccess = .notDetermined
+    /// Release path only: skip assigning a new status-item bitmap when the
+    /// visible clock text, month icon, and appearance have not changed.
+    private var lastClockRasterSignature: String?
+    private var clockAppearanceObservation: NSKeyValueObservation?
+    #if !DEBUG
+    private var lastClockAppearanceMatch: NSAppearance.Name?
+    #endif
 
     var statusHandleForTesting: StatusItemHandle? { handle }
     var eventsStoreForTesting: any MenuBarCalendarEventsProviding { eventsStore }
@@ -144,11 +151,28 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
                 hosting.remove(handle)
                 self.handle = nil
             }
+            clockAppearanceObservation?.invalidate()
+            clockAppearanceObservation = nil
+            lastClockRasterSignature = nil
         }
     }
 
     private func configureButton(_ handle: StatusItemHandle) {
         handle.setButtonAction(target: self, action: #selector(togglePopover))
+        #if !DEBUG
+        guard let button = (handle as? NSStatusItemHandle)?.item.button else { return }
+        clockAppearanceObservation?.invalidate()
+        clockAppearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] button, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let next = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+                guard next != self.lastClockAppearanceMatch else { return }
+                self.lastClockAppearanceMatch = next
+                self.lastClockRasterSignature = nil
+                self.refreshTitleImmediately()
+            }
+        }
+        #endif
     }
 
     @objc func togglePopover() {
@@ -255,6 +279,7 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
                 settings: settings,
                 timeZone: .current
             )
+            #if DEBUG
             button.title = ""
             button.image = nil
             // AppKit icon + SwiftUI lines as direct button subviews so existing
@@ -285,6 +310,39 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             hosting.frame = CGRect(x: x, y: hostY, width: fitting.width, height: fitting.height)
             button.addSubview(hosting)
             item.length = x + fitting.width + 6
+            #else
+            let appearanceName = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])?.rawValue ?? ""
+            let signature = [
+                lines.top,
+                lines.bottom,
+                "\(month)",
+                settings.monthIconStyle.rawValue,
+                settings.showMonthIcon ? "1" : "0",
+                appearanceName,
+            ].joined(separator: "\u{1f}")
+            if signature == lastClockRasterSignature, button.image != nil {
+                return
+            }
+            let root = MenuBarClockLabelView(icon: icon, top: lines.top, bottom: lines.bottom)
+            let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            guard let image = StatusItemRasterizer.image(
+                of: root,
+                scale: scale,
+                appearance: button.effectiveAppearance
+            ) else {
+                return
+            }
+            button.title = ""
+            button.image = image
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
+            button.setAccessibilityLabel("\(lines.top) \(lines.bottom)")
+            let nextLength = image.size.width + 6
+            if item.length != nextLength {
+                item.length = nextLength
+            }
+            lastClockRasterSignature = signature
+            #endif
         } else {
             let title = MenuBarClockFormat.render(
                 clock.now(),

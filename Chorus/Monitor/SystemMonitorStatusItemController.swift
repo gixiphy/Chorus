@@ -520,9 +520,14 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         )
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             handle.title = ""
-            // Unchanged content: keep the existing hosting view and length.
-            if render == lastDisplayedRender, hostedStatusView != nil {
-                return
+            // Unchanged content: do not touch the button. Release keeps a bitmap
+            // (no hosting view); Debug keeps the reused hosting view.
+            if render == lastDisplayedRender {
+                #if DEBUG
+                if hostedStatusView != nil { return }
+                #else
+                if button.image != nil { return }
+                #endif
             }
             let barHeight = max(
                 button.bounds.height > 0 ? button.bounds.height : NSStatusBar.system.thickness,
@@ -538,6 +543,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 backingScale: scale <= 1.5 ? 1 : 2,
                 reportToken: statusItemReportToken
             )
+            #if DEBUG
             let hosting: NSHostingView<SystemMonitorStatusItemView>
             if let existing = hostedStatusView, existing.superview === button {
                 existing.rootView = root
@@ -567,6 +573,33 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 itemLengthSetCountForTesting += 1
             }
             lastDisplayedRender = render
+            #else
+            // Draw off the status button. Leaving the hosting view in the button
+            // makes `_updateReplicants` lay out SwiftUI on every snapshot and
+            // schedule another one.
+            button.subviews
+                .filter { $0 is NSHostingView<SystemMonitorStatusItemView> }
+                .forEach { $0.removeFromSuperview() }
+            hostedStatusView = nil
+            guard let image = StatusItemRasterizer.image(
+                of: root,
+                scale: scale,
+                appearance: button.effectiveAppearance
+            ) else {
+                return
+            }
+            button.image = image
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
+            button.setAccessibilityLabel(title)
+            let nextLength = image.size.width + 8
+            if lastAppliedLength != nextLength {
+                real.item.length = nextLength
+                lastAppliedLength = nextLength
+                itemLengthSetCountForTesting += 1
+            }
+            lastDisplayedRender = render
+            #endif
         } else {
             handle.title = title
             lastDisplayedRender = render
