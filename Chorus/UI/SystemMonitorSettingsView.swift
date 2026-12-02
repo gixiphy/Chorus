@@ -43,7 +43,7 @@ struct SystemMonitorSettingsTab: View {
                         .frame(width: 4, height: 4)
                     }
                 }
-                // Pin row height so the fixed frame fits all ten rows without a trailing gap.
+                // Pin row height so the fixed frame fits all twelve rows without a trailing gap.
                 .environment(\.defaultMinListRowHeight, statusItemRowHeight)
                 .frame(height: CGFloat(SystemMonitorConfiguration.defaultPanelModuleOrder.count) * statusItemRowHeight)
                 Button("恢復預設排序") {
@@ -54,14 +54,6 @@ struct SystemMonitorSettingsTab: View {
                     appState.systemMonitorStatusItem.preferencesChanged()
                 }
                 .accessibilityIdentifier("panel-module-restore-default-order")
-            }
-            .disabled(!appState.systemMonitorPreferences.enabled)
-
-            // Former「進階指標」: 分核心 CPU／磁碟 I/O／電池健康度 moved into 面板模組 above.
-            // The two switches left keep their keys; the section has no header of its own.
-            Section {
-                metricToggle("本使用者行程 Top", .processes)
-                metricToggle("Wi-Fi 訊號與頻道", .wifiSignal)
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
@@ -389,6 +381,8 @@ struct SystemMonitorSettingsTab: View {
         case .cpuCores: return "分核心 CPU"
         case .diskIO: return "磁碟 I/O"
         case .batteryHealth: return "電池健康度與循環次數"
+        case .processes: return "本使用者行程 Top"
+        case .wifiSignal: return "Wi-Fi 訊號與頻道"
         default: return metric.rawValue
         }
     }
@@ -626,27 +620,6 @@ struct SystemMonitorSettingsTab: View {
         case .networkWiFi: return "網路 + Wi-Fi"
         case .batteryThermal: return "電池 + 熱狀態"
         }
-    }
-
-    private func metricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {
-        Toggle(
-            title,
-            isOn: Binding(
-                get: {
-                    appState.systemMonitorPreferences.configuration.enabledMetrics.contains(metric)
-                },
-                set: { enabled in
-                    var configuration = appState.systemMonitorPreferences.configuration
-                    if enabled {
-                        configuration.enabledMetrics.insert(metric)
-                    } else {
-                        configuration.enabledMetrics.remove(metric)
-                    }
-                    appState.systemMonitorPreferences.configuration = configuration
-                    appState.systemMonitor.preferencesChanged()
-                }
-            )
-        )
     }
 }
 

@@ -61,7 +61,7 @@ struct SystemStatusSettingsEvidenceTests {
         return hosting
     }
 
-    @Test("系統狀態 tab top shows one ten-item 面板模組 list (light + dark)")
+    @Test("系統狀態 tab top shows one twelve-item 面板模組 list (light + dark)")
     func settingsWindowEvidence() throws {
         let directory = Self.outputDirectory()
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
@@ -69,7 +69,7 @@ struct SystemStatusSettingsEvidenceTests {
             let url = directory.appendingPathComponent("sysstatus-panel-modules-\(name).png")
             _ = try Self.render(
                 SystemMonitorSettingsTab().environment(state),
-                size: CGSize(width: 740, height: 760),
+                size: CGSize(width: 740, height: 860),
                 appearance: appearance,
                 to: url
             )
@@ -77,7 +77,7 @@ struct SystemStatusSettingsEvidenceTests {
         }
     }
 
-    @Test("full 系統狀態 tab without 進階指標 header or Wi-Fi caption (light + dark)")
+    @Test("full 系統狀態 tab without the untitled two-switch section below the list (light + dark)")
     func fullTabEvidence() throws {
         let directory = Self.outputDirectory()
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {

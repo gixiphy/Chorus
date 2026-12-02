@@ -20,6 +20,9 @@ struct SystemMonitorPanelModuleOrderUITests {
         #expect(active.contains("分核心 CPU"))
         #expect(active.contains("磁碟 I/O"))
         #expect(active.contains("電池健康度與循環次數"))
+        #expect(active.contains("本使用者行程 Top"))
+        #expect(active.contains("Wi-Fi 訊號與頻道"))
+        #expect(!active.contains("metricToggle("))
         #expect(!active.contains("Section(\"進階指標\")"))
         #expect(!active.contains("不讀取網路名稱，不需要定位權限"))
     }
@@ -46,5 +49,17 @@ struct SystemMonitorPanelModuleOrderUITests {
             order: order
         )
         #expect(modules == [.network, .cpu, .gpu, .memory, .disk, .battery, .thermal])
+    }
+
+    @Test func detailViewKeepsTrailingModulesInFixedSpots() {
+        let order: [SystemMonitorMetric] = [
+            .processes, .wifiSignal, .network, .cpu, .gpu, .memory, .disk, .battery, .thermal,
+        ]
+        let modules = SystemMonitorDetailView.panelModules(
+            metrics: Set(order),
+            smcEnabled: false,
+            order: order
+        )
+        #expect(modules == [.network, .cpu, .gpu, .memory, .disk, .battery, .thermal, .processes])
     }
 }

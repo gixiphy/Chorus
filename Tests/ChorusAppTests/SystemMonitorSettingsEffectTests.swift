@@ -26,7 +26,7 @@ struct SystemMonitorSettingsEffectTests {
         return (preferences, suite)
     }
 
-    /// Mirrors `SystemMonitorSettingsTab.metricToggle` write path.
+    /// Mirrors the `SystemMonitorSettingsTab.panelModuleOrderRow` toggle write path.
     private func setPanelMetric(
         _ metric: SystemMonitorMetric,
         enabled: Bool,

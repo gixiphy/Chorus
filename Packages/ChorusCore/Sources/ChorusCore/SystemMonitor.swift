@@ -32,16 +32,23 @@ public struct SystemMonitorConfiguration: Sendable, Equatable {
         .cpuCores, .diskIO, .batteryHealth,
     ]
 
-    /// Ten-item settings list: the seven primary modules first, then the three nested ones.
+    /// Former stand-alone switches (本使用者行程 Top／Wi-Fi 訊號與頻道), now listed in the same
+    /// settings list. The monitor panel keeps their fixed spots: Top processes after the
+    /// module rows, Wi-Fi inside the 網路 row.
+    public static let trailingPanelModules: [SystemMonitorMetric] = [
+        .processes, .wifiSignal,
+    ]
+
+    /// Twelve-item settings list: seven primary modules, three nested ones, then the two trailing ones.
     public static let defaultPanelModuleOrder: [SystemMonitorMetric] =
-        primaryPanelModules + nestedPanelModules
+        primaryPanelModules + nestedPanelModules + trailingPanelModules
 
     public var enabledMetrics: Set<SystemMonitorMetric>
     public var interval: SystemMonitorInterval
-    /// Display order for the ten settings panel modules (see `defaultPanelModuleOrder`).
+    /// Display order for the twelve settings panel modules (see `defaultPanelModuleOrder`).
     public var panelModuleOrder: [SystemMonitorMetric]
 
-    /// Primary modules in the configured order; nested modules are skipped.
+    /// Primary modules in the configured order; nested and trailing modules are skipped.
     public var primaryPanelModuleOrder: [SystemMonitorMetric] {
         Self.primaryPanelModuleOrder(panelModuleOrder)
     }

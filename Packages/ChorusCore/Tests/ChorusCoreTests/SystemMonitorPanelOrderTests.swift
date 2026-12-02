@@ -4,11 +4,12 @@ import Testing
 
 @Suite("SystemMonitorPanelOrder")
 struct SystemMonitorPanelOrderTests {
-    @Test("defaultOrderMatchesSettingsTen")
-    func defaultOrderMatchesSettingsTen() {
+    @Test("defaultOrderMatchesSettingsTwelve")
+    func defaultOrderMatchesSettingsTwelve() {
         #expect(SystemMonitorConfiguration.defaultPanelModuleOrder == [
             .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
             .cpuCores, .diskIO, .batteryHealth,
+            .processes, .wifiSignal,
         ])
         #expect(SystemMonitorConfiguration.default.panelModuleOrder
             == SystemMonitorConfiguration.defaultPanelModuleOrder)
@@ -17,13 +18,13 @@ struct SystemMonitorPanelOrderTests {
     @Test("sanitizeFillsMissingAndDropsUnknown")
     func sanitizeFillsMissingAndDropsUnknown() {
         let order = SystemMonitorConfiguration.sanitizePanelModuleOrder([
-            .network, .cpu, .wifiSignal, .network,
+            .network, .cpu, .temperatures, .wifiSignal, .network, .fans,
         ])
-        #expect(order.first == .network)
-        #expect(order[1] == .cpu)
-        #expect(!order.contains(.wifiSignal))
+        #expect(order.prefix(3) == [.network, .cpu, .wifiSignal])
+        #expect(!order.contains(.temperatures))
+        #expect(!order.contains(.fans))
         #expect(Set(order) == Set(SystemMonitorConfiguration.defaultPanelModuleOrder))
-        #expect(order.count == 10)
+        #expect(order.count == 12)
     }
 
     @Test("moveAndRestoreRoundTrip")
@@ -52,7 +53,8 @@ struct SystemMonitorPanelOrderTests {
     func panelModuleOrderSurvivesCoding() throws {
         var config = SystemMonitorConfiguration.default
         config.panelModuleOrder = [
-            .batteryHealth, .thermal, .battery, .network, .diskIO, .disk, .memory, .gpu, .cpuCores, .cpu,
+            .wifiSignal, .batteryHealth, .thermal, .battery, .network, .diskIO, .disk, .memory, .gpu,
+            .processes, .cpuCores, .cpu,
         ]
         let data = try JSONEncoder().encode(config)
         let decoded = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: data)
@@ -75,7 +77,7 @@ struct SystemMonitorPanelOrderTests {
         let diskIO = try #require(config.panelModuleOrder.firstIndex(of: .diskIO))
         config.movePanelModule(fromOffsets: IndexSet(integer: diskIO), toOffset: 2)
         #expect(config.panelModuleOrder.prefix(3) == [.batteryHealth, .cpu, .diskIO])
-        #expect(config.panelModuleOrder.count == 10)
+        #expect(config.panelModuleOrder.count == 12)
         config.restoreDefaultPanelModuleOrder()
         #expect(config.panelModuleOrder == SystemMonitorConfiguration.defaultPanelModuleOrder)
     }
@@ -90,7 +92,7 @@ struct SystemMonitorPanelOrderTests {
         let decoded = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: json)
         #expect(decoded.panelModuleOrder == [
             .thermal, .network, .cpu, .gpu, .memory, .disk, .battery,
-            .cpuCores, .diskIO, .batteryHealth,
+            .cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal,
         ])
         #expect(decoded.enabledMetrics == [.cpu, .diskIO, .memory, .network, .processes, .thermal])
         #expect(decoded.interval == .five)
@@ -107,5 +109,57 @@ struct SystemMonitorPanelOrderTests {
             panelModuleOrder: [.batteryHealth, .battery, .cpuCores, .diskIO, .cpu]
         )
         #expect(config.orderedPanelModules(includingProcesses: false) == [.battery, .cpu])
+    }
+
+    @Test("tenItemSettingsGainProcessesAndWiFiAtEndWithSwitchesKept")
+    func tenItemSettingsGainProcessesAndWiFiAtEndWithSwitchesKept() throws {
+        // Saved by 2a22e99 (ten-item list): custom order, processes on, wifiSignal off.
+        let json = Data(#"""
+        {"enabledMetrics":["cpu","gpu","processes"],"interval":1,
+         "panelModuleOrder":["diskIO","cpu","gpu","memory","disk","network","battery","thermal","cpuCores","batteryHealth"]}
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: json)
+        #expect(decoded.panelModuleOrder == [
+            .diskIO, .cpu, .gpu, .memory, .disk, .network, .battery, .thermal, .cpuCores, .batteryHealth,
+            .processes, .wifiSignal,
+        ])
+        #expect(decoded.enabledMetrics == [.cpu, .gpu, .processes])
+        #expect(decoded.enabledMetrics.contains(.processes))
+        #expect(!decoded.enabledMetrics.contains(.wifiSignal))
+
+        // And the opposite switch state survives too.
+        let other = Data(#"""
+        {"enabledMetrics":["cpu","wifiSignal"],"interval":2,
+         "panelModuleOrder":["cpu","gpu","memory","disk","network","battery","thermal","cpuCores","diskIO","batteryHealth"]}
+        """#.utf8)
+        let decodedOther = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: other)
+        #expect(decodedOther.enabledMetrics == [.cpu, .wifiSignal])
+        #expect(decodedOther.panelModuleOrder == SystemMonitorConfiguration.defaultPanelModuleOrder)
+    }
+
+    @Test("trailingModulesMoveAndRestoreLikeOthers")
+    func trailingModulesMoveAndRestoreLikeOthers() throws {
+        var config = SystemMonitorConfiguration.default
+        let wifi = try #require(config.panelModuleOrder.firstIndex(of: .wifiSignal))
+        config.movePanelModule(fromOffsets: IndexSet(integer: wifi), toOffset: 0)
+        let processes = try #require(config.panelModuleOrder.firstIndex(of: .processes))
+        config.movePanelModule(fromOffsets: IndexSet(integer: processes), toOffset: 2)
+        #expect(config.panelModuleOrder.prefix(3) == [.wifiSignal, .cpu, .processes])
+        #expect(config.panelModuleOrder.count == 12)
+        config.restoreDefaultPanelModuleOrder()
+        #expect(config.panelModuleOrder == SystemMonitorConfiguration.defaultPanelModuleOrder)
+        #expect(config.panelModuleOrder.suffix(2) == [.processes, .wifiSignal])
+    }
+
+    @Test("panelRowsIgnoreTrailingModulePosition")
+    func panelRowsIgnoreTrailingModulePosition() {
+        let config = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .network, .processes, .wifiSignal],
+            interval: .two,
+            panelModuleOrder: [.processes, .wifiSignal, .network, .cpu]
+        )
+        #expect(config.primaryPanelModuleOrder.first == .network)
+        #expect(config.orderedPanelModules(includingProcesses: false) == [.network, .cpu])
+        #expect(config.orderedPanelModules() == [.network, .cpu, .processes])
     }
 }
