@@ -172,4 +172,188 @@ struct LidSleepSettingsPresentationTests {
         #expect(LidSleepSettingsPresentation.approvalWaitStep(availability: .ready) == .enableFeature)
         #expect(LidSleepSettingsPresentation.approvalWaitStep(availability: .notFound) == .stopWaiting)
     }
+
+    // MARK: - 確認移除的三種狀態（removalGate）
+
+    typealias Gate = LidSleepSettingsPresentation.RemovalGate
+
+    /// ad2f5ec 的 `LidSleepSettingsSection.removalAvailable`，逐字照抄，作為等價基準。
+    private static func legacyRemovalAvailable(
+        availability: LidHelperAvailability, status: PowerHelperStatus?, visibleLeftover: LeftoverSleepDisabled?
+    ) -> Bool {
+        if let status {
+            return visibleLeftover != .foreign && visibleLeftover != .unknownOwner
+                && LidSleepSettingsPresentation.canRemove(
+                    holderCount: status.holderCount, callerIsHolder: status.callerIsHolder,
+                    recoveryBlocked: status.recoveryBlocked || status.pendingRestore || status.persistRetryNeeded,
+                    sleepDisabled: status.sleepDisabled
+                )
+        }
+        return visibleLeftover != .foreign && visibleLeftover != .unknownOwner
+            && LidSleepSettingsPresentation.canRemoveUnreachable(availability: availability)
+    }
+
+    private static func gate(
+        _ availability: LidHelperAvailability, status: PowerHelperStatus? = nil,
+        leftover: LeftoverSleepDisabled? = nil, probe: LidRemovalProbe = .unknown
+    ) -> Gate {
+        LidSleepSettingsPresentation.removalGate(
+            availability: availability, helperStatus: status,
+            visibleLeftover: LidMenuStatusFormatter.visibleLeftover(leftover, helperStatus: status),
+            approvalProbe: probe
+        )
+    }
+
+    @Test("等待允許且 SleepDisabled=0 可移除")
+    func removalGateApprovalWithSleepOffAllowsRemoval() {
+        let result = Self.gate(.requiresApproval, probe: .value(false))
+        #expect(result == .allowed(.approvalSleepOff))
+        #expect(result.isAllowed)
+    }
+
+    @Test("等待允許：probe 未讀、讀取中、讀不到、為 1 都不可按", arguments: [
+        (LidRemovalProbe.unknown, Gate.checking(.probing)),
+        (.reading, .checking(.probing)),
+        (.value(nil), .blocked(.sleepDisabledUnknown)),
+        (.value(true), .blocked(.foreignSleepDisabled)),
+    ])
+    func removalGateApprovalProbeStates(probe: LidRemovalProbe, expected: Gate) {
+        let result = Self.gate(.requiresApproval, probe: probe)
+        #expect(result == expected)
+        #expect(!result.isAllowed)
+    }
+
+    @Test("等待允許：有任何殘留時即使 SleepDisabled=0 也不可按", arguments: [
+        (LeftoverSleepDisabled.ownResidual, Gate.blocked(.ownResidualPending)),
+        (.foreign, .blocked(.foreignSleepDisabled)),
+        (.otherUserHolding, .blocked(.otherHolders(nil))),
+        (.unknownOwner, .blocked(.foreignSleepDisabled)),
+        (.recoveryBlocked, .blocked(.recoveryBlocked)),
+    ])
+    func removalGateApprovalWithLeftoverStaysBlocked(leftover: LeftoverSleepDisabled, expected: Gate) {
+        let result = Self.gate(.requiresApproval, leftover: leftover, probe: .value(false))
+        #expect(result == expected)
+        #expect(!result.isAllowed)
+    }
+
+    @Test("正在連線（或 ready 但尚無 status）顯示正在確認，不可按")
+    func removalGateConnectingShowsChecking() {
+        #expect(Self.gate(.connecting) == .checking(.connecting))
+        #expect(Self.gate(.ready) == .checking(.connecting))
+        #expect(Self.gate(.connecting, probe: .value(false)) == .checking(.connecting))
+        #expect(!Self.gate(.connecting).isAllowed)
+    }
+
+    @Test("有 status 時各種阻擋對應原因", arguments: [
+        ("otherHolders", Gate.blocked(.otherHolders(1))),
+        ("pendingRestore", .blocked(.pendingRestore)),
+        ("persistRetryNeeded", .blocked(.pendingRestore)),
+        ("recoveryBlocked", .blocked(.recoveryBlocked)),
+        ("sleepUnknown", .blocked(.sleepDisabledUnknown)),
+        ("foreign", .blocked(.foreignSleepDisabled)),
+        ("ownHolder", .allowed(.verifiedStatus)),
+        ("none", .allowed(.verifiedStatus)),
+    ])
+    func removalGateStatusBlockReasons(kind: String, expected: Gate) {
+        #expect(Self.gate(.ready, status: Self.status(kind)) == expected)
+    }
+
+    @Test("除了等待允許且 SleepDisabled=0，removalGate 與 ad2f5ec 的判斷完全相同")
+    func removalGateMatchesLegacyDecisionExceptApprovalSleepOff() {
+        let availabilities: [LidHelperAvailability] = [
+            .notRegistered, .requiresApproval, .notFound, .connecting, .ready,
+            .versionMismatch(helper: "1", app: "2"), .error("timedOut"),
+        ]
+        let statuses: [PowerHelperStatus?] = [nil] + Self.statusKinds.map { Self.status($0) }
+        let leftovers: [LeftoverSleepDisabled?] = [nil, .ownResidual, .foreign, .otherUserHolding, .unknownOwner, .recoveryBlocked]
+        let probes: [LidRemovalProbe] = [.unknown, .reading, .value(nil), .value(true), .value(false)]
+        var newlyAllowed = 0
+        for availability in availabilities {
+            for status in statuses {
+                for leftover in leftovers {
+                    for probe in probes {
+                        let visible = LidMenuStatusFormatter.visibleLeftover(leftover, helperStatus: status)
+                        let legacy = Self.legacyRemovalAvailable(
+                            availability: availability, status: status, visibleLeftover: visible
+                        )
+                        let result = LidSleepSettingsPresentation.removalGate(
+                            availability: availability, helperStatus: status,
+                            visibleLeftover: visible, approvalProbe: probe
+                        )
+                        let isException = status == nil && availability == .requiresApproval
+                            && visible == nil && probe == .value(false)
+                        if isException {
+                            #expect(!legacy)
+                            #expect(result == .allowed(.approvalSleepOff))
+                            newlyAllowed += 1
+                        } else {
+                            #expect(
+                                result.isAllowed == legacy,
+                                "availability=\(availability) status=\(String(describing: status)) leftover=\(String(describing: leftover)) probe=\(probe)"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        #expect(newlyAllowed == 1)
+    }
+
+    @Test("每一種阻擋都有原因與下一步，還原指令與重新檢查照規劃", arguments: [
+        (Gate.blocked(.recoveryBlocked), true, false),
+        (.blocked(.pendingRestore), true, false),
+        (.blocked(.foreignSleepDisabled), true, false),
+        (.blocked(.sleepDisabledUnknown), false, true),
+        (.blocked(.otherHolders(2)), false, false),
+        (.blocked(.otherHolders(nil)), false, false),
+        (.blocked(.helperIncompatible), false, true),
+        (.blocked(.ownResidualPending), false, false),
+    ])
+    func removalCopyGivesReasonAndNextStep(gate: Gate, showsRestore: Bool, showsRecheck: Bool) throws {
+        let copy = try #require(LidSleepSettingsPresentation.removalCopy(gate))
+        #expect(!copy.reason.isEmpty)
+        #expect(copy.nextStep?.isEmpty == false)
+        #expect(copy.showsRestoreCommand == showsRestore)
+        #expect(copy.showsRecheck == showsRecheck)
+    }
+
+    @Test("正在確認提供重新檢查；等待允許可移除時有說明；一般可移除沒有額外句子")
+    func removalCopyForCheckingAndAllowed() throws {
+        let connecting = try #require(LidSleepSettingsPresentation.removalCopy(.checking(.connecting)))
+        #expect(connecting.showsRecheck)
+        #expect(!connecting.showsRestoreCommand)
+        let probing = try #require(LidSleepSettingsPresentation.removalCopy(.checking(.probing)))
+        #expect(probing.showsRecheck)
+        let approval = try #require(LidSleepSettingsPresentation.removalCopy(.allowed(.approvalSleepOff)))
+        #expect(!approval.reason.isEmpty)
+        #expect(!approval.showsRecheck && !approval.showsRestoreCommand)
+        #expect(LidSleepSettingsPresentation.removalCopy(.allowed(.verifiedStatus)) == nil)
+        #expect(LidSleepSettingsPresentation.removalCopy(.allowed(.unreachable)) == nil)
+    }
+
+    private static let statusKinds = [
+        "none", "ownHolder", "otherHolders", "pendingRestore", "persistRetryNeeded",
+        "recoveryBlocked", "sleepUnknown", "foreign",
+    ]
+
+    private static func status(_ kind: String) -> PowerHelperStatus {
+        switch kind {
+        case "ownHolder":
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: true, setByHelper: true, holderCount: 1, callerIsHolder: true)
+        case "otherHolders":
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: true, setByHelper: true, holderCount: 1)
+        case "pendingRestore":
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: false, pendingRestore: true)
+        case "persistRetryNeeded":
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: false, persistRetryNeeded: true)
+        case "recoveryBlocked":
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: false, recoveryBlocked: true)
+        case "sleepUnknown":
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: nil)
+        case "foreign":
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: true, setByHelper: false)
+        default:
+            PowerHelperStatus(helperBuild: "163", sleepDisabled: false)
+        }
+    }
 }

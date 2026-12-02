@@ -17,6 +17,15 @@ enum LeftoverSleepDisabled: Equatable, Sendable {
     case recoveryBlocked
 }
 
+/// 等待允許時，確認移除前讀到的系統 SleepDisabled（PLAN §3.2）。
+enum LidRemovalProbe: Equatable, Sendable {
+    /// 尚未讀，或上一次的結果已失效。
+    case unknown
+    case reading
+    /// probe 結果；nil 代表讀不到。
+    case value(Bool?)
+}
+
 /// Lid Guard controller (spec §5.5 / §6.6 / §7 / §14.2).
 @MainActor
 @Observable
@@ -25,6 +34,9 @@ final class LidSleepGuardController {
     var phase: LidSleepGuardPhase { state.phase }
     private(set) var helperStatus: PowerHelperStatus?
     private(set) var leftover: LeftoverSleepDisabled?
+    /// 等待允許時，確認移除前最近一次唯讀讀到的系統 SleepDisabled（不連 XPC）。
+    /// 狀態離開 requiresApproval、使用者操作或 shutdown 時回到 `.unknown`。
+    private(set) var approvalRemovalProbe: LidRemovalProbe = .unknown
     private(set) var contributingSources: [KeepAwakeSourceReport] = []
     /// Last policy `wantsSleepDisabled` request (not confirmation of system hold).
     private(set) var wantsSleepDisabled = false
@@ -156,6 +168,8 @@ final class LidSleepGuardController {
     @ObservationIgnored private var mutationWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     @ObservationIgnored private var evidenceReadEpoch: UInt64 = 0
     @ObservationIgnored private var evidenceReadTask: Task<PowerHelperStatus, Error>?
+    /// 每次 recheckRemovalReadiness／失效都換新號碼；舊的 probe 結果不能覆寫新的。
+    @ObservationIgnored private var approvalProbeToken: UInt64 = 0
 
     #if DEBUG
     /// M-5 / M-12 / M-13 test overrides (Release: absent).
@@ -209,6 +223,7 @@ final class LidSleepGuardController {
             let next = self.helper.availability
             self.lastObservedAvailability = next
             if next != .ready { self.helperStatusRevision &+= 1 }
+            if next != .requiresApproval { self.invalidateApprovalRemovalProbe() }
             if next != .ready, var status = self.helperStatus {
                 status.callerIsHolder = false
                 self.helperStatus = status
@@ -347,6 +362,7 @@ final class LidSleepGuardController {
         guard !shutDown else { return }
         let deadline = ContinuousClock.now + .seconds(1)
         shutDown = true
+        invalidateApprovalRemovalProbe()
         stopHeartbeat()
         cancelArmedEvidenceRetry(resetBackoff: false)
         handshakeTask?.cancel()
@@ -548,6 +564,7 @@ final class LidSleepGuardController {
         guard !shutDown else { throw CancellationError() }
         removingHelper = true
         setGeneration &+= 1
+        invalidateApprovalRemovalProbe()
         invalidateEvidenceForMutation()
         stopHeartbeat()
         return setGeneration
@@ -639,6 +656,45 @@ final class LidSleepGuardController {
     /// Settings / UI: await cached/coalesced SM refresh (PERF-1).
     func refreshHelperAvailabilityAsync(reason: PowerHelperRefreshReason = .settingsOpened) async {
         await refreshHelper(reason: reason)
+    }
+
+    /// 設定頁「確認移除」：等待允許時只讀系統 SleepDisabled（不連 XPC、不寫入任何設定）。
+    /// 只有這一輪讀到 false 時，設定頁才會放行；按下後 `unregisterHelper()` 仍會再 probe 一次。
+    func recheckRemovalReadiness() async {
+        guard !e2eNamedInstance, !shutDown else { return }
+        await refreshHelper(reason: .userAction)
+        guard !shutDown, !Task.isCancelled else { return }
+        guard helper.availability == .requiresApproval,
+              mutationGeneration == nil, !removingHelper, pendingUserMutations == 0 else {
+            invalidateApprovalRemovalProbe()
+            return
+        }
+        approvalProbeToken &+= 1
+        let token = approvalProbeToken
+        let generation = setGeneration
+        let recovery = recoveryGeneration
+        approvalRemovalProbe = .reading
+        let probe = await sleepDisabledProbe()
+        guard approvalProbeToken == token else { return }
+        guard !shutDown, !Task.isCancelled, setGeneration == generation, recoveryGeneration == recovery,
+              helper.availability == .requiresApproval else {
+            invalidateApprovalRemovalProbe()
+            return
+        }
+        approvalRemovalProbe = .value(probe)
+        // 只照抄 detectLeftover 在等待允許時已有的兩個分支，不碰其他殘留。
+        let previous = leftover
+        if probe == true, leftover == nil {
+            leftover = .unknownOwner
+        } else if probe == false, leftover == .unknownOwner {
+            leftover = nil
+        }
+        if leftover != previous { publish() }
+    }
+
+    private func invalidateApprovalRemovalProbe() {
+        approvalProbeToken &+= 1
+        if approvalRemovalProbe != .unknown { approvalRemovalProbe = .unknown }
     }
 
     // MARK: - Private

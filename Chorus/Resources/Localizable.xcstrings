@@ -17926,7 +17926,7 @@
       }
     },
     "輔助程序狀態尚未確認，或另有持有／還原作業；請稍後再移除。" : {
-      "extractionState" : "manual",
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -17938,6 +17938,426 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輔助程序狀態尚未確認，或另有持有／還原作業；請稍後再移除。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助程序状态尚未确认，或另有持有／还原作业；请稍后再移除。"
+          }
+        }
+      }
+    },
+    "輔助程序沒有在執行，也沒有持有睡眠設定（系統 SleepDisabled＝0）。按「確認移除」時會再讀一次，仍是 0 才移除。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The helper isn't running and isn't holding the sleep setting (system SleepDisabled = 0). Confirm removal reads it again and removes the helper only if it is still 0."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助程序没有在运行，也没有持有睡眠设置（系统 SleepDisabled＝0）。按“确认移除”时会再读一次，仍是 0 才移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輔助程序沒有在執行，也沒有持有睡眠設定（系統 SleepDisabled＝0）。按「確認移除」時會再讀一次，仍是 0 才移除。"
+          }
+        }
+      }
+    },
+    "正在向輔助程序確認睡眠設定狀態，通常幾秒內完成。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking the sleep setting with the helper. This usually takes a few seconds."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在向辅助程序确认睡眠设置状态，通常几秒内完成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在向輔助程序確認睡眠設定狀態，通常幾秒內完成。"
+          }
+        }
+      }
+    },
+    "正在讀取系統睡眠設定，通常幾秒內完成。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading the system sleep setting. This usually takes a few seconds."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取系统睡眠设置，通常几秒内完成。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在讀取系統睡眠設定，通常幾秒內完成。"
+          }
+        }
+      }
+    },
+    "另有 %lld 個 Chorus 連線（例如其他使用者帳號）正在讓 Mac 保持不睡。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld other Chorus connections (for example, another user account) are keeping the Mac awake."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另有 %lld 个 Chorus 连接（例如其他用户账户）正在让 Mac 保持不睡眠。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另有 %lld 個 Chorus 連線（例如其他使用者帳號）正在讓 Mac 保持不睡。"
+          }
+        }
+      }
+    },
+    "另有其他 Chorus 連線（例如其他使用者帳號）正在讓 Mac 保持不睡。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another Chorus connection (for example, another user account) is keeping the Mac awake."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另有其他 Chorus 连接（例如其他用户账户）正在让 Mac 保持不睡眠。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另有其他 Chorus 連線（例如其他使用者帳號）正在讓 Mac 保持不睡。"
+          }
+        }
+      }
+    },
+    "下一步：到那個帳號關閉「Agent 工作時，闔上螢幕也不睡」，解除後這裡會自動變成可按。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: In that account, turn off “Keep awake with the lid closed while agents work (requires a helper).” This button becomes available once it's released."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：到那个账户关闭“Agent 工作时，合上屏幕也不睡眠”，解除后这里会自动变成可按。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：到那個帳號關閉「Agent 工作時，闔上螢幕也不睡」，解除後這裡會自動變成可按。"
+          }
+        }
+      }
+    },
+    "輔助程序還有一筆睡眠設定在等待還原，正在自動重試。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The helper still has a sleep setting waiting to be restored and is retrying automatically."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助程序还有一笔睡眠设置在等待还原，正在自动重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輔助程序還有一筆睡眠設定在等待還原，正在自動重試。"
+          }
+        }
+      }
+    },
+    "下一步：等還原完成，這裡會自動變成可按；一直沒有完成時，按「顯示還原指令」手動還原。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: Wait for the restore to finish and this button becomes available. If it never finishes, click Show restore command and restore it manually."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：等还原完成，这里会自动变成可按；一直没有完成时，按“显示还原指令”手动还原。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：等還原完成，這裡會自動變成可按；一直沒有完成時，按「顯示還原指令」手動還原。"
+          }
+        }
+      }
+    },
+    "睡眠設定還原沒有成功，輔助程序已停止自動處理；為避免 Mac 一直不睡，現在不能移除。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restoring the sleep setting failed and the helper stopped handling it automatically. To keep the Mac from staying awake indefinitely, it can't be removed now."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "睡眠设置还原没有成功，辅助程序已停止自动处理；为避免 Mac 一直不睡眠，现在不能移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "睡眠設定還原沒有成功，輔助程序已停止自動處理；為避免 Mac 一直不睡，現在不能移除。"
+          }
+        }
+      }
+    },
+    "下一步：按「顯示還原指令」在終端機手動還原，再回來移除。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: Click Show restore command, restore it manually in Terminal, then come back to remove the helper."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按“显示还原指令”在终端手动还原，再回来移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按「顯示還原指令」在終端機手動還原，再回來移除。"
+          }
+        }
+      }
+    },
+    "輔助程序讀不到系統目前的睡眠設定，無法確認移除是否安全。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The helper can't read the current system sleep setting, so it can't confirm that removal is safe."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助程序读不到系统当前的睡眠设置，无法确认移除是否安全。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輔助程序讀不到系統目前的睡眠設定，無法確認移除是否安全。"
+          }
+        }
+      }
+    },
+    "下一步：按「重新檢查」；一直讀不到時請匯出診斷資料。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: Click Check Again. If it still can't be read, export diagnostics."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按“重新检查”；一直读不到时请导出诊断数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按「重新檢查」；一直讀不到時請匯出診斷資料。"
+          }
+        }
+      }
+    },
+    "系統目前不會睡眠（SleepDisabled＝1），但不是 Chorus 設定的，Chorus 不會覆寫。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The system currently won't sleep (SleepDisabled = 1), but Chorus didn't set it, so Chorus won't override it."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统当前不会睡眠（SleepDisabled＝1），但不是 Chorus 设置的，Chorus 不会覆盖。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統目前不會睡眠（SleepDisabled＝1），但不是 Chorus 設定的，Chorus 不會覆寫。"
+          }
+        }
+      }
+    },
+    "下一步：關掉設定它的工具，或按「顯示還原指令」在終端機手動還原，再回來移除。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: Quit the tool that set it, or click Show restore command and restore it manually in Terminal, then come back to remove the helper."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：关掉设置它的工具，或按“显示还原指令”在终端手动还原，再回来移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：關掉設定它的工具，或按「顯示還原指令」在終端機手動還原，再回來移除。"
+          }
+        }
+      }
+    },
+    "輔助程序版本與 App 不相容，無法確認睡眠設定。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The helper version isn't compatible with the app, so the sleep setting can't be confirmed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "辅助程序版本与 App 不兼容，无法确认睡眠设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輔助程序版本與 App 不相容，無法確認睡眠設定。"
+          }
+        }
+      }
+    },
+    "下一步：按「重新檢查」；仍不相容時，打開上方開關並按「修復…」。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: Click Check Again. If it's still incompatible, turn on the switch above and click Repair…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按“重新检查”；仍不兼容时，打开上方开关并按“修复…”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按「重新檢查」；仍不相容時，打開上方開關並按「修復…」。"
+          }
+        }
+      }
+    },
+    "Chorus 先前的睡眠設定尚未還原。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chorus's earlier sleep setting hasn't been restored yet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chorus 之前的睡眠设置尚未还原。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chorus 先前的睡眠設定尚未還原。"
+          }
+        }
+      }
+    },
+    "下一步：按下方「還原 Chorus 的睡眠設定」，完成後再移除。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next: Click Restore Chorus sleep settings below, then remove the helper."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按下方“还原 Chorus 的睡眠设置”，完成后再移除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一步：按下方「還原 Chorus 的睡眠設定」，完成後再移除。"
           }
         }
       }
