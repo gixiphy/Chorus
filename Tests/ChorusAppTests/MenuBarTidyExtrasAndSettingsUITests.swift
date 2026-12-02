@@ -147,14 +147,39 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         let active = SourceText.withoutComments(source)
         #expect(active.contains("Text(entry.name)"))
         #expect(active.contains("Image(nsImage: entry.icon)"))
-        #expect(active.contains("輔助程式與背景項目"))
+        #expect(active.contains("輔助程式（"))
         #expect(active.contains("menubar-tidy-helpers-group"))
+        #expect(active.contains("menubar-tidy-zone-regular"))
+        #expect(active.contains("menubar-tidy-zone-menubar-only"))
         #expect(!active.contains("Toggle(\n                            bundleID"))
         #expect(active.contains("isBackgroundHelper("))
         #expect(active.contains(".prohibited"))
-        #expect(active.contains("/LoginItems/"))
         #expect(active.contains(#"\bHelper\b"#) || active.contains("nameLooksLikeHelper"))
         #expect(!active.contains("activationPolicy != .regular"))
+        #expect(!active.contains("需有選單列圖示"))
+        #expect(!active.contains("未驗證"))
+        // Helper path rules moved to ChorusCore.
+        let core = try SourceText.load(
+            repoRelative: "Packages/ChorusCore/Sources/ChorusCore/MenuBarTidy/MenuBarTidyZonePolicy.swift")
+        let coreActive = SourceText.withoutComments(core)
+        #expect(coreActive.contains("isBackgroundInstallPath"))
+        #expect(coreActive.contains(".appex"))
+        #expect(coreActive.contains("/Contents/PlugIns/"))
+        // Three zone sections live inside the master-toggle gate.
+        if let gate = active.range(of: "if settings.menuBarTidyEnabled"),
+           let regular = active.range(of: "Section(\"一般 App\")"),
+           let menuBarOnly = active.range(of: "Section(\"僅選單列\")") {
+            #expect(gate.lowerBound < regular.lowerBound)
+            #expect(gate.lowerBound < menuBarOnly.lowerBound)
+        } else {
+            Issue.record("zone sections or master-toggle gate missing")
+        }
+        // Only setHidden may write the hidden list.
+        let controllerSource = try SourceText.load(
+            repoRelative: "Chorus/MenuBarTidy/MenuBarTidyController.swift")
+        let controllerActive = SourceText.withoutComments(controllerSource)
+        #expect(controllerActive.components(separatedBy: "menuBarTidyHiddenBundleIDs =").count - 1 == 1)
+        #expect(active.components(separatedBy: "menuBarTidyHiddenBundleIDs =").count - 1 == 0)
     }
 
     @Test func menuBarAccessoryStaysPrimaryHelpersGoSecondary() {
@@ -199,5 +224,121 @@ struct MenuBarTidyExtrasAndSettingsUITests {
             bundlePath: "/Applications/Y.app",
             displayName: "Helper"
         ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: nil,
+            bundlePath: "/Applications/X.app/Contents/Helpers/Y.app",
+            displayName: "Y"
+        ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: nil,
+            bundlePath: "/Applications/X.app/Contents/Frameworks/LineCall.app",
+            displayName: "LineCall"
+        ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: nil,
+            bundlePath: "/Users/u/Library/Caches/com.example/Updater.app",
+            displayName: "Updater"
+        ))
+        #expect(MenuBarTidyAppEntry.isBackgroundHelper(
+            activationPolicy: nil,
+            bundlePath: "/Applications/Keka.app/Contents/PlugIns/KekaFinderIntegration.appex",
+            displayName: "KekaFinderIntegration"
+        ))
+    }
+
+    private func makeScanController(
+        enabled: Bool = true
+    ) -> (SettingsStore, MenuBarTidyController, String) {
+        let suite = "test-mbt-scan-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let settings = SettingsStore(defaults: defaults)
+        settings.menuBarTidyEnabled = enabled
+        let controller = MenuBarTidyController(
+            settings: settings,
+            isPrimaryInstance: true,
+            ownBundleID: "com.hermes.Chorus",
+            backend: MenuBarTidyRecordingBackend()
+        )
+        controller.installLocationOKForTesting = true
+        controller.accessibilityTrustedForTesting = true
+        controller.privateAPIAvailableForTesting = true
+        controller.clockTapOKForTesting = true
+        controller.osSupportsForTesting = true
+        return (settings, controller, suite)
+    }
+
+    @Test func launchScanSendsOnlyLaunchedApp() async {
+        let (settings, controller, suite) = makeScanController()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        settings.menuBarTidyKnownBundleIDs = ["com.example.a", "com.example.b"]
+        settings.menuBarTidyMenuBarIconBundleIDs = ["com.example.a"]
+        controller.runningBundleIDsForTesting = ["com.example.a", "com.example.b"]
+        controller.menuBarScanForTesting = .init(found: [], folded: [])
+        await controller.refreshMenuBarIcons(only: "com.example.b")
+        #expect(controller.lastScanRequestForTesting == ["com.example.b"])
+        #expect(settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"])
+    }
+
+    @Test func noAccessibilityWritesNothing() async {
+        let (settings, controller, suite) = makeScanController()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        settings.menuBarTidyKnownBundleIDs = ["com.example.a"]
+        settings.menuBarTidyMenuBarIconBundleIDs = ["com.example.a"]
+        controller.runningBundleIDsForTesting = ["com.example.a"]
+        controller.accessibilityTrustedForTesting = false
+        controller.menuBarScanForTesting = .init(found: ["com.example.b"], folded: [])
+        await controller.refreshMenuBarIcons()
+        #expect(settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"])
+    }
+
+    @Test func disabledMasterToggleSkipsScan() async {
+        let (settings, controller, suite) = makeScanController(enabled: false)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        settings.menuBarTidyKnownBundleIDs = ["com.example.a"]
+        controller.runningBundleIDsForTesting = ["com.example.a"]
+        controller.menuBarScanForTesting = .init(found: ["com.example.a"], folded: [])
+        await controller.refreshMenuBarIcons()
+        #expect(controller.lastScanRequestForTesting == nil)
+        #expect(settings.menuBarTidyMenuBarIconBundleIDs.isEmpty)
+    }
+
+    @Test func scanNeverWritesHiddenList() async {
+        let (settings, controller, suite) = makeScanController()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        settings.menuBarTidyHiddenBundleIDs = ["com.example.a"]
+        settings.menuBarTidyKnownBundleIDs = ["com.example.a", "com.example.b"]
+        controller.runningBundleIDsForTesting = ["com.example.a", "com.example.b"]
+        controller.menuBarScanForTesting = .init(found: ["com.example.b"], folded: [])
+        await controller.refreshMenuBarIcons()
+        #expect(settings.menuBarTidyHiddenBundleIDs == ["com.example.a"])
+        #expect(settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.b"])
+    }
+
+    @Test func revealScanWaitsAndSkipsIfRestored() async {
+        let (settings, controller, suite) = makeScanController()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        settings.menuBarTidyKnownBundleIDs = ["com.example.a"]
+        controller.runningBundleIDsForTesting = ["com.example.a"]
+        controller.menuBarScanForTesting = .init(found: ["com.example.a"], folded: [])
+        controller.revealSettleDelayForTesting = .zero
+        controller.setTemporarilyRevealed(true)
+        for _ in 0..<100 where controller.lastScanRequestForTesting == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(controller.lastScanRequestForTesting == ["com.example.a"])
+        controller.setTemporarilyRevealed(false)
+        controller.shutdown()
+
+        let (settings2, controller2, suite2) = makeScanController()
+        defer { UserDefaults(suiteName: suite2)?.removePersistentDomain(forName: suite2) }
+        settings2.menuBarTidyKnownBundleIDs = ["com.example.a"]
+        controller2.runningBundleIDsForTesting = ["com.example.a"]
+        controller2.menuBarScanForTesting = .init(found: ["com.example.a"], folded: [])
+        controller2.revealSettleDelayForTesting = .milliseconds(300)
+        controller2.setTemporarilyRevealed(true)
+        controller2.setTemporarilyRevealed(false)
+        try? await Task.sleep(for: .milliseconds(500))
+        #expect(controller2.lastScanRequestForTesting == nil)
+        controller2.shutdown()
     }
 }

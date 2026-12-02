@@ -96,6 +96,7 @@ final class SettingsStore {
         static let menuBarTidyHiddenBundleIDs = "chorus.menuBarTidy.hiddenBundleIDs"
         static let menuBarTidyKnownBundleIDs = "chorus.menuBarTidy.knownBundleIDs"
         static let menuBarTidyIconlessBundleIDs = "chorus.menuBarTidy.iconlessBundleIDs"
+        static let menuBarTidyMenuBarIconBundleIDs = "chorus.menuBarTidy.menuBarIconBundleIDs"
         static let menuBarTidyPressMethods = "chorus.menuBarTidy.pressMethods"
         static let windowArrangementGap = "chorus.windowArrangement.gap"
         static let windowArrangementDragEnabled = "chorus.windowArrangement.dragEnabled"
@@ -297,6 +298,13 @@ final class SettingsStore {
     var menuBarTidyIconlessBundleIDs: [String] {
         didSet {
             defaults.set(menuBarTidyIconlessBundleIDs, forKey: Key.menuBarTidyIconlessBundleIDs)
+        }
+    }
+
+    /// 上次掃描確認有選單列圖示的 App（供一般 App 分區判斷；未執行時沿用）。
+    var menuBarTidyMenuBarIconBundleIDs: [String] {
+        didSet {
+            defaults.set(menuBarTidyMenuBarIconBundleIDs, forKey: Key.menuBarTidyMenuBarIconBundleIDs)
         }
     }
 
@@ -809,6 +817,8 @@ final class SettingsStore {
         menuBarTidyKnownBundleIDs = defaults.stringArray(forKey: Key.menuBarTidyKnownBundleIDs) ?? []
         menuBarTidyIconlessBundleIDs =
             defaults.stringArray(forKey: Key.menuBarTidyIconlessBundleIDs) ?? []
+        menuBarTidyMenuBarIconBundleIDs =
+            defaults.stringArray(forKey: Key.menuBarTidyMenuBarIconBundleIDs) ?? []
         menuBarTidyPressMethods =
             (defaults.dictionary(forKey: Key.menuBarTidyPressMethods) as? [String: String]) ?? [:]
         if defaults.object(forKey: Key.windowArrangementGap) != nil {

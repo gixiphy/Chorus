@@ -5,6 +5,14 @@ import Foundation
 import MenuBarTidyKit
 import Observation
 
+/// Injected scan result for tests. `MenuBarTidyKit.MenuBarScan` has no public
+/// initializer and MenuBarTidyKit is out of scope to change, so tests inject
+/// this value type instead; production converts the real scan into it.
+struct MenuBarScanTestDouble: Sendable {
+    var found: Set<String>
+    var folded: Set<String>?
+}
+
 /// Why menu-bar tidy is not holding an assertion right now.
 enum MenuBarTidyPauseReason: Equatable, Sendable {
     case disabled
@@ -80,6 +88,14 @@ final class MenuBarTidyController {
     var sameAppForTesting: Bool?
     /// Test seam: script press outcomes (first call, then roomFor retry).
     var pressHandlerForTesting: (@MainActor (MenuBarItem, PressMethod) async -> PressOutcome)?
+    /// Test seam: injected scan result; nil means run the real scanner.
+    var menuBarScanForTesting: MenuBarScanTestDouble?
+    /// Test seam: bundle IDs sent into the most recent scan.
+    private(set) var lastScanRequestForTesting: [String]?
+    /// Test seam: shorten the post-reveal settle wait.
+    var revealSettleDelayForTesting: Duration?
+    private var revealScanTask: Task<Void, Never>?
+    private var launchScanTask: Task<Void, Never>?
     /// Bundle ID kept revealed while a press is in flight (survives workspace reevaluate).
     private var pressingRevealedBundleID: String?
     /// Test seam: mark assertion held without waiting for MenuBarAgent.
@@ -137,6 +153,29 @@ final class MenuBarTidyController {
     func setTemporarilyRevealed(_ revealed: Bool) {
         isTemporarilyRevealed = revealed
         reevaluate(reason: "temporary-reveal")
+        revealScanTask?.cancel()
+        revealScanTask = nil
+        if revealed {
+            revealScanTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                // Wait until the restriction clear has been sent (max 1 s).
+                let deadline = ContinuousClock.now + .seconds(1)
+                while self.isHoldingAssertion, ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if Task.isCancelled { return }
+                }
+                try? await Task.sleep(for: self.revealSettleDelayForTesting ?? .milliseconds(1500))
+                if Task.isCancelled { return }
+                guard self.isTemporarilyRevealed else { return }
+                let scan = await self.refreshMenuBarIcons()
+                if let scan, scan.folded == nil, self.isTemporarilyRevealed {
+                    try? await Task.sleep(for: self.revealSettleDelayForTesting ?? .seconds(1))
+                    if Task.isCancelled { return }
+                    guard self.isTemporarilyRevealed else { return }
+                    _ = await self.refreshMenuBarIcons()
+                }
+            }
+        }
     }
 
     func setHidden(_ bundleID: String, hidden: Bool) {
@@ -150,6 +189,70 @@ final class MenuBarTidyController {
         }
         settings.menuBarTidyHiddenBundleIDs = Array(list).sorted()
         reevaluate(reason: "set-hidden")
+    }
+
+    /// Scans for menu-bar icons and updates `menuBarTidyMenuBarIconBundleIDs`.
+    /// With `only`, just that launched app is evaluated; others keep their record.
+    /// Returns nil when disabled, unsupported, or Accessibility is not granted
+    /// (in which case nothing is written).
+    @discardableResult
+    func refreshMenuBarIcons(only launchedBundleID: String? = nil) async -> MenuBarScanTestDouble? {
+        guard settings.menuBarTidyEnabled else { return nil }
+        guard osSupportsForTesting ?? Self.osSupportsMenuBarTidy() else { return nil }
+
+        let evaluated: Set<String>
+        if let launchedBundleID {
+            guard launchedBundleID != ownBundleID, !Allowlist.isAppleProcess(launchedBundleID) else {
+                return nil
+            }
+            evaluated = [launchedBundleID]
+        } else {
+            let running = runningBundleIDs()
+            let pool = Set(settings.menuBarTidyHiddenBundleIDs)
+                .union(settings.menuBarTidyKnownBundleIDs)
+                .union(scannedBundleIDs)
+            evaluated = running.intersection(pool)
+                .filter { $0 != ownBundleID && !Allowlist.isAppleProcess($0) }
+        }
+        lastScanRequestForTesting = evaluated.sorted()
+
+        let result: MenuBarScanTestDouble?
+        var scanEvaluated = evaluated
+        if let injected = menuBarScanForTesting {
+            result = accessibilityTrustedForTesting == false ? nil : injected
+        } else {
+            let sorted = evaluated.sorted()
+            var pids: [pid_t] = []
+            var bundleIDs: [String] = []
+            for id in sorted {
+                if let pid = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                    .first(where: { !$0.isTerminated })?.processIdentifier
+                {
+                    pids.append(pid)
+                    bundleIDs.append(id)
+                }
+            }
+            scanEvaluated = Set(bundleIDs)
+            lastScanRequestForTesting = bundleIDs
+            result = await Task.detached {
+                let apps: [(pid: pid_t, bundleID: String)] = zip(pids, bundleIDs).map {
+                    (pid: $0, bundleID: $1)
+                }
+                guard let scan = MenuBarScanner.scan(apps) else { return nil as MenuBarScanTestDouble? }
+                return MenuBarScanTestDouble(
+                    found: Set(scan.items.map(\.bundleID)), folded: scan.folded)
+            }.value
+        }
+        guard let result else { return nil }
+        let updated = MenuBarTidyZonePolicy.updatedIconSet(
+            previous: Set(settings.menuBarTidyMenuBarIconBundleIDs),
+            found: result.found,
+            folded: result.folded,
+            evaluated: scanEvaluated,
+            hidden: Set(settings.menuBarTidyHiddenBundleIDs)
+        )
+        settings.menuBarTidyMenuBarIconBundleIDs = Array(updated).sorted()
+        return result
     }
 
     /// True when any family member (including satellites) is in the hidden list.
@@ -206,6 +309,10 @@ final class MenuBarTidyController {
 
     func shutdown() {
         generation &+= 1
+        revealScanTask?.cancel()
+        revealScanTask = nil
+        launchScanTask?.cancel()
+        launchScanTask = nil
         keeper?.cancel()
         clockBridge.disarm()
         clockArmed = false
@@ -492,8 +599,18 @@ final class MenuBarTidyController {
 
     private func installWorkspaceObservers() {
         let center = NSWorkspace.shared.notificationCenter
+        let launchToken = center.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleID = app?.bundleIdentifier
+            Task { @MainActor in
+                self?.handleWorkspace(isWake: false)
+                self?.scheduleLaunchScan(bundleID: bundleID)
+            }
+        }
+        workspaceObservers.append(launchToken)
         let names: [NSNotification.Name] = [
-            NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,
             NSWorkspace.didWakeNotification,
         ]
@@ -505,6 +622,16 @@ final class MenuBarTidyController {
                 }
             }
             workspaceObservers.append(token)
+        }
+    }
+
+    private func scheduleLaunchScan(bundleID: String?) {
+        guard let bundleID, bundleID != ownBundleID, !Allowlist.isAppleProcess(bundleID) else { return }
+        launchScanTask?.cancel()
+        launchScanTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            await self?.refreshMenuBarIcons(only: bundleID)
         }
     }
 

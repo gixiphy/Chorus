@@ -7,80 +7,121 @@ import SwiftUI
 struct MenuBarTidySettingsSection: View {
     @Environment(AppState.self) private var appState
     @State private var helpersExpanded = false
+    @State private var zoned: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
+
+    private struct ZonedKey: Equatable {
+        var enabled: Bool
+        var hidden: [String]
+        var known: [String]
+        var scanned: [String]
+        var menuBarIcons: [String]
+    }
+
+    private var zonedKey: ZonedKey {
+        ZonedKey(
+            enabled: appState.settings.menuBarTidyEnabled,
+            hidden: appState.settings.menuBarTidyHiddenBundleIDs,
+            known: appState.settings.menuBarTidyKnownBundleIDs,
+            scanned: appState.menuBarTidy.scannedBundleIDs,
+            menuBarIcons: appState.settings.menuBarTidyMenuBarIconBundleIDs
+        )
+    }
 
     var body: some View {
         @Bindable var settings = appState.settings
         let controller = appState.menuBarTidy
         let osOK = osSupports
 
-        Section("選單列整理") {
-            Toggle(
-                "啟用選單列整理",
-                isOn: Binding(
-                    get: { settings.menuBarTidyEnabled },
-                    set: { enabled in
-                        settings.menuBarTidyEnabled = enabled
-                        controller.preferencesChanged()
-                        appState.menuBarTidyStatusItem.preferencesChanged()
-                    }
+        Group {
+            Section("選單列整理") {
+                Toggle(
+                    "啟用選單列整理",
+                    isOn: Binding(
+                        get: { settings.menuBarTidyEnabled },
+                        set: { enabled in
+                            settings.menuBarTidyEnabled = enabled
+                            controller.preferencesChanged()
+                            appState.menuBarTidyStatusItem.preferencesChanged()
+                        }
+                    )
                 )
-            )
-            .disabled(!osOK)
+                .disabled(!osOK)
 
-            if !osOK {
-                Text("這個 macOS 版本不支援選單列整理")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+                if !osOK {
+                    Text("這個 macOS 版本不支援選單列整理")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
-            if let status = controller.pauseReason.statusText {
-                Label(status, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                if let status = controller.pauseReason.statusText {
+                    Label(status, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
+                if settings.menuBarTidyEnabled {
+                    if accessibilityTrusted {
+                        Label("輔助使用權限已授予", systemImage: "checkmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    } else {
+                        HStack {
+                            Label("等待輔助使用權限…", systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button("打開輔助使用設定") {
+                                MenuBarScanner.openAccessibilitySettings()
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+
+                    Button(controller.isTemporarilyRevealed ? "恢復隱藏" : "暫時顯示全部圖示") {
+                        controller.setTemporarilyRevealed(!controller.isTemporarilyRevealed)
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("menubar-tidy-temporary-reveal")
+
+                    if zoned.values.allSatisfy(\.isEmpty) {
+                        Text("目前沒有可整理的選單列 App")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Text(
+                    "只要有 App 被藏，macOS 也會一併藏起專注模式、正在播放等系統圖示；通知中心打開時，被藏的圖示會暫時出現；macOS 更新後若不相容，會自動停止隱藏。選單列整理不能藏 Chorus 自己的圖示，要藏 Chorus 的某個圖示，請用該功能的『在選單列顯示…』開關。"
+                )
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             }
 
             if settings.menuBarTidyEnabled {
-                if accessibilityTrusted {
-                    Label("輔助使用權限已授予", systemImage: "checkmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                } else {
-                    HStack {
-                        Label("等待輔助使用權限…", systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Spacer()
-                        Button("打開輔助使用設定") {
-                            MenuBarScanner.openAccessibilitySettings()
+                if let regular = zoned[.regular], !regular.isEmpty {
+                    Section("一般 App") {
+                        ForEach(regular) { entry in
+                            hideToggle(for: entry, controller: controller, settings: settings)
                         }
-                        .controlSize(.small)
                     }
+                    .accessibilityIdentifier("menubar-tidy-zone-regular")
                 }
-
-                Button(controller.isTemporarilyRevealed ? "恢復隱藏" : "暫時顯示全部圖示") {
-                    controller.setTemporarilyRevealed(!controller.isTemporarilyRevealed)
-                }
-                .controlSize(.small)
-                .accessibilityIdentifier("menubar-tidy-temporary-reveal")
-
-                let entries = hideableEntries
-                let primary = entries.filter { !$0.isHelper }
-                let helpers = entries.filter(\.isHelper)
-                if entries.isEmpty {
-                    Text("目前沒有可整理的選單列 App")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(primary) { entry in
-                        hideToggle(for: entry, controller: controller, settings: settings)
+                if let menuBarOnly = zoned[.menuBarOnly], !menuBarOnly.isEmpty {
+                    Section("僅選單列") {
+                        ForEach(menuBarOnly) { entry in
+                            hideToggle(for: entry, controller: controller, settings: settings)
+                        }
                     }
-                    if !helpers.isEmpty {
+                    .accessibilityIdentifier("menubar-tidy-zone-menubar-only")
+                }
+                if let helpers = zoned[.helper], !helpers.isEmpty {
+                    Section {
                         DisclosureGroup(isExpanded: $helpersExpanded) {
                             ForEach(helpers) { entry in
                                 hideToggle(for: entry, controller: controller, settings: settings)
                             }
                         } label: {
-                            Text("輔助程式與背景項目（\(helpers.count)）")
+                            Text("輔助程式（\(helpers.count)）")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -88,12 +129,12 @@ struct MenuBarTidySettingsSection: View {
                     }
                 }
             }
-
-            Text(
-                "只要有 App 被藏，macOS 也會一併藏起專注模式、正在播放等系統圖示；通知中心打開時，被藏的圖示會暫時出現；macOS 更新後若不相容，會自動停止隱藏。選單列整理不能藏 Chorus 自己的圖示，要藏 Chorus 的某個圖示，請用該功能的『在選單列顯示…』開關。"
-            )
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+        }
+        .task(id: settings.menuBarTidyEnabled) {
+            await controller.refreshMenuBarIcons()
+        }
+        .task(id: zonedKey) {
+            recomputeZoned()
         }
     }
 
@@ -130,7 +171,26 @@ struct MenuBarTidySettingsSection: View {
         AXIsProcessTrusted()
     }
 
-    private var hideableEntries: [MenuBarTidyAppEntry] {
+    private func recomputeZoned() {
+        let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
+        let icons = Set(appState.settings.menuBarTidyMenuBarIconBundleIDs)
+        var grouped: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
+        for entry in buildEntries() {
+            guard let zone = entry.zone(
+                hasMenuBarIcon: icons.contains(entry.bundleID),
+                isHidden: hidden.contains(entry.bundleID)
+            ) else { continue }
+            grouped[zone, default: []].append(entry)
+        }
+        for key in Array(grouped.keys) {
+            grouped[key]?.sort {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }
+        zoned = grouped
+    }
+
+    private func buildEntries() -> [MenuBarTidyAppEntry] {
         let own = Bundle.main.bundleIdentifier ?? "com.hermes.Chorus"
         let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
         let known = Set(appState.settings.menuBarTidyKnownBundleIDs)
@@ -139,7 +199,6 @@ struct MenuBarTidySettingsSection: View {
             .filter { $0 != own && !Allowlist.isAppleProcess($0) }
             .map(MenuBarTidyAppEntry.init(bundleID:))
         // Collapse Box UI / Teams WebView / Helper rows when a primary is also listed.
-        // Do not change primary-vs-secondary helper grouping rules below.
         let asDock = all.map {
             DockAppEntry(
                 identity: DockAppIdentity(
@@ -153,12 +212,7 @@ struct MenuBarTidySettingsSection: View {
             DockAppDedupePolicy.collapsing(asDock, omitStandalone: false)
                 .map(\.identity.bundleIdentifier)
         )
-        return all
-            .filter { keptIDs.contains($0.bundleID) }
-            .sorted { lhs, rhs in
-                if lhs.isHelper != rhs.isHelper { return !lhs.isHelper && rhs.isHelper }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
+        return all.filter { keptIDs.contains($0.bundleID) }
     }
 }
 
@@ -168,6 +222,7 @@ struct MenuBarTidyAppEntry: Identifiable {
     var name: String
     var icon: NSImage
     var isHelper: Bool
+    var activationKind: MenuBarTidyActivationKind
     /// Resolved bundle path when known (for Dock-style family collapse).
     var bundlePath: String?
 
@@ -198,14 +253,46 @@ struct MenuBarTidyAppEntry: Identifiable {
                 ?? NSImage(size: NSSize(width: 18, height: 18))
         }
 
-        // Primary list keeps .regular and .accessory (menu-bar / LSUIElement apps).
-        // Only true background items collapse: .prohibited, LoginItems path, or an
-        // obvious "Helper" display name — never "anything that is not .regular".
-        self.isHelper = Self.isBackgroundHelper(
+        self.activationKind = Self.activationKind(
             activationPolicy: running?.activationPolicy,
+            bundlePath: appURL?.path
+        )
+        self.isHelper = MenuBarTidyZonePolicy.isHelper(
+            kind: self.activationKind,
             bundlePath: appURL?.path,
             displayName: self.name
         )
+    }
+
+    func zone(hasMenuBarIcon: Bool, isHidden: Bool) -> MenuBarTidyZone? {
+        MenuBarTidyZonePolicy.zone(
+            kind: activationKind,
+            bundlePath: bundlePath,
+            displayName: name,
+            hasMenuBarIcon: hasMenuBarIcon,
+            isHidden: isHidden
+        )
+    }
+
+    /// Running policy wins; otherwise read the bundle's Info.plist flags.
+    static func activationKind(
+        activationPolicy: NSApplication.ActivationPolicy?,
+        bundlePath: String?
+    ) -> MenuBarTidyActivationKind {
+        if let activationPolicy {
+            switch activationPolicy {
+            case .regular: return .regular
+            case .accessory: return .accessory
+            case .prohibited: return .prohibited
+            @unknown default: return .unknown
+            }
+        }
+        guard let bundlePath, let info = Bundle(path: bundlePath)?.infoDictionary else {
+            return .unknown
+        }
+        if MenuBarTidyZonePolicy.plistFlag(info["LSBackgroundOnly"]) { return .prohibited }
+        if MenuBarTidyZonePolicy.plistFlag(info["LSUIElement"]) { return .accessory }
+        return .regular
     }
 
     /// Pure classifier for primary vs secondary (helpers) rows.
@@ -214,20 +301,15 @@ struct MenuBarTidyAppEntry: Identifiable {
         bundlePath: String?,
         displayName: String
     ) -> Bool {
-        if activationPolicy == .prohibited { return true }
-        if let bundlePath, bundlePath.contains("/LoginItems/") { return true }
-        if nameLooksLikeHelper(displayName) { return true }
-        return false
+        MenuBarTidyZonePolicy.isHelper(
+            kind: activationKind(activationPolicy: activationPolicy, bundlePath: bundlePath),
+            bundlePath: bundlePath,
+            displayName: displayName
+        )
     }
 
     /// Display name is clearly a helper (e.g. "Helper", "Foo Helper", "Foo Helper (GPU)").
     static func nameLooksLikeHelper(_ name: String) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        return trimmed.range(
-            of: #"\bHelper\b"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
+        MenuBarTidyZonePolicy.nameLooksLikeHelper(name)
     }
 }
-
