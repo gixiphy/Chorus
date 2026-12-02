@@ -255,6 +255,14 @@ struct SystemMonitorDetailView: View {
         }
     }
 
+    /// Whether the header's right-hand summary value is drawn.
+    /// Expanded rows already show the same numbers in their detail, so the
+    /// summary is hidden while expanded; collapsed rows (and fixed-open rows
+    /// with `expanded == nil`, which have no collapsed state) keep it.
+    static func showsHeadline(expanded: Bool?) -> Bool {
+        expanded != true
+    }
+
     /// Shared header for every panel row: fixed label, trend and value columns
     /// (`SystemMonitorPanelDesign.Row`). `expanded == nil` draws no chevron.
     private func rowHeader<Trend: View>(
@@ -298,10 +306,18 @@ struct SystemMonitorDetailView: View {
                 .frame(width: SystemMonitorPanelDesign.Row.labelWidth, alignment: .leading)
                 trend()
                     .frame(width: SystemMonitorPanelDesign.Row.trendWidth, alignment: .trailing)
-                MonitorHeadlineTextField(
-                    value: value,
-                    identifier: "monitor-headline-\(identifier)"
-                )
+                Group {
+                    if Self.showsHeadline(expanded: expanded) {
+                        MonitorHeadlineTextField(
+                            value: value,
+                            identifier: "monitor-headline-\(identifier)"
+                        )
+                    } else {
+                        // Keep the value column width so label/trend alignment
+                        // does not shift when a row expands or collapses.
+                        Color.clear
+                    }
+                }
                 .frame(width: SystemMonitorPanelDesign.Row.valueWidth, alignment: .trailing)
             }
             .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)

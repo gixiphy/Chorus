@@ -351,12 +351,14 @@ struct SystemMonitorStyleRenderTests {
                 formatter.numberStyle = .decimal
                 formatter.locale = Locale(identifier: "en_US_POSIX")
                 let expected = formatter.string(from: NSNumber(value: tasks)) ?? "\(tasks)"
-                // Task total sits in the「高佔用程序」header (行程總數), not a detail row.
+                // Expanded「高佔用程序」hides its header summary (task total);
+                // the total shows again when collapsed (covered by hide-header tests).
                 let field = AccessibilityRenderProbe.textFieldStringValue(
                     forIdentifier: "monitor-headline-processes",
                     in: hosting
                 )
-                #expect(field == expected, "tasks want \(expected) got \(String(describing: field))")
+                #expect(field == nil, "expanded tasks headline want nil got \(String(describing: field))")
+                #expect(expected != "5")
             }
             if let snapshot, !snapshot.states.isEmpty {
                 for (metric, state) in snapshot.states {
@@ -365,7 +367,8 @@ struct SystemMonitorStyleRenderTests {
                         forIdentifier: "monitor-headline-\(metric.rawValue)",
                         in: hosting
                     )
-                    // No internal battery and no UPS: battery row is hidden (nil headline; no empty-battery copy).
+                    // All rows in this test are expanded, so header summaries are hidden.
+                    // No internal battery and no UPS: battery row is hidden entirely.
                     if metric == .battery, case .unavailable(.noInternalBattery) = state {
                         let short = SystemMonitorPlainText.noInternalBatteryTitle()
                         #expect(
@@ -375,18 +378,17 @@ struct SystemMonitorStyleRenderTests {
                         #expect(!drawn.contains(short), "unexpected short battery copy in \(drawn)")
                         #expect(!drawn.contains(expected), "unexpected battery copy in \(drawn)")
                     } else if metric == .gpu, case .unavailable = state {
-                        // P: GPU unavailable uses short headline; long copy is the detail note.
+                        // Detail still carries the long GPU copy / 無法讀取.
                         #expect(
-                            headline == "無法讀取",
-                            "headline gpu want 無法讀取 got \(String(describing: headline))"
+                            headline == nil,
+                            "expanded headline gpu want nil got \(String(describing: headline))"
                         )
                         #expect(
                             drawn.contains(expected) || drawn.contains("無法讀取"),
                             "missing gpu copy in \(drawn)"
                         )
                     } else {
-                        #expect(headline == expected, "headline \(metric) want \(expected) got \(String(describing: headline))")
-                        #expect(drawn.contains(expected), "missing \(expected) in \(drawn)")
+                        #expect(headline == nil, "expanded headline \(metric) want nil got \(String(describing: headline))")
                     }
                 }
             }
@@ -424,12 +426,39 @@ struct SystemMonitorStyleRenderTests {
             size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 400)
         )
         defer { window.close() }
+        // Expanded: header summary hidden (detail is the Top-5 table).
         let headline = AccessibilityRenderProbe.textFieldStringValue(
             forIdentifier: "monitor-headline-processes",
             in: hosting
         )
-        #expect(headline == "321")
-        #expect(headline != "5")
+        #expect(headline == nil)
+        // Collapsed: header shows the whole-Mac task total, not the Top-5 length.
+        let collapsedView = SystemMonitorDetailView(
+            enabled: true,
+            sectionExpanded: true,
+            metrics: [.processes],
+            snapshot: snap,
+            panelExpanded: .constant([]),
+            smcEnabled: false,
+            smcUnavailable: false,
+            smcUnavailableReason: nil,
+            showPeerSummaries: false,
+            peers: [],
+            onOpenSettings: {},
+            showsFooter: false
+        )
+        let collapsedHosting = NSHostingView(rootView: collapsedView)
+        let collapsedWindow = AccessibilityRenderProbe.attachToWindow(
+            collapsedHosting,
+            size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 400)
+        )
+        defer { collapsedWindow.close() }
+        let collapsedHeadline = AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "monitor-headline-processes",
+            in: collapsedHosting
+        )
+        #expect(collapsedHeadline == "321")
+        #expect(collapsedHeadline != "5")
 
         var missing = snap
         missing.taskCounts = nil
@@ -438,7 +467,7 @@ struct SystemMonitorStyleRenderTests {
             sectionExpanded: true,
             metrics: [.processes],
             snapshot: missing,
-            panelExpanded: .constant([.processes]),
+            panelExpanded: .constant([]),
             smcEnabled: false,
             smcUnavailable: false,
             smcUnavailableReason: nil,
@@ -720,14 +749,15 @@ struct SystemMonitorStyleRenderTests {
             assertInside320(frame, "label \(entry.title)")
         }
 
+        // All four rows are expanded here, so their header summaries are hidden.
         for metric in ["cpu", "memory", "gpu", "network"] {
-            let headline = try #require(
-                AccessibilityRenderProbe.visibleFrame(
+            #expect(
+                AccessibilityRenderProbe.nsTextField(
                     forIdentifier: "monitor-headline-\(metric)",
                     in: hosting
-                )
+                ) == nil,
+                "expanded headline must be absent: \(metric)"
             )
-            assertInside320(headline, "headline \(metric)")
         }
 
         // Settings button frame inside the formal popover's 320pt box.
