@@ -351,8 +351,9 @@ struct SystemMonitorStyleRenderTests {
                 formatter.numberStyle = .decimal
                 formatter.locale = Locale(identifier: "en_US_POSIX")
                 let expected = formatter.string(from: NSNumber(value: tasks)) ?? "\(tasks)"
+                // Task total sits in the「高佔用程序」header (行程總數), not a detail row.
                 let field = AccessibilityRenderProbe.textFieldStringValue(
-                    forIdentifier: "monitor-detail-tasks",
+                    forIdentifier: "monitor-headline-processes",
                     in: hosting
                 )
                 #expect(field == expected, "tasks want \(expected) got \(String(describing: field))")

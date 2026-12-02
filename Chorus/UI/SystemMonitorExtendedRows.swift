@@ -4,6 +4,8 @@ import SwiftUI
 struct SystemMonitorExtendedRows: View {
     let metrics: Set<SystemMonitorMetric>
     let snapshot: SystemMonitorSnapshot?
+    /// Resolves a Top-processes pid to its app name and icon; injectable for tests.
+    var appLookup: @MainActor (Int32) -> TopProcessApp? = TopProcessApp.running
 
     var body: some View {
         Group {
@@ -88,17 +90,24 @@ struct SystemMonitorExtendedRows: View {
     @ViewBuilder
     private func processesBlock(_ processes: [ProcessUsage]?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("行程 Top")
+            Text(TopProcessRowModel.scopeCaption)
+                .font(SystemMonitorPanelDesign.Text.caption)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                .accessibilityIdentifier("monitor-processes-caption")
             if let processes, !processes.isEmpty {
+                HStack(spacing: SystemMonitorPanelDesign.Space.s) {
+                    Text("App／行程")
+                    Spacer(minLength: 0)
+                    Text("記憶體")
+                        .frame(width: TopProcessRowModel.memoryColumnWidth, alignment: .trailing)
+                    Text("% CPU")
+                        .frame(width: TopProcessRowModel.cpuColumnWidth, alignment: .trailing)
+                }
+                .font(SystemMonitorPanelDesign.Text.caption)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
+                .accessibilityElement(children: .combine)
                 ForEach(processes, id: \.pid) { process in
-                    HStack {
-                        Text(process.name)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(SystemMonitorFormatting.percent(process.cpuPercent))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
+                    TopProcessRow(model: TopProcessRowModel(process, appLookup: appLookup))
                 }
             } else {
                 Text(SystemMonitorPlainText.text(for: .warmingUp, metric: .processes))
@@ -172,11 +181,14 @@ struct SystemMonitorExtendedRows: View {
                 watts: 12
             ),
             processes: [
-                ProcessUsage(pid: 1, name: "Chorus", cpuPercent: 12.5),
-                ProcessUsage(pid: 2, name: "Xcode", cpuPercent: 8),
+                ProcessUsage(pid: 1, name: "Xcode", cpuPercent: 128.4, memoryBytes: 3_400_000_000),
+                ProcessUsage(pid: 2, name: "Discord", cpuPercent: 64.9, memoryBytes: 1_080_000_000),
+                ProcessUsage(pid: 3, name: "node", cpuPercent: 22.5, memoryBytes: 432_000_000),
+                ProcessUsage(pid: 4, name: nil, cpuPercent: 3.1, memoryBytes: nil),
             ],
             wifi: WiFiSignal(rssi: -55, noise: -90, channel: 36, band: "5 GHz", txRateMbps: 600)
-        )
+        ),
+        appLookup: { pid in pid <= 2 ? TopProcessApp(name: pid == 1 ? "Xcode" : "Discord", icon: nil) : nil }
     )
     .font(.caption)
     .frame(width: 280)

@@ -62,11 +62,11 @@ struct SystemMonitorExtendedTests {
             3: 0,
             99: 0,
         ]
-        let current: [Int32: (cpuNanos: UInt64, name: String)] = [
-            1: (1_000_000_000, "a"),
-            2: (500_000_000, "b"),
-            3: (0, "c"),
-            4: (9_000_000_000, "new"),
+        let current: [Int32: ProcessSample] = [
+            1: ProcessSample(cpuNanos: 1_000_000_000, name: "a", memoryBytes: 2048),
+            2: ProcessSample(cpuNanos: 500_000_000, name: "b"),
+            3: ProcessSample(cpuNanos: 0, name: "c"),
+            4: ProcessSample(cpuNanos: 9_000_000_000, name: "new"),
         ]
         let top = SystemMonitorDelta.processTop(
             previous: previous,
@@ -78,6 +78,8 @@ struct SystemMonitorExtendedTests {
         #expect(top[0].cpuPercent == 50)
         #expect(top[1].cpuPercent == 25)
         #expect(top[0].name == "a")
+        #expect(top[0].memoryBytes == 2048)
+        #expect(top[1].memoryBytes == nil)
 
         #expect(SystemMonitorDelta.processTop(
             previous: previous,
@@ -220,5 +222,41 @@ struct SystemMonitorExtendedTests {
             return
         }
         #expect(!noTempPlan.sources.contains(.smc))
+    }
+
+    @Test("Top-process label falls back app → process → pid, never pid-xxxx")
+    func processDisplayNameFallback() {
+        #expect(ProcessDisplayName.resolve(appName: "Xcode", processName: "Xcode", pid: 9) == .app("Xcode"))
+        #expect(ProcessDisplayName.resolve(appName: nil, processName: "node", pid: 9) == .process("node"))
+        #expect(ProcessDisplayName.resolve(appName: "  ", processName: "node", pid: 9) == .process("node"))
+        let pid = ProcessDisplayName.resolve(appName: nil, processName: "", pid: 14978)
+        #expect(pid == .pid(14978))
+        #expect(pid.text == "pid 14978")
+        #expect(!pid.text.contains("pid-"))
+    }
+
+    @Test("CPU and memory emphasis thresholds: 50/100 % and 1/4 GB")
+    func processUsageLevels() {
+        #expect(ProcessUsageLevel.cpu(49.9) == .normal)
+        #expect(ProcessUsageLevel.cpu(50) == .warn)
+        #expect(ProcessUsageLevel.cpu(99.9) == .warn)
+        #expect(ProcessUsageLevel.cpu(100) == .hot)
+        #expect(ProcessUsageLevel.cpu(.nan) == .normal)
+        let gib: UInt64 = 1 << 30
+        #expect(ProcessUsageLevel.memory(nil) == .normal)
+        #expect(ProcessUsageLevel.memory(gib - 1) == .normal)
+        #expect(ProcessUsageLevel.memory(gib) == .warn)
+        #expect(ProcessUsageLevel.memory(4 * gib - 1) == .warn)
+        #expect(ProcessUsageLevel.memory(4 * gib) == .hot)
+    }
+
+    @Test("Per-process memory uses binary units like Activity Monitor")
+    func processMemoryFormatting() {
+        #expect(SystemMonitorFormatting.memory(512) == "512 B")
+        #expect(SystemMonitorFormatting.memory(12 * 1024) == "12 KB")
+        #expect(SystemMonitorFormatting.memory(412 * 1024 * 1024) == "412 MB")
+        #expect(SystemMonitorFormatting.memory(1_535_500_000) == "1.43 GB")
+        #expect(SystemMonitorFormatting.memory(1023 * 1024 * 1024 + 900 * 1024) == "1.00 GB")
+        #expect(SystemMonitorFormatting.memory(12 << 30) == "12.0 GB")
     }
 }

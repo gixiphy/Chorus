@@ -35,6 +35,22 @@ enum SystemMonitorPanelDesign {
         static var accent: Color { Color(nsColor: .controlAccentColor) }
         /// Track behind bars — readable in light and dark on opaque panels.
         static var track: Color { ChorusPanelChrome.barTrack }
+        /// Top-processes "注意" tier. Light uses a darker amber: systemOrange is ~2:1 on white.
+        static let warn = Color(nsColor: adaptive(
+            light: NSColor(srgbRed: 0xB4 / 255, green: 0x53 / 255, blue: 0x09 / 255, alpha: 1),
+            dark: NSColor(srgbRed: 0xFF / 255, green: 0x9F / 255, blue: 0x0A / 255, alpha: 1)
+        ))
+        /// Top-processes "偏高" tier.
+        static let hot = Color(nsColor: adaptive(
+            light: NSColor(srgbRed: 0xC8 / 255, green: 0x10 / 255, blue: 0x2E / 255, alpha: 1),
+            dark: NSColor(srgbRed: 0xFF / 255, green: 0x5A / 255, blue: 0x4F / 255, alpha: 1)
+        ))
+
+        private static func adaptive(light: NSColor, dark: NSColor) -> NSColor {
+            NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            }
+        }
     }
 
     enum Radius {

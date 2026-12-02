@@ -30,6 +30,21 @@ public enum SystemMonitorFormatting {
         return String(format: "%.0f %@", scaled.rounded(), unit)
     }
 
+    /// Per-process memory in binary units (1 GB = 1024³ bytes), matching Activity Monitor:
+    /// "412 MB", "1.43 GB", "12 KB".
+    public static func memory(_ value: UInt64) -> String {
+        let kib = 1024.0
+        let bytes = Double(value)
+        if bytes < kib { return "\(value) B" }
+        if bytes < kib * kib { return String(format: "%.0f KB", bytes / kib) }
+        if bytes < kib * kib * kib {
+            let mb = bytes / (kib * kib)
+            if mb.rounded() < 1024 { return String(format: "%.0f MB", mb.rounded()) }
+        }
+        let gb = bytes / (kib * kib * kib)
+        return gb < 10 ? String(format: "%.2f GB", gb) : String(format: "%.1f GB", gb)
+    }
+
     public static func rate(_ value: Double) -> String {
         guard value.isFinite, value >= 0 else { return "—" }
         return bytes(UInt64(value.rounded())) + "/s"

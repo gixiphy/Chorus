@@ -222,16 +222,26 @@ struct SystemMonitorDetailView: View {
                         value: label(for: module),
                         identifier: "monitor-label-\(module.rawValue)"
                     )
-                    sparkline(for: module)
-                        .frame(width: SystemMonitorPanelDesign.sparklineWidth)
-                        .clipped()
-                        .background {
-                            MonitorSparklineFrameAnchor(
-                                identifier: "monitor-sparkline-\(module.rawValue)",
-                                label: "\(label(for: module)) 趨勢"
-                            )
-                        }
+                    if module != .processes {
+                        sparkline(for: module)
+                            .frame(width: SystemMonitorPanelDesign.sparklineWidth)
+                            .clipped()
+                            .background {
+                                MonitorSparklineFrameAnchor(
+                                    identifier: "monitor-sparkline-\(module.rawValue)",
+                                    label: "\(label(for: module)) 趨勢"
+                                )
+                            }
+                    }
                     Spacer(minLength: SystemMonitorPanelDesign.Space.s)
+                    if module == .processes {
+                        // Whole-Mac task count (all accounts), not the Top-5 list length.
+                        Text("行程總數")
+                            .font(SystemMonitorPanelDesign.Text.caption)
+                            .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                            .fixedSize()
+                            .accessibilityIdentifier("monitor-headline-caption-processes")
+                    }
                     MonitorHeadlineTextField(
                         value: headline(for: module),
                         identifier: "monitor-headline-\(module.rawValue)"
@@ -270,7 +280,8 @@ struct SystemMonitorDetailView: View {
             case .disk: return .diskFree
             case .battery: return .battery
             case .thermal: return smcEnabled ? .tempC : .thermal
-            case .processes: return .processCount
+            // Top-list length is not a trend; the headline already shows the task total.
+            case .processes: return nil
             default: return nil
             }
         }()
@@ -664,7 +675,7 @@ extension SystemMonitorDetailView {
         case .cpuCores: return "分核心"
         case .diskIO: return "磁碟 I/O"
         case .batteryHealth: return "電池健康"
-        case .processes: return "Top processes"
+        case .processes: return "高佔用程序"
         case .wifiSignal: return "Wi-Fi"
         default: return module.rawValue
         }
@@ -921,14 +932,7 @@ extension SystemMonitorDetailView {
                 detailRow("熱狀態", headline(for: .thermal))
             }
         case .processes:
-            if let tasks = snapshot?.taskCounts?.tasks {
-                detailRow("行程數", Self.integerString(tasks))
-            } else {
-                detailRow(
-                    "行程數",
-                    SystemMonitorPlainText.text(for: .warmingUp, metric: .processes)
-                )
-            }
+            // Task total lives in the header (「行程總數」); detail is the Top-5 table.
             SystemMonitorExtendedRows(metrics: [.processes], snapshot: snapshot)
                 .font(SystemMonitorPanelDesign.Text.label)
                 .accessibilityIdentifier("monitor-nested-processes")

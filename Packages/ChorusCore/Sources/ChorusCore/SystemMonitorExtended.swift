@@ -42,13 +42,79 @@ public struct BatteryHealth: Sendable, Equatable {
 
 public struct ProcessUsage: Sendable, Equatable {
     public var pid: Int32
-    public var name: String
+    /// Process (comm) name from libproc; nil when the kernel would not give one.
+    public var name: String?
     public var cpuPercent: Double
+    /// Physical footprint (`ri_phys_footprint`), same basis as Activity Monitor's Memory column.
+    public var memoryBytes: UInt64?
 
-    public init(pid: Int32, name: String, cpuPercent: Double) {
+    public init(pid: Int32, name: String?, cpuPercent: Double, memoryBytes: UInt64? = nil) {
         self.pid = pid
         self.name = name
         self.cpuPercent = cpuPercent
+        self.memoryBytes = memoryBytes
+    }
+}
+
+/// One raw per-process reading taken by the app-side reader.
+public struct ProcessSample: Sendable, Equatable {
+    public var cpuNanos: UInt64
+    public var name: String?
+    public var memoryBytes: UInt64?
+
+    public init(cpuNanos: UInt64, name: String?, memoryBytes: UInt64? = nil) {
+        self.cpuNanos = cpuNanos
+        self.name = name
+        self.memoryBytes = memoryBytes
+    }
+}
+
+/// How a Top-processes row is labelled: app name (with icon) → process name → pid.
+public enum ProcessDisplayName: Sendable, Equatable {
+    case app(String)
+    case process(String)
+    case pid(Int32)
+
+    public static func resolve(appName: String?, processName: String?, pid: Int32) -> ProcessDisplayName {
+        if let appName = appName?.trimmingCharacters(in: .whitespacesAndNewlines), !appName.isEmpty {
+            return .app(appName)
+        }
+        if let processName = processName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !processName.isEmpty {
+            return .process(processName)
+        }
+        return .pid(pid)
+    }
+
+    public var text: String {
+        switch self {
+        case .app(let name), .process(let name): return name
+        case .pid(let pid): return "pid \(pid)"
+        }
+    }
+}
+
+/// Emphasis tier for Top-processes values. Thresholds approved 2026-12-02 (preview A).
+public enum ProcessUsageLevel: Sendable, Equatable, Comparable {
+    case normal, warn, hot
+
+    public static let cpuWarnPercent: Double = 50
+    public static let cpuHotPercent: Double = 100
+    public static let memoryWarnBytes: UInt64 = 1 << 30
+    public static let memoryHotBytes: UInt64 = 4 << 30
+
+    public static func cpu(_ percent: Double) -> ProcessUsageLevel {
+        guard percent.isFinite else { return .normal }
+        if percent >= cpuHotPercent { return .hot }
+        if percent >= cpuWarnPercent { return .warn }
+        return .normal
+    }
+
+    public static func memory(_ bytes: UInt64?) -> ProcessUsageLevel {
+        guard let bytes else { return .normal }
+        if bytes >= memoryHotBytes { return .hot }
+        if bytes >= memoryWarnBytes { return .warn }
+        return .normal
     }
 }
 
@@ -91,7 +157,7 @@ extension SystemMonitorDelta {
     /// Top processes by CPU% over `elapsed` seconds. Missing prior / new pid skipped.
     public static func processTop(
         previous: [Int32: UInt64],
-        current: [Int32: (cpuNanos: UInt64, name: String)],
+        current: [Int32: ProcessSample],
         elapsed: Double,
         limit: Int
     ) -> [ProcessUsage] {
@@ -101,7 +167,12 @@ extension SystemMonitorDelta {
             guard let prior = previous[pid], info.cpuNanos >= prior else { continue }
             let deltaNanos = info.cpuNanos - prior
             let percent = 100.0 * Double(deltaNanos) / (elapsed * 1_000_000_000.0)
-            rows.append(ProcessUsage(pid: pid, name: info.name, cpuPercent: percent))
+            rows.append(ProcessUsage(
+                pid: pid,
+                name: info.name,
+                cpuPercent: percent,
+                memoryBytes: info.memoryBytes
+            ))
         }
         rows.sort { lhs, rhs in
             if lhs.cpuPercent == rhs.cpuPercent {

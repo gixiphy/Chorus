@@ -46,7 +46,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let coreLoadReadHook: (@Sendable () -> [CPUTicks]?)?
     private let diskIOReadHook: (@Sendable () -> (read: UInt64, write: UInt64)?)?
     private let batteryHealthReadHook: (@Sendable () -> BatteryHealth?)?
-    private let processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)?
+    private let processReadHook: (@Sendable () -> [Int32: ProcessSample]?)?
     private let wifiReadHook: (@Sendable () -> WiFiSignal?)?
     private let smcSampleHook: (@Sendable () async -> SystemMonitorSMCStatus?)?
     private let taskCountsReadHook: (@Sendable () -> SystemTaskCounts?)?
@@ -114,7 +114,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         coreLoadReadHook: (@Sendable () -> [CPUTicks]?)? = nil,
         diskIOReadHook: (@Sendable () -> (read: UInt64, write: UInt64)?)? = nil,
         batteryHealthReadHook: (@Sendable () -> BatteryHealth?)? = nil,
-        processReadHook: (@Sendable () -> [Int32: (cpuNanos: UInt64, name: String)]?)? = nil,
+        processReadHook: (@Sendable () -> [Int32: ProcessSample]?)? = nil,
         wifiReadHook: (@Sendable () -> WiFiSignal?)? = nil,
         smcSampleHook: (@Sendable () async -> SystemMonitorSMCStatus?)? = nil,
         taskCountsReadHook: (@Sendable () -> SystemTaskCounts?)? = nil,
@@ -494,7 +494,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         request: SystemMonitorRequest,
         sampledAt: Double
     ) -> RateOutcome<[ProcessUsage]> {
-        let current: [Int32: (cpuNanos: UInt64, name: String)]? =
+        let current: [Int32: ProcessSample]? =
             if let processReadHook { processReadHook() } else { processReader.read() }
         guard let current else {
             processBaseline = nil

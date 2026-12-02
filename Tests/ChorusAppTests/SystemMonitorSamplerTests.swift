@@ -442,7 +442,7 @@ struct SystemMonitorSamplerTests {
             now: { 1 },
             processReadHook: {
                 processes.increment()
-                return [1: (0, "a")]
+                return [1: ProcessSample(cpuNanos: 0, name: "a")]
             }
         )
         _ = await sampler.sample(request(
@@ -471,9 +471,9 @@ struct SystemMonitorSamplerTests {
         // interval=.one, period=3, gap 3.01 ≤ 9 → value
         do {
             let clock = SteadyClock(values: [0, 3.01])
-            let samples: [[Int32: (cpuNanos: UInt64, name: String)]] = [
-                [1: (0, "a")],
-                [1: (1_000_000_000, "a")],
+            let samples: [[Int32: ProcessSample]] = [
+                [1: ProcessSample(cpuNanos: 0, name: "a")],
+                [1: ProcessSample(cpuNanos: 1_000_000_000, name: "a")],
             ]
             let index = Counter()
             let sampler = SystemMonitorSampler(
@@ -509,9 +509,9 @@ struct SystemMonitorSamplerTests {
         // gap 9.5 > 9 → warming and rebuild
         do {
             let clock = SteadyClock(values: [0, 9.5])
-            let samples: [[Int32: (cpuNanos: UInt64, name: String)]] = [
-                [1: (0, "a")],
-                [1: (1_000_000_000, "a")],
+            let samples: [[Int32: ProcessSample]] = [
+                [1: ProcessSample(cpuNanos: 0, name: "a")],
+                [1: ProcessSample(cpuNanos: 1_000_000_000, name: "a")],
             ]
             let index = Counter()
             let sampler = SystemMonitorSampler(
@@ -618,8 +618,8 @@ struct SystemMonitorSamplerTests {
             now: { 0 },
             processReadHook: {
                 [
-                    1: (cpuNanos: 1_000, name: "a"),
-                    2: (cpuNanos: 2_000, name: "b"),
+                    1: ProcessSample(cpuNanos: 1_000, name: "a"),
+                    2: ProcessSample(cpuNanos: 2_000, name: "b"),
                 ]
             },
             threadCountReader: reader
