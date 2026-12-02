@@ -17,6 +17,11 @@ struct SystemMonitorPanelModuleOrderUITests {
         #expect(!active.contains("網路比率"))
         #expect(!active.contains("視密排列"))
         #expect(active.contains("panelModuleOrder"))
+        #expect(active.contains("分核心 CPU"))
+        #expect(active.contains("磁碟 I/O"))
+        #expect(active.contains("電池健康度與循環次數"))
+        #expect(!active.contains("Section(\"進階指標\")"))
+        #expect(!active.contains("不讀取網路名稱，不需要定位權限"))
     }
 
     @Test func detailViewHonorsCustomPanelOrder() {
@@ -29,5 +34,17 @@ struct SystemMonitorPanelModuleOrderUITests {
             order: order
         )
         #expect(modules == order)
+    }
+
+    @Test func detailViewKeepsNestedModulesOutOfRows() {
+        let order: [SystemMonitorMetric] = [
+            .batteryHealth, .network, .cpuCores, .cpu, .gpu, .memory, .diskIO, .disk, .battery, .thermal,
+        ]
+        let modules = SystemMonitorDetailView.panelModules(
+            metrics: Set(order),
+            smcEnabled: false,
+            order: order
+        )
+        #expect(modules == [.network, .cpu, .gpu, .memory, .disk, .battery, .thermal])
     }
 }

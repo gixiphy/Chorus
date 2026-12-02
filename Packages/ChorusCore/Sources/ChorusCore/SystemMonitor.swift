@@ -21,15 +21,35 @@ public enum SystemMonitorInterval: Int, Codable, Sendable, Equatable, Hashable {
 }
 
 public struct SystemMonitorConfiguration: Sendable, Equatable {
-    /// Seven primary panel modules (settings > 系統狀態 > 面板模組). Advanced metrics stay separate.
-    public static let defaultPanelModuleOrder: [SystemMonitorMetric] = [
+    /// Seven primary panel modules — each renders as its own row in the monitor panel.
+    public static let primaryPanelModules: [SystemMonitorMetric] = [
         .cpu, .gpu, .memory, .disk, .network, .battery, .thermal,
     ]
 
+    /// Former「進階指標」items, now listed (and draggable) in settings > 系統狀態 > 面板模組.
+    /// The monitor panel still shows them nested inside CPU／磁碟／電池.
+    public static let nestedPanelModules: [SystemMonitorMetric] = [
+        .cpuCores, .diskIO, .batteryHealth,
+    ]
+
+    /// Ten-item settings list: the seven primary modules first, then the three nested ones.
+    public static let defaultPanelModuleOrder: [SystemMonitorMetric] =
+        primaryPanelModules + nestedPanelModules
+
     public var enabledMetrics: Set<SystemMonitorMetric>
     public var interval: SystemMonitorInterval
-    /// Display order for the seven panel modules; advanced metrics are not included.
+    /// Display order for the ten settings panel modules (see `defaultPanelModuleOrder`).
     public var panelModuleOrder: [SystemMonitorMetric]
+
+    /// Primary modules in the configured order; nested modules are skipped.
+    public var primaryPanelModuleOrder: [SystemMonitorMetric] {
+        Self.primaryPanelModuleOrder(panelModuleOrder)
+    }
+
+    public static func primaryPanelModuleOrder(_ order: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
+        let primary = Set(primaryPanelModules)
+        return sanitizePanelModuleOrder(order).filter { primary.contains($0) }
+    }
 
     public static let `default` = SystemMonitorConfiguration(
         enabledMetrics: [.cpu, .gpu, .memory, .disk, .network, .battery, .thermal],
@@ -84,7 +104,7 @@ public struct SystemMonitorConfiguration: Sendable, Equatable {
     public func orderedPanelModules(
         includingProcesses: Bool = true
     ) -> [SystemMonitorMetric] {
-        var result = panelModuleOrder.filter { enabledMetrics.contains($0) }
+        var result = primaryPanelModuleOrder.filter { enabledMetrics.contains($0) }
         if includingProcesses, enabledMetrics.contains(.processes) {
             result.append(.processes)
         }

@@ -64,8 +64,9 @@ struct SystemMonitorDetailView: View {
         smcEnabled: Bool,
         order: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
     ) -> [SystemMonitorMetric] {
-        let sanitized = SystemMonitorConfiguration.sanitizePanelModuleOrder(order)
-        var result = sanitized.filter { metrics.contains($0) }
+        // Nested modules (分核心 CPU／磁碟 I/O／電池健康) stay inside their parent rows.
+        let primary = SystemMonitorConfiguration.primaryPanelModuleOrder(order)
+        var result = primary.filter { metrics.contains($0) }
         if metrics.contains(.processes) {
             result.append(.processes)
         }

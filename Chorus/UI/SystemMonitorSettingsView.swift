@@ -43,6 +43,8 @@ struct SystemMonitorSettingsTab: View {
                         .frame(width: 4, height: 4)
                     }
                 }
+                // Pin row height so the fixed frame fits all ten rows without a trailing gap.
+                .environment(\.defaultMinListRowHeight, statusItemRowHeight)
                 .frame(height: CGFloat(SystemMonitorConfiguration.defaultPanelModuleOrder.count) * statusItemRowHeight)
                 Button("恢復預設排序") {
                     var configuration = appState.systemMonitorPreferences.configuration
@@ -55,17 +57,11 @@ struct SystemMonitorSettingsTab: View {
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
-            Section("進階指標") {
-                metricToggle("分核心 CPU", .cpuCores)
-                metricToggle("磁碟 I/O", .diskIO)
-                metricToggle("電池健康度與循環次數", .batteryHealth)
+            // Former「進階指標」: 分核心 CPU／磁碟 I/O／電池健康度 moved into 面板模組 above.
+            // The two switches left keep their keys; the section has no header of its own.
+            Section {
                 metricToggle("本使用者行程 Top", .processes)
-                VStack(alignment: .leading, spacing: 4) {
-                    metricToggle("Wi-Fi 訊號與頻道", .wifiSignal)
-                    Text("不讀取網路名稱，不需要定位權限")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                metricToggle("Wi-Fi 訊號與頻道", .wifiSignal)
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
@@ -390,6 +386,9 @@ struct SystemMonitorSettingsTab: View {
         case .network: return "網路速率"
         case .battery: return "電池"
         case .thermal: return "熱狀態"
+        case .cpuCores: return "分核心 CPU"
+        case .diskIO: return "磁碟 I/O"
+        case .batteryHealth: return "電池健康度與循環次數"
         default: return metric.rawValue
         }
     }
