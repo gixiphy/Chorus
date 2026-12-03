@@ -750,11 +750,14 @@ final class PowerHelperClient: PowerHelperClienting {
             )
         }
         // Must still look registered to SM — never invent removal of a missing service.
+        // 「等待允許」（requiresApproval）也代表 SM 仍有這筆註冊；明確列出，不靠 status()
+        // 透過 ensureProxy 把狀態暫時改成 connecting 的副作用（PLAN §1.1／§3.3）。
         guard hasEnabledServiceEvidence
             || cachedServiceStatus == .enabled
+            || cachedServiceStatus == .requiresApproval
             || {
                 switch availability {
-                case .connecting, .error, .notFound, .versionMismatch, .ready: return true
+                case .connecting, .error, .notFound, .versionMismatch, .ready, .requiresApproval: return true
                 default: return false
                 }
             }()

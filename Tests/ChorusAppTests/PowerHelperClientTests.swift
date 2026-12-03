@@ -264,6 +264,54 @@ struct PowerHelperClientTimeoutTests {
         await client.refreshAvailability(reason: .userAction)
         #expect(client.availability == .notRegistered)
     }
+
+    @Test("等待允許（requiresApproval）時，SM-only 移除明確接受，仍要求 SleepDisabled=0")
+    func unreachableUnregisterAllowedWhileRequiresApproval() async throws {
+        var unregistered = false
+        let proxy = FakePowerHelperProxy()
+        let client = PowerHelperClient(
+            appBuild: "163",
+            callTimeout: 0.15,
+            makeProxy: { proxy },
+            serviceStatus: { unregistered ? .notRegistered : .requiresApproval },
+            registerService: {},
+            unregisterService: { unregistered = true },
+            openSettings: {}
+        )
+        await client.refreshAvailability(reason: .launch)
+        #expect(client.availability == .requiresApproval)
+        await #expect(throws: PowerHelperClientError.unregisterBlocked("statusUnavailable")) {
+            try await client.unregisterUnreachable(systemSleepDisabled: nil)
+        }
+        await #expect(throws: PowerHelperClientError.unregisterBlocked("foreignSleepDisabled")) {
+            try await client.unregisterUnreachable(systemSleepDisabled: true)
+        }
+        #expect(!unregistered)
+        // 不先呼叫 status()：不靠 ensureProxy 把狀態改成 connecting 的副作用。
+        #expect(proxy.statusCalls == 0)
+        try await client.unregisterUnreachable(systemSleepDisabled: false)
+        #expect(unregistered)
+        #expect(client.availability == .notRegistered)
+    }
+
+    @Test("沒有註冊（notRegistered）時，SM-only 移除照舊拒絕")
+    func unreachableUnregisterStillRefusesNotRegistered() async throws {
+        var unregistered = false
+        let client = PowerHelperClient(
+            appBuild: "163",
+            callTimeout: 0.15,
+            makeProxy: { FakePowerHelperProxy() },
+            serviceStatus: { .notRegistered },
+            registerService: {},
+            unregisterService: { unregistered = true },
+            openSettings: {}
+        )
+        await client.refreshAvailability(reason: .launch)
+        await #expect(throws: PowerHelperClientError.unregisterBlocked("statusUnavailable")) {
+            try await client.unregisterUnreachable(systemSleepDisabled: false)
+        }
+        #expect(!unregistered)
+    }
 }
 
 @Suite("PowerHelperClient connection lifecycle (W1-4 / W1-5)")

@@ -34,6 +34,144 @@ enum LidSleepSettingsPresentation {
         default: return false
         }
     }
+
+    // MARK: 確認移除的三種狀態（PLAN §2／§3.1）
+
+    typealias RemovalProbe = LidRemovalProbe
+
+    enum RemovalBlockReason: Equatable, Sendable {
+        case recoveryBlocked, pendingRestore, foreignSleepDisabled, sleepDisabledUnknown
+        /// nil：只有 leftover 證據，人數未知。
+        case otherHolders(Int?)
+        case helperIncompatible, ownResidualPending
+    }
+    enum RemovalCheckingReason: Equatable, Sendable { case connecting, probing }
+    enum RemovalAllowedReason: Equatable, Sendable { case verifiedStatus, unreachable, approvalSleepOff }
+
+    enum RemovalGate: Equatable, Sendable {
+        case allowed(RemovalAllowedReason)
+        case checking(RemovalCheckingReason)
+        case blocked(RemovalBlockReason)
+        var isAllowed: Bool {
+            if case .allowed = self { return true }
+            return false
+        }
+    }
+
+    struct RemovalCopy: Equatable {
+        let reason: String
+        let nextStep: String?
+        let showsRestoreCommand: Bool
+        let showsRecheck: Bool
+    }
+
+    /// 「確認移除」可不可按。只比 ad2f5ec 多放行一種情況：等待允許、沒有 status、
+    /// 沒有任何殘留，而且這一輪 probe 讀到 SleepDisabled=0。其他情況與舊判斷等價。
+    static func removalGate(
+        availability: LidHelperAvailability,
+        helperStatus: PowerHelperStatus?,
+        visibleLeftover: LeftoverSleepDisabled?,
+        approvalProbe: RemovalProbe
+    ) -> RemovalGate {
+        let foreignLeftover = visibleLeftover == .foreign || visibleLeftover == .unknownOwner
+        if let status = helperStatus {
+            if status.recoveryBlocked { return .blocked(.recoveryBlocked) }
+            if status.pendingRestore || status.persistRetryNeeded { return .blocked(.pendingRestore) }
+            if foreignLeftover { return .blocked(.foreignSleepDisabled) }
+            if status.sleepDisabled == nil { return .blocked(.sleepDisabledUnknown) }
+            let allowance = status.callerIsHolder ? 1 : 0
+            if status.holderCount > allowance { return .blocked(.otherHolders(status.holderCount - allowance)) }
+            // 舊規則仍是唯一依據。
+            return canRemove(
+                holderCount: status.holderCount, callerIsHolder: status.callerIsHolder,
+                recoveryBlocked: status.recoveryBlocked || status.pendingRestore || status.persistRetryNeeded,
+                sleepDisabled: status.sleepDisabled
+            ) ? .allowed(.verifiedStatus) : .blocked(.sleepDisabledUnknown)
+        }
+        if foreignLeftover { return .blocked(.foreignSleepDisabled) }
+        switch availability {
+        case .error, .notFound:
+            return canRemoveUnreachable(availability: availability)
+                ? .allowed(.unreachable) : .checking(.connecting)
+        case .connecting, .ready, .notRegistered:
+            return .checking(.connecting)
+        case .versionMismatch:
+            return .blocked(.helperIncompatible)
+        case .requiresApproval:
+            switch visibleLeftover {
+            case .recoveryBlocked: return .blocked(.recoveryBlocked)
+            case .otherUserHolding: return .blocked(.otherHolders(nil))
+            case .ownResidual: return .blocked(.ownResidualPending)
+            case .foreign, .unknownOwner: return .blocked(.foreignSleepDisabled)
+            case nil: break
+            }
+            switch approvalProbe {
+            case .unknown, .reading: return .checking(.probing)
+            case .value(nil): return .blocked(.sleepDisabledUnknown)
+            case .value(true): return .blocked(.foreignSleepDisabled)
+            case .value(false): return .allowed(.approvalSleepOff)
+            }
+        }
+    }
+
+    static func removalCopy(_ gate: RemovalGate) -> RemovalCopy? {
+        func copy(_ reason: String, _ next: String? = nil, restore: Bool = false, recheck: Bool = false) -> RemovalCopy {
+            RemovalCopy(reason: reason, nextStep: next, showsRestoreCommand: restore, showsRecheck: recheck)
+        }
+        switch gate {
+        case .allowed(.approvalSleepOff):
+            return copy(String(localized: "輔助程序沒有在執行，也沒有持有睡眠設定（系統 SleepDisabled＝0）。按「確認移除」時會再讀一次，仍是 0 才移除。"))
+        case .allowed:
+            return nil
+        case .checking(.connecting):
+            return copy(String(localized: "正在向輔助程序確認睡眠設定狀態，通常幾秒內完成。"), recheck: true)
+        case .checking(.probing):
+            return copy(String(localized: "正在讀取系統睡眠設定，通常幾秒內完成。"), recheck: true)
+        case let .blocked(reason):
+            switch reason {
+            case let .otherHolders(count):
+                let text = count.map { String(localized: "另有 \($0) 個 Chorus 連線（例如其他使用者帳號）正在讓 Mac 保持不睡。") }
+                    ?? String(localized: "另有其他 Chorus 連線（例如其他使用者帳號）正在讓 Mac 保持不睡。")
+                return copy(text, String(localized: "下一步：到那個帳號關閉「Agent 工作時，闔上螢幕也不睡」，解除後這裡會自動變成可按。"))
+            case .pendingRestore:
+                return copy(
+                    String(localized: "輔助程序還有一筆睡眠設定在等待還原，正在自動重試。"),
+                    String(localized: "下一步：等還原完成，這裡會自動變成可按；一直沒有完成時，按「顯示還原指令」手動還原。"),
+                    restore: true
+                )
+            case .recoveryBlocked:
+                return copy(
+                    String(localized: "睡眠設定還原沒有成功，輔助程序已停止自動處理；為避免 Mac 一直不睡，現在不能移除。"),
+                    String(localized: "下一步：按「顯示還原指令」在終端機手動還原，再回來移除。"),
+                    restore: true
+                )
+            case .sleepDisabledUnknown:
+                return copy(
+                    String(localized: "輔助程序讀不到系統目前的睡眠設定，無法確認移除是否安全。"),
+                    String(localized: "下一步：按「重新檢查」；一直讀不到時請匯出診斷資料。"),
+                    recheck: true
+                )
+            case .foreignSleepDisabled:
+                return copy(
+                    String(localized: "系統目前不會睡眠（SleepDisabled＝1），但不是 Chorus 設定的，Chorus 不會覆寫。"),
+                    String(localized: "下一步：關掉設定它的工具，或按「顯示還原指令」在終端機手動還原，再回來移除。"),
+                    restore: true
+                )
+            case .helperIncompatible:
+                return copy(
+                    String(localized: "輔助程序版本與 App 不相容，無法確認睡眠設定。"),
+                    String(localized: "下一步：按「重新檢查」；仍不相容時，打開上方開關並按「修復…」。"),
+                    recheck: true
+                )
+            case .ownResidualPending:
+                return copy(
+                    String(localized: "Chorus 先前的睡眠設定尚未還原。"),
+                    String(localized: "下一步：按下方「還原 Chorus 的睡眠設定」，完成後再移除。")
+                )
+            }
+        }
+    }
+
     /// Toggle-ON while broken (error/notFound/mismatch) must repair, not ask to install again.
     /// `.connecting` / `.requiresApproval` keep the normal enable/explain flow (M1).
     static func prefersRepairOverInstall(availability: LidHelperAvailability) -> Bool {
@@ -133,6 +271,7 @@ struct LidSleepSettingsSection: View {
     @State private var cliError: String?
     @State private var showingAutomation = false
     @State private var showingRestoreCommand = false
+    @State private var recheckingRemoval = false
     @State private var activeLeaseCount = 0
     /// Toggle-ON armed the sheet; after a successful helper op, turn the feature on (M1).
     @State private var enableAfterHelperOp = false
@@ -185,6 +324,11 @@ struct LidSleepSettingsSection: View {
                     }
                 }
                 serviceAvailability = guardController.helperAvailability
+                // 等待允許時確認移除區打開著：每 5 秒唯讀重讀一次系統 SleepDisabled。
+                if confirmingRemoval, availability == .requiresApproval, !operationInProgress, !recheckingRemoval {
+                    await guardController.recheckRemovalReadiness()
+                    serviceAvailability = guardController.helperAvailability
+                }
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
@@ -257,20 +401,14 @@ struct LidSleepSettingsSection: View {
             }
             if availability != .notRegistered {
                 DisclosureGroup("輔助程序進階選項") {
-                    Button("移除輔助程序…") { confirmingRemoval = true }
+                    Button("移除輔助程序…") {
+                        confirmingRemoval = true
+                        recheckRemoval()
+                    }
                     if confirmingRemoval {
                         Text("移除前會先解除 Chorus 的持有；其他使用者仍在持有或還原失敗時會停止移除。")
                             .font(.caption)
-                        if !removalAvailable {
-                            // Connecting / foreign hold / recovery — button stays disabled until cause clears.
-                            Text("輔助程序狀態尚未確認，或另有持有／還原作業；請稍後再移除。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        HStack {
-                            Button("取消") { confirmingRemoval = false }
-                            Button("確認移除", role: .destructive) { removeHelper() }
-                                .disabled(!removalAvailable)
-                        }
+                        removalConfirmation
                     }
                 }
             }
@@ -319,18 +457,88 @@ struct LidSleepSettingsSection: View {
         }
     }
 
-    private var removalAvailable: Bool {
-        if let status = guardController.helperStatus {
-            return visibleLeftover != .foreign && visibleLeftover != .unknownOwner
-                && LidSleepSettingsPresentation.canRemove(
-                    holderCount: status.holderCount, callerIsHolder: status.callerIsHolder,
-                    recoveryBlocked: status.recoveryBlocked || status.pendingRestore || status.persistRetryNeeded,
-                    sleepDisabled: status.sleepDisabled
-                )
+    private var removalGate: LidSleepSettingsPresentation.RemovalGate {
+        LidSleepSettingsPresentation.removalGate(
+            availability: availability,
+            helperStatus: guardController.helperStatus,
+            visibleLeftover: visibleLeftover,
+            approvalProbe: guardController.approvalRemovalProbe
+        )
+    }
+
+    /// 確認移除區：可按、正在確認、被擋三種狀態（PLAN §3.4）。
+    @ViewBuilder
+    private var removalConfirmation: some View {
+        let gate = removalGate
+        let copy = LidSleepSettingsPresentation.removalCopy(gate)
+        switch gate {
+        case .allowed:
+            if let copy {
+                Label(copy.reason, systemImage: "checkmark.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .checking:
+            if let copy {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(copy.reason).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    recheckRemovalButton
+                }
+            }
+        case .blocked:
+            if let copy {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(copy.reason, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let next = copy.nextStep {
+                        Text(next).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 18)
+                    }
+                }
+            }
         }
-        // No XPC status: only after leaving connecting into error/notFound (unreachable path).
-        return visibleLeftover != .foreign && visibleLeftover != .unknownOwner
-            && LidSleepSettingsPresentation.canRemoveUnreachable(availability: availability)
+        HStack {
+            Button("取消") { confirmingRemoval = false }
+            Button("確認移除", role: .destructive) { removeHelper() }
+                .disabled(!gate.isAllowed || operationInProgress)
+            if case .blocked = gate, copy?.showsRecheck == true {
+                recheckRemovalButton
+            }
+            if case .blocked = gate, copy?.showsRestoreCommand == true {
+                Button("顯示還原指令") { showingRestoreCommand.toggle() }
+            }
+        }
+        if case .blocked = gate, copy?.showsRestoreCommand == true, showingRestoreCommand {
+            restoreCommandDetails
+        }
+    }
+
+    private var recheckRemovalButton: some View {
+        Button("重新檢查") { recheckRemoval() }
+            .disabled(recheckingRemoval || operationInProgress)
+    }
+
+    private func recheckRemoval() {
+        guard !recheckingRemoval, !operationInProgress else { return }
+        recheckingRemoval = true
+        Task { @MainActor in
+            defer { recheckingRemoval = false }
+            await guardController.recheckRemovalReadiness()
+            serviceAvailability = guardController.helperAvailability
+        }
+    }
+
+    @ViewBuilder
+    private var restoreCommandDetails: some View {
+        Text("請先確認沒有其他工具正在防睡眠，再於終端機手動執行：")
+            .font(.caption)
+        Text(verbatim: "sudo pmset -a disablesleep 0").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+        Text("輔助程序無法保障外部設定的睡眠；Chorus 不會自動覆寫。")
+            .font(.caption).foregroundStyle(.secondary)
     }
 
     @ViewBuilder
@@ -366,11 +574,7 @@ struct LidSleepSettingsSection: View {
         case .foreign, .unknownOwner, .recoveryBlocked:
             Button("顯示還原指令") { showingRestoreCommand.toggle() }.controlSize(.small)
             if showingRestoreCommand {
-                Text("請先確認沒有其他工具正在防睡眠，再於終端機手動執行：")
-                    .font(.caption)
-                Text(verbatim: "sudo pmset -a disablesleep 0").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                Text("輔助程序無法保障外部設定的睡眠；Chorus 不會自動覆寫。")
-                    .font(.caption).foregroundStyle(.secondary)
+                restoreCommandDetails
             }
         }
     }

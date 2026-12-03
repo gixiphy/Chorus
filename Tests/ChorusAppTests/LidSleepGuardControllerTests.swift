@@ -2747,4 +2747,161 @@ struct LidSleepGuardControllerTests {
         #expect(registerCalls.withLock { $0 } == 3)
         #expect(controller.helperAvailability == .ready || controller.helperAvailability == .connecting)
     }
+
+    // MARK: - 等待允許時確認移除（removalGate 狀態 1）
+
+    @Test("等待允許：重新檢查只讀系統 SleepDisabled，不連 XPC", .timeLimit(.minutes(1)))
+    func approvalRecheckRecordsSleepOffWithoutXPC() async throws {
+        let helper = FakeHelper()
+        helper.availability = .requiresApproval
+        let (controller, _, _, _) = makeController(helper: helper, probe: { false }, heartbeat: 3_600)
+        defer { controller.shutdown() }
+        await controller.recheckRemovalReadiness()
+        #expect(controller.approvalRemovalProbe == .value(false))
+        #expect(helper.statusCalls == 0)
+        #expect(helper.setCalls.isEmpty)
+        #expect(controller.leftover == nil)
+    }
+
+    @Test("等待允許：probe 為 1 時記下來源不明的殘留", .timeLimit(.minutes(1)))
+    func approvalRecheckMarksUnknownOwnerWhenSleepOn() async throws {
+        let helper = FakeHelper()
+        helper.availability = .requiresApproval
+        let (controller, _, _, _) = makeController(helper: helper, probe: { true }, heartbeat: 3_600)
+        defer { controller.shutdown() }
+        var changes = 0
+        controller.onChange = { changes += 1 }
+        await controller.recheckRemovalReadiness()
+        #expect(controller.approvalRemovalProbe == .value(true))
+        #expect(controller.leftover == .unknownOwner)
+        #expect(changes >= 1)
+        #expect(helper.setCalls.isEmpty)
+    }
+
+    @Test("等待允許：probe 期間狀態改變，結果作廢", .timeLimit(.minutes(1)))
+    func approvalRecheckDropsStaleProbe() async throws {
+        let helper = FakeHelper()
+        helper.availability = .requiresApproval
+        let (controller, _, _, _) = makeController(
+            helper: helper,
+            probe: {
+                helper.availability = .connecting
+                return false
+            },
+            heartbeat: 3_600
+        )
+        defer { controller.shutdown() }
+        await controller.recheckRemovalReadiness()
+        #expect(controller.approvalRemovalProbe == .unknown)
+    }
+
+    @Test("不是等待允許時不讀 probe", .timeLimit(.minutes(1)))
+    func approvalRecheckSkipsOtherAvailability() async throws {
+        let helper = FakeHelper()
+        helper.availability = .error("timedOut")
+        var probed = false
+        let (controller, _, _, _) = makeController(
+            helper: helper, probe: { probed = true; return false }, heartbeat: 3_600
+        )
+        defer { controller.shutdown() }
+        await controller.recheckRemovalReadiness()
+        #expect(!probed)
+        #expect(controller.approvalRemovalProbe == .unknown)
+    }
+
+    @Test("e2e 具名實例與 shutdown 後不做重新檢查", .timeLimit(.minutes(1)))
+    func approvalRecheckGuardsE2EAndShutdown() async throws {
+        let helper = FakeHelper()
+        helper.availability = .requiresApproval
+        var probes = 0
+        let (e2e, _, _, _) = makeController(helper: helper, e2e: true, probe: { probes += 1; return false }, heartbeat: 3_600)
+        await e2e.recheckRemovalReadiness()
+        e2e.shutdown()
+        let (closed, _, _, _) = makeController(helper: helper, probe: { probes += 1; return false }, heartbeat: 3_600)
+        closed.shutdown()
+        await closed.recheckRemovalReadiness()
+        #expect(probes == 0)
+        #expect(e2e.approvalRemovalProbe == .unknown)
+        #expect(closed.approvalRemovalProbe == .unknown)
+    }
+
+    @Test("等待允許：畫面時是 0，按下時變 1，仍拒絕移除", .timeLimit(.minutes(1)))
+    func approvalUnregisterReprobesAndRefusesWhenSleepTurnsOn() async throws {
+        let helper = FakeHelper()
+        helper.availability = .requiresApproval
+        helper.failUnregisterWithStatusUnavailable = true
+        var probes = 0
+        let (controller, _, _, _) = makeController(
+            helper: helper,
+            probe: {
+                probes += 1
+                return probes > 1
+            },
+            heartbeat: 3_600
+        )
+        defer { controller.shutdown() }
+        await controller.recheckRemovalReadiness()
+        #expect(controller.approvalRemovalProbe == .value(false))
+        await #expect(throws: PowerHelperClientError.unregisterBlocked("statusUnavailable")) {
+            try await controller.unregisterHelper()
+        }
+        #expect(probes == 2)
+        #expect(helper.unregisterUnreachableCalls == 0)
+        #expect(helper.availability == .requiresApproval)
+    }
+
+    @Test("等待允許：按下時仍是 0，走 probe=false 的移除路徑", .timeLimit(.minutes(1)))
+    func approvalUnregisterUsesProbeFalsePath() async throws {
+        let helper = FakeHelper()
+        helper.availability = .requiresApproval
+        helper.failUnregisterWithStatusUnavailable = true
+        let (controller, _, _, _) = makeController(helper: helper, probe: { false }, heartbeat: 3_600)
+        defer { controller.shutdown() }
+        await controller.recheckRemovalReadiness()
+        #expect(controller.approvalRemovalProbe == .value(false))
+        try await controller.unregisterHelper()
+        #expect(helper.unregisterUnreachableCalls == 1)
+        #expect(helper.availability == .notRegistered)
+        #expect(controller.approvalRemovalProbe == .unknown)
+    }
+
+    @Test("等待允許：真的 PowerHelperClient 經原本流程移除（重現 A 的回歸）", .timeLimit(.minutes(1)))
+    func approvalRemovalEndToEndWithRealClient() async throws {
+        let proxy = FakePowerHelperProxy()
+        proxy.statusHandler = { _ in } // BTM 未允許：daemon 不會啟動，XPC 不會回覆
+        let removals = ApprovalRemovalCounter()
+        let client = PowerHelperClient(
+            appBuild: "163", callTimeout: 0.2, makeProxy: { proxy },
+            statusReader: LockCountedStatusReader { removals.value > 0 ? .notRegistered : .requiresApproval },
+            registerService: {}, unregisterService: { removals.bump() }, openSettings: {}
+        )
+        let store = makeSettings()
+        store.keepAwakeLidGuard = LidSleepSettings(enabled: false)
+        let controller = LidSleepGuardController(
+            settings: store, helper: client, lid: FakeLid(), notifier: FakeNotifier(),
+            sessionStore: LidClosedSessionStore(suiteName: "lid-session-\(UUID().uuidString)"),
+            sleepDisabledProbe: { false }, heartbeatInterval: 3_600, evidenceSleep: { _ in }
+        )
+        defer { controller.shutdown() }
+        await controller.refreshHelperAvailabilityAsync(reason: .settingsOpened)
+        #expect(controller.helperAvailability == .requiresApproval)
+        await controller.recheckRemovalReadiness()
+        #expect(controller.approvalRemovalProbe == .value(false))
+        #expect(controller.helperStatus == nil)
+        #expect(proxy.statusCalls == 0)
+        #expect(LidSleepSettingsPresentation.removalGate(
+            availability: controller.helperAvailability, helperStatus: controller.helperStatus,
+            visibleLeftover: LidMenuStatusFormatter.visibleLeftover(controller.leftover, helperStatus: controller.helperStatus),
+            approvalProbe: controller.approvalRemovalProbe
+        ) == .allowed(.approvalSleepOff))
+        try await controller.unregisterHelper()
+        #expect(removals.value == 1)
+    }
+}
+
+/// 等待允許移除的端對端測試：SM unregister 次數（unregisterService 在 MainActor 外也可能被讀）。
+final class ApprovalRemovalCounter: Sendable {
+    private let count = Mutex(0)
+    func bump() { count.withLock { $0 += 1 } }
+    var value: Int { count.withLock { $0 } }
 }
