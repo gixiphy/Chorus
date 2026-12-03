@@ -732,12 +732,13 @@ public enum SystemMonitorStatusItemFormatting {
             case .network:
                 return networkModuleColumn(snapshot: snapshot, mode: mode)
             case .battery:
-                guard snapshot?.power?.hasInternalBattery == true,
-                      let percent = snapshot?.power?.battery?.percent
+                guard let battery = snapshot?.power?.battery,
+                      let percent = battery.percent
                 else { return nil }
+                let isUPS = snapshot?.power?.hasInternalBattery == false
                 let tint = SystemMonitorStatusThresholds.batteryModules(percent: percent)
-                let isCharging = snapshot?.power?.battery?.isCharging == true
-                let isOnAC = snapshot?.power?.battery?.onAC == true
+                let isCharging = battery.isCharging == true
+                let isOnAC = battery.onAC == true
                 let gauge = mode == .valueOnly
                     ? nil
                     : SystemMonitorStatusGauge(
@@ -748,7 +749,7 @@ public enum SystemMonitorStatusItemFormatting {
                         isOnAC: isOnAC
                     )
                 return SystemMonitorStatusColumn(
-                    header: "BAT",
+                    header: isUPS ? "UPS" : "BAT",
                     value: mode == .iconOnly ? "" : "\(percent)%",
                     tint: tint,
                     isBatteryCapsule: mode != .valueOnly,
@@ -1064,14 +1065,15 @@ public enum SystemMonitorStatusItemFormatting {
         mode: SystemMonitorStatusDisplayMode,
         smcCelsius: Double?
     ) -> SystemMonitorStatusColumn {
-        let hasBattery = snapshot?.power?.hasInternalBattery == true
-        let percent = snapshot?.power?.battery?.percent
-        let isCharging = snapshot?.power?.battery?.isCharging == true
-        let isOnAC = snapshot?.power?.battery?.onAC == true
+        let battery = snapshot?.power?.battery
+        let isUPS = snapshot?.power?.hasInternalBattery == false && battery != nil
+        let percent = battery?.percent
+        let isCharging = battery?.isCharging == true
+        let isOnAC = battery?.onAC == true
         let batText: String
         let batTint: SystemMonitorStatusItemTint
         let batLevel: Int?
-        if hasBattery, let percent {
+        if let percent {
             batText = "\(percent)%"
             batTint = SystemMonitorStatusThresholds.batteryCombined(
                 percent: percent,
@@ -1116,17 +1118,17 @@ public enum SystemMonitorStatusItemFormatting {
             ? nil
             : SystemMonitorStatusRings(
                 outer: SystemMonitorStatusRingValue(
-                    shape: hasBattery ? .continuous : .dashedTrack,
+                    shape: percent != nil ? .continuous : .dashedTrack,
                     level: batLevel,
                     tint: batTint,
-                    isCharging: isCharging && hasBattery,
-                    isOnAC: isOnAC && hasBattery
+                    isCharging: isCharging && percent != nil,
+                    isOnAC: isOnAC && percent != nil
                 ),
                 inner: inner
             )
 
         return SystemMonitorStatusColumn(
-            header: "BAT",
+            header: isUPS ? "UPS" : "BAT",
             value: mode == .iconOnly ? "" : batText,
             tint: batTint,
             group: .batteryThermal,

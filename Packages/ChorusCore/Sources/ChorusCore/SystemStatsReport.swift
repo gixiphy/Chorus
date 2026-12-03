@@ -81,19 +81,23 @@ public struct SystemStatsReport: Sendable, Equatable, Codable {
         public var onAC: Bool?
         public var minutesToEmpty: Int?
         public var minutesToFull: Int?
+        /// Only written as `true` for a UPS source; absent for an internal battery.
+        public var isUPS: Bool?
 
         public init(
             percent: Int?,
             isCharging: Bool?,
             onAC: Bool?,
             minutesToEmpty: Int?,
-            minutesToFull: Int?
+            minutesToFull: Int?,
+            isUPS: Bool? = nil
         ) {
             self.percent = percent
             self.isCharging = isCharging
             self.onAC = onAC
             self.minutesToEmpty = minutesToEmpty
             self.minutesToFull = minutesToFull
+            self.isUPS = isUPS
         }
 
         public init(from detail: BatteryDetail) {
@@ -243,7 +247,18 @@ public struct SystemStatsReport: Sendable, Equatable, Codable {
         self.memory = metrics.contains(.memory) ? snapshot.memory.map(MemoryUsageDTO.init(from:)) : nil
         self.disk = metrics.contains(.disk) ? snapshot.disk.map(DiskCapacityDTO.init(from:)) : nil
         self.network = metrics.contains(.network) ? snapshot.network.map(NetworkRateDTO.init(from:)) : nil
-        self.battery = metrics.contains(.battery) ? snapshot.power?.battery.map(BatteryDetailDTO.init(from:)) : nil
+        self.battery = metrics.contains(.battery) ? snapshot.power.flatMap { power in
+            power.battery.map { detail in
+                BatteryDetailDTO(
+                    percent: detail.percent,
+                    isCharging: detail.isCharging,
+                    onAC: detail.onAC,
+                    minutesToEmpty: detail.minutesToEmpty,
+                    minutesToFull: detail.minutesToFull,
+                    isUPS: power.hasInternalBattery ? nil : true
+                )
+            }
+        } : nil
         self.thermal = metrics.contains(.thermal) ? snapshot.power?.thermal : nil
         self.cpuCores = metrics.contains(.cpuCores) ? snapshot.cpuCores?.values : nil
         self.diskIO = metrics.contains(.diskIO) ? snapshot.diskIO.map(DiskIORateDTO.init(from:)) : nil
@@ -333,7 +348,7 @@ public struct SystemStatsReport: Sendable, Equatable, Codable {
                 )
             },
             power: PowerReading(
-                hasInternalBattery: battery != nil,
+                hasInternalBattery: battery != nil && battery?.isUPS != true,
                 battery: battery.map {
                     BatteryDetail(
                         percent: $0.percent,
