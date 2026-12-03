@@ -108,10 +108,12 @@ struct TopProcessesPanelTests {
             forIdentifier: "monitor-label-processes",
             in: hosting
         ) == "高佔用程序")
+        // Expanded「高佔用程序」hides the header task total; it shows when collapsed
+        // (covered by SystemMonitorPanelHideHeaderTests / processes panel tests).
         #expect(AccessibilityRenderProbe.textFieldStringValue(
             forIdentifier: "monitor-headline-processes",
             in: hosting
-        ) == "580")
+        ) == nil)
         #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-sparkline-processes", in: hosting))
         let drawn = AccessibilityRenderProbe.textFieldStrings(in: hosting)
         #expect(!drawn.contains { $0.contains("Top processes") || $0.contains("pid-") }, "\(drawn)")

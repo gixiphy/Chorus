@@ -301,14 +301,16 @@ struct SystemMonitorStoreTests {
         guard let network = store.snapshot?.network else { return }
         let expectedHeadline =
             "↓\(SystemMonitorFormatting.rate(network.downBytesPerSecond))"
-            + " ↑\(SystemMonitorFormatting.rate(network.upBytesPerSecond))"
+            + "\n↑\(SystemMonitorFormatting.rate(network.upBytesPerSecond))"
 
         let view = SystemMonitorDetailView(
             enabled: true,
             sectionExpanded: true,
             metrics: [.network],
             snapshot: store.snapshot,
-            panelExpanded: .constant([.network]),
+            // Collapsed so the retained rate is read from the header summary;
+            // expanded rows hide it (detail 下行/上行 carries the same rates).
+            panelExpanded: .constant([]),
             smcEnabled: false,
             smcUnavailable: false,
             smcUnavailableReason: nil,

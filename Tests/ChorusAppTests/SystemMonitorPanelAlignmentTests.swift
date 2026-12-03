@@ -229,7 +229,7 @@ struct SystemMonitorPanelAlignmentTests {
     @Test("Trend lines share start and width; values share one column; captions stay out of it")
     func columnGeometry() async throws {
         var snap = Self.snapshot()
-        // Long network value would push a flexible column; it must truncate in place.
+        // Long network value would push a flexible column; it must stay in the value column.
         snap.network = NetworkRate(downBytesPerSecond: 812_400_000, upBytesPerSecond: 96_300_000)
         let (hosting, window) = await Self.host(
             Self.view(
@@ -290,7 +290,80 @@ struct SystemMonitorPanelAlignmentTests {
             - SystemMonitorPanelDesign.Space.panelInset)) < 0.01)
     }
 
+    @Test("Network rate stacks ↓ above ↑ and the longest value shows in full")
+    func networkTwoLineHeadline() async throws {
+        var snap = Self.snapshot()
+        // 999.6 MB/s rounds to「1000 MB/s」, the widest string `rate` can produce.
+        snap.network = NetworkRate(downBytesPerSecond: 999_600_000, upBytesPerSecond: 999_600_000)
+        let (hosting, window) = await Self.host(
+            Self.view(order: SystemMonitorConfiguration.defaultPanelModuleOrder, snapshot: snap),
+            height: 600
+        )
+        defer { window.close() }
+        let design = SystemMonitorPanelDesign.Row.self
+        let tolerance: CGFloat = 0.75
+
+        let field = try #require(
+            AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-network", in: hosting)
+        )
+        #expect(field.stringValue == "↓1000 MB/s\n↑1000 MB/s")
+        #expect(field.maximumNumberOfLines == 2)
+        #expect(field.accessibilityValue() == "下行 1000 MB/s，上行 1000 MB/s")
+        let frame = Self.alignmentFrame(of: field, in: hosting)
+        #expect(abs(frame.maxX - design.valueTrailing) <= tolerance, "network maxX \(frame.maxX)")
+        #expect(frame.minX >= design.valueLeading - tolerance, "network minX \(frame.minX)")
+        // Not truncated: the field is at least as wide as its text.
+        #expect(ceil(field.intrinsicContentSize.width) <= ceil(field.frame.width) + 0.5,
+                "intrinsic \(field.intrinsicContentSize.width) frame \(field.frame.width)")
+
+        // Two lines tall; other value fields keep one line.
+        let cpu = try #require(
+            AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-cpu", in: hosting)
+        )
+        let cpuFrame = Self.alignmentFrame(of: cpu, in: hosting)
+        #expect(frame.height >= cpuFrame.height * 1.8, "network h \(frame.height) cpu h \(cpuFrame.height)")
+        for id in ["cpu", "gpu", "memory", "disk", "battery", "thermal", "smc", "processes"] {
+            let other = try #require(
+                AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-\(id)", in: hosting)
+            )
+            let otherFrame = Self.alignmentFrame(of: other, in: hosting)
+            #expect(abs(otherFrame.height - cpuFrame.height) <= tolerance, "\(id) h \(otherFrame.height)")
+            #expect(abs(otherFrame.maxX - design.valueTrailing) <= tolerance, "\(id) maxX \(otherFrame.maxX)")
+        }
+
+        // Network sparkline keeps the shared trend column.
+        let spark = try #require(
+            AccessibilityRenderProbe.firstView(withIdentifier: "monitor-sparkline-network", in: hosting)
+        )
+        let sparkFrame = spark.convert(spark.bounds, to: hosting)
+        #expect(abs(sparkFrame.minX - design.trendLeading) <= tolerance)
+        #expect(abs(sparkFrame.width - design.trendWidth) <= tolerance)
+        #expect(sparkFrame.maxX <= frame.minX)
+    }
+
     // MARK: - Evidence
+
+    /// Dark and light renders with the longest network rate (↓1000 MB/s ↑1000 MB/s).
+    @Test("Two-line network row renders in dark and light")
+    func networkTwoLineEvidence() async throws {
+        let dir = SystemMonitorStyleFixtures.evidenceDirectory()
+        var snap = Self.snapshot()
+        snap.network = NetworkRate(downBytesPerSecond: 999_600_000, upBytesPerSecond: 999_600_000)
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            let (hosting, window) = await Self.host(
+                Self.view(order: SystemMonitorConfiguration.defaultPanelModuleOrder, snapshot: snap),
+                appearance: appearance,
+                height: 700,
+                fitHeight: true
+            )
+            let rep = try #require(SystemMonitorStyleFixtures.captureFormal(hosting))
+            let image = NSImage(size: hosting.bounds.size)
+            image.addRepresentation(rep)
+            #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(image))
+            try SystemMonitorStyleFixtures.writePNG(image, to: dir.appendingPathComponent("net-row-impl-\(suffix).png"))
+            window.close()
+        }
+    }
 
     /// Dark and light renders of the aligned panel. Written to `CHORUS_RENDER_EVIDENCE_DIR`
     /// when set (delivery), else a temp folder (assert-only).

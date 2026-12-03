@@ -320,7 +320,7 @@ struct SystemMonitorPopoverHeightTests {
             content.layoutSubtreeIfNeeded()
             content.window?.layoutIfNeeded()
             if AccessibilityRenderProbe.nsTextField(
-                forIdentifier: "monitor-headline-cpu",
+                forIdentifier: "monitor-label-cpu",
                 in: content
             ) != nil,
                AccessibilityRenderProbe.frame(
@@ -336,7 +336,7 @@ struct SystemMonitorPopoverHeightTests {
         }
         #expect(
             AccessibilityRenderProbe.nsTextField(
-                forIdentifier: "monitor-headline-cpu",
+                forIdentifier: "monitor-label-cpu",
                 in: content
             ) != nil
         )
