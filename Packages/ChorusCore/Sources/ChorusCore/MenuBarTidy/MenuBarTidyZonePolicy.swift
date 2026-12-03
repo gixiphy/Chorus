@@ -1,10 +1,10 @@
 import Foundation
 
-/// Settings "選單列整理" three-zone classification.
+/// Settings "選單列整理" two-zone classification (plan B: helpers are
+/// structurally excluded by `MenuBarAppClassifier`, not a third zone).
 public enum MenuBarTidyZone: String, Sendable, CaseIterable {
     case regular
     case menuBarOnly
-    case helper
 }
 
 /// AppKit-free activation kind used by `MenuBarTidyZonePolicy`.
@@ -16,7 +16,9 @@ public enum MenuBarTidyActivationKind: Sendable {
 }
 
 public enum MenuBarTidyZonePolicy {
-    /// Returns nil when a regular app has no menu-bar icon and is not hidden.
+    /// Single-candidate convenience over `MenuBarAppClassifier`: returns
+    /// nil when the candidate is structurally excluded, or when neither
+    /// it (as its own only member) has icon evidence.
     public static func zone(
         kind: MenuBarTidyActivationKind,
         bundlePath: String?,
@@ -24,42 +26,39 @@ public enum MenuBarTidyZonePolicy {
         hasMenuBarIcon: Bool,
         isHidden: Bool
     ) -> MenuBarTidyZone? {
-        if isHelper(kind: kind, bundlePath: bundlePath, displayName: displayName) {
-            return .helper
+        let candidate = MenuBarAppCandidate(
+            bundleID: "",
+            kind: kind,
+            bundlePath: bundlePath,
+            displayName: displayName
+        )
+        if MenuBarAppClassifier.structuralExclusion(candidate, pool: ["": candidate]) != nil {
+            return nil
         }
-        if kind == .regular {
-            if hasMenuBarIcon { return .regular }
-            return isHidden ? .regular : nil
-        }
-        return .menuBarOnly
+        guard hasMenuBarIcon || isHidden else { return nil }
+        return kind == .regular ? .regular : .menuBarOnly
     }
 
+    /// True when the shared classifier structurally excludes this
+    /// candidate (H1–H5). Kept for callers that only need that bit; the
+    /// classifier is the source of truth.
     public static func isHelper(
         kind: MenuBarTidyActivationKind,
         bundlePath: String?,
         displayName: String
     ) -> Bool {
-        if kind == .prohibited { return true }
-        if let bundlePath {
-            var trimmed = bundlePath
-            while trimmed.hasSuffix("/") { trimmed.removeLast() }
-            if trimmed.hasSuffix(".appex") { return true }
-            if bundlePath.contains("/Contents/PlugIns/") { return true }
-            if DockAppDedupePolicy.isNestedAppBundle(path: bundlePath) { return true }
-            if DockAppDedupePolicy.isBackgroundInstallPath(bundlePath) { return true }
-            if bundlePath.contains("/Library/Caches/") { return true }
-        }
-        return nameLooksLikeHelper(displayName)
+        let candidate = MenuBarAppCandidate(
+            bundleID: "",
+            kind: kind,
+            bundlePath: bundlePath,
+            displayName: displayName
+        )
+        return MenuBarAppClassifier.structuralExclusion(candidate, pool: ["": candidate]) != nil
     }
 
-    /// Display name containing the word "Helper" (case-insensitive).
+    /// Display name ends with Helper / Agent (classifier H5 rule).
     public static func nameLooksLikeHelper(_ name: String) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        return trimmed.range(
-            of: #"\bHelper\b"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
+        MenuBarAppClassifier.nameEndsWithHelperOrAgent(name)
     }
 
     /// Info.plist flag stored as Bool/NSNumber or as a string ("1"/"true"/"yes").

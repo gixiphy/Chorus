@@ -36,30 +36,33 @@ struct MenuBarTidyZonePolicyTests {
         #expect(zone(kind: .regular, path: "/Applications/Telegram.app", name: "Telegram") == nil)
     }
 
-    @Test func accessoryIsMenuBarOnly() {
-        #expect(zone(kind: .accessory, path: "/Applications/pCloud Drive.app", name: "pCloud Drive") == .menuBarOnly)
-        #expect(zone(kind: .accessory, path: "/Applications/Tailscale.app", name: "Tailscale") == .menuBarOnly)
-        #expect(zone(kind: .accessory, path: "/Applications/Google Drive.app", name: "Google Drive") == .menuBarOnly)
-        #expect(zone(kind: .accessory, path: "/Applications/Sill.app", name: "Sill") == .menuBarOnly)
+    @Test func accessoryWithEvidenceIsMenuBarOnly() {
+        #expect(zone(kind: .accessory, path: "/Applications/pCloud Drive.app", name: "pCloud Drive", icon: true) == .menuBarOnly)
+        #expect(zone(kind: .accessory, path: "/Applications/Tailscale.app", name: "Tailscale", hidden: true) == .menuBarOnly)
+        #expect(zone(kind: .accessory, path: "/Applications/Google Drive.app", name: "Google Drive", icon: true) == .menuBarOnly)
+        #expect(zone(kind: .accessory, path: "/Applications/Sill.app", name: "Sill") == nil)
     }
 
-    @Test func unknownIsMenuBarOnly() {
-        #expect(zone(kind: .unknown, path: "/Applications/Some.app", name: "Some") == .menuBarOnly)
+    @Test func unknownWithoutEvidenceIsOmitted() {
+        #expect(zone(kind: .unknown, path: "/Applications/Some.app", name: "Some") == nil)
+        #expect(zone(kind: .unknown, path: "/Applications/Some.app", name: "Some", hidden: true) == .menuBarOnly)
+        #expect(zone(kind: .unknown, path: nil, name: "Some") == nil)
     }
 
-    @Test func helpersGoToHelperZone() {
-        #expect(zone(kind: .regular, path: "/Applications/Hazel.app/Contents/Helpers/Hazel Notifier.app", name: "Hazel Notifier") == .helper)
-        #expect(zone(kind: .regular, path: "/Applications/LINE.app/Contents/Frameworks/LineCall.app", name: "LineCall") == .helper)
-        #expect(zone(kind: .regular, path: "/Users/u/Library/Caches/com.example/Updater.app", name: "Updater") == .helper)
-        #expect(zone(kind: .regular, path: "/Applications/Orca.app/Contents/Resources/Orca Computer Use.app", name: "Orca Computer Use") == .helper)
-        #expect(zone(kind: .accessory, path: "/Applications/Hazel.app/Contents/Library/LoginItems/Hazel Helper.app", name: "Hazel Helper") == .helper)
-        #expect(zone(kind: .prohibited, path: "/Applications/Keka.app/Contents/PlugIns/KekaFinderIntegration.appex", name: "KekaFinderIntegration") == .helper)
+    @Test func helpersAreNotListedIndividually() {
+        // Even with icon evidence, structurally excluded apps get no row.
+        #expect(zone(kind: .regular, path: "/Applications/Hazel.app/Contents/Helpers/Hazel Notifier.app", name: "Hazel Notifier", icon: true) == nil)
+        #expect(zone(kind: .regular, path: "/Applications/LINE.app/Contents/Frameworks/LineCall.app", name: "LineCall", icon: true) == nil)
+        #expect(zone(kind: .regular, path: "/Users/u/Library/Caches/com.example/Updater.app", name: "Updater", icon: true) == nil)
+        #expect(zone(kind: .regular, path: "/Applications/Orca.app/Contents/Resources/Orca Computer Use.app", name: "Orca Computer Use", icon: true) == nil)
+        #expect(zone(kind: .accessory, path: "/Applications/Hazel.app/Contents/Library/LoginItems/Hazel Helper.app", name: "Hazel Helper", icon: true) == nil)
+        #expect(zone(kind: .prohibited, path: "/Applications/Keka.app/Contents/PlugIns/KekaFinderIntegration.appex", name: "KekaFinderIntegration", icon: true) == nil)
     }
 
     @Test func notRunningAppexIsHelper() {
         let path = "/Applications/Keka.app/Contents/PlugIns/KekaFinderIntegration.appex"
         #expect(MenuBarTidyZonePolicy.isHelper(kind: .unknown, bundlePath: path, displayName: "KekaFinderIntegration"))
-        #expect(zone(kind: .unknown, path: path, name: "KekaFinderIntegration") == .helper)
+        #expect(zone(kind: .unknown, path: path, name: "KekaFinderIntegration", icon: true) == nil)
         #expect(MenuBarTidyZonePolicy.isHelper(kind: .unknown, bundlePath: "/Applications/AdGuard.app/Contents/PlugIns/AdGuard Assistant.appex", displayName: "AdGuard Assistant"))
         #expect(MenuBarTidyZonePolicy.isHelper(kind: .unknown, bundlePath: "/Applications/pCloud Drive.app/Contents/PlugIns/pCloudFinderExt.appex", displayName: "pCloudFinderExt"))
     }
