@@ -28,7 +28,6 @@ struct SystemMonitorDetailView: View {
     var onIdealHeightChange: ((CGFloat) -> Void)? = nil
 
     @State private var localExpanded: Set<SystemMonitorMetric> = [.cpu, .memory]
-    @State private var smcCollapsed = true
     @State private var contentHeight: CGFloat = 0
 
     private var expandedBinding: Binding<Set<SystemMonitorMetric>> {
@@ -58,7 +57,7 @@ struct SystemMonitorDetailView: View {
         return !power.hasInternalBattery && power.battery != nil
     }
 
-    /// Visible header rows (modules plus the SMC row) in settings order.
+    /// Visible header rows (modules) in settings order.
     /// Nested modules (分核心 CPU／磁碟 I/O／電池健康／Wi-Fi) stay inside their parent rows.
     static func panelRows(
         metrics: Set<SystemMonitorMetric>,
@@ -123,8 +122,6 @@ struct SystemMonitorDetailView: View {
                         switch row {
                         case .module(let module):
                             moduleRow(module)
-                        case .smc:
-                            smcModule
                         }
                     }
                     if showPeerSummaries {
@@ -177,7 +174,6 @@ struct SystemMonitorDetailView: View {
     private func isExpanded(_ row: SystemMonitorPanelRow) -> Bool {
         switch row {
         case .module(let module): return expandedBinding.wrappedValue.contains(module)
-        case .smc: return !smcCollapsed
         }
     }
 
@@ -352,44 +348,6 @@ struct SystemMonitorDetailView: View {
                 secondaryValues: module == .network ? history.sparklineValues(for: .netUp) : []
             )
         }
-    }
-
-    @ViewBuilder
-    private var smcModule: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            rowHeader(
-                identifier: "smc",
-                label: SystemMonitorPanelLayout.smcLabel,
-                symbol: "thermometer.medium",
-                expanded: !smcCollapsed,
-                value: smcHeadline,
-                action: {
-                    withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
-                        SystemMonitorPanelDesign.Motion.disclosure
-                    )) {
-                        smcCollapsed.toggle()
-                    }
-                }
-            ) {
-                Color.clear
-            }
-            .contentShape(Rectangle())
-            .chorusRenderProbe("monitor-module-smc")
-            if !smcCollapsed {
-                SystemMonitorSMCRows(
-                    smcEnabled: smcEnabled,
-                    reading: snapshot?.smc,
-                    unavailable: smcUnavailable
-                        ? (smcUnavailableReason ?? .openFailed)
-                        : snapshot?.smcUnavailable
-                )
-                .font(SystemMonitorPanelDesign.Text.label)
-                .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
-                .padding(.top, SystemMonitorPanelDesign.Space.xxs)
-                .padding(.bottom, SystemMonitorPanelDesign.Space.xs)
-            }
-        }
-        .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
     }
 
     @ViewBuilder
@@ -714,14 +672,6 @@ struct MonitorDetailValueTextField: NSViewRepresentable {
 
 extension SystemMonitorDetailView {
 
-    private var smcHeadline: String {
-        if smcUnavailable { return "不可用" }
-        if let temps = snapshot?.smc?.temperatures, let first = temps.first {
-            return String(format: "%.0f°", first.celsius)
-        }
-        return "—"
-    }
-
     private func symbolName(for module: SystemMonitorMetric) -> String {
         switch module {
         case .cpu: return "cpu"
@@ -754,6 +704,21 @@ extension SystemMonitorDetailView {
         let down = SystemMonitorFormatting.rate(network.downBytesPerSecond)
         let up = SystemMonitorFormatting.rate(network.upBytesPerSecond)
         return "↓\(down)\n↑\(up)"
+    }
+
+    private var thermalStateText: String {
+        switch snapshot?.power?.thermal {
+        case .nominal: return "正常"
+        case .fair: return "偏高"
+        case .serious: return "高"
+        case .critical: return "過熱"
+        case .unknown, nil:
+            return SystemMonitorPlainText.text(for: .warmingUp, metric: .thermal)
+        }
+    }
+
+    private var smcIsUnavailable: Bool {
+        smcUnavailable || snapshot?.smcUnavailable != nil
     }
 
     private func headline(for module: SystemMonitorMetric) -> String {
@@ -815,14 +780,12 @@ extension SystemMonitorDetailView {
             }
             return SystemMonitorPlainText.text(for: .warmingUp, metric: .battery)
         case .thermal:
-            switch snapshot?.power?.thermal {
-            case .nominal: return "正常"
-            case .fair: return "偏高"
-            case .serious: return "高"
-            case .critical: return "過熱"
-            case .unknown, nil:
-                return SystemMonitorPlainText.text(for: .warmingUp, metric: .thermal)
-            }
+            return SystemMonitorThermalPanel.headline(
+                thermalText: thermalStateText,
+                smcEnabled: smcEnabled,
+                smcUnavailable: smcIsUnavailable,
+                reading: snapshot?.smc
+            )
         case .processes:
             if let tasks = snapshot?.taskCounts?.tasks {
                 return Self.integerString(tasks)
@@ -997,10 +960,22 @@ extension SystemMonitorDetailView {
                     .chorusRenderProbe("monitor-nested-batteryHealth")
             }
         case .thermal:
-            if smcEnabled, let temp = snapshot?.smc?.temperatures.first?.celsius {
-                detailRow("溫度", String(format: "%.0f°C", temp))
-            } else {
-                detailRow("熱狀態", headline(for: .thermal))
+            let lines = SystemMonitorThermalPanel.detailLines(
+                thermalText: thermalStateText,
+                smcEnabled: smcEnabled,
+                smcUnavailable: smcIsUnavailable,
+                reading: snapshot?.smc
+            )
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                switch line {
+                case .row(let title, let value):
+                    detailRow(title, value)
+                case .note(let text):
+                    Text(text)
+                        .font(SystemMonitorPanelDesign.Text.label)
+                        .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                        .accessibilityIdentifier("monitor-detail-thermal-note")
+                }
             }
         case .processes:
             // Task total lives in the header (「行程總數」); detail is the Top-5 table.

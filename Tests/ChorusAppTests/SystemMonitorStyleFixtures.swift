@@ -56,6 +56,20 @@ enum SystemMonitorStyleFixtures {
         )
     }
 
+    /// Merged 溫度 fixture: three sensors + one fan (values are fixture data, not product constants).
+    static func thermalMergeSnapshot(thermal: SystemMonitorThermal = .nominal) -> SystemMonitorSnapshot {
+        var snap = snapshot(thermal: thermal, includeSMC: true)
+        snap.smc = SMCReading(
+            temperatures: [
+                SMCTemperature(key: "TCMb", celsius: 49),
+                SMCTemperature(key: "TCHP", celsius: 38),
+                SMCTemperature(key: "TB0T", celsius: 32),
+            ],
+            fans: [SMCFan(index: 0, rpm: 1200)]
+        )
+        return snap
+    }
+
     static var panelMetrics: Set<SystemMonitorMetric> {
         [.cpu, .gpu, .memory, .disk, .network, .battery, .thermal, .processes]
     }

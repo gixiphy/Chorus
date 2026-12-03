@@ -11,14 +11,11 @@ public enum SystemMonitorPanelPlacement: Sendable, Equatable {
 /// One visible header row in the system-monitor panel.
 public enum SystemMonitorPanelRow: Sendable, Hashable {
     case module(SystemMonitorMetric)
-    /// SMC temperatures／fans (experimental). Not in the settings list; it follows 熱狀態.
-    case smc
 
     /// Suffix used by accessibility identifiers (`monitor-module-<id>` and friends).
     public var identifier: String {
         switch self {
         case .module(let metric): return metric.rawValue
-        case .smc: return "smc"
         }
     }
 
@@ -31,8 +28,6 @@ public enum SystemMonitorPanelRow: Sendable, Hashable {
 /// Single source of truth for the panel row order and for the names shown in
 /// settings > 系統狀態 > 面板模組 and in the panel itself.
 public enum SystemMonitorPanelLayout {
-    public static let smcLabel = "SMC"
-
     public static func placement(of metric: SystemMonitorMetric) -> SystemMonitorPanelPlacement {
         switch metric {
         case .cpu, .gpu, .memory, .disk, .network, .battery, .thermal, .processes:
@@ -49,7 +44,7 @@ public enum SystemMonitorPanelLayout {
     ///
     /// - Row modules appear where they sit in `order` when enabled.
     /// - Nested modules never add a row; their parent row shows them when expanded.
-    /// - With SMC on, 熱狀態 is always shown (as 溫度) and the SMC row follows it directly.
+    /// - With SMC on, 熱狀態 is always shown (as 溫度); SMC sensors／fans live inside it.
     public static func rows(
         order: [SystemMonitorMetric],
         enabledMetrics: Set<SystemMonitorMetric>,
@@ -61,9 +56,6 @@ public enum SystemMonitorPanelLayout {
             let forcedBySMC = metric == .thermal && smcEnabled
             guard enabledMetrics.contains(metric) || forcedBySMC else { continue }
             result.append(.module(metric))
-            if metric == .thermal, smcEnabled {
-                result.append(.smc)
-            }
         }
         return result
     }

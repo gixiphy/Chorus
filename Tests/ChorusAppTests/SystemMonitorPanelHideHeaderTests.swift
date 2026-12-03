@@ -110,14 +110,13 @@ struct SystemMonitorPanelHideHeaderTests {
             "disk": SystemMonitorFormatting.bytes(snap.disk?.availableBytes ?? 0),
             "network": SystemMonitorDetailView.networkHeadline(snap.network ?? NetworkRate(downBytesPerSecond: 0, upBytesPerSecond: 0)),
             "battery": "76%",
-            "thermal": "正常",
+            "thermal": "正常 · 最高 52°C",
             "processes": "612",
-            "smc": "52°",
         ]
     }
 
     private static func assertLeftSidePresent(in hosting: NSView, context: String) {
-        for id in rowIDs + ["smc"] {
+        for id in rowIDs {
             #expect(
                 AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-label-\(id)", in: hosting) != nil,
                 "\(context): missing label \(id)"
@@ -178,7 +177,7 @@ struct SystemMonitorPanelHideHeaderTests {
         let expected = Self.expectedHeadlines(snap)
         let (hosting, window) = await Self.host(Self.view(expanded: [], snapshot: snap))
         defer { window.close() }
-        for id in Self.rowIDs + ["smc"] {
+        for id in Self.rowIDs {
             let field = try #require(
                 AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-\(id)", in: hosting),
                 "collapsed headline missing: \(id)"
@@ -189,36 +188,33 @@ struct SystemMonitorPanelHideHeaderTests {
         Self.assertLeftSidePresent(in: hosting, context: "collapsed")
     }
 
-    @Test("SMC header summary hides after expanding SMC and returns after collapsing")
-    func smcHeadlineFollowsExpansion() async throws {
-        let (hosting, window) = await Self.host(Self.view(expanded: []))
-        defer { window.close() }
+    @Test("溫度 header summary hides after expanding 溫度 and returns after collapsing")
+    func thermalHeadlineFollowsExpansion() async throws {
+        // Pressing a module uses the shared expanded binding; the test hosts are
+        // .constant, so expansion is driven by hosting each state (same binding
+        // value a press would write) and the headline is checked in each state.
+        let (collapsed, collapsedWindow) = await Self.host(Self.view(expanded: []))
         #expect(AccessibilityRenderProbe.textFieldStringValue(
-            forIdentifier: "monitor-headline-smc", in: hosting
-        ) == "52°")
-        #expect(AccessibilityRenderProbe.pressControl(identifier: "monitor-module-smc", in: hosting))
-        for _ in 0..<20 {
-            hosting.layoutSubtreeIfNeeded()
-            if AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-smc", in: hosting) == nil { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(15))
-        }
+            forIdentifier: "monitor-headline-thermal", in: collapsed
+        ) == "正常 · 最高 52°C")
+        #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-module-smc", in: collapsed))
+        collapsedWindow.close()
+
+        let (expanded, expandedWindow) = await Self.host(Self.view(expanded: [.thermal]))
         #expect(AccessibilityRenderProbe.nsTextField(
-            forIdentifier: "monitor-headline-smc", in: hosting
-        ) == nil, "expanded SMC headline must be absent")
+            forIdentifier: "monitor-headline-thermal", in: expanded
+        ) == nil, "expanded 溫度 headline must be absent")
         #expect(AccessibilityRenderProbe.nsTextField(
-            forIdentifier: "monitor-label-smc", in: hosting
-        ) != nil, "SMC label must remain when expanded")
-        #expect(AccessibilityRenderProbe.pressControl(identifier: "monitor-module-smc", in: hosting))
-        for _ in 0..<20 {
-            hosting.layoutSubtreeIfNeeded()
-            if AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-smc", in: hosting) != nil { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(15))
-        }
+            forIdentifier: "monitor-label-thermal", in: expanded
+        ) != nil, "溫度 label must remain when expanded")
+        #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-module-smc", in: expanded))
+        expandedWindow.close()
+
+        let (again, againWindow) = await Self.host(Self.view(expanded: []))
+        defer { againWindow.close() }
         #expect(AccessibilityRenderProbe.textFieldStringValue(
-            forIdentifier: "monitor-headline-smc", in: hosting
-        ) == "52°")
+            forIdentifier: "monitor-headline-thermal", in: again
+        ) == "正常 · 最高 52°C")
     }
 
     @Test("Mixed expansion hides only the expanded rows")
@@ -227,7 +223,7 @@ struct SystemMonitorPanelHideHeaderTests {
         defer { window.close() }
         #expect(AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-cpu", in: hosting) == nil)
         #expect(AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-network", in: hosting) == nil)
-        for id in ["gpu", "memory", "disk", "battery", "thermal", "processes", "smc"] {
+        for id in ["gpu", "memory", "disk", "battery", "thermal", "processes"] {
             #expect(
                 AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-\(id)", in: hosting) != nil,
                 "collapsed headline must remain: \(id)"
@@ -257,27 +253,6 @@ struct SystemMonitorPanelHideHeaderTests {
                     height: 760,
                     fitHeight: true
                 )
-                if state == "expanded" {
-                    // SMC expansion is local @State; toggle it like a user click.
-                    _ = AccessibilityRenderProbe.pressControl(identifier: "monitor-module-smc", in: hosting)
-                    for _ in 0..<20 {
-                        hosting.layoutSubtreeIfNeeded()
-                        if AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-smc", in: hosting) == nil { break }
-                        await Task.yield()
-                        try? await Task.sleep(for: .milliseconds(15))
-                    }
-                    #expect(AccessibilityRenderProbe.nsTextField(
-                        forIdentifier: "monitor-headline-smc", in: hosting
-                    ) == nil, "expanded evidence: SMC headline must be hidden")
-                    // Re-fit after SMC detail expands.
-                    let fitting = hosting.fittingSize.height
-                    if fitting.isFinite, fitting > 1 {
-                        window.setContentSize(CGSize(width: SystemMonitorPanelDesign.panelWidth, height: ceil(fitting)))
-                        hosting.frame = NSRect(x: 0, y: 0, width: SystemMonitorPanelDesign.panelWidth, height: ceil(fitting))
-                        hosting.layoutSubtreeIfNeeded()
-                        hosting.displayIfNeeded()
-                    }
-                }
                 let rep = try #require(SystemMonitorStyleFixtures.captureFormal(hosting))
                 let image = NSImage(size: hosting.bounds.size)
                 image.addRepresentation(rep)

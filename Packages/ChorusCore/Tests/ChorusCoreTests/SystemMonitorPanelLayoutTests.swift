@@ -45,7 +45,7 @@ struct SystemMonitorPanelLayoutTests {
         #expect(config.orderedPanelModules() == settingsRows)
     }
 
-    @Test("Fi's screenshot order: 高佔用程序 sits between GPU and 記憶體, SMC after 熱狀態")
+    @Test("Fi's screenshot order: 高佔用程序 sits between GPU and 記憶體, 溫度 holds SMC")
     func fiScreenshotOrder() {
         let order: [SystemMonitorMetric] = [
             .cpu, .cpuCores, .gpu, .processes, .memory, .disk, .diskIO, .network, .wifiSignal,
@@ -53,7 +53,7 @@ struct SystemMonitorPanelLayoutTests {
         ]
         let rows = SystemMonitorPanelLayout.rows(order: order, enabledMetrics: allRows, smcEnabled: true)
         #expect(rows.map(\.identifier) == [
-            "cpu", "gpu", "processes", "memory", "disk", "network", "battery", "thermal", "smc",
+            "cpu", "gpu", "processes", "memory", "disk", "network", "battery", "thermal",
         ])
     }
 
@@ -72,27 +72,41 @@ struct SystemMonitorPanelLayoutTests {
             enabledMetrics: config.enabledMetrics,
             smcEnabled: true
         ).map(\.identifier) == [
-            "cpu", "gpu", "memory", "disk", "network", "battery", "thermal", "smc", "processes",
+            "cpu", "gpu", "memory", "disk", "network", "battery", "thermal", "processes",
         ])
     }
 
-    @Test("SMC row follows 熱狀態 wherever it is dragged")
-    func smcFollowsThermal() {
+    @Test("SMC forces the 溫度 row wherever 熱狀態 is dragged")
+    func smcForcesThermalRow() {
         let order: [SystemMonitorMetric] = [.thermal, .cpu, .processes, .memory]
         let rows = SystemMonitorPanelLayout.rows(
             order: order,
             enabledMetrics: [.cpu, .memory, .processes],
             smcEnabled: true
         )
-        // 熱狀態 is forced on by SMC and the SMC row sits right after it.
-        #expect(rows == [.module(.thermal), .smc, .module(.cpu), .module(.processes), .module(.memory)])
+        // 熱狀態 is forced on by SMC; SMC data lives inside that row.
+        #expect(rows == [.module(.thermal), .module(.cpu), .module(.processes), .module(.memory)])
         let off = SystemMonitorPanelLayout.rows(
             order: order,
             enabledMetrics: [.cpu, .memory, .processes],
             smcEnabled: false
         )
-        #expect(!off.contains(.smc))
         #expect(!off.contains(.module(.thermal)))
+        // No input ever yields an "smc" row identifier.
+        for smcEnabled in [true, false] {
+            let anyRows = SystemMonitorPanelLayout.rows(
+                order: order,
+                enabledMetrics: [.cpu, .memory, .processes],
+                smcEnabled: smcEnabled
+            )
+            #expect(!anyRows.map(\.identifier).contains("smc"))
+            let allRows2 = SystemMonitorPanelLayout.rows(
+                order: SystemMonitorConfiguration.defaultPanelModuleOrder,
+                enabledMetrics: allRows,
+                smcEnabled: smcEnabled
+            )
+            #expect(!allRows2.map(\.identifier).contains("smc"))
+        }
     }
 
     @Test("Disabled and nested modules never add rows")
@@ -130,6 +144,6 @@ struct SystemMonitorPanelLayoutTests {
         let thermal = SystemMonitorPanelLayout.settingsTitle(for: .thermal)
         #expect(thermal.contains(SystemMonitorPanelLayout.panelLabel(for: .thermal, smcEnabled: false)))
         #expect(thermal.contains(SystemMonitorPanelLayout.panelLabel(for: .thermal, smcEnabled: true)))
-        #expect(thermal.contains(SystemMonitorPanelLayout.smcLabel))
+        #expect(thermal.contains("SMC"))
     }
 }

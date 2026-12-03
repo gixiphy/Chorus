@@ -117,7 +117,7 @@ struct SystemMonitorPanelAlignmentTests {
     }
 
     private static let candidateRows = [
-        "cpu", "gpu", "memory", "disk", "network", "battery", "thermal", "smc", "processes",
+        "cpu", "gpu", "memory", "disk", "network", "battery", "thermal", "processes",
     ]
 
     // MARK: - Order
@@ -136,8 +136,8 @@ struct SystemMonitorPanelAlignmentTests {
         let (hosting, window) = await Self.host(Self.view(order: config.panelModuleOrder))
         defer { window.close() }
         let drawn = Self.drawnRowOrder(Self.candidateRows, in: hosting)
-        #expect(drawn == ["processes", "thermal", "smc", "network", "cpu", "gpu", "memory", "disk", "battery"])
-        #expect(drawn.filter { $0 != "smc" } == config.panelModuleOrder
+        #expect(drawn == ["processes", "thermal", "network", "cpu", "gpu", "memory", "disk", "battery"])
+        #expect(drawn == config.panelModuleOrder
             .filter { SystemMonitorPanelLayout.placement(of: $0) == .row }
             .map(\.rawValue))
     }
@@ -153,7 +153,7 @@ struct SystemMonitorPanelAlignmentTests {
         let (hosting, window) = await Self.host(Self.view(order: Self.fiOrder))
         defer { window.close() }
         #expect(Self.drawnRowOrder(Self.candidateRows, in: hosting)
-            == ["cpu", "gpu", "processes", "memory", "disk", "network", "battery", "thermal", "smc"])
+            == ["cpu", "gpu", "processes", "memory", "disk", "network", "battery", "thermal"])
     }
 
     @Test("恢復預設排序 puts the drawn panel back to the default order")
@@ -167,7 +167,7 @@ struct SystemMonitorPanelAlignmentTests {
         let (hosting, window) = await Self.host(Self.view(order: config.panelModuleOrder))
         defer { window.close() }
         #expect(Self.drawnRowOrder(Self.candidateRows, in: hosting)
-            == ["cpu", "gpu", "memory", "disk", "network", "battery", "thermal", "smc", "processes"])
+            == ["cpu", "gpu", "memory", "disk", "network", "battery", "thermal", "processes"])
     }
 
     @Test("Detail view seams follow 高佔用程序's configured position")
@@ -176,7 +176,7 @@ struct SystemMonitorPanelAlignmentTests {
         #expect(SystemMonitorDetailView.panelModules(metrics: Self.allModules, smcEnabled: false, order: order)
             .prefix(3) == [.processes, .network, .cpu])
         #expect(SystemMonitorDetailView.panelRows(metrics: [.cpu], smcEnabled: true, order: order)
-            == [.module(.cpu), .module(.thermal), .smc])
+            == [.module(.cpu), .module(.thermal)])
     }
 
     // MARK: - Names
@@ -212,7 +212,7 @@ struct SystemMonitorPanelAlignmentTests {
             == "網路")
         #expect(SystemMonitorPanelLayout.settingsTitle(for: .network) == "網路速率")
         #expect(AccessibilityRenderProbe.textFieldStringValue(forIdentifier: "monitor-label-smc", in: hosting)
-            == "SMC")
+            == nil)
     }
 
     @Test("Settings view takes its titles from SystemMonitorPanelLayout")
@@ -259,7 +259,7 @@ struct SystemMonitorPanelAlignmentTests {
         let minXs = sparkFrames.map(\.minX)
         #expect((minXs.max()! - minXs.min()!) <= tolerance, "\(minXs)")
 
-        let valueRows = sparkRows + ["smc", "processes", "peers"]
+        let valueRows = sparkRows + ["processes", "peers"]
         var valueMaxXs: [CGFloat] = []
         for id in valueRows {
             let field = try #require(
@@ -322,7 +322,7 @@ struct SystemMonitorPanelAlignmentTests {
         )
         let cpuFrame = Self.alignmentFrame(of: cpu, in: hosting)
         #expect(frame.height >= cpuFrame.height * 1.8, "network h \(frame.height) cpu h \(cpuFrame.height)")
-        for id in ["cpu", "gpu", "memory", "disk", "battery", "thermal", "smc", "processes"] {
+        for id in ["cpu", "gpu", "memory", "disk", "battery", "thermal", "processes"] {
             let other = try #require(
                 AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-\(id)", in: hosting)
             )
