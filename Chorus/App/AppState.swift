@@ -266,7 +266,10 @@ final class AppState {
         windowManager = WindowManager(settings: settings)
         windowManager.attachHotKeyCenter(hotKeyCenter)
 
-        let dockCoordinator = DockCoordinator(settings: settings.dock)
+        let dockCoordinator = DockCoordinator(
+            settings: settings.dock,
+            menuBarTidySettingsStore: settings
+        )
         self.dockCoordinator = dockCoordinator
         let sharedKeyOSD = keyOSD
         let overlayPresenter = DockOverlayPanelPresenter()

@@ -9,7 +9,17 @@ import Testing
 struct DockCoordinatorTests {
     @Test("reloadRecordsFiltersAccessory")
     func reloadRecordsFiltersAccessory() {
-        let catalog = DockCatalog()
+        // Foo/Bar carry icon evidence; the nested Helper does too, and
+        // must still be structurally excluded (§6.3).
+        let catalog = DockCatalog(menuBarEvidence: {
+            (
+                MenuBarEvidence(
+                    iconIDs: ["com.example.foo", "com.example.bar", "com.example.helper"],
+                    hiddenIDs: []
+                ),
+                pool: []
+            )
+        })
         let records: [DockRunningAppRecord] = [
             DockRunningAppRecord(
                 bundleIdentifier: "com.example.foo",
@@ -58,6 +68,93 @@ struct DockCoordinatorTests {
         #expect(Set(snapshot.menuBarOnly.map(\.identity.bundleIdentifier)) == [
             "com.example.foo", "com.example.bar",
         ])
+    }
+
+    @Test("accessoryMacHelperNotInMenuBarOnly")
+    func accessoryMacHelperNotInMenuBarOnly() {
+        let parent = MenuBarAppCandidate(
+            bundleID: "com.lagagggggg.MyBatteries", kind: .regular,
+            bundlePath: "/Applications/AllMyBatteries.app", displayName: "AllMyBatteries")
+        let catalog = DockCatalog(menuBarEvidence: {
+            (
+                MenuBarEvidence(
+                    iconIDs: ["com.lagagggggg.MyBatteries.MacHelper"], hiddenIDs: []),
+                pool: [parent]
+            )
+        })
+        let snapshot = catalog.reload(records: [
+            DockRunningAppRecord(
+                bundleIdentifier: "com.lagagggggg.MyBatteries.MacHelper",
+                bundleURL: URL(fileURLWithPath: "/Applications/AllMyBatteriesHelper.app"),
+                localizedName: "AllMyBatteriesMacHelper",
+                activationPolicy: .accessory,
+                processIdentifier: 21
+            ),
+        ])
+        #expect(snapshot.menuBarOnly.isEmpty)
+        #expect(snapshot.running.isEmpty)
+    }
+
+    @Test("emptyIconRecordKeepsOnlyHiddenAccessories")
+    func emptyIconRecordKeepsOnlyHiddenAccessories() {
+        let evidence = MenuBarEvidence(iconIDs: [], hiddenIDs: ["com.example.hidden"])
+        let hiddenCandidate = MenuBarAppCandidate(
+            bundleID: "com.example.hidden", kind: .accessory,
+            bundlePath: "/Applications/Hidden.app", displayName: "Hidden")
+        let plainCandidate = MenuBarAppCandidate(
+            bundleID: "com.example.plain", kind: .accessory,
+            bundlePath: "/Applications/Plain.app", displayName: "Plain")
+        let catalog = DockCatalog(menuBarEvidence: { (evidence, pool: [hiddenCandidate, plainCandidate]) })
+        let snapshot = catalog.reload(records: [
+            DockRunningAppRecord(
+                bundleIdentifier: "com.example.hidden",
+                bundleURL: URL(fileURLWithPath: "/Applications/Hidden.app"),
+                localizedName: "Hidden",
+                activationPolicy: .accessory,
+                processIdentifier: 22
+            ),
+            DockRunningAppRecord(
+                bundleIdentifier: "com.example.plain",
+                bundleURL: URL(fileURLWithPath: "/Applications/Plain.app"),
+                localizedName: "Plain",
+                activationPolicy: .accessory,
+                processIdentifier: 23
+            ),
+        ])
+        #expect(snapshot.menuBarOnly.map(\.identity.bundleIdentifier) == ["com.example.hidden"])
+        // The settings classifier gives the same answer for the same input.
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: [hiddenCandidate, plainCandidate], evidence: evidence)
+        var settingsListed: Set<String> = []
+        for (id, verdict) in verdicts {
+            if case .listed = verdict { settingsListed.insert(id) }
+        }
+        #expect(settingsListed == Set(snapshot.menuBarOnly.map(\.identity.bundleIdentifier)))
+    }
+
+    @Test("regularAppexAndGluedAgentNotInRunning")
+    func regularAppexAndGluedAgentNotInRunning() {
+        let catalog = DockCatalog(menuBarEvidence: {
+            (MenuBarEvidence(iconIDs: [], hiddenIDs: []), pool: [])
+        })
+        let snapshot = catalog.reload(records: [
+            DockRunningAppRecord(
+                bundleIdentifier: "com.example.fooext",
+                bundleURL: URL(fileURLWithPath: "/Applications/Foo.app/Contents/PlugIns/FooExt.appex"),
+                localizedName: "FooExt",
+                activationPolicy: .regular,
+                processIdentifier: 24
+            ),
+            DockRunningAppRecord(
+                bundleIdentifier: "com.example.fooagent",
+                bundleURL: URL(fileURLWithPath: "/Applications/FooAgent.app"),
+                localizedName: "FooAgent",
+                activationPolicy: .regular,
+                processIdentifier: 25
+            ),
+        ])
+        #expect(snapshot.running.isEmpty)
+        #expect(snapshot.menuBarOnly.isEmpty)
     }
 
     @Test("overlayEntriesAppendMenuBarOnly")

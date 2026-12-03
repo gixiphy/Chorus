@@ -397,6 +397,32 @@ struct DockCatalogTests {
         )
     }
 
+    @Test("mergeKeepsPinnedBareHelperAndMacHelperByPathOnly")
+    func mergeKeepsPinnedBareHelperAndMacHelperByPathOnly() {
+        // §6.1: pinned tiles are judged by path only, never by name —
+        // H5 must not reach them.
+        let bare = entry(
+            bundle: "com.example.barehelper",
+            path: "/Applications/Helper.app",
+            name: "Helper",
+            pinned: true
+        )
+        let macHelper = entry(
+            bundle: "com.lagagggggg.MyBatteries.MacHelper",
+            path: "/Applications/AllMyBatteriesHelper.app",
+            name: "AllMyBatteriesMacHelper",
+            pinned: true
+        )
+        let snapshot = DockCatalogPolicy.merge(
+            pinnedFromDock: [bare, macHelper],
+            runningCandidates: [],
+            snapshotVersion: 7
+        )
+        let pinnedIDs = Set(snapshot.pinned.map(\.identity.bundleIdentifier))
+        #expect(pinnedIDs.contains("com.example.barehelper"))
+        #expect(pinnedIDs.contains("com.lagagggggg.MyBatteries.MacHelper"))
+    }
+
     @Test("duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd")
     func duplicateIdentityAlreadyPinnedOrExcludedDoesNotTrapOrAdd() {
         let safari = entry(

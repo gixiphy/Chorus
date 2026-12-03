@@ -1,6 +1,7 @@
 import AppKit
 import ChorusCore
 import Foundation
+import MenuBarTidyKit
 import Observation
 
 @MainActor
@@ -35,11 +36,29 @@ final class DockCoordinator {
     init(
         catalog: DockCatalog = DockCatalog(),
         actionExecutor: DockActionExecutor = DockActionExecutor(),
-        settings: DockSettings = .default
+        settings: DockSettings = .default,
+        menuBarTidySettingsStore: SettingsStore? = nil
     ) {
         self.catalog = catalog
         self.actionExecutor = actionExecutor
         self.settings = settings
+        // §6.3: the Dock overlay shares the settings evidence and pool.
+        // Stored lists are used as-is even when menu-bar tidy is off.
+        if let menuBarTidySettingsStore {
+            catalog.menuBarEvidence = { [weak menuBarTidySettingsStore] in
+                guard let store = menuBarTidySettingsStore else {
+                    return (MenuBarEvidence(iconIDs: [], hiddenIDs: []), pool: [])
+                }
+                let hidden = Set(store.menuBarTidyHiddenBundleIDs)
+                let icons = Set(store.menuBarTidyMenuBarIconBundleIDs)
+                let own = Bundle.main.bundleIdentifier ?? "com.hermes.Chorus"
+                let pool = hidden
+                    .union(store.menuBarTidyKnownBundleIDs)
+                    .filter { $0 != own && !Allowlist.isAppleProcess($0) }
+                    .map { MenuBarTidyAppEntry(bundleID: $0).candidate }
+                return (MenuBarEvidence(iconIDs: icons, hiddenIDs: hidden), pool: pool)
+            }
+        }
     }
 
     func attach(overlayController: DockOverlayController? = nil) {

@@ -41,8 +41,17 @@ struct DockRunningAppRecord: Equatable, Sendable {
 
 @MainActor
 final class DockCatalog {
+    /// Supplies the shared menu-bar evidence and the settings candidate
+    /// pool (§6.3), wired from `SettingsStore` by `DockCoordinator`.
+    typealias MenuBarEvidenceProvider =
+        @MainActor () -> (MenuBarEvidence, pool: [MenuBarAppCandidate])
+
     private let preferences: DockPreferencesReader
     private let excludedBundleIDs: Set<String>
+    /// When nil, the evidence is empty and the pool is running apps only:
+    /// with no evidence, no menu-bar-only tile is listed (§3.4, no
+    /// fallback branch). No parent tile is ever synthesized here (§6.3).
+    var menuBarEvidence: MenuBarEvidenceProvider?
     private(set) var snapshot: DockSnapshot
     private(set) var lastReadStatus: DockPreferencesReadStatus = .ok
     private var nextVersion: UInt64 = 1
@@ -55,10 +64,12 @@ final class DockCatalog {
     init(
         preferences: DockPreferencesReader = DockPreferencesReader(),
         excludedBundleIDs: Set<String> = ["com.hermes.Chorus"],
-        initial: DockSnapshot? = nil
+        initial: DockSnapshot? = nil,
+        menuBarEvidence: MenuBarEvidenceProvider? = nil
     ) {
         self.preferences = preferences
         self.excludedBundleIDs = excludedBundleIDs
+        self.menuBarEvidence = menuBarEvidence
         if let initial {
             self.snapshot = initial
             self.nextVersion = initial.version + 1
@@ -110,6 +121,27 @@ final class DockCatalog {
             }
         }
 
+        // Shared classifier inputs (§6): settings pool ∪ running apps.
+        let evidenceBundle = menuBarEvidence?()
+            ?? (MenuBarEvidence(iconIDs: [], hiddenIDs: []), pool: [])
+        var poolByID: [String: MenuBarAppCandidate] = [:]
+        for candidate in evidenceBundle.pool where poolByID[candidate.bundleID] == nil {
+            poolByID[candidate.bundleID] = candidate
+        }
+        for record in records {
+            guard !record.isTerminated,
+                  let bundleID = record.bundleIdentifier, !bundleID.isEmpty,
+                  let url = record.bundleURL
+            else { continue }
+            poolByID[bundleID] = Self.candidate(
+                for: record, bundleID: bundleID, url: url,
+                name: record.localizedName ?? bundleID
+            )
+        }
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: Array(poolByID.values), evidence: evidenceBundle.0
+        )
+
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let runningCandidates: [DockAppEntry] = records.compactMap { record in
             guard !record.isTerminated else { return nil }
@@ -119,6 +151,12 @@ final class DockCatalog {
             let name = record.localizedName ?? bundleID
             // Helpers / nested .app / agents never take a running slot.
             if DockAppDedupePolicy.shouldOmitStandalone(displayName: name, appPath: url.path) {
+                return nil
+            }
+            // §6.2: running regulars also pass H1–H5 (no evidence gate).
+            if let candidate = poolByID[bundleID],
+               MenuBarAppClassifier.structuralExclusion(candidate, pool: poolByID) != nil
+            {
                 return nil
             }
             return DockAppEntry(
@@ -140,6 +178,16 @@ final class DockCatalog {
             if DockAppDedupePolicy.shouldOmitStandalone(displayName: name, appPath: url.path) {
                 return nil
             }
+            // §6.3: same structural rules and same evidence gate as the
+            // settings list. An excluded child's evidence counts toward
+            // its parent row, never toward a tile of its own, and no
+            // parent tile is synthesized for non-running parents.
+            if let candidate = poolByID[bundleID],
+               MenuBarAppClassifier.structuralExclusion(candidate, pool: poolByID) != nil
+            {
+                return nil
+            }
+            guard case .listed = verdicts[bundleID] else { return nil }
             return DockAppEntry(
                 identity: DockAppIdentity(bundleIdentifier: bundleID, appURL: url),
                 displayName: name,
@@ -202,13 +250,34 @@ final class DockCatalog {
         guard path.hasSuffix(".app") else { return false }
         if path.hasPrefix("/System/") { return false }
         if path.hasPrefix("/Library/Apple/") { return false }
-        // Nested helper: after dropping the last .app segment, path still contains .app/
-        var trimmed = path
-        if trimmed.hasSuffix("/") { trimmed.removeLast() }
-        if let range = trimmed.range(of: ".app", options: [.backwards]) {
-            let before = trimmed[..<range.lowerBound]
-            if before.contains(".app/") { return false }
-        }
+        // Structural exclusion (nested apps, LoginItems, …) is applied by
+        // the shared classifier in `reload`, not here.
         return true
+    }
+
+    static func candidate(
+        for record: DockRunningAppRecord,
+        bundleID: String,
+        url: URL,
+        name: String
+    ) -> MenuBarAppCandidate {
+        MenuBarAppCandidate(
+            bundleID: bundleID,
+            kind: activationKind(for: record.activationPolicy),
+            bundlePath: url.path,
+            displayName: name,
+            enclosingApp: MenuBarTidyAppEntry.enclosingApp(for: url.path)
+        )
+    }
+
+    static func activationKind(
+        for policy: NSApplication.ActivationPolicy
+    ) -> MenuBarTidyActivationKind {
+        switch policy {
+        case .regular: return .regular
+        case .accessory: return .accessory
+        case .prohibited: return .prohibited
+        @unknown default: return .unknown
+        }
     }
 }
