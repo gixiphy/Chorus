@@ -92,6 +92,82 @@ enum StatusValueMetrics {
     static let singleThermalWidth = width(samples: thermalSamples, fontSize: singleLineFontSize)
 }
 
+/// Whole-point text placement for the status item.
+///
+/// A status item on a second display is not redrawn there: macOS shows the
+/// main display's 2x pixels box-downsampled onto the other menu bar. Any
+/// half-point offset in the 2x layout (odd bar height split in two rows,
+/// a text line centred into a fractional top) lands between 1x pixels and
+/// smears every stroke over two pixels. Text baselines and glyph origins are
+/// therefore placed on whole points, which are pixel-aligned at 1x, 2x and in
+/// the 2x→1x replicant alike.
+enum StatusTextPlacement {
+    static func lineHeight(_ font: NSFont) -> CGFloat {
+        font.ascender - font.descender + font.leading
+    }
+
+    /// Baseline (from the top of a box `height` tall) of one line centred in
+    /// it, rounded to a whole point.
+    static func centredBaseline(fontSize: CGFloat, weight: NSFont.Weight, in height: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: fontSize, weight: weight)
+        return ((height - lineHeight(font)) / 2 + font.ascender).rounded()
+    }
+
+    /// Baselines of lines stacked like `VStack(spacing: 0)` and centred in
+    /// `height`, each rounded to a whole point.
+    static func stackedBaselines(
+        _ lines: [(fontSize: CGFloat, weight: NSFont.Weight)],
+        in height: CGFloat
+    ) -> [CGFloat] {
+        let fonts = lines.map { NSFont.systemFont(ofSize: $0.fontSize, weight: $0.weight) }
+        let total = fonts.reduce(0) { $0 + lineHeight($1) }
+        var top = (height - total) / 2
+        var result: [CGFloat] = []
+        for font in fonts {
+            result.append((top + font.ascender).rounded())
+            top += lineHeight(font)
+        }
+        return result
+    }
+}
+
+extension View {
+    /// Pins this view's first text baseline `baseline` points below the top
+    /// of a `height`-tall box.
+    func statusTextBaseline(_ baseline: CGFloat, height: CGFloat) -> some View {
+        alignmentGuide(VerticalAlignment.top) { $0[.firstTextBaseline] - baseline }
+            .frame(height: height, alignment: .top)
+    }
+
+    /// Centres one text line in `height` with its baseline on a whole point.
+    func statusTextCentred(fontSize: CGFloat, weight: NSFont.Weight, height: CGFloat) -> some View {
+        statusTextBaseline(
+            StatusTextPlacement.centredBaseline(fontSize: fontSize, weight: weight, in: height),
+            height: height
+        )
+    }
+}
+
+/// Reports its child's size rounded up to whole points so every following
+/// column in the status item starts on a whole point.
+struct WholePointSize: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(proposal)
+        return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let size = child.sizeThatFits(proposal)
+        child.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY + ((bounds.height - size.height) / 2).rounded()),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(size)
+        )
+    }
+}
+
 #if DEBUG
 /// Optional frame sink for formal status-item geometry tests (panel-local coordinates).
 @MainActor
@@ -217,10 +293,15 @@ struct SystemMonitorStatusItemView: View {
     /// Isolates geometry reports per hosting refresh (tests read by this token).
     var reportToken: UUID = UUID()
 
+    /// Two-line rows: whole points so the second row never starts on x.5.
+    private var rowHeight: CGFloat { (barHeight / 2).rounded(.down) }
+
     var body: some View {
         HStack(spacing: 6) {
             ForEach(Array(columns.enumerated()), id: \.element.stableID) { _, column in
-                columnView(column)
+                WholePointSize {
+                    columnView(column)
+                }
             }
         }
         .padding(.horizontal, 4)
@@ -295,6 +376,7 @@ struct SystemMonitorStatusItemView: View {
                             Text(column.header)
                                 .font(.system(size: 9, weight: .regular))
                                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                                .statusTextCentred(fontSize: 9, weight: .regular, height: barHeight)
                         }
                         if column.group == .networkWiFi, let pair = column.pair {
                             netInlineCombined(pair)
@@ -307,13 +389,16 @@ struct SystemMonitorStatusItemView: View {
                                     alignment: .trailing
                                 )
                                 .lineLimit(1)
+                                .statusTextCentred(fontSize: 11, weight: .medium, height: barHeight)
                             Text("·")
                                 .font(.system(size: 9))
                                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                                .statusTextCentred(fontSize: 9, weight: .regular, height: barHeight)
                             if column.mode == .valueOnly, let secondaryHeader = column.secondaryHeader {
                                 Text(secondaryHeader)
                                     .font(.system(size: 9, weight: .regular))
                                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                                    .statusTextCentred(fontSize: 9, weight: .regular, height: barHeight)
                             }
                             Text(column.secondaryValue ?? "")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -323,6 +408,7 @@ struct SystemMonitorStatusItemView: View {
                                     alignment: .trailing
                                 )
                                 .lineLimit(1)
+                                .statusTextCentred(fontSize: 11, weight: .medium, height: barHeight)
                         }
                     }
                 }
@@ -398,14 +484,16 @@ struct SystemMonitorStatusItemView: View {
                 Text(header)
                     .font(.system(size: 8, weight: .regular))
                     .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .statusTextCentred(fontSize: 8, weight: .regular, height: rowHeight)
             }
             Text(value)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
                 .foregroundStyle(color)
                 .frame(width: valueWidth, alignment: .trailing)
                 .lineLimit(1)
+                .statusTextCentred(fontSize: NetPairMetrics.fontSize, weight: .medium, height: rowHeight)
         }
-        .frame(height: barHeight / 2, alignment: .center)
+        .frame(height: rowHeight, alignment: .center)
         .accessibilityLabel(
             isNetwork
                 ? (down ? "下行 \(value)" : "上行 \(value)")
@@ -422,11 +510,13 @@ struct SystemMonitorStatusItemView: View {
                 .foregroundStyle(Color(nsColor: SystemMonitorStatusGlyphRenderer.networkDownColor))
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
                 .lineLimit(1)
+                .statusTextCentred(fontSize: NetPairMetrics.fontSize, weight: .medium, height: barHeight)
             Text(pair.up)
                 .font(.system(size: NetPairMetrics.fontSize, weight: .medium).monospacedDigit())
                 .foregroundStyle(Color(nsColor: SystemMonitorStatusGlyphRenderer.networkUpColor))
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
                 .lineLimit(1)
+                .statusTextCentred(fontSize: NetPairMetrics.fontSize, weight: .medium, height: barHeight)
         }
     }
 
@@ -464,11 +554,12 @@ struct SystemMonitorStatusItemView: View {
                 .multilineTextAlignment(.trailing)
                 .lineLimit(1)
                 .frame(width: NetPairMetrics.valueWidth, alignment: .trailing)
+                .statusTextCentred(fontSize: NetPairMetrics.fontSize, weight: .medium, height: rowHeight)
                 .accessibilityIdentifier(id)
                 .chorusRenderProbe("\(id):\(arrow)\(value)")
             #endif
         }
-        .frame(height: barHeight / 2, alignment: .center)
+        .frame(height: rowHeight, alignment: .center)
         #if DEBUG
         .background(StatusItemFrameReporter(id: id))
         #endif
@@ -482,11 +573,16 @@ struct SystemMonitorStatusItemView: View {
             }
             if column.mode != .iconOnly {
                 if layout == .twoLine && column.mode == .valueOnly {
-                    VStack(spacing: 0) {
+                    let baselines = StatusTextPlacement.stackedBaselines(
+                        [(8, .regular), (11, .medium)],
+                        in: barHeight
+                    )
+                    ZStack(alignment: .top) {
                         Text(column.header)
                             .font(.system(size: 8, weight: .regular))
                             .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                             .accessibilityIdentifier("status-item-header-\(column.header)")
+                            .statusTextBaseline(baselines[0], height: barHeight)
                         Text(column.value)
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundStyle(tintColor(column.tint))
@@ -494,26 +590,28 @@ struct SystemMonitorStatusItemView: View {
                             .lineLimit(1)
                             .accessibilityIdentifier("status-item-value-\(column.header)")
                             .chorusRenderProbe("status-item-value-\(column.header):\(column.value)")
+                            .statusTextBaseline(baselines[1], height: barHeight)
                     }
                     .frame(minWidth: 28)
                 } else if layout == .twoLine {
-                    VStack(spacing: 0) {
-                        Text(column.value)
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
-                            .foregroundStyle(tintColor(column.tint))
-                            .lineLimit(1)
-                    }
+                    Text(column.value)
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(tintColor(column.tint))
+                        .lineLimit(1)
+                        .statusTextCentred(fontSize: 11, weight: .medium, height: barHeight)
                 } else {
                     HStack(spacing: 2) {
                         if column.mode == .valueOnly {
                             Text(column.header)
                                 .font(.system(size: 10, weight: .regular))
                                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                                .statusTextCentred(fontSize: 10, weight: .regular, height: barHeight)
                         }
                         Text(column.value)
                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                             .foregroundStyle(tintColor(column.tint))
                             .lineLimit(1)
+                            .statusTextCentred(fontSize: 12, weight: .medium, height: barHeight)
                     }
                 }
             }
@@ -536,26 +634,35 @@ struct SystemMonitorStatusItemView: View {
     private func batteryCapsule(_ column: SystemMonitorStatusColumn) -> some View {
         HStack(spacing: 2) {
             if column.mode != .iconOnly {
-                Text(column.value)
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(tintColor(column.tint))
+                // Whole-point width so the capsule's 1pt outline starts on a pixel.
+                WholePointSize {
+                    Text(column.value)
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(tintColor(column.tint))
+                        .statusTextCentred(fontSize: 10, weight: .semibold, height: barHeight)
+                }
             }
             let fill = CGFloat(column.gauge?.level ?? 0) / 20.0
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .stroke(tintColor(column.tint), lineWidth: 1)
-                .frame(width: 18, height: 10)
+            // Same 19×11pt outer edge as the former centred 1pt stroke on an
+            // 18×10 path, but drawn inside the frame (`strokeBorder`) so the
+            // outline covers whole points; the 12pt box keeps the top on a
+            // whole point in any even-height bar.
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .strokeBorder(tintColor(column.tint), lineWidth: 1)
+                .frame(width: 19, height: 11)
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 1, style: .continuous)
                         .fill(tintColor(column.tint))
-                        .frame(width: max(0, 14 * fill), height: 6)
+                        .frame(width: max(0, (15 * fill).rounded()), height: 7)
                         .padding(.leading, 2)
                 }
                 .overlay(alignment: .trailing) {
                     Capsule()
                         .fill(tintColor(column.tint))
-                        .frame(width: 2, height: 4)
+                        .frame(width: 2, height: 5)
                         .offset(x: 3)
                 }
+                .frame(height: 12, alignment: .top)
         }
     }
 
