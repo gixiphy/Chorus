@@ -107,6 +107,8 @@ final class MenuBarTidyController {
         var bundleID: String
         var displayName: String
         var bundlePath: String?
+        var kind: MenuBarTidyActivationKind = .unknown
+        var enclosingApp: EnclosingApp? = nil
     }
 
     var hiddenBundleIDs: Set<String> { Set(settings.menuBarTidyHiddenBundleIDs) }
@@ -270,8 +272,36 @@ final class MenuBarTidyController {
         guard let primary = members.first(where: { $0.bundleID == bundleID }) else {
             return [bundleID]
         }
-        let family = DockAppDedupePolicy.familyKey(displayName: primary.displayName)
         var related: Set<String> = [bundleID]
+        // Classifier members: P1/P2 children assigned to this row, which
+        // includes H4 bundle-ID children (e.g. AllMyBatteriesMacHelper)
+        // that neither share a family name nor live inside the parent.
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: members.map {
+                MenuBarAppCandidate(
+                    bundleID: $0.bundleID,
+                    kind: $0.kind,
+                    bundlePath: $0.bundlePath,
+                    displayName: $0.displayName,
+                    enclosingApp: $0.enclosingApp
+                )
+            },
+            evidence: MenuBarEvidence(
+                iconIDs: Set(settings.menuBarTidyMenuBarIconBundleIDs),
+                hiddenIDs: hiddenBundleIDs
+            )
+        )
+        if case .listed(_, let classifierMembers) = verdicts[bundleID] {
+            related.formUnion(classifierMembers)
+        }
+        for member in members where member.bundleID != bundleID {
+            if case .excluded(_, let parentID) = verdicts[member.bundleID],
+               parentID == bundleID
+            {
+                related.insert(member.bundleID)
+            }
+        }
+        let family = DockAppDedupePolicy.familyKey(displayName: primary.displayName)
         for entry in members where entry.bundleID != bundleID {
             if DockAppDedupePolicy.familyKey(displayName: entry.displayName) == family {
                 related.insert(entry.bundleID)
@@ -302,7 +332,9 @@ final class MenuBarTidyController {
                 return FamilyMember(
                     bundleID: entry.bundleID,
                     displayName: entry.name,
-                    bundlePath: entry.bundlePath
+                    bundlePath: entry.bundlePath,
+                    kind: entry.activationKind,
+                    enclosingApp: entry.enclosingApp
                 )
             }
     }

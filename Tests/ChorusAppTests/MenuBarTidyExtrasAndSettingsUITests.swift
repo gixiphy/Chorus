@@ -142,13 +142,67 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         #expect(settings.menuBarTidyHiddenBundleIDs.contains("com.example.foo.ui"))
     }
 
+    @Test func setHiddenAllMyBatteriesRowWritesAllFourIDs() {
+        let suite = "test-mbt-amb-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let controller = MenuBarTidyController(
+            settings: settings,
+            isPrimaryInstance: true,
+            ownBundleID: "com.hermes.Chorus",
+            backend: MenuBarTidyRecordingBackend()
+        )
+        // §4: the AllMyBatteries row writes its own ID plus StatusBar
+        // (path child), Widgets (path child), and MacHelper (H4 child at
+        // a standalone path with a glued Helper name).
+        controller.familyMembersForTesting = [
+            .init(
+                bundleID: "com.lagagggggg.MyBatteries",
+                displayName: "AllMyBatteries",
+                bundlePath: "/Applications/AllMyBatteries.app",
+                kind: .regular
+            ),
+            .init(
+                bundleID: "com.lagagggggg.MyBatteries.MacStatusBar",
+                displayName: "AllMyBatteriesStatusBar",
+                bundlePath: "/Applications/AllMyBatteries.app/Contents/Library/LoginItems/AllMyBatteriesStatusBar.app",
+                kind: .accessory
+            ),
+            .init(
+                bundleID: "com.lagagggggg.MyBatteries.AllMyBatteriesWidgets",
+                displayName: "AllMyBatteriesWidgets",
+                bundlePath: "/Applications/AllMyBatteries.app/Contents/PlugIns/AllMyBatteriesWidgetsExtension.appex",
+                kind: .prohibited
+            ),
+            .init(
+                bundleID: "com.lagagggggg.MyBatteries.MacHelper",
+                displayName: "AllMyBatteriesMacHelper",
+                bundlePath: "/Applications/AllMyBatteriesHelper.app",
+                kind: .accessory
+            ),
+        ]
+        settings.menuBarTidyKnownBundleIDs = (controller.familyMembersForTesting ?? []).map(\.bundleID)
+        settings.menuBarTidyMenuBarIconBundleIDs = ["com.lagagggggg.MyBatteries.MacStatusBar"]
+        controller.setHidden("com.lagagggggg.MyBatteries", hidden: true)
+        #expect(Set(settings.menuBarTidyHiddenBundleIDs) == [
+            "com.lagagggggg.MyBatteries",
+            "com.lagagggggg.MyBatteries.MacStatusBar",
+            "com.lagagggggg.MyBatteries.AllMyBatteriesWidgets",
+            "com.lagagggggg.MyBatteries.MacHelper",
+        ])
+        controller.setHidden("com.lagagggggg.MyBatteries", hidden: false)
+        #expect(settings.menuBarTidyHiddenBundleIDs.isEmpty)
+    }
+
     @Test func settingsListShowsAppNameNotBundleIDAsTitle() throws {
         let source = try SourceText.load(repoRelative: "Chorus/MenuBarTidy/MenuBarTidySettingsSection.swift")
         let active = SourceText.withoutComments(source)
         #expect(active.contains("Text(entry.name)"))
         #expect(active.contains("Image(nsImage: entry.icon)"))
-        #expect(active.contains("輔助程式（"))
-        #expect(active.contains("menubar-tidy-helpers-group"))
+        // Plan B: only two zones; the helpers group is gone entirely.
+        #expect(!active.contains("輔助程式（"))
+        #expect(!active.contains("menubar-tidy-helpers-group"))
         #expect(active.contains("menubar-tidy-zone-regular"))
         #expect(active.contains("menubar-tidy-zone-menubar-only"))
         #expect(!active.contains("Toggle(\n                            bundleID"))
@@ -158,13 +212,14 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         #expect(!active.contains("activationPolicy != .regular"))
         #expect(!active.contains("需有選單列圖示"))
         #expect(!active.contains("未驗證"))
-        // Helper path rules moved to ChorusCore.
+        // Structural rules live in the shared ChorusCore classifier.
         let core = try SourceText.load(
-            repoRelative: "Packages/ChorusCore/Sources/ChorusCore/MenuBarTidy/MenuBarTidyZonePolicy.swift")
+            repoRelative: "Packages/ChorusCore/Sources/ChorusCore/MenuBarTidy/MenuBarAppClassifier.swift")
         let coreActive = SourceText.withoutComments(core)
         #expect(coreActive.contains("isBackgroundInstallPath"))
         #expect(coreActive.contains(".appex"))
         #expect(coreActive.contains("/Contents/PlugIns/"))
+        #expect(coreActive.contains("/XPCServices/"))
         // Three zone sections live inside the master-toggle gate.
         if let gate = active.range(of: "if settings.menuBarTidyEnabled"),
            let regular = active.range(of: "Section(\"一般 App\")"),

@@ -6,7 +6,6 @@ import SwiftUI
 
 struct MenuBarTidySettingsSection: View {
     @Environment(AppState.self) private var appState
-    @State private var helpersExpanded = false
     @State private var zoned: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
 
     private struct ZonedKey: Equatable {
@@ -114,20 +113,6 @@ struct MenuBarTidySettingsSection: View {
                     }
                     .accessibilityIdentifier("menubar-tidy-zone-menubar-only")
                 }
-                if let helpers = zoned[.helper], !helpers.isEmpty {
-                    Section {
-                        DisclosureGroup(isExpanded: $helpersExpanded) {
-                            ForEach(helpers) { entry in
-                                hideToggle(for: entry, controller: controller, settings: settings)
-                            }
-                        } label: {
-                            Text("輔助程式（\(helpers.count)）")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .accessibilityIdentifier("menubar-tidy-helpers-group")
-                    }
-                }
             }
         }
         .task(id: settings.menuBarTidyEnabled) {
@@ -174,12 +159,53 @@ struct MenuBarTidySettingsSection: View {
     private func recomputeZoned() {
         let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
         let icons = Set(appState.settings.menuBarTidyMenuBarIconBundleIDs)
+        let poolEntries = buildEntries()
+        var entriesByID: [String: MenuBarTidyAppEntry] = [:]
+        for entry in poolEntries where entriesByID[entry.bundleID] == nil {
+            entriesByID[entry.bundleID] = entry
+        }
+        // Shared classifier (§3): structural exclusion, then evidence.
+        // No subtitle on parent rows (§3.5); a row is just name + icon.
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: poolEntries.map(\.candidate),
+            evidence: MenuBarEvidence(iconIDs: icons, hiddenIDs: hidden)
+        )
+        var listedEntries: [MenuBarTidyAppEntry] = []
+        var zoneByID: [String: MenuBarTidyZone] = [:]
+        for (bundleID, verdict) in verdicts {
+            guard case .listed(let zone, _) = verdict else { continue }
+            let entry: MenuBarTidyAppEntry
+            if let existing = entriesByID[bundleID] {
+                entry = existing
+            } else if let enclosing = poolEntries
+                .compactMap(\.enclosingApp)
+                .first(where: { $0.bundleID == bundleID })
+            {
+                // P1 synthesized parent (e.g. Hazel), not itself in the pool.
+                entry = MenuBarTidyAppEntry(synthesizedFrom: enclosing)
+            } else {
+                continue
+            }
+            listedEntries.append(entry)
+            zoneByID[bundleID] = zone
+        }
+        // Final family collapse for structurally unrelated namesakes (§3.4).
+        let asDock = listedEntries.map {
+            DockAppEntry(
+                identity: DockAppIdentity(
+                    bundleIdentifier: $0.bundleID,
+                    appURL: URL(fileURLWithPath: $0.bundlePath ?? "/Applications/\($0.name).app")
+                ),
+                displayName: $0.name
+            )
+        }
+        let keptIDs = Set(
+            DockAppDedupePolicy.collapsing(asDock, omitStandalone: false)
+                .map(\.identity.bundleIdentifier)
+        )
         var grouped: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
-        for entry in buildEntries() {
-            guard let zone = entry.zone(
-                hasMenuBarIcon: icons.contains(entry.bundleID),
-                isHidden: hidden.contains(entry.bundleID)
-            ) else { continue }
+        for entry in listedEntries where keptIDs.contains(entry.bundleID) {
+            guard let zone = zoneByID[entry.bundleID] else { continue }
             grouped[zone, default: []].append(entry)
         }
         for key in Array(grouped.keys) {
@@ -195,24 +221,9 @@ struct MenuBarTidySettingsSection: View {
         let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
         let known = Set(appState.settings.menuBarTidyKnownBundleIDs)
         let scanned = Set(appState.menuBarTidy.scannedBundleIDs)
-        let all = Array(hidden.union(known).union(scanned))
+        return Array(hidden.union(known).union(scanned))
             .filter { $0 != own && !Allowlist.isAppleProcess($0) }
             .map(MenuBarTidyAppEntry.init(bundleID:))
-        // Collapse Box UI / Teams WebView / Helper rows when a primary is also listed.
-        let asDock = all.map {
-            DockAppEntry(
-                identity: DockAppIdentity(
-                    bundleIdentifier: $0.bundleID,
-                    appURL: URL(fileURLWithPath: $0.bundlePath ?? "/Applications/\($0.name).app")
-                ),
-                displayName: $0.name
-            )
-        }
-        let keptIDs = Set(
-            DockAppDedupePolicy.collapsing(asDock, omitStandalone: false)
-                .map(\.identity.bundleIdentifier)
-        )
-        return all.filter { keptIDs.contains($0.bundleID) }
     }
 }
 
@@ -225,8 +236,21 @@ struct MenuBarTidyAppEntry: Identifiable {
     var activationKind: MenuBarTidyActivationKind
     /// Resolved bundle path when known (for Dock-style family collapse).
     var bundlePath: String?
+    /// Outermost enclosing `.app` when this app is nested inside one.
+    var enclosingApp: EnclosingApp?
 
     var id: String { bundleID }
+
+    /// Classifier input for this entry (paths/plist already resolved).
+    var candidate: MenuBarAppCandidate {
+        MenuBarAppCandidate(
+            bundleID: bundleID,
+            kind: activationKind,
+            bundlePath: bundlePath,
+            displayName: name,
+            enclosingApp: enclosingApp
+        )
+    }
 
     init(bundleID: String) {
         self.bundleID = bundleID
@@ -257,10 +281,64 @@ struct MenuBarTidyAppEntry: Identifiable {
             activationPolicy: running?.activationPolicy,
             bundlePath: appURL?.path
         )
+        self.enclosingApp = Self.enclosingApp(for: appURL?.path)
         self.isHelper = MenuBarTidyZonePolicy.isHelper(
             kind: self.activationKind,
             bundlePath: appURL?.path,
             displayName: self.name
+        )
+    }
+
+    /// Row for a P1 parent synthesized by the classifier (not in the pool):
+    /// shown with the parent app's own name and icon, no subtitle.
+    init(synthesizedFrom enclosing: EnclosingApp) {
+        self.bundleID = enclosing.bundleID
+        self.name = enclosing.displayName
+        self.bundlePath = enclosing.bundlePath
+        self.activationKind = enclosing.kind
+        self.enclosingApp = nil
+        self.icon = NSWorkspace.shared.icon(forFile: enclosing.bundlePath)
+        self.isHelper = false
+    }
+
+    /// Outermost `.app` enclosing `bundlePath` (not the bundle itself),
+    /// resolved through `Bundle(path:)`; nil when standalone/unresolved.
+    static func enclosingApp(for bundlePath: String?) -> EnclosingApp? {
+        guard let bundlePath else { return nil }
+        var trimmed = bundlePath
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        let components = trimmed.split(separator: "/", omittingEmptySubsequences: true)
+        guard let index = components.firstIndex(where: { $0.hasSuffix(".app") }) else {
+            return nil
+        }
+        let enclosingPath = "/" + components[...index].joined(separator: "/")
+        guard enclosingPath != trimmed else { return nil }
+        guard let bundle = Bundle(path: enclosingPath),
+              let enclosingID = bundle.bundleIdentifier, !enclosingID.isEmpty
+        else { return nil }
+        let running = NSRunningApplication
+            .runningApplications(withBundleIdentifier: enclosingID).first
+        let name: String
+        if let running, let localized = running.localizedName, !localized.isEmpty {
+            name = localized
+        } else if let display = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+                  !display.isEmpty
+        {
+            name = display
+        } else if let bundleName = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+                  !bundleName.isEmpty
+        {
+            name = bundleName
+        } else {
+            name = ((enclosingPath as NSString).lastPathComponent as NSString)
+                .deletingPathExtension
+        }
+        return EnclosingApp(
+            bundleID: enclosingID,
+            kind: activationKind(
+                activationPolicy: running?.activationPolicy, bundlePath: enclosingPath),
+            bundlePath: enclosingPath,
+            displayName: name
         )
     }
 
