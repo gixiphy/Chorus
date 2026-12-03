@@ -19,9 +19,32 @@ enum MenuBarMonthIconRenderer {
         case .calendarPage, .outline, .filledRounded, .filledCircle:
             size = NSSize(width: pointHeight, height: pointHeight)
         }
-        let image = NSImage(size: size, flipped: false) { rect in
-            draw(month: clamped, style: style, in: rect)
-            return true
+        // Paint once. A drawing-handler NSImage is executed again inside every
+        // status-item replicant snapshot and re-dirties the button.
+        let scale: CGFloat = 2
+        let pixelsWide = max(1, Int((size.width * scale).rounded()))
+        let pixelsHigh = max(1, Int((size.height * scale).rounded()))
+        let image = NSImage(size: size)
+        if let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelsWide,
+            pixelsHigh: pixelsHigh,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) {
+            rep.size = size
+            NSGraphicsContext.saveGraphicsState()
+            if let context = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = context
+                draw(month: clamped, style: style, in: NSRect(origin: .zero, size: size))
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            image.addRepresentation(rep)
         }
         image.isTemplate = style != .calendarPage
         image.accessibilityDescription = "\(clamped) 月"

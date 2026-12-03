@@ -521,12 +521,17 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         )
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             handle.title = ""
-            // Unchanged content: keep the existing hosting view and length.
+            // Unchanged content on the same display scale: do not touch the
+            // button. Release keeps a bitmap (no hosting view); Debug keeps the
+            // reused hosting view. A status window that moved to a display of
+            // another scale must re-rasterise its glyphs and re-snap its frame.
             let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-            // A status window that moved to a display of another scale must
-            // re-rasterise its glyphs and re-snap its frame.
-            if render == lastDisplayedRender, hostedStatusView != nil, scale == lastBackingScale {
-                return
+            if render == lastDisplayedRender, scale == lastBackingScale {
+                #if DEBUG
+                if hostedStatusView != nil { return }
+                #else
+                if button.image != nil { return }
+                #endif
             }
             lastBackingScale = scale
             let buttonHeight = max(
@@ -543,6 +548,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 backingScale: scale <= 1.5 ? 1 : 2,
                 reportToken: statusItemReportToken
             )
+            #if DEBUG
             let hosting: NSHostingView<SystemMonitorStatusItemView>
             if let existing = hostedStatusView, existing.superview === button {
                 existing.rootView = root
@@ -571,6 +577,33 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 itemLengthSetCountForTesting += 1
             }
             lastDisplayedRender = render
+            #else
+            // Draw off the status button. Leaving the hosting view in the button
+            // makes `_updateReplicants` lay out SwiftUI on every snapshot and
+            // schedule another one.
+            button.subviews
+                .filter { $0 is NSHostingView<SystemMonitorStatusItemView> }
+                .forEach { $0.removeFromSuperview() }
+            hostedStatusView = nil
+            guard let image = StatusItemRasterizer.image(
+                of: root,
+                scale: scale,
+                appearance: button.effectiveAppearance
+            ) else {
+                return
+            }
+            button.image = image
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
+            button.setAccessibilityLabel(title)
+            let nextLength = max(image.size.width.rounded(.up) + 8, NSStatusItem.variableLength)
+            if lastAppliedLength != nextLength {
+                real.item.length = nextLength
+                lastAppliedLength = nextLength
+                itemLengthSetCountForTesting += 1
+            }
+            lastDisplayedRender = render
+            #endif
         } else {
             handle.title = title
             lastDisplayedRender = render
