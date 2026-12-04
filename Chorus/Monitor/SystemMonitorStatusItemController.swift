@@ -91,7 +91,7 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var store: SystemMonitorStore?
     private var observation: NSKeyValueObservation?
     private var appearanceObservation: NSKeyValueObservation?
-    private var snapshotTask: Task<Void, Never>?
+    private var backingObservers: [NSObjectProtocol] = []
     private var popover: NSPopover?
     private var detailOpen = false
     /// Bridge window used when the status-item window is occluded and `show`
@@ -110,9 +110,6 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     private var currentAppearance: SystemMonitorStatusAppearance = .light
     /// Test seam: counts `refreshTitle` invocations after appearance KVO.
     private(set) var refreshTitleCountForTesting = 0
-
-    /// Menu-bar title refresh cadence (tests lock this; do not slow for energy).
-    static let statusItemRefreshMilliseconds: Int = 500
 
     /// Test seam: times an `NSHostingView` was created for the status-item button.
     private(set) var hostingViewCreateCountForTesting = 0
@@ -225,18 +222,19 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 configureButton(created)
                 observeOcclusion(created)
                 observeAppearance(created)
+                observeBacking(created)
             }
             refreshTitle()
             reportVisibility()
         } else {
             closePopover()
-            stopRefreshLoop()
             clearHostedStatusView()
             if let handle {
                 observation?.invalidate()
                 observation = nil
                 appearanceObservation?.invalidate()
                 appearanceObservation = nil
+                removeBackingObservers()
                 hosting.remove(handle)
                 self.handle = nil
             }
@@ -252,21 +250,6 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         hostedStatusView = nil
         lastDisplayedRender = nil
         lastAppliedLength = nil
-    }
-
-    private func startRefreshLoop() {
-        guard snapshotTask == nil else { return }
-        snapshotTask = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.refreshTitle()
-                try? await Task.sleep(for: .milliseconds(Self.statusItemRefreshMilliseconds))
-            }
-        }
-    }
-
-    private func stopRefreshLoop() {
-        snapshotTask?.cancel()
-        snapshotTask = nil
     }
 
     private func configureButton(_ handle: StatusItemHandle) {
@@ -475,6 +458,36 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         }
     }
 
+    /// Re-rasterise when the item window moves to a display of another scale.
+    /// Replaces polling the backing scale on a timer; snapshot, preference and
+    /// appearance changes already arrive through their own observations.
+    private func observeBacking(_ handle: StatusItemHandle) {
+        removeBackingObservers()
+        guard let window = handle.buttonWindow else { return }
+        for name in [
+            NSWindow.didChangeBackingPropertiesNotification,
+            NSWindow.didChangeScreenNotification,
+        ] {
+            let observer = NotificationCenter.default.addObserver(
+                forName: name,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshTitle()
+                }
+            }
+            backingObservers.append(observer)
+        }
+    }
+
+    private func removeBackingObservers() {
+        for observer in backingObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        backingObservers = []
+    }
+
     static func normalizedAppearance(_ appearance: NSAppearance) -> SystemMonitorStatusAppearance {
         if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
             return .dark
@@ -484,7 +497,6 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
 
     private func reportVisibility() {
         guard handle != nil else {
-            stopRefreshLoop()
             store?.statusItemVisibilityChanged(visible: false, occluded: false)
             return
         }
@@ -497,7 +509,6 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         // Occlusion only slows sampling cadence in the store — keep refreshing the
         // formal stacked columns so a false "occluded" cannot freeze "—" forever.
         lastReportedOccludedForTesting = occluded
-        startRefreshLoop()
         store?.statusItemVisibilityChanged(visible: true, occluded: occluded)
     }
 
@@ -514,17 +525,13 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             smcCelsius: smcCelsius,
             appearance: currentAppearance
         )
-        let title = SystemMonitorStatusItemFormatting.statusTitle(
-            snapshot: store?.snapshot,
-            configuration: preferences.statusItem,
-            smcCelsius: smcCelsius
-        )
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
-            handle.title = ""
             // Unchanged content on the same display scale: do not touch the
-            // button. Release keeps a bitmap (no hosting view); Debug keeps the
-            // reused hosting view. A status window that moved to a display of
-            // another scale must re-rasterise its glyphs and re-snap its frame.
+            // button at all (not even clearing the title — every write can
+            // schedule an AppKit replicant update). Release keeps a bitmap
+            // (no hosting view); Debug keeps the reused hosting view. A status
+            // window that moved to a display of another scale must
+            // re-rasterise its glyphs and re-snap its frame.
             let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
             if render == lastDisplayedRender, scale == lastBackingScale {
                 #if DEBUG
@@ -532,6 +539,9 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
                 #else
                 if button.image != nil { return }
                 #endif
+            }
+            if handle.title != "" {
+                handle.title = ""
             }
             lastBackingScale = scale
             let buttonHeight = max(
@@ -595,7 +605,11 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             button.image = image
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleNone
-            button.setAccessibilityLabel(title)
+            button.setAccessibilityLabel(SystemMonitorStatusItemFormatting.statusTitle(
+                snapshot: store?.snapshot,
+                configuration: preferences.statusItem,
+                smcCelsius: smcCelsius
+            ))
             let nextLength = max(image.size.width.rounded(.up) + 8, NSStatusItem.variableLength)
             if lastAppliedLength != nextLength {
                 real.item.length = nextLength
@@ -605,7 +619,13 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             lastDisplayedRender = render
             #endif
         } else {
-            handle.title = title
+            // Fake / title-only handle: identical render needs no rewrite.
+            if render == lastDisplayedRender { return }
+            handle.title = SystemMonitorStatusItemFormatting.statusTitle(
+                snapshot: store?.snapshot,
+                configuration: preferences.statusItem,
+                smcCelsius: smcCelsius
+            )
             lastDisplayedRender = render
         }
     }

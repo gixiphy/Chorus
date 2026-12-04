@@ -315,9 +315,45 @@ struct SystemMonitorStatusItemControllerTests {
         await sampler.releaseSample()
     }
 
-    @Test("statusItemRefreshIntervalStays500Milliseconds")
-    func statusItemRefreshIntervalStays500Milliseconds() {
-        #expect(SystemMonitorStatusItemController.statusItemRefreshMilliseconds == 500)
+    @Test("noDuplicateRefreshWithoutChangeAndSnapshotPushStillUpdates")
+    func noDuplicateRefreshWithoutChangeAndSnapshotPushStillUpdates() async throws {
+        let hosting = FakeStatusHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-status-noloop-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        let sampler = FakeSystemMonitorSampler()
+        await sampler.setHoldNextSample(true) // keep the injected snapshot on screen
+        let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 41))
+        controller.attach(store: store, preferences: preferences)
+        #expect(hosting.handles.first?.title.contains("CPU 41%") == true)
+
+        // No polling loop: an unchanged snapshot must not refresh again.
+        let countAfterAttach = controller.refreshTitleCountForTesting
+        try await Task.sleep(for: .milliseconds(1_300))
+        #expect(controller.refreshTitleCountForTesting == countAfterAttach)
+
+        // Snapshot observation still pushes real changes.
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 42))
+        for _ in 0..<80 {
+            if hosting.handles.first?.title.contains("CPU 42%") == true { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(hosting.handles.first?.title.contains("CPU 42%") == true)
+        let countAfterChange = controller.refreshTitleCountForTesting
+        #expect(countAfterChange > countAfterAttach)
+        try await Task.sleep(for: .milliseconds(1_300))
+        #expect(controller.refreshTitleCountForTesting == countAfterChange)
+        await sampler.releaseSample()
     }
 
     @Test(
