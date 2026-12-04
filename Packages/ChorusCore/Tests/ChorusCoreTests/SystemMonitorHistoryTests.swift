@@ -66,6 +66,44 @@ struct SystemMonitorHistoryTests {
         #expect(spark.allSatisfy { $0 != nil })
     }
 
+    @Test("snapshotAppendWithSourcesOnlyWritesDueSeries")
+    func snapshotAppendWithSourcesOnlyWritesDueSeries() {
+        var history = SystemMonitorHistory()
+        let snap = SystemMonitorSnapshot(
+            cpu: 34,
+            memory: MemoryUsage(
+                totalBytes: 100, usedBytes: 40, compressedBytes: 0, swapUsedBytes: 0
+            ),
+            network: NetworkRate(downBytesPerSecond: 100, upBytesPerSecond: 50),
+            power: PowerReading(
+                hasInternalBattery: true,
+                battery: BatteryDetail(
+                    percent: 76, isCharging: false, onAC: false,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ),
+                thermal: .nominal
+            ),
+            disk: DiskCapacity(availableBytes: 100, totalBytes: 200),
+            processes: [ProcessUsage(pid: 1, name: "a", cpuPercent: 1)]
+        )
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(snap, sources: [.fast], at: at)
+        #expect(history.short[.cpu]?.nonNilCount == 1)
+        #expect(history.short[.netDown]?.nonNilCount == 1)
+        #expect(history.short[.diskFree]?.nonNilCount == 0)
+        #expect(history.short[.battery]?.nonNilCount == 0)
+        #expect(history.short[.processCount]?.nonNilCount == 0)
+
+        // A later fast tick carrying retained slow values must not rewrite them.
+        history.append(snap, sources: [.fast], at: at.addingTimeInterval(5))
+        #expect(history.short[.diskFree]?.nonNilCount == 0)
+
+        history.append(snap, sources: [.disk, .power, .processes], at: at.addingTimeInterval(10))
+        #expect(history.short[.diskFree]?.nonNilCount == 1)
+        #expect(history.short[.battery]?.nonNilCount == 1)
+        #expect(history.short[.processCount]?.nonNilCount == 1)
+    }
+
     @Test("snapshotAppendFillsSeries")
     func snapshotAppendFillsSeries() {
         var history = SystemMonitorHistory()

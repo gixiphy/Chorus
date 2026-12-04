@@ -88,6 +88,38 @@ public struct SystemMonitorHistory: Sendable, Equatable {
     }
 
     public mutating func append(_ snapshot: SystemMonitorSnapshot, at date: Date = Date()) {
+        appendFast(snapshot, at: date)
+        appendPower(snapshot, at: date)
+        appendDisk(snapshot, at: date)
+        appendProcesses(snapshot, at: date)
+        appendSMC(snapshot, at: date)
+    }
+
+    /// Append only the series served by `sources`, so a fast tick carrying
+    /// retained slow values does not rewrite (and re-weight) slow series.
+    public mutating func append(
+        _ snapshot: SystemMonitorSnapshot,
+        sources: Set<SystemMonitorSource>,
+        at date: Date = Date()
+    ) {
+        if sources.contains(.fast) {
+            appendFast(snapshot, at: date)
+        }
+        if sources.contains(.power) {
+            appendPower(snapshot, at: date)
+        }
+        if sources.contains(.disk) {
+            appendDisk(snapshot, at: date)
+        }
+        if sources.contains(.processes) {
+            appendProcesses(snapshot, at: date)
+        }
+        if sources.contains(.smc) {
+            appendSMC(snapshot, at: date)
+        }
+    }
+
+    private mutating func appendFast(_ snapshot: SystemMonitorSnapshot, at date: Date) {
         append(.cpu, snapshot.cpu, at: date)
         if case .percent(let gpu) = snapshot.gpu {
             append(.gpu, gpu, at: date)
@@ -102,20 +134,32 @@ public struct SystemMonitorHistory: Sendable, Equatable {
             append(.netDown, network.downBytesPerSecond, at: date)
             append(.netUp, network.upBytesPerSecond, at: date)
         }
-        if let disk = snapshot.disk {
-            append(.diskFree, Double(disk.availableBytes), at: date)
-        }
+    }
+
+    private mutating func appendPower(_ snapshot: SystemMonitorSnapshot, at date: Date) {
         if let battery = snapshot.power?.battery?.percent {
             append(.battery, Double(battery), at: date)
         }
         if let thermal = snapshot.power?.thermal {
             append(.thermal, Double(thermal.level), at: date)
         }
-        if let temp = snapshot.smc?.temperatures.first?.celsius {
-            append(.tempC, temp, at: date)
+    }
+
+    private mutating func appendDisk(_ snapshot: SystemMonitorSnapshot, at date: Date) {
+        if let disk = snapshot.disk {
+            append(.diskFree, Double(disk.availableBytes), at: date)
         }
+    }
+
+    private mutating func appendProcesses(_ snapshot: SystemMonitorSnapshot, at date: Date) {
         if let processes = snapshot.processes {
             append(.processCount, Double(processes.count), at: date)
+        }
+    }
+
+    private mutating func appendSMC(_ snapshot: SystemMonitorSnapshot, at date: Date) {
+        if let temp = snapshot.smc?.temperatures.first?.celsius {
+            append(.tempC, temp, at: date)
         }
     }
 

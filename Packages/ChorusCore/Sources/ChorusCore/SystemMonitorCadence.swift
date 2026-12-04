@@ -60,6 +60,10 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
     /// After the first tick that introduces a rate metric, schedule the next
     /// fast sample this many seconds later so differential values warm quickly.
     public var warmupFollowUp: Double
+    /// Fixed at plan time so the sampling loop reuses one generation's
+    /// periods and tick instead of rebuilding them on every tick.
+    public let periods: [SystemMonitorSource: Double]
+    public let tick: Double
 
     public init(
         sources: Set<SystemMonitorSource>,
@@ -73,9 +77,22 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
         self.interval = interval
         self.fastPeriodOverride = fastPeriodOverride
         self.warmupFollowUp = warmupFollowUp
+        let periods = Dictionary(uniqueKeysWithValues: sources.map {
+            ($0, Self.period(of: $0, interval: interval, fastPeriodOverride: fastPeriodOverride))
+        })
+        self.periods = periods
+        self.tick = periods.values.min() ?? interval.seconds
     }
 
     public func period(of source: SystemMonitorSource) -> Double {
+        Self.period(of: source, interval: interval, fastPeriodOverride: fastPeriodOverride)
+    }
+
+    private static func period(
+        of source: SystemMonitorSource,
+        interval: SystemMonitorInterval,
+        fastPeriodOverride: Double?
+    ) -> Double {
         switch source {
         case .fast:
             return fastPeriodOverride ?? interval.seconds
@@ -92,14 +109,6 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
         case .smc:
             return max(interval.seconds, 5)
         }
-    }
-
-    public var periods: [SystemMonitorSource: Double] {
-        Dictionary(uniqueKeysWithValues: sources.map { ($0, period(of: $0)) })
-    }
-
-    public var tick: Double {
-        sources.map(period(of:)).min() ?? interval.seconds
     }
 
     public func due(
@@ -183,7 +192,14 @@ public enum SystemMonitorCadence {
 
         if statusConsumer {
             metrics.formUnion(effectiveStatusMetrics)
-            sources.insert(.fast)
+            // Only fast-served fields need the fast source; a disk- or
+            // battery-only item keeps just its slow source.
+            let statusNeedsFast = !effectiveStatusMetrics.isDisjoint(
+                with: [.cpu, .gpu, .memory, .network]
+            )
+            if statusNeedsFast {
+                sources.insert(.fast)
+            }
             if effectiveStatusMetrics.contains(.battery) || effectiveStatusMetrics.contains(.thermal) {
                 sources.insert(.power)
             }
@@ -198,12 +214,16 @@ public enum SystemMonitorCadence {
                 metrics.insert(.temperatures)
                 metrics.insert(.fans)
             }
-            let base = max(inputs.configuration.interval.seconds, 2)
-            let statusFast = inputs.statusItemOccluded ? base * 4 : base
-            if let existing = fastPeriod {
-                fastPeriod = min(existing, statusFast)
-            } else {
-                fastPeriod = statusFast
+            if statusNeedsFast {
+                // Menu-bar-only sampling floors at 5 s; an open detail panel
+                // (handled above) still wins with the configured interval.
+                let base = max(inputs.configuration.interval.seconds, 5)
+                let statusFast = inputs.statusItemOccluded ? base * 4 : base
+                if let existing = fastPeriod {
+                    fastPeriod = min(existing, statusFast)
+                } else {
+                    fastPeriod = statusFast
+                }
             }
         }
 

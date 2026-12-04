@@ -213,6 +213,20 @@ final class SystemMonitorStore {
             }
         }()
 
+        // Last SMC consumer gone: stop the session after the old loop ends
+        // (the new loop awaits `smcStopTask` before sampling again).
+        let previousSources: Set<SystemMonitorSource> = {
+            if case .active(let schedule) = previousPlan { return schedule.sources }
+            return []
+        }()
+        let nextSources: Set<SystemMonitorSource> = {
+            if case .active(let schedule) = newPlan { return schedule.sources }
+            return []
+        }()
+        if previousSources.contains(.smc), !nextSources.contains(.smc) {
+            smcStopTask = Task { await sampler.stopSMC() }
+        }
+
         generation &+= 1
         let previousLoop = loopTask
         loopTask?.cancel()
@@ -245,6 +259,9 @@ final class SystemMonitorStore {
             // `snapshot` (idle) before the first sample merges.
             let seedSnapshot = snapshot
             let token = generation
+            // Fixed for this generation; do not rebuild per tick.
+            let periods = schedule.periods
+            let tick = schedule.tick
             let warmupNeeded = needsFullReset || !addedRateMetrics.isEmpty || intervalChanged
             loopTask = Task { [weak self] in
                 guard let self else { return }
@@ -266,7 +283,7 @@ final class SystemMonitorStore {
                                 sources: due,
                                 metrics: schedule.metrics,
                                 interval: schedule.interval,
-                                periods: schedule.periods
+                                periods: periods
                             )
                         )
                         guard !Task.isCancelled, self.generation == token else { return }
@@ -290,7 +307,7 @@ final class SystemMonitorStore {
                                 merged.memory = memory
                             }
                             self.snapshot = merged
-                            self.history.append(merged)
+                            self.history.append(merged, sources: due)
                             for source in due {
                                 self.lastRead[source] = t
                             }
@@ -310,7 +327,7 @@ final class SystemMonitorStore {
                         // schedules another fast sample — not a full period nap.
                         self.lastRead.removeValue(forKey: .fast)
                     } else {
-                        sleepSeconds = schedule.tick
+                        sleepSeconds = tick
                     }
                     do {
                         try await self.sleep(.seconds(sleepSeconds))

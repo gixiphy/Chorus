@@ -1058,6 +1058,53 @@ struct SystemMonitorStoreTests {
         }
     }
 
+    @Test func historyOnlyAppendsDueSources() async {
+        let (prefs, suite) = makePreferences(metrics: [.cpu])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
+        await waitFor(sampler, callCount: 2)
+        // The fake partial carries disk/power values, but only `.fast` was due:
+        // retained slow series must not be rewritten on a fast tick.
+        #expect(store.history.short[.cpu]?.nonNilCount == 1)
+        #expect(store.history.short[.diskFree]?.nonNilCount == 0)
+        #expect(store.history.short[.battery]?.nonNilCount == 0)
+    }
+
+    @Test func lastSMCConsumerLeavingStopsSession() async {
+        let (prefs, suite) = makePreferences(metrics: [.cpu])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.smcEnabled = true
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        store.statusItemDetailChanged(open: true)
+        await waitFor(sampler, callCount: 2)
+        #expect(await sampler.callNames().contains(where: { $0.contains("smc") }))
+        store.statusItemDetailChanged(open: false)
+        for _ in 0..<200 {
+            if await sampler.callNames().contains("stopSMC") { break }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(await sampler.callNames().contains("stopSMC"))
+    }
+
     @Test func peerSummaryPollOnlyWhenMenuExpandedAndShowEnabled() async {
         let (prefs, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }

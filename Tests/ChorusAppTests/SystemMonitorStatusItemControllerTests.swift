@@ -844,9 +844,9 @@ struct SystemMonitorStatusItemControllerTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         var periods = await sampler.lastPeriods
-        #expect(periods[.fast] == 8)
+        #expect(periods[.fast] == 20)
 
-        clock.now = 8.05
+        clock.now = 20.05
         ticker.releaseOne()
         for _ in 0..<40 {
             let cpu = await sampler.lastCPU
@@ -855,7 +855,7 @@ struct SystemMonitorStatusItemControllerTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         periods = await sampler.lastPeriods
-        #expect(periods[.fast] == 8)
+        #expect(periods[.fast] == 20)
         let cpu = await sampler.lastCPU
         #expect(cpu != nil)
 

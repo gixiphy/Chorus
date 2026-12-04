@@ -87,20 +87,20 @@ struct SystemMonitorStatusItemTests {
             Issue.record("expected active"); return
         }
         #expect(visible.sources == [.fast])
-        #expect(visible.period(of: .fast) == 2)
-        #expect(visible.periods[.fast] == 2)
+        #expect(visible.period(of: .fast) == 5)
+        #expect(visible.periods[.fast] == 5)
 
         var occluded = base
         occluded.statusItemOccluded = true
         guard case .active(let slow) = SystemMonitorCadence.plan(occluded) else {
             Issue.record("expected active"); return
         }
-        #expect(slow.period(of: .fast) == 8)
-        #expect(slow.periods[.fast] == 8)
+        #expect(slow.period(of: .fast) == 20)
+        #expect(slow.periods[.fast] == 20)
 
         for (interval, expected) in [
-            (SystemMonitorInterval.one, 8.0),
-            (.two, 8.0),
+            (SystemMonitorInterval.one, 20.0),
+            (.two, 20.0),
             (.five, 20.0),
         ] {
             var inputs = base

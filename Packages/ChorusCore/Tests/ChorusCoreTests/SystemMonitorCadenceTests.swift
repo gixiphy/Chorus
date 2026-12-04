@@ -104,6 +104,93 @@ struct SystemMonitorCadenceTests {
         #expect(a != c)
     }
 
+    @Test func statusItemOnlyFastFloorsAtFiveSeconds() {
+        func statusPlan(
+            interval: SystemMonitorInterval,
+            occluded: Bool = false,
+            detailOpen: Bool = false,
+            widget: Bool = false,
+            metrics: Set<SystemMonitorMetric> = [.cpu]
+        ) -> SystemMonitorPlan {
+            SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+                enabled: true,
+                menuOpen: false,
+                sectionExpanded: false,
+                configuration: SystemMonitorConfiguration(
+                    enabledMetrics: [.cpu, .disk, .battery],
+                    interval: interval
+                ),
+                statusItemEnabled: true,
+                statusItemVisible: true,
+                statusItemOccluded: occluded,
+                statusItemMetrics: metrics,
+                statusItemDetailOpen: detailOpen,
+                desktopWidgetVisible: widget,
+                desktopWidgetMetrics: [.cpu]
+            ))
+        }
+
+        guard case .active(let visible) = statusPlan(interval: .one) else {
+            Issue.record("expected active"); return
+        }
+        #expect(visible.period(of: .fast) == 5)
+        #expect(visible.periods[.fast] == 5)
+        #expect(visible.tick == 5)
+
+        guard case .active(let occluded) = statusPlan(interval: .two, occluded: true) else {
+            Issue.record("expected active"); return
+        }
+        #expect(occluded.period(of: .fast) == 20)
+
+        // Detail open keeps the configured interval; the fastest shared demand wins.
+        guard case .active(let detail) = statusPlan(interval: .one, occluded: true, detailOpen: true) else {
+            Issue.record("expected active"); return
+        }
+        #expect(detail.period(of: .fast) == 1)
+
+        // Widget keeps its own rhythm independent of the status-item floor.
+        guard case .active(let widgetOnly) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk], interval: .two),
+            desktopWidgetVisible: true,
+            desktopWidgetMetrics: [.cpu]
+        )) else {
+            Issue.record("expected active"); return
+        }
+        #expect(widgetOnly.period(of: .fast) == 2)
+    }
+
+    @Test func statusItemWithoutFastMetricsOmitsFastSource() {
+        guard case .active(let diskOnly) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk], interval: .two),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: [.disk]
+        )) else {
+            Issue.record("expected active"); return
+        }
+        #expect(diskOnly.sources == [.disk])
+        #expect(diskOnly.periods[.fast] == nil)
+
+        guard case .active(let batteryOnly) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.battery], interval: .two),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: [.battery]
+        )) else {
+            Issue.record("expected active"); return
+        }
+        #expect(batteryOnly.sources == [.power])
+    }
+
     @Test func desktopWidgetVisibleConsumesWidgetMetrics() {
         let inputs = SystemMonitorCadenceInputs(
             enabled: true,
