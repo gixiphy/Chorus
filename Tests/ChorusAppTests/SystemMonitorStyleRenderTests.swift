@@ -1047,6 +1047,90 @@ struct SystemMonitorStyleRenderTests {
         #expect(denseImage.size.width <= 48 + 0.5)
     }
 
+    @Test("sparklineSourceUsesShapeNotCanvas")
+    func sparklineSourceUsesShapeNotCanvas() throws {
+        let source = try SourceText.load(repoRelative: "Chorus/UI/SystemMonitorSparkline.swift")
+        let stripped = SourceText.withoutComments(source)
+        #expect(!stripped.contains("Canvas"))
+        #expect(!stripped.contains("GraphicsContext"))
+        #expect(stripped.contains("SparklineShape") || stripped.contains("Shape"))
+        #expect(stripped.contains("stroke("))
+    }
+
+    @Test("formalPopoverReleasesHostingOnClose")
+    func formalPopoverReleasesHostingOnClose() async throws {
+        let suite = "popover-release-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.enabled = true
+        preferences.configuration = SystemMonitorConfiguration(
+            enabledMetrics: [.cpu, .memory]
+        )
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .memory]
+        )
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: SystemMonitorSampler(now: { 0 })
+        )
+        store.replaceSnapshotForTesting(
+            SystemMonitorSnapshot(
+                cpu: 12,
+                memory: MemoryUsage(
+                    totalBytes: 16_000_000_000,
+                    usedBytes: 4_000_000_000,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0,
+                    cachedBytes: 0
+                )
+            )
+        )
+
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        try? await Task.sleep(for: .milliseconds(50))
+        let statusItem = SystemMonitorStatusItemController(hosting: NSStatusBarHosting())
+        statusItem.attach(store: store, preferences: preferences)
+        statusItem.preferencesChanged()
+
+        var button: NSButton?
+        for _ in 0..<80 {
+            button = statusItem.statusItemButtonForTesting()
+            if button?.window != nil { break }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let statusButton = try #require(button)
+        statusButton.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        statusButton.performClick(nil)
+        var shown = false
+        for _ in 0..<80 {
+            if statusItem.popoverIsShownForTesting() {
+                shown = true
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(shown)
+        #expect(statusItem.popoverContentViewForTesting() != nil)
+
+        statusButton.performClick(nil)
+        for _ in 0..<80 {
+            if !statusItem.popoverIsShownForTesting(),
+               statusItem.popoverContentViewForTesting() == nil {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(!statusItem.popoverIsShownForTesting())
+        #expect(statusItem.popoverContentViewForTesting() == nil)
+    }
+
     @Test("formalPanelSparklineVisibleWhenDense")
     func formalPanelSparklineVisibleWhenDense() async throws {
         let suite = "formal-spark-\(UUID().uuidString)"

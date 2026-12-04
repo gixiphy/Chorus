@@ -157,6 +157,14 @@ struct SystemMonitorDetailView: View {
             guard height > 1 else { return }
             onIdealHeightChange?(height)
         }
+        .onDisappear {
+            // Drop measured geometry so a closed panel does not keep the last
+            // scroll extent alive across the next popover / Settings presentation.
+            contentHeight = 0
+            if panelExpanded == nil {
+                localExpanded = [.cpu, .memory]
+            }
+        }
     }
 
     /// Scroll area height tracks content, capped by `maxScrollHeight`.

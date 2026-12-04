@@ -397,12 +397,13 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func closePopover() {
-        popover?.performClose(nil)
+        guard popover != nil || detailOpen else { return }
+        let closing = popover
         popover = nil
-        popoverBridgeWindow?.orderOut(nil)
-        popoverBridgeWindow = nil
         detailOpen = false
         store?.statusItemDetailChanged(open: false)
+        closing?.performClose(nil)
+        releasePopoverRenderingResources(closing)
     }
 
     func popoverDidShow(_ notification: Notification) {
@@ -411,10 +412,27 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        let closing = (notification.object as? NSPopover) ?? popover
         detailOpen = false
         store?.statusItemDetailChanged(open: false)
-        popover = nil
-        popoverBridgeWindow?.orderOut(nil)
+        if popover == nil || popover === closing {
+            popover = nil
+        }
+        releasePopoverRenderingResources(closing)
+    }
+
+    /// Drop the SwiftUI hosting tree and bridge window so panel graphics resources
+    /// are not retained after the transient popover hides (idle-budget batch 3).
+    private func releasePopoverRenderingResources(_ closing: NSPopover?) {
+        if let closing {
+            closing.delegate = nil
+            closing.contentViewController = nil
+        }
+        if let bridge = popoverBridgeWindow {
+            bridge.contentView = nil
+            bridge.orderOut(nil)
+            bridge.close()
+        }
         popoverBridgeWindow = nil
     }
 
