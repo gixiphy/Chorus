@@ -6,7 +6,6 @@ import Testing
 struct SystemMonitorTests {
     @Test func defaultConfigurationHasM1SevenMetricsAndTwoSecondInterval() {
         let config = SystemMonitorConfiguration.default
-        #expect(config.interval == .two)
         #expect(config.enabledMetrics == [
             .cpu, .gpu, .memory, .disk, .network, .battery, .thermal
         ])
@@ -14,20 +13,22 @@ struct SystemMonitorTests {
 
     @Test func configurationJSONRoundTrip() throws {
         let original = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .memory],
-            interval: .five
+            enabledMetrics: [.cpu, .memory]
         )
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: data)
         #expect(decoded == original)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?["interval"] == nil)
     }
 
     @Test func emptyEnabledMetricsRoundTripStaysEmpty() throws {
-        let original = SystemMonitorConfiguration(enabledMetrics: [], interval: .one)
+        let original = SystemMonitorConfiguration(enabledMetrics: [])
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: data)
         #expect(decoded.enabledMetrics.isEmpty)
-        #expect(decoded.interval == .one)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?["interval"] == nil)
     }
 
     @Test func unknownMetricSkippedAndUnknownIntervalBecomesTwo() throws {
@@ -36,7 +37,10 @@ struct SystemMonitorTests {
         """.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: json)
         #expect(decoded.enabledMetrics == [.cpu])
-        #expect(decoded.interval == .two)
+        // Legacy interval is ignored; re-encode omits the field.
+        let encoded = try JSONEncoder().encode(decoded)
+        let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        #expect(object?["interval"] == nil)
     }
 
     @Test func badJSONThrows() {

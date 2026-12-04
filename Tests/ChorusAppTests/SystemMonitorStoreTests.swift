@@ -40,8 +40,9 @@ actor FakeSystemMonitorSampler: SystemMonitorSampling {
     func sample(_ request: SystemMonitorRequest) async -> SystemMonitorPartial {
         sampleRequests.append(request)
         let sources = request.sources.map(\.rawValue).sorted().joined(separator: ",")
+        let fast = request.periods[.fast].map { String(Int($0)) } ?? "-"
         calls.append(
-            "sample(sources:\(sources);interval:\(request.interval.rawValue);metrics:\(request.metrics.count))"
+            "sample(sources:\(sources);fast:\(fast);metrics:\(request.metrics.count))"
         )
         if holdNextSample {
             holdNextSample = false
@@ -214,8 +215,7 @@ struct SystemMonitorStoreTests {
     private func makePreferences(
         enabled: Bool = true,
         expanded: Bool = true,
-        metrics: Set<SystemMonitorMetric> = SystemMonitorConfiguration.default.enabledMetrics,
-        interval: SystemMonitorInterval = .two
+        metrics: Set<SystemMonitorMetric> = SystemMonitorConfiguration.default.enabledMetrics
     ) -> (SystemMonitorPreferences, String) {
         let suite = "test-monitor-store-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -223,8 +223,7 @@ struct SystemMonitorStoreTests {
         prefs.enabled = enabled
         prefs.sectionExpanded = expanded
         prefs.configuration = SystemMonitorConfiguration(
-            enabledMetrics: metrics,
-            interval: interval
+            enabledMetrics: metrics
         )
         return (prefs, suite)
     }
@@ -393,8 +392,7 @@ struct SystemMonitorStoreTests {
         let (prefs, suite) = makePreferences(metrics: [.cpu, .cpuCores])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         prefs.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .cpuCores],
-            interval: .five
+            enabledMetrics: [.cpu, .cpuCores]
         )
         prefs.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
@@ -724,7 +722,7 @@ struct SystemMonitorStoreTests {
         #expect(calls[1].contains("disk"))
         #expect(calls[1].contains("fast"))
         #expect(calls[1].contains("power"))
-        #expect(calls[1].contains("interval:2"))
+        #expect(calls[1].contains("fast:2"))
         #expect(store.isSampling)
     }
 
@@ -834,8 +832,14 @@ struct SystemMonitorStoreTests {
     }
 
     @Test func changingIntervalRestartsLoop() async {
-        let (prefs, suite) = makePreferences(interval: .two)
+        // Detail open/close drives automatic 5→2→5 s period switches while
+        // keeping sampler baselines (only idle→active / SMC stop resets).
+        let (prefs, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu, .memory]
+        )
         let sampler = FakeSystemMonitorSampler()
         let ticker = ControllableTicker()
         let store = SystemMonitorStore(
@@ -844,19 +848,22 @@ struct SystemMonitorStoreTests {
             sleep: { try await ticker.sleep($0) },
             now: { 0 }
         )
-        store.statusItemDetailChanged(open: true)
+        store.statusItemVisibilityChanged(visible: true, occluded: false)
         await waitFor(sampler, callCount: 2)
-        prefs.configuration = SystemMonitorConfiguration(
-            enabledMetrics: prefs.configuration.enabledMetrics,
-            interval: .one
-        )
-        store.preferencesChanged()
-        // Interval change restarts the loop and re-samples immediately, but does
-        // not wipe sampler baselines (only idle→active / SMC stop does).
+        let afterItem = await sampler.callNames()
+        #expect(afterItem.contains(where: { $0.contains("fast:5") }))
+
+        store.statusItemDetailChanged(open: true)
         await waitFor(sampler, callCount: 3)
-        let calls = await sampler.callNames()
-        #expect(calls.filter { $0 == "reset" }.count == 1)
-        #expect(calls.contains(where: { $0.contains("interval:1") }))
+        let afterDetail = await sampler.callNames()
+        #expect(afterDetail.contains(where: { $0.contains("fast:2") }))
+        #expect(afterDetail.filter { $0 == "reset" }.count == 1)
+
+        store.statusItemDetailChanged(open: false)
+        await waitFor(sampler, callCount: 4)
+        let afterClose = await sampler.callNames()
+        #expect(afterClose.contains(where: { $0.contains("fast:5") }))
+        #expect(afterClose.filter { $0 == "reset" }.count == 1)
     }
 
     @Test func disablingGPUClearsSnapshotField() async {
@@ -877,8 +884,7 @@ struct SystemMonitorStoreTests {
         var metrics = prefs.configuration.enabledMetrics
         metrics.remove(.gpu)
         prefs.configuration = SystemMonitorConfiguration(
-            enabledMetrics: metrics,
-            interval: prefs.configuration.interval
+            enabledMetrics: metrics
         )
         store.preferencesChanged()
         // Metric-only plan change retains baselines and clears via retaining().
@@ -887,7 +893,7 @@ struct SystemMonitorStoreTests {
     }
 
     @Test func emptyDueDoesNotCallSample() async {
-        let (prefs, suite) = makePreferences(metrics: [.disk], interval: .two)
+        let (prefs, suite) = makePreferences(metrics: [.disk])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let sampler = FakeSystemMonitorSampler()
         let ticker = ControllableTicker()

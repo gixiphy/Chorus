@@ -116,15 +116,29 @@ struct SystemMonitorPreferencesTests {
         writer.enabled = true
         writer.sectionExpanded = false
         writer.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu],
-            interval: .five
+            enabledMetrics: [.cpu]
         )
 
         let reader = SystemMonitorPreferences(defaults: defaults)
         #expect(reader.enabled == true)
         #expect(reader.sectionExpanded == false)
         #expect(reader.configuration.enabledMetrics == [.cpu])
-        #expect(reader.configuration.interval == .five)
+        #expect(reader.configuration.panelModuleOrder == SystemMonitorConfiguration.defaultPanelModuleOrder)
+
+        // Legacy defaults with 1/2/5 all decode into the same automatic strategy.
+        for raw in [1, 2, 5] {
+            let legacy = Data(
+                #"{"enabledMetrics":["cpu","memory"],"interval":\#(raw),"panelModuleOrder":["memory","cpu","gpu","disk","network","battery","thermal","cpuCores","diskIO","batteryHealth","processes","wifiSignal"]}"#
+                    .utf8
+            )
+            defaults.set(legacy, forKey: "chorus.monitor.configuration")
+            let loaded = SystemMonitorPreferences(defaults: defaults)
+            #expect(loaded.configuration.enabledMetrics == [.cpu, .memory])
+            #expect(loaded.configuration.panelModuleOrder.first == .memory)
+            let reencoded = try! JSONEncoder().encode(loaded.configuration)
+            let object = try! JSONSerialization.jsonObject(with: reencoded) as? [String: Any]
+            #expect(object?["interval"] == nil)
+        }
     }
 
     @Test func corruptConfigurationFallsBackToDefault() {
@@ -143,9 +157,11 @@ struct SystemMonitorPreferencesTests {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let writer = SystemMonitorPreferences(defaults: defaults)
-        writer.configuration = SystemMonitorConfiguration(enabledMetrics: [], interval: .one)
+        writer.configuration = SystemMonitorConfiguration(enabledMetrics: [])
         let reader = SystemMonitorPreferences(defaults: defaults)
         #expect(reader.configuration.enabledMetrics.isEmpty)
-        #expect(reader.configuration.interval == .one)
+        let data = defaults.data(forKey: "chorus.monitor.configuration")!
+        let object = try! JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?["interval"] == nil)
     }
 }

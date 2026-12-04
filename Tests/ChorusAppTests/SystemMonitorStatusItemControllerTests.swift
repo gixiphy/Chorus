@@ -42,8 +42,7 @@ struct SystemMonitorStatusItemControllerTests {
 
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .disk, .battery],
-            interval: .two
+            enabledMetrics: [.cpu, .disk, .battery]
         )
         let sampler = RecordingPeriodsSampler()
         let ticker = ControllableTicker()
@@ -97,8 +96,7 @@ struct SystemMonitorStatusItemControllerTests {
 
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .memory, .disk],
-            interval: .two
+            enabledMetrics: [.cpu, .memory, .disk]
         )
         let sampler = FakeSystemMonitorSampler()
         let store = SystemMonitorStore(preferences: preferences, sampler: sampler)
@@ -818,8 +816,7 @@ struct SystemMonitorStatusItemControllerTests {
         preferences.enabled = true
         preferences.sectionExpanded = false
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .network],
-            interval: .two
+            enabledMetrics: [.cpu, .network]
         )
         var status = preferences.statusItem
         status.enabled = true
@@ -1015,8 +1012,7 @@ struct SystemMonitorStatusItemNetPairTests {
         preferences.enabled = true
         preferences.sectionExpanded = false
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .network],
-            interval: .one
+            enabledMetrics: [.cpu, .network]
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,

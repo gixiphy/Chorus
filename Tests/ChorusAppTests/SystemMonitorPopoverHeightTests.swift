@@ -228,8 +228,7 @@ struct SystemMonitorPopoverHeightTests {
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.enabled = true
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: metrics,
-            interval: .five
+            enabledMetrics: metrics
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,

@@ -9,7 +9,6 @@ struct SystemMonitorCadenceTests {
         menuOpen: Bool = false,
         sectionExpanded: Bool = false,
         metrics: Set<SystemMonitorMetric> = SystemMonitorConfiguration.default.enabledMetrics,
-        interval: SystemMonitorInterval = .two,
         statusItemDetailOpen: Bool = true
     ) -> SystemMonitorCadenceInputs {
         SystemMonitorCadenceInputs(
@@ -17,8 +16,7 @@ struct SystemMonitorCadenceTests {
             menuOpen: menuOpen,
             sectionExpanded: sectionExpanded,
             configuration: SystemMonitorConfiguration(
-                enabledMetrics: metrics,
-                interval: interval
+                enabledMetrics: metrics
             ),
             statusItemDetailOpen: statusItemDetailOpen
         )
@@ -57,14 +55,14 @@ struct SystemMonitorCadenceTests {
         }
         #expect(!noPower.sources.contains(.power))
 
-        guard case .active(let five) = SystemMonitorCadence.plan(
-            inputs(interval: .five)
-        ) else {
+        guard case .active(let detailFast) = SystemMonitorCadence.plan(inputs()) else {
             Issue.record("expected active"); return
         }
-        #expect(five.period(of: .power) == 10)
-        #expect(five.period(of: .fast) == 5)
-        #expect(five.tick == 5)
+        #expect(detailFast.period(of: .power) == 10)
+        #expect(detailFast.period(of: .fast) == 2)
+        #expect(detailFast.tick == 2)
+        #expect(detailFast.period(of: .processes) == 3)
+        #expect(detailFast.period(of: .smc) == 5)
     }
 
     @Test func dueUsesQuarterSecondTolerance() {
@@ -97,16 +95,31 @@ struct SystemMonitorCadenceTests {
     }
 
     @Test func planEqualityTracksInterval() {
-        let a = SystemMonitorCadence.plan(inputs(interval: .two))
-        let b = SystemMonitorCadence.plan(inputs(interval: .two))
-        let c = SystemMonitorCadence.plan(inputs(interval: .one))
+        // Same demand → equal plan; changing consumers changes the period.
+        let a = SystemMonitorCadence.plan(inputs())
+        let b = SystemMonitorCadence.plan(inputs())
         #expect(a == b)
-        #expect(a != c)
+
+        let statusOnly = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu]),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: [.cpu],
+            statusItemDetailOpen: false
+        ))
+        #expect(a != statusOnly)
+        guard case .active(let detail) = a, case .active(let status) = statusOnly else {
+            Issue.record("expected active plans"); return
+        }
+        #expect(detail.period(of: .fast) == 2)
+        #expect(status.period(of: .fast) == 5)
     }
 
     @Test func statusItemOnlyFastFloorsAtFiveSeconds() {
         func statusPlan(
-            interval: SystemMonitorInterval,
             occluded: Bool = false,
             detailOpen: Bool = false,
             widget: Bool = false,
@@ -117,8 +130,7 @@ struct SystemMonitorCadenceTests {
                 menuOpen: false,
                 sectionExpanded: false,
                 configuration: SystemMonitorConfiguration(
-                    enabledMetrics: [.cpu, .disk, .battery],
-                    interval: interval
+                    enabledMetrics: [.cpu, .disk, .battery]
                 ),
                 statusItemEnabled: true,
                 statusItemVisible: true,
@@ -130,30 +142,30 @@ struct SystemMonitorCadenceTests {
             ))
         }
 
-        guard case .active(let visible) = statusPlan(interval: .one) else {
+        guard case .active(let visible) = statusPlan() else {
             Issue.record("expected active"); return
         }
         #expect(visible.period(of: .fast) == 5)
         #expect(visible.periods[.fast] == 5)
         #expect(visible.tick == 5)
 
-        guard case .active(let occluded) = statusPlan(interval: .two, occluded: true) else {
+        guard case .active(let occluded) = statusPlan(occluded: true) else {
             Issue.record("expected active"); return
         }
         #expect(occluded.period(of: .fast) == 20)
 
-        // Detail open keeps the configured interval; the fastest shared demand wins.
-        guard case .active(let detail) = statusPlan(interval: .one, occluded: true, detailOpen: true) else {
+        // Detail open uses automatic 2 s; the fastest shared demand wins.
+        guard case .active(let detail) = statusPlan(occluded: true, detailOpen: true) else {
             Issue.record("expected active"); return
         }
-        #expect(detail.period(of: .fast) == 1)
+        #expect(detail.period(of: .fast) == 2)
 
         // Widget keeps its own rhythm independent of the status-item floor.
         guard case .active(let widgetOnly) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
             enabled: true,
             menuOpen: false,
             sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk], interval: .two),
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk]),
             desktopWidgetVisible: true,
             desktopWidgetMetrics: [.cpu]
         )) else {
@@ -167,7 +179,7 @@ struct SystemMonitorCadenceTests {
             enabled: true,
             menuOpen: false,
             sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk], interval: .two),
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk]),
             statusItemEnabled: true,
             statusItemVisible: true,
             statusItemMetrics: [.disk]
@@ -181,7 +193,7 @@ struct SystemMonitorCadenceTests {
             enabled: true,
             menuOpen: false,
             sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.battery], interval: .two),
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.battery]),
             statusItemEnabled: true,
             statusItemVisible: true,
             statusItemMetrics: [.battery]
@@ -196,7 +208,7 @@ struct SystemMonitorCadenceTests {
             enabled: true,
             menuOpen: false,
             sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk], interval: .two),
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk]),
             desktopWidgetVisible: true,
             desktopWidgetMetrics: [.cpu, .memory]
         )
@@ -204,8 +216,40 @@ struct SystemMonitorCadenceTests {
             Issue.record("expected active"); return
         }
         #expect(schedule.sources.contains(.fast))
+        #expect(schedule.period(of: .fast) == 2)
         #expect(schedule.metrics.contains(.cpu))
         #expect(schedule.metrics.contains(.memory))
         #expect(!schedule.metrics.contains(.disk))
+
+        // Widget + visible item: shared fast takes the fastest demand (widget 2 s).
+        guard case .active(let both) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu]),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: [.cpu],
+            desktopWidgetVisible: true,
+            desktopWidgetMetrics: [.cpu]
+        )) else {
+            Issue.record("expected active"); return
+        }
+        #expect(both.period(of: .fast) == 2)
+
+        // Closing detail while item remains restores the 5 s item cadence.
+        guard case .active(let afterDetail) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+            enabled: true,
+            menuOpen: false,
+            sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu]),
+            statusItemEnabled: true,
+            statusItemVisible: true,
+            statusItemMetrics: [.cpu],
+            statusItemDetailOpen: false
+        )) else {
+            Issue.record("expected active"); return
+        }
+        #expect(afterDetail.period(of: .fast) == 5)
     }
 }

@@ -12,14 +12,6 @@ public enum SystemMonitorSMCStatus: Sendable, Equatable {
     case unavailable(SMCUnavailableReason)
 }
 
-public enum SystemMonitorInterval: Int, Codable, Sendable, Equatable, Hashable {
-    case one = 1
-    case two = 2
-    case five = 5
-
-    public var seconds: Double { Double(rawValue) }
-}
-
 public struct SystemMonitorConfiguration: Sendable, Equatable {
     /// Seven primary panel modules — each renders as its own row in the monitor panel.
     public static let primaryPanelModules: [SystemMonitorMetric] = [
@@ -44,7 +36,6 @@ public struct SystemMonitorConfiguration: Sendable, Equatable {
         primaryPanelModules + nestedPanelModules + trailingPanelModules
 
     public var enabledMetrics: Set<SystemMonitorMetric>
-    public var interval: SystemMonitorInterval
     /// Display order for the twelve settings panel modules (see `defaultPanelModuleOrder`).
     public var panelModuleOrder: [SystemMonitorMetric]
 
@@ -59,17 +50,14 @@ public struct SystemMonitorConfiguration: Sendable, Equatable {
     }
 
     public static let `default` = SystemMonitorConfiguration(
-        enabledMetrics: [.cpu, .gpu, .memory, .disk, .network, .battery, .thermal],
-        interval: .two
+        enabledMetrics: [.cpu, .gpu, .memory, .disk, .network, .battery, .thermal]
     )
 
     public init(
         enabledMetrics: Set<SystemMonitorMetric>,
-        interval: SystemMonitorInterval,
         panelModuleOrder: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
     ) {
         self.enabledMetrics = enabledMetrics
-        self.interval = interval
         self.panelModuleOrder = Self.sanitizePanelModuleOrder(panelModuleOrder)
     }
 
@@ -124,19 +112,17 @@ public struct SystemMonitorConfiguration: Sendable, Equatable {
 
 extension SystemMonitorConfiguration: Codable {
     private enum CodingKeys: String, CodingKey {
-        case enabledMetrics, interval, panelModuleOrder
+        case enabledMetrics, panelModuleOrder
+        // Legacy key kept so decodeIfPresent can discard old 1/2/5 values.
+        case interval
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawMetrics = try container.decode([String].self, forKey: .enabledMetrics)
         enabledMetrics = Set(rawMetrics.compactMap(SystemMonitorMetric.init(rawValue:)))
-        if let rawInterval = try container.decodeIfPresent(Int.self, forKey: .interval),
-           let parsed = SystemMonitorInterval(rawValue: rawInterval) {
-            interval = parsed
-        } else {
-            interval = .two
-        }
+        // Ignore legacy interval (1/2/5, unknown, missing, or malformed).
+        _ = try? container.decodeIfPresent(Int.self, forKey: .interval)
         if let rawOrder = try container.decodeIfPresent([String].self, forKey: .panelModuleOrder) {
             panelModuleOrder = Self.sanitizePanelModuleOrder(
                 rawOrder.compactMap(SystemMonitorMetric.init(rawValue:))
@@ -149,7 +135,6 @@ extension SystemMonitorConfiguration: Codable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(enabledMetrics.map(\.rawValue).sorted(), forKey: .enabledMetrics)
-        try container.encode(interval.rawValue, forKey: .interval)
         try container.encode(panelModuleOrder.map(\.rawValue), forKey: .panelModuleOrder)
     }
 }
@@ -353,18 +338,15 @@ public enum SystemMonitorSource: String, Sendable, Equatable, Hashable {
 public struct SystemMonitorRequest: Sendable, Equatable {
     public var sources: Set<SystemMonitorSource>
     public var metrics: Set<SystemMonitorMetric>
-    public var interval: SystemMonitorInterval
     public var periods: [SystemMonitorSource: Double]
 
     public init(
         sources: Set<SystemMonitorSource>,
         metrics: Set<SystemMonitorMetric>,
-        interval: SystemMonitorInterval,
         periods: [SystemMonitorSource: Double]
     ) {
         self.sources = sources
         self.metrics = metrics
-        self.interval = interval
         self.periods = periods
     }
 }

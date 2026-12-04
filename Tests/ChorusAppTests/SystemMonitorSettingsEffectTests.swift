@@ -16,8 +16,7 @@ struct SystemMonitorSettingsEffectTests {
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.enabled = true
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: metrics,
-            interval: .two
+            enabledMetrics: metrics
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
@@ -164,7 +163,7 @@ struct SystemMonitorSettingsEffectTests {
     }
 
     @Test("intervalShownInFooter")
-    func intervalShownInFooter() async {
+    func intervalShownInFooter() async throws {
         let (preferences, suite) = makePreferences(metrics: [.cpu])
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let store = SystemMonitorStore(
@@ -172,38 +171,31 @@ struct SystemMonitorSettingsEffectTests {
             sampler: FakeSystemMonitorSampler()
         )
 
-        // Read the formal footer field's stringValue — not preference,
-        // not an explicit accessibilityLabel/Value, not a probe token.
-        // Hardcoding FooterIntervalTextField(seconds: 2) must fail here.
-        let five = await footerIntervalDisplayedText(
+        // Automatic detail fast period is 2 s; settings must not expose an interval Picker.
+        let footer = await footerIntervalDisplayedText(
             store: store,
-            preferences: preferences,
-            interval: .five
+            preferences: preferences
         )
-        #expect(five.present)
-        #expect(five.text == "每 5 秒更新")
-        #expect(five.text != "每 2 秒更新")
+        #expect(footer.present)
+        #expect(footer.text == "每 2 秒更新")
+        #expect(footer.text != "每 1 秒更新")
+        #expect(footer.text != "每 5 秒更新")
 
-        let one = await footerIntervalDisplayedText(
-            store: store,
-            preferences: preferences,
-            interval: .one
+        // Avoid hosting a live AppState here — that registers status-bar chrome and
+        // pollutes later StatusItemController glyph tests in the full suite.
+        let settingsSource = try SourceText.load(
+            repoRelative: "Chorus/UI/SystemMonitorSettingsView.swift"
         )
-        #expect(one.present)
-        #expect(one.text == "每 1 秒更新")
-        #expect(one.text != "每 5 秒更新")
-        #expect(one.text != "每 2 秒更新")
+        #expect(!settingsSource.contains("Section(\"更新頻率\")"))
+        #expect(!settingsSource.contains("SystemMonitorInterval"))
+        #expect(!settingsSource.contains("\"間隔\""))
     }
 
-    /// Host a popover for `interval` and read the footer NSTextField stringValue.
+    /// Host a popover and read the footer NSTextField stringValue.
     private func footerIntervalDisplayedText(
         store: SystemMonitorStore,
-        preferences: SystemMonitorPreferences,
-        interval: SystemMonitorInterval
+        preferences: SystemMonitorPreferences
     ) async -> (text: String?, present: Bool) {
-        var configuration = preferences.configuration
-        configuration.interval = interval
-        preferences.configuration = configuration
         let sink = ChorusRenderProbeSink()
         let root = SystemMonitorPopoverRoot(
             store: store,
@@ -220,7 +212,9 @@ struct SystemMonitorSettingsEffectTests {
         )
         defer { window.close() }
 
-        let expected = SystemMonitorDetailView.footerIntervalText(seconds: interval.rawValue)
+        let expected = SystemMonitorDetailView.footerIntervalText(
+            seconds: Int(SystemMonitorCadence.detailFastPeriod)
+        )
         let text = await waitForDisplayedFooterInterval(hosting: hosting, expected: expected)
         return (text, sink.tokens.contains("monitor-footer-present"))
     }

@@ -45,8 +45,7 @@ actor SystemMonitorOneShot {
         for source in sources {
             periods[source] = source == .fast ? 1 : SystemMonitorSchedule(
                 sources: [source],
-                metrics: metrics,
-                interval: .one
+                metrics: metrics
             ).period(of: source)
         }
         if sources.contains(.fast) {
@@ -56,7 +55,6 @@ actor SystemMonitorOneShot {
         let firstRequest = SystemMonitorRequest(
             sources: sources,
             metrics: metrics,
-            interval: .one,
             periods: periods
         )
         var snapshot = SystemMonitorSnapshot.empty.merging(await sampler.sample(firstRequest))
@@ -66,7 +64,6 @@ actor SystemMonitorOneShot {
             let second = SystemMonitorRequest(
                 sources: [.fast],
                 metrics: metrics.intersection([.cpu, .gpu, .memory, .network, .cpuCores, .diskIO]),
-                interval: .one,
                 periods: [.fast: 1]
             )
             if !second.metrics.isEmpty {

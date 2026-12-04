@@ -701,7 +701,7 @@ struct SystemMonitorPopoverRoot: View {
                 get: { preferences.panelExpanded },
                 set: { preferences.panelExpanded = $0 }
             ),
-            updateIntervalSeconds: preferences.configuration.interval.rawValue,
+            updateIntervalSeconds: Int(SystemMonitorCadence.detailFastPeriod),
             smcEnabled: preferences.smcEnabled,
             smcUnavailable: store.smcUnavailable,
             smcUnavailableReason: store.snapshot?.smcUnavailable,

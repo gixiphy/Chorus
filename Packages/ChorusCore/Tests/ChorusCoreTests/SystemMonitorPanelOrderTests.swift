@@ -41,7 +41,6 @@ struct SystemMonitorPanelOrderTests {
     func orderedPanelModulesFiltersEnabled() {
         var config = SystemMonitorConfiguration(
             enabledMetrics: [.network, .cpu, .cpuCores],
-            interval: .two,
             panelModuleOrder: [.network, .gpu, .cpu, .memory, .disk, .battery, .thermal]
         )
         #expect(config.orderedPanelModules(includingProcesses: false) == [.network, .cpu])
@@ -95,7 +94,6 @@ struct SystemMonitorPanelOrderTests {
             .cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal,
         ])
         #expect(decoded.enabledMetrics == [.cpu, .diskIO, .memory, .network, .processes, .thermal])
-        #expect(decoded.interval == .five)
         #expect(decoded.primaryPanelModuleOrder == [
             .thermal, .network, .cpu, .gpu, .memory, .disk, .battery,
         ])
@@ -105,7 +103,6 @@ struct SystemMonitorPanelOrderTests {
     func panelRowsSkipNestedModules() {
         let config = SystemMonitorConfiguration(
             enabledMetrics: [.cpu, .cpuCores, .diskIO, .batteryHealth, .battery],
-            interval: .two,
             panelModuleOrder: [.batteryHealth, .battery, .cpuCores, .diskIO, .cpu]
         )
         #expect(config.orderedPanelModules(includingProcesses: false) == [.battery, .cpu])
@@ -155,7 +152,6 @@ struct SystemMonitorPanelOrderTests {
     func panelRowsFollowProcessesPosition() {
         let config = SystemMonitorConfiguration(
             enabledMetrics: [.cpu, .network, .processes, .wifiSignal],
-            interval: .two,
             panelModuleOrder: [.processes, .wifiSignal, .network, .cpu]
         )
         #expect(config.primaryPanelModuleOrder.first == .network)

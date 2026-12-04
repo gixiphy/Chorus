@@ -8,25 +8,20 @@ struct SystemMonitorSamplerTests {
     private func request(
         sources: Set<SystemMonitorSource> = [.fast],
         metrics: Set<SystemMonitorMetric> = SystemMonitorConfiguration.default.enabledMetrics,
-        interval: SystemMonitorInterval = .two,
         periods: [SystemMonitorSource: Double]? = nil
     ) -> SystemMonitorRequest {
         let resolvedPeriods = periods ?? Dictionary(
             uniqueKeysWithValues: sources.map { source -> (SystemMonitorSource, Double) in
-                switch source {
-                case .fast: return (source, interval.seconds)
-                case .power: return (source, max(interval.seconds, 10))
-                case .disk, .batteryHealth: return (source, 60)
-                case .processes: return (source, max(interval.seconds, 3))
-                case .wifi: return (source, 10)
-                case .smc: return (source, max(interval.seconds, 5))
-                }
+                (source, SystemMonitorSchedule(
+                    sources: [source],
+                    metrics: metrics,
+                    fastPeriodOverride: source == .fast ? SystemMonitorCadence.detailFastPeriod : nil
+                ).period(of: source))
             }
         )
         return SystemMonitorRequest(
             sources: sources,
             metrics: metrics,
-            interval: interval,
             periods: resolvedPeriods
         )
     }
@@ -153,10 +148,10 @@ struct SystemMonitorSamplerTests {
                 }
             )
             _ = await sampler.sample(request(
-                metrics: [.cpu], interval: .one, periods: [.fast: 1]
+                metrics: [.cpu], periods: [.fast: 1]
             ))
             let second = await sampler.sample(request(
-                metrics: [.cpu], interval: .one, periods: [.fast: 1]
+                metrics: [.cpu], periods: [.fast: 1]
             ))
             #expect(second.cpu == .notSampled)
             #expect(second.states[.cpu] == .warmingUp)
@@ -179,10 +174,10 @@ struct SystemMonitorSamplerTests {
                 }
             )
             _ = await sampler.sample(request(
-                metrics: [.cpu], interval: .five, periods: [.fast: 5]
+                metrics: [.cpu], periods: [.fast: 5]
             ))
             let second = await sampler.sample(request(
-                metrics: [.cpu], interval: .five, periods: [.fast: 5]
+                metrics: [.cpu], periods: [.fast: 5]
             ))
             if case .sampled(let value) = second.cpu {
                 #expect(value != nil)
@@ -208,10 +203,10 @@ struct SystemMonitorSamplerTests {
                 }
             )
             _ = await sampler.sample(request(
-                metrics: [.cpu], interval: .one, periods: [.fast: 8]
+                metrics: [.cpu], periods: [.fast: 8]
             ))
             let second = await sampler.sample(request(
-                metrics: [.cpu], interval: .one, periods: [.fast: 8]
+                metrics: [.cpu], periods: [.fast: 8]
             ))
             if case .sampled(let value) = second.cpu {
                 #expect(value != nil)
@@ -487,7 +482,6 @@ struct SystemMonitorSamplerTests {
             let first = await sampler.sample(request(
                 sources: [.processes],
                 metrics: [.processes],
-                interval: .one,
                 periods: [.processes: 3]
             ))
             #expect(first.processes == .notSampled)
@@ -495,7 +489,6 @@ struct SystemMonitorSamplerTests {
             let second = await sampler.sample(request(
                 sources: [.processes],
                 metrics: [.processes],
-                interval: .one,
                 periods: [.processes: 3]
             ))
             if case .sampled(let value) = second.processes {
@@ -525,13 +518,11 @@ struct SystemMonitorSamplerTests {
             _ = await sampler.sample(request(
                 sources: [.processes],
                 metrics: [.processes],
-                interval: .one,
                 periods: [.processes: 3]
             ))
             let second = await sampler.sample(request(
                 sources: [.processes],
                 metrics: [.processes],
-                interval: .one,
                 periods: [.processes: 3]
             ))
             #expect(second.processes == .notSampled)
@@ -628,7 +619,6 @@ struct SystemMonitorSamplerTests {
         let partial = await sampler.sample(request(
             sources: [.processes],
             metrics: [.processes],
-            interval: .one,
             periods: [.processes: 3]
         ))
         #expect(partial.taskCounts == .sampled(SystemTaskCounts(threads: 3000, tasks: 512)))

@@ -188,16 +188,16 @@ final class SystemMonitorStore {
             return []
         }()
         let addedRateMetrics = nextMetrics.subtracting(previousMetrics).intersection(Self.rateMetrics)
-        let previousInterval: SystemMonitorInterval? = {
-            if case .active(let schedule) = previousPlan { return schedule.interval }
+        let previousPeriods: [SystemMonitorSource: Double]? = {
+            if case .active(let schedule) = previousPlan { return schedule.periods }
             return nil
         }()
-        let nextInterval: SystemMonitorInterval? = {
-            if case .active(let schedule) = newPlan { return schedule.interval }
+        let nextPeriods: [SystemMonitorSource: Double]? = {
+            if case .active(let schedule) = newPlan { return schedule.periods }
             return nil
         }()
-        let intervalChanged =
-            previousInterval != nil && nextInterval != nil && previousInterval != nextInterval
+        let periodsChanged =
+            previousPeriods != nil && nextPeriods != nil && previousPeriods != nextPeriods
         let needsFullReset: Bool = {
             switch (previousPlan, newPlan) {
             case (.idle, .active):
@@ -232,11 +232,11 @@ final class SystemMonitorStore {
         loopTask?.cancel()
         loopTask = nil
         // Keep lastRead across metric-only plan changes so steady sources don't
-        // all fire at once; clear when leaving/entering idle, on interval change,
+        // all fire at once; clear when leaving/entering idle, on period change,
         // or when a rate metric was just added (needs an immediate warmup tick).
         if case .idle = previousPlan { lastRead = [:] }
         if case .idle = newPlan { lastRead = [:] }
-        if intervalChanged || needsFullReset { lastRead = [:] }
+        if periodsChanged || needsFullReset { lastRead = [:] }
         if !addedRateMetrics.isEmpty {
             lastRead.removeValue(forKey: .fast)
         }
@@ -262,7 +262,7 @@ final class SystemMonitorStore {
             // Fixed for this generation; do not rebuild per tick.
             let periods = schedule.periods
             let tick = schedule.tick
-            let warmupNeeded = needsFullReset || !addedRateMetrics.isEmpty || intervalChanged
+            let warmupNeeded = needsFullReset || !addedRateMetrics.isEmpty || periodsChanged
             loopTask = Task { [weak self] in
                 guard let self else { return }
                 // Sampler baselines are not actor-isolated; wait for the
@@ -282,7 +282,6 @@ final class SystemMonitorStore {
                             SystemMonitorRequest(
                                 sources: due,
                                 metrics: schedule.metrics,
-                                interval: schedule.interval,
                                 periods: periods
                             )
                         )
@@ -353,7 +352,7 @@ final class SystemMonitorStore {
             )
         case .active(let schedule):
             let metrics = schedule.metrics.map(\.rawValue).sorted().joined(separator: ",")
-            let fast = schedule.fastPeriodOverride ?? schedule.interval.seconds
+            let fast = schedule.fastPeriodOverride ?? SystemMonitorCadence.detailFastPeriod
             DiagnosticLog.shared.write(
                 level: .info,
                 category: "monitor",

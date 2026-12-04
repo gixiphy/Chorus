@@ -111,16 +111,13 @@ struct SystemMonitorExtendedTests {
     }
 
     @Test func cadenceSchedulesExtendedSources() {
-        func plan(metrics: Set<SystemMonitorMetric>, interval: SystemMonitorInterval = .one)
-            -> SystemMonitorSchedule?
-        {
+        func plan(metrics: Set<SystemMonitorMetric>) -> SystemMonitorSchedule? {
             let inputs = SystemMonitorCadenceInputs(
                 enabled: true,
                 menuOpen: false,
                 sectionExpanded: false,
                 configuration: SystemMonitorConfiguration(
-                    enabledMetrics: metrics,
-                    interval: interval
+                    enabledMetrics: metrics
                 ),
                 statusItemDetailOpen: true
             )
@@ -130,12 +127,9 @@ struct SystemMonitorExtendedTests {
             return schedule
         }
 
-        let processes = plan(metrics: [.processes], interval: .one)
+        let processes = plan(metrics: [.processes])
         #expect(processes?.sources == [.processes])
         #expect(processes?.period(of: .processes) == 3)
-
-        let processesFive = plan(metrics: [.processes], interval: .five)
-        #expect(processesFive?.period(of: .processes) == 5)
 
         let wifi = plan(metrics: [.wifiSignal])
         #expect(wifi?.sources == [.wifi])
@@ -151,16 +145,14 @@ struct SystemMonitorExtendedTests {
             smcEnabled: Bool,
             smcBlocked: Bool = false,
             statusItem: Bool = false,
-            metrics: Set<SystemMonitorMetric> = [.cpu],
-            interval: SystemMonitorInterval = .two
+            metrics: Set<SystemMonitorMetric> = [.cpu]
         ) -> SystemMonitorSchedule? {
             let inputs = SystemMonitorCadenceInputs(
                 enabled: true,
                 menuOpen: false,
                 sectionExpanded: false,
                 configuration: SystemMonitorConfiguration(
-                    enabledMetrics: metrics,
-                    interval: interval
+                    enabledMetrics: metrics
                 ),
                 statusItemEnabled: statusItem,
                 statusItemVisible: statusItem,
@@ -191,7 +183,7 @@ struct SystemMonitorExtendedTests {
             enabled: true,
             menuOpen: false,
             sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu], interval: .two),
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu]),
             statusItemEnabled: true,
             statusItemVisible: true,
             statusItemMetrics: [.cpu, .thermal],
@@ -210,7 +202,7 @@ struct SystemMonitorExtendedTests {
             enabled: true,
             menuOpen: false,
             sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu], interval: .two),
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.cpu]),
             statusItemEnabled: true,
             statusItemVisible: true,
             statusItemMetrics: [.cpu, .gpu],

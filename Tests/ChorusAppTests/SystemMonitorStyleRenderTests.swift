@@ -497,8 +497,7 @@ struct SystemMonitorStyleRenderTests {
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.enabled = true
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .memory, .gpu, .network],
-            interval: .two
+            enabledMetrics: [.cpu, .memory, .gpu, .network]
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
@@ -795,8 +794,7 @@ struct SystemMonitorStyleRenderTests {
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.enabled = true
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .memory, .gpu],
-            interval: .five
+            enabledMetrics: [.cpu, .memory, .gpu]
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
@@ -890,8 +888,7 @@ struct SystemMonitorStyleRenderTests {
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.enabled = true
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .memory, .gpu],
-            interval: .five
+            enabledMetrics: [.cpu, .memory, .gpu]
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,
@@ -1058,8 +1055,7 @@ struct SystemMonitorStyleRenderTests {
         let preferences = SystemMonitorPreferences(defaults: defaults)
         preferences.enabled = true
         preferences.configuration = SystemMonitorConfiguration(
-            enabledMetrics: [.cpu, .memory, .gpu],
-            interval: .five
+            enabledMetrics: [.cpu, .memory, .gpu]
         )
         preferences.statusItem = SystemMonitorStatusItemConfiguration(
             enabled: true,

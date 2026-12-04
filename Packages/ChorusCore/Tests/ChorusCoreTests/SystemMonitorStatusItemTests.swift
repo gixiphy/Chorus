@@ -75,8 +75,7 @@ struct SystemMonitorStatusItemTests {
             menuOpen: false,
             sectionExpanded: false,
             configuration: SystemMonitorConfiguration(
-                enabledMetrics: [.cpu, .memory, .disk],
-                interval: .two
+                enabledMetrics: [.cpu, .memory, .disk]
             ),
             statusItemEnabled: true,
             statusItemVisible: true,
@@ -98,21 +97,6 @@ struct SystemMonitorStatusItemTests {
         #expect(slow.period(of: .fast) == 20)
         #expect(slow.periods[.fast] == 20)
 
-        for (interval, expected) in [
-            (SystemMonitorInterval.one, 20.0),
-            (.two, 20.0),
-            (.five, 20.0),
-        ] {
-            var inputs = base
-            inputs.configuration.interval = interval
-            inputs.statusItemOccluded = true
-            guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
-                Issue.record("expected active for \(interval)"); continue
-            }
-            #expect(schedule.period(of: .fast) == expected)
-            #expect(schedule.periods[.fast] == expected)
-        }
-
         var off = base
         off.statusItemEnabled = false
         #expect(SystemMonitorCadence.plan(off) == .idle)
@@ -120,13 +104,12 @@ struct SystemMonitorStatusItemTests {
         var both = base
         both.statusItemDetailOpen = true
         both.statusItemOccluded = true
-        both.configuration.interval = .one
         guard case .active(let union) = SystemMonitorCadence.plan(both) else {
             Issue.record("expected union"); return
         }
         #expect(union.sources.contains(.fast))
         #expect(union.sources.contains(.disk))
-        #expect(union.period(of: .fast) == 1)
+        #expect(union.period(of: .fast) == 2)
     }
 
     @Test func decodesLegacyMetricsIntoOrder() throws {
@@ -256,8 +239,7 @@ struct SystemMonitorStatusItemTests {
             menuOpen: false,
             sectionExpanded: false,
             configuration: SystemMonitorConfiguration(
-                enabledMetrics: [.cpu, .disk, .battery],
-                interval: .two
+                enabledMetrics: [.cpu, .disk, .battery]
             ),
             statusItemEnabled: true,
             statusItemVisible: true,

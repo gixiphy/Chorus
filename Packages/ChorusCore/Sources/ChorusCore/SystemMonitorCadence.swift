@@ -54,8 +54,7 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
 public struct SystemMonitorSchedule: Sendable, Equatable {
     public var sources: Set<SystemMonitorSource>
     public var metrics: Set<SystemMonitorMetric>
-    public var interval: SystemMonitorInterval
-    /// Override for `.fast` period (status item occlusion / min interval).
+    /// Override for `.fast` period (status item / detail / widget demand).
     public var fastPeriodOverride: Double?
     /// After the first tick that introduces a rate metric, schedule the next
     /// fast sample this many seconds later so differential values warm quickly.
@@ -68,46 +67,43 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
     public init(
         sources: Set<SystemMonitorSource>,
         metrics: Set<SystemMonitorMetric>,
-        interval: SystemMonitorInterval,
         fastPeriodOverride: Double? = nil,
         warmupFollowUp: Double = 1
     ) {
         self.sources = sources
         self.metrics = metrics
-        self.interval = interval
         self.fastPeriodOverride = fastPeriodOverride
         self.warmupFollowUp = warmupFollowUp
         let periods = Dictionary(uniqueKeysWithValues: sources.map {
-            ($0, Self.period(of: $0, interval: interval, fastPeriodOverride: fastPeriodOverride))
+            ($0, Self.period(of: $0, fastPeriodOverride: fastPeriodOverride))
         })
         self.periods = periods
-        self.tick = periods.values.min() ?? interval.seconds
+        self.tick = periods.values.min() ?? SystemMonitorCadence.detailFastPeriod
     }
 
     public func period(of source: SystemMonitorSource) -> Double {
-        Self.period(of: source, interval: interval, fastPeriodOverride: fastPeriodOverride)
+        Self.period(of: source, fastPeriodOverride: fastPeriodOverride)
     }
 
     private static func period(
         of source: SystemMonitorSource,
-        interval: SystemMonitorInterval,
         fastPeriodOverride: Double?
     ) -> Double {
         switch source {
         case .fast:
-            return fastPeriodOverride ?? interval.seconds
+            return fastPeriodOverride ?? SystemMonitorCadence.detailFastPeriod
         case .power:
-            return max(interval.seconds, 10)
+            return SystemMonitorCadence.powerPeriod
         case .disk:
-            return 60
+            return SystemMonitorCadence.diskPeriod
         case .batteryHealth:
-            return 60
+            return SystemMonitorCadence.batteryHealthPeriod
         case .processes:
-            return max(interval.seconds, 3)
+            return SystemMonitorCadence.processPeriod
         case .wifi:
-            return 10
+            return SystemMonitorCadence.wifiPeriod
         case .smc:
-            return max(interval.seconds, 5)
+            return SystemMonitorCadence.smcPeriod
         }
     }
 
@@ -128,6 +124,21 @@ public enum SystemMonitorPlan: Sendable, Equatable {
 }
 
 public enum SystemMonitorCadence {
+    /// Visible status-item fast period when fast fields are enabled.
+    public static let statusItemVisibleFastPeriod: Double = 5
+    /// Occluded status-item fast period (visible × 4).
+    public static let statusItemOccludedFastPeriod: Double = 20
+    /// Detail popover / panel fast period.
+    public static let detailFastPeriod: Double = 2
+    /// Desktop widget fast period.
+    public static let widgetFastPeriod: Double = 2
+    public static let processPeriod: Double = 3
+    public static let smcPeriod: Double = 5
+    public static let powerPeriod: Double = 10
+    public static let wifiPeriod: Double = 10
+    public static let diskPeriod: Double = 60
+    public static let batteryHealthPeriod: Double = 60
+
     public static func plan(_ inputs: SystemMonitorCadenceInputs) -> SystemMonitorPlan {
         guard inputs.enabled else { return .idle }
 
@@ -186,7 +197,7 @@ public enum SystemMonitorCadence {
                 metrics.insert(.fans)
             }
             if sources.contains(.fast) {
-                fastPeriod = inputs.configuration.interval.seconds
+                fastPeriod = detailFastPeriod
             }
         }
 
@@ -215,10 +226,9 @@ public enum SystemMonitorCadence {
                 metrics.insert(.fans)
             }
             if statusNeedsFast {
-                // Menu-bar-only sampling floors at 5 s; an open detail panel
-                // (handled above) still wins with the configured interval.
-                let base = max(inputs.configuration.interval.seconds, 5)
-                let statusFast = inputs.statusItemOccluded ? base * 4 : base
+                let statusFast = inputs.statusItemOccluded
+                    ? statusItemOccludedFastPeriod
+                    : statusItemVisibleFastPeriod
                 if let existing = fastPeriod {
                     fastPeriod = min(existing, statusFast)
                 } else {
@@ -231,11 +241,10 @@ public enum SystemMonitorCadence {
             let widgetMetrics = inputs.desktopWidgetMetrics.intersection([.cpu, .memory, .network])
             metrics.formUnion(widgetMetrics.isEmpty ? [.cpu, .memory, .network] : widgetMetrics)
             sources.insert(.fast)
-            let base = max(inputs.configuration.interval.seconds, 2)
             if let existing = fastPeriod {
-                fastPeriod = min(existing, base)
+                fastPeriod = min(existing, widgetFastPeriod)
             } else {
-                fastPeriod = base
+                fastPeriod = widgetFastPeriod
             }
         }
 
@@ -244,7 +253,6 @@ public enum SystemMonitorCadence {
         return .active(SystemMonitorSchedule(
             sources: sources,
             metrics: metrics,
-            interval: inputs.configuration.interval,
             fastPeriodOverride: sources.contains(.fast) ? fastPeriod : nil
         ))
     }

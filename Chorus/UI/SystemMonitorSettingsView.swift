@@ -57,27 +57,6 @@ struct SystemMonitorSettingsTab: View {
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
-            Section("更新頻率") {
-                Picker(
-                    "間隔",
-                    selection: Binding(
-                        get: { appState.systemMonitorPreferences.configuration.interval },
-                        set: { newValue in
-                            var configuration = appState.systemMonitorPreferences.configuration
-                            configuration.interval = newValue
-                            appState.systemMonitorPreferences.configuration = configuration
-                            appState.systemMonitor.preferencesChanged()
-                        }
-                    )
-                ) {
-                    Text("1 秒").tag(SystemMonitorInterval.one)
-                    Text("2 秒").tag(SystemMonitorInterval.two)
-                    Text("5 秒").tag(SystemMonitorInterval.five)
-                }
-                .pickerStyle(.segmented)
-            }
-            .disabled(!appState.systemMonitorPreferences.enabled)
-
             Section("實驗性") {
                 Toggle(
                     "實驗性：讀取 SMC 溫度與風扇（只讀）",
