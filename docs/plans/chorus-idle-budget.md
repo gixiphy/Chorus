@@ -14,7 +14,7 @@
 | --- | --- |
 | 0 基準 | `.coord-evidence/idle-budget/`，保存測試腳本與證據。 |
 | 1 選單列 | `Chorus/Monitor/SystemMonitorStatusItemController.swift`、`Chorus/MenuBarClock/MenuBarClockStatusItemController.swift`、`Packages/ChorusCore/Sources/ChorusCore/SystemMonitorStatusItem.swift`，負責更新觸發、畫面等價與提交。測試使用 `Tests/ChorusAppTests/SystemMonitorStatusItemControllerTests.swift`、`MenuBarClockStatusItemControllerTests.swift`、`StatusItemSharpnessTests.swift`（後兩項與下表相同，未加目錄的測試檔都在 `Tests/ChorusAppTests/`）。 |
-| 2 採樣與歷史 | `Packages/ChorusCore/Sources/ChorusCore/SystemMonitorCadence.swift`、`SystemMonitorHistory.swift`（位於同一目錄），`Chorus/Monitor/SystemMonitorStore.swift`、`SystemMonitorSampler.swift`，以及 `Chorus/Display/SystemNetworkReader.swift`。測試使用 `Packages/ChorusCore/Tests/ChorusCoreTests/SystemMonitorCadenceTests.swift`、`SystemMonitorHistoryTests.swift`（同目錄），`SystemMonitorStoreTests.swift`、`SystemMonitorSamplerTests.swift`、`SMCSensorSessionTests.swift`。 |
+| 2 採樣與歷史 | `Packages/ChorusCore/Sources/ChorusCore/SystemMonitorCadence.swift`、`SystemMonitorHistory.swift`（位於同一目錄），`Chorus/Monitor/SystemMonitorStore.swift`、`SystemMonitorSampler.swift`，以及 `Chorus/Display/SystemNetworkReader.swift`。測試使用 `Packages/ChorusCore/Tests/ChorusCoreTests/SystemMonitorCadenceTests.swift`、`SystemMonitorHistoryTests.swift`（同目錄）、`Packages/ChorusCore/Tests/ChorusCoreTests/SystemMonitorStatusItemTests.swift`，以及 `SystemMonitorStoreTests.swift`、`SystemMonitorSamplerTests.swift`、`SMCSensorSessionTests.swift`。 |
 | 3 面板暖機記憶體 | `Chorus/UI/SystemMonitorSparkline.swift`、`Chorus/UI/SystemMonitorDetailView.swift`、`Chorus/Monitor/SystemMonitorStatusItemController.swift`。測試使用 `SystemMonitorStyleRenderTests.swift`、`SystemMonitorPopoverHeightTests.swift`、`TopProcessesPanelTests.swift`。 |
 | 4 殘餘熱點 | 若批次 0–3 的證據歸因到相應路徑，才改 `Chorus/Audio/Taps/TapEngine.swift`、`Chorus/Audio/Taps/CoreAudioTapBackend.swift`、`Chorus/Sync/SyncSessionManager.swift`、`Chorus/MenuBarTidy/MenuBarTidyController.swift` 或 `Chorus/Dock/DockOverlayController.swift`。測試使用 `TapEngineTests.swift`、`SyncTransportTests.swift`、`MenuBarTidyControllerTests.swift`、`DockOverlayControllerTests.swift`。每個模組單獨一個 commit。 |
 
@@ -39,33 +39,39 @@ AirStats 作者自述 M3 Pro 選單列顯示、面板關閉，160 次同窗採�
 
 ## 二、步驟
 
-### 0．先量同條件的 Release
+### 0．實作期本機診斷
 
-- [ ] 建立第三節的 A／B cold、warm 基準。確認執行檔、簽章組態、設定摘要與 helper 來源，避免以 Debug test host 的捷徑或第二個同域 App 作比較。限本地 `.coord-evidence/`。
-- [ ] 另跑 3 次至少 30 秒 Time Profiler 與 Allocations，覆蓋 A、B cold、B warm，與正式 `top` 分時執行。用每 item 的 refresh 來源（snapshot／timer／prefs／appearance／scale）、像素等價、實際 title／image／length 提交次數及 raster 時間把 app-side trace 對到 replicant。主 item 與其他 item 也要做畫面操作的單因子診斷。用 profiler 或 bounded counters 量 reader 每秒次數、累積 CPU／耗時、tick 分配次數和 bytes；若需臨時插樁，限本節檔案白名單的對應模組，另留診斷 diff，驗收產物完全移除。正式量測不併入診斷開關。
-- [ ] 比較 warm 前後 `footprint`／`vmmap -summary`；以 Time Profiler 的 thread stack 辨識 IOThread 是否實際執行 probe／DSP。若需證明 Metal 映射，用 `vmmap <pid>` 的 image/region 加上前後差異與 render stack，只有庫名稱時只登記 loaded。每個熱點記證據或未確認。
+- [ ] 直接用第三節已有的 build 169 唯讀樣本和靜態呼叫路徑，重現可定位的 item 冗餘更新與 monitor cadence 問題。用固定 snapshot 序列、fake status item、fake sampler 和可控時鐘做單元／benchmark 對照，記錄基線與批次 1–2 的變化。歸因只到現有證據支持的程度，Release 專屬行為留正式環境補量。
+- [ ] 若用 App 測試宿主補診斷，先確認為 Debug、bundle ID `com.hermes.Chorus.debug` 和 helper label `com.hermes.Chorus.debug.PowerHelper`，選用測試替身且不註冊 helper。Fi 日常機的正式版 `com.hermes.Chorus` defaults／BTM 與程序保持原狀，禁止直接啟動 DerivedData Release build 或把正式版切為 B。這一階段只產出診斷數據，正式門檻在批次 2 後的受控階段判定。批次 1–2 以本機測試與診斷證據推進，不必等維護時段。
 - [ ] 以這批證據決定後續歸因。回滾基點為 `b450eadf889583a7825aba9a55b091d2c7cfbb77`，此批沒有產品程式 commit。
 
 ### 1．先消除無效的 item 更新
 
 - [ ] 用現有 status item controller 測試 seam 建立相同畫面不寫 title/image/length、格式或主題改變只提交一次的回歸。覆蓋 slider／設定、出現與 occlusion 恢復、1×／2× 螢幕與 VoiceOver 文案。時鐘的秒格式、午夜、時區切換與 calendar popover 沿用現有測試。
 - [ ] 將 SystemMonitor 更新收斂到快照、顯示偏好、appearance 和 backing 變動。以當下 item window 的 backing change 與切換顯示器事件取代輪詢對 scale 的隱含覆蓋。先以相同輸入短路，再以現有 `SystemMonitorStatusRender` 配合 scale、可用高度和 a11y 內容判斷是否需要提交。用現有 snapshot observation 推送畫面，驗證 false occlusion 仍有更新後移除 500 ms 重複 loop。只允許把 `statusItemRefreshIntervalStays500Milliseconds` 替換成「無變更無重複更新，occluded 仍收到快照」的行為測試。保留 Release 離屏 rasterizer、Debug test seam 和 fallback。clock 只有批次 0 證明重複提交才加等價檢查，保留秒／分邊界與月圖示。
-- [ ] 對原本相同畫面的快照及穩定 tick，量實際 AppKit mutations/s、raster/s、每 tick 分配與 replicant stack 比例，再以三次 A／B 正式量測看 delta。未知省幅以這些量測填寫。風險為數字卡住、VoiceOver 或縮放未更新。通過對應測試後以 `perf: avoid redundant status item updates` 單獨 commit，回滾此 commit 可恢復原更新機制。
+- [ ] 以批次 0 的 fixture 記錄相同畫面與穩定 tick 的 refresh、render 和寫入次數，用既有測試驗證數字、VoiceOver 與縮放仍更新。真實 Release 的 AppKit mutations/s、raster/s、每 tick 分配、replicant 比例與省幅留待受控階段。通過對應測試後以 `perf: avoid redundant status item updates` 單獨 commit，回滾此 commit 可恢復原更新機制。
 
 ### 2．讓 monitor 採樣與歷史跟隨可見內容
 
 - [ ] 先釘住 planner 與 Store 行為。單 item 的 fast 在新方案改為 max(設定, 5 s)，occluded 沿用乘 4。存在 detail 時走原設定 1／2／5 s，widget 原節奏獨立保留，兩者有共用 fast 時取最快需求。沒有任何 fast 欄位時省略 fast，保留已經在顯示的慢來源。既有精確 cadence 斷言僅依此調整，不能把 miss/resume 的失敗改成預期。
+- [ ] `SystemMonitorStatusItemTests.swift` 的既有契約只允許調整 `cadenceStatusItemConsumerAndOcclusion()` 內可見 fast 的兩個 2 s → 5 s、occluded fast 的兩個 8 s → 20 s，以及 occluded 參數表 `.one`、`.two` 的 8.0 → 20.0。`.five` 已是 20.0，其他既有斷言維持原意。
 - [ ] 在 `SystemMonitorCadence.plan` 產生固定 schedule，Store 重用該代的 periods 和 tick，不在每次 loop 重建不變資料。用 sampler 的 partial／due 資訊只更新本次採得的歷史序列，保留已存 24 小時趨勢、網速峰值、缺樣與正常零值的語義。process 列表依既有 detail＋已啟用欄位啟動，關閉就停；peer 摘要輪詢維持關窗取消。有 TEMP 以外的面板 SMC 讀取時，最後 SMC consumer 消失才在舊 loop 結束後停止；重開等待 stop 完成再重啟。介面分類只有批次 0 證明分配或成本顯著才快取，並測預設路由／介面變動即失效，保持 counter 合併與差分語義。
-- [ ] 慢 reader 在 open→close→open 或 disable→enable 期間只能讓最新一代寫回。沿用 Store 等待前一 loop 和 generation guard。速率重新暖機要用兩次樣本、重置後 follow-up 仍為 1 s；縮短／拉長 cadence 時保持 CPU/GPU／網速單位與 unavailable 值。測過再以 `perf: sample monitor metrics by visible demand` commit。比較 reader 次數、網路切換、分配／bytes、A／B CPU 和 MEM，風險為 stale sample、趨勢缺點、速率跳變與 SMC 重開失敗。可整批 revert 回批次 1。
+- [ ] 慢 reader 在 open→close→open 或 disable→enable 期間只能讓最新一代寫回。沿用 Store 等待前一 loop 和 generation guard。速率重新暖機要用兩次樣本、重置後 follow-up 仍為 1 s；縮短／拉長 cadence 時保持 CPU/GPU／網速單位與 unavailable 值。本機用可控時鐘和 fake sampler 比較 reader 次數，覆蓋網路切換、stale sample、趨勢缺點、速率跳變與 SMC 重開失敗。通過對應測試後以 `perf: sample monitor metrics by visible demand` commit。真實 reader 成本、分配／bytes 與 A／B CPU 和 MEM 留待受控階段。可整批 revert 回批次 1。
+
+### 正式受控 Release A／B 與批次 3–4 閘門
+
+- [ ] 等 Fi 提供維護時段或獨立驗收機，在核准的環境依第三節順序量 build 169 和批次 1–2 候選 Release 的 A、B cold、B warm。兩版逐一啟動及量測，先核對各自的執行路徑、設定、簽章和 helper 身分。Fi 日常機上的工作維持批次 0–2 的唯讀與隔離界線。受控環境就緒前，批次 3–4 留待歸因，無需為已完成的批次 1–2 補開正式版。
+- [ ] 在受控環境另跑 3 次至少 30 秒 Time Profiler 與 Allocations，覆蓋 A、B cold、B warm，與正式 `top` 分時。以各 item 的 refresh 來源、畫面等價、title／image／length 寫入及 raster 時間對照 replicant，必要時按單一 item 操作做診斷。量 reader 次數、CPU／耗時與 tick 分配。比較 warm 前後的 `footprint`／`vmmap -summary`，以 thread stack 辨識 IOThread；Metal 映射需用前後差異及 render stack 歸因，僅看到庫名稱就記 loaded。診斷插樁限白名單模組，保存獨立 diff 並從正式量測產物移除。未歸因的熱點記未確認。
+- [ ] 若受控結果證實面板暖機保留成本，進批次 3。以批次 1–2 候選或批次 3 後候選的受控結果，判斷是否有可歸因的子系統空轉進批次 4。各批有改動時在核准環境重測對應前後值，最終候選再按第三節跑完整 A／B。證據不足時保留量測並跳過對應修改。
 
 ### 3．降低暖機後圖表與面板的資源保留
 
-- [ ] 若 warm B 的受控結果顯示面板資源對 MEM 有可重現貢獻，先查 `NSPopover`、hosting tree、圖表資源在關閉後的 retain chain。用 Allocations generations 區分仍有 strong owner 的配置與已釋放但 allocator 保留的頁面，對最大責任來源逐一隔離。修正已證明的關閉／取消路徑，再與原版比較。若 Canvas 是確認來源，使用同一 Path／Shape 描畫，保留點數門檻、nil gaps、正規化、雙線 opacity、1.25 pt round stroke、尺寸與 accessibility。用既有 render、popover 與 process panel 測試加對照。
+- [ ] 依受控階段的 warm B 證據，查 `NSPopover`、hosting tree、圖表資源在關閉後的 retain chain。用 Allocations generations 區分仍有 strong owner 的配置與已釋放但 allocator 保留的頁面，對最大責任來源逐一隔離。修正已證明的關閉／取消路徑，再與原版比較。若 Canvas 是確認來源，使用同一 Path／Shape 描畫，保留點數門檻、nil gaps、正規化、雙線 opacity、1.25 pt round stroke、尺寸與 accessibility。用既有 render、popover 與 process panel 測試加對照。
 - [ ] 同次開啟順序量 cold→開 detail／Settings→關閉後 warm 的 MEM 與 allocation 責任點。保留雙縮放與亮／暗外觀。沒有可重現的 warm 差異則留證據並跳過改碼。必須改時以 `perf: release monitor panel rendering resources` commit，若像素或記憶體改善驗證失敗，單獨 revert。
 
 ### 4．處理量到的子系統空轉
 
-- [ ] 依批次 0 和批次 1–3 之後的 profile，僅對仍有已證明的 idle 成本動手。優先處理已停用仍發生的工作（例如 Tidy 停用時先擋 launch scan task，或 Dock overlay 關閉後仍在運作的 retry），以及 Sync 無 session 時的空 10 s 心跳。Sync 第一次 session 建立時啟動心跳、最後 session 離開時取消，保持無 peer 的 Bonjour、被動配對、有 peer 的斷線重撥和 30 s timeout。切換設定、休眠喚醒及兩個 peer 重疊上線須測。
+- [ ] 依受控階段對候選 Release 的歸因，僅對仍有已證明的 idle 成本動手。優先處理已停用仍發生的工作（例如 Tidy 停用時先擋 launch scan task，或 Dock overlay 關閉後仍在運作的 retry），以及 Sync 無 session 時的空 10 s 心跳。Sync 第一次 session 建立時啟動心跳、最後 session 離開時取消，保持無 peer 的 Bonjour、被動配對、有 peer 的斷線重撥和 30 s timeout。切換設定、休眠喚醒及兩個 peer 重疊上線須測。
 - [ ] 若 B 仍量到獨立 tap callback，用 probe／global／per-app handle 的建立與釋放證明具體漏收處，再修該路徑。保持 probe 權限流程、已啟用設定重啟自動恢復、有效 EQ／音量／路由與來電 handoff。若 KeepAwake off 仍有安全相關活動，先辨識本程式要求、helper 自有 watchdog、第三方 holder 與啟動殘留診斷。B 預設工作只記證據，擴及安全路徑需 Fi 另行拍板。
 - [ ] 各模組以單獨 commit 交付，附修改前後計時器／IO callback、CPU、MEM。任何分支可只 revert 對應 commit。若 B 未達且剩餘成本來自已核對的背景契約、helper 或未列檔案，附量測及權衡請協調者決定下一輪範圍，現有驗收門檻照用。
 
@@ -82,15 +88,15 @@ AirStats 作者自述 M3 Pro 選單列顯示、面板關閉，160 次同窗採�
 
 **二進位來源。** 舊版使用 `/Applications/Chorus.app` 1.16.1 build 169，新版使用實作 worktree 的本機 Release build，記錄 Git SHA、CFBundle 版本／build、實際執行路徑、二進位 UUID 或 SHA256、簽章組態、機型／OS／Xcode。App build number 可以相同，以 SHA 和 UUID 區分。保持同 Mac、OS、電源、語系、顯示器／縮放、網路與周邊，記錄系統負載及 memory pressure，正式測試器不與 Instruments 或其他 Chorus 同時執行。KeepAwake 和配對若需有憑證的 A fixture，由 Fi 在核准的驗收環境使用既有權限配置，紀錄有無及狀態即可。
 
-**需人工配合。** 本階段只讀觀察既有 App。Fi 在後續驗收安排測試機或維護時段，確認 A 設定及外部裝置，依表切換 B 並回復原 profile。兩版順序執行，避免共用 Release bundle ID／defaults／BTM。在 A 若啟用 MenuBarTidy、helper 等受安裝位置或簽章約束的功能，Fi 須在核准的驗收環境提供等價安裝位置及有效服務。從 DerivedData 直接啟動卻使 A 某項失效時，結果標「A 有差異」並安排補跑。若 Fi 的現有 App 需要繼續使用，可在同一台獨立驗收 Mac 重做兩版對照。Debug、具名 `--instance`、另一台機器或 release 未匹配執行環境的數字都可作診斷，在表內獨立標示。
+**需人工配合。** 正式受控量測須等 Fi 提供維護時段或獨立驗收機。由 Fi 或獲核准的驗證者確認 A 設定與外部裝置，依表切換 B 並回復原 profile。兩版使用核准的執行位置並依序執行，每次只啟動一版，核對 helper 是否對應該版。Fi 日常機禁止直接啟動 DerivedData Release build，平時也禁止切換正式版 B 設定。若 A 啟用 MenuBarTidy、helper 等受安裝位置或簽章約束的功能，Fi 須提供等價安裝位置及有效服務。若 A 有功能失效，標「A 有差異」並安排補跑。若 Fi 的現有 App 需繼續使用，兩版都在同一台獨立驗收 Mac 量測。Debug 或條件不匹配的數字獨立標為診斷；`--instance` 只隔離部分資料，Release 仍共用 bundle ID，禁止用它在 Fi 日常機啟動候選版。
 
 ### 取樣指令與統計口徑
 
 1. 每一版每一狀態各取得 **3 次有效 run，每次 n ≥60**，A 用相同的暖機操作重測三次（監控有開就開 detail 15 秒再關閉，Settings 開 15 秒再關閉），B 做三組新程序的 cold→warm。量測前在最終視窗／功能／音訊狀態 **settle 120 秒**。測試員不碰滑鼠、鍵盤、螢幕或音訊，記錄 sleep／wake、熱狀態、外部 peer 事件和 OS 背景作業。配對可用 old→new→new→old 順序分散主機漂移，並保留每次樣本。
-2. 用 `ps -axco pid=,comm=` 先找完整程序名，再用 `ps -p <PID> -o pid=,uid=,lstart=,comm=` 驗證身分與來源。每個 interval 用一次 `LC_ALL=C /usr/bin/top -l 2 -s 1 -stats pid,command,cpu,mem,th -pid <AppPID> -pid <HelperPID>`。helper 確認自然未啟動時省略第二個 `-pid`，在記錄中寫 absent，區間前後確認沒有漏計，出現新 helper 或程序身分改變時保留原 run 和原因，待進入穩態後補測。不可停止 helper 來取得樣本。有持續重啟或反覆喚醒時需先診斷，完整保留事件；若它是正常週期，改用同窗全程序 `top` 驗證並逐窗計入實際在場 helper，才可出結果。
+2. 用 `ps -axco pid=,comm=` 先找完整程序名，再用 `ps -p <PID> -o pid=,uid=,lstart=,comm=` 驗證身分與來源。每個 interval 用一次 `LC_ALL=C /usr/bin/top -l 2 -s 1 -stats pid,command,cpu,mem,th -pid <AppPID> -pid <HelperPID>`。helper 確認自然未啟動時省略第二個 `-pid`，在記錄中寫 absent，量測前後分別執行 `ps -axco pid=,comm=` 並核對是否新出現 `ChorusPowerHelper`。出現新 helper 或程序身分改變時保留原 run 和原因，待進入穩態後補測。不可停止 helper 來取得樣本。有持續重啟或反覆喚醒時需先診斷，完整保留事件；若它是正常週期，改用同窗全程序 `top` 驗證並逐窗計入實際在場 helper，才可出結果。
 3. 丟每次 `top` 的第一個區塊，只讀第二個。每區間先加總主程式和當時存在的 ChorusPowerHelper 的 CPU／MEM／threads 再算程序組統計。另列各 PID 數值，盤點有無獨立 Chorus 音訊 driver 程序或其他子程序，能歸因時另列數字，並確認沒有把工作移到它們。CPU 是 `top` 的單核心百分比，不除核心數。CPU mean 是算術平均，median 取中位，p95 是排序後第 `ceil(0.95*n)` 筆（n=60 為第 57 筆）。`#TH` 如 `9/1` 取總數 9，報 median 和 max。
 4. **50 MB 以程序組 `top MEM` 的逐窗加總 median 為準。** `top` 的 K/M/G 以 1024 為級距轉為 bytes，去除變化符號後再轉。門檻用 50,000,000 bytes（約 47.684 MiB），不四捨五入後判定。表格可並列 MiB。窗外執行 `footprint -p <AppPID>` 與 `vmmap -summary <AppPID>` 保存 phys footprint、peak 和 memory category 以解釋 warm 差異。單一 footprint 不判門檻。保存所有原始區間與排除理由，CPU 高值、正常時鐘／同步／helper 活動均納入有效 run。
-5. 以 `.coord-evidence/idle-budget/measure.py <新輸出目錄> 60 <AppPID> [HelperPID]` 可重放已驗證的固定 PID 版本。輸出每窗、每 PID 的 CPU%、MEM MiB、thread 數；由 bytes 原值計算門檻可用 `mem_median_mib * 1048576`。每個 run 另存 UTC／本地時間、電源與配置指紋、啟動時間、有效或失效原因。儀器跑完再量 `top` 時重新 settle。
+5. 以 `python3 .coord-evidence/idle-budget/measure.py <新輸出目錄> 60 <AppPID> [HelperPID]` 可重放已驗證的固定 PID 版本。腳本只會檢查傳入的 PID，省略 `HelperPID` 時由操作者另外執行上一步的前後 `ps` 並保存結果。輸出每窗、每 PID 的 CPU%、MEM MiB、thread 數；由 bytes 原值計算門檻可用 `mem_median_mib * 1048576`。每個 run 另存 UTC／本地時間、電源與配置指紋、啟動時間、有效或失效原因。儀器跑完再量 `top` 時重新 settle。
 
 ### 本階段唯讀觀察
 
