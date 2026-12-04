@@ -140,7 +140,6 @@ struct MenuBarTidySettingsSection: View {
         var scanned: [String]
         var menuBarIcons: [String]
         var selectedTab: SettingsTab
-        var axTrusted: Bool?
     }
 
     private var zonedKey: ZonedKey {
@@ -150,15 +149,13 @@ struct MenuBarTidySettingsSection: View {
             known: appState.settings.menuBarTidyKnownBundleIDs,
             scanned: appState.menuBarTidy.scannedBundleIDs,
             menuBarIcons: appState.settings.menuBarTidyMenuBarIconBundleIDs,
-            selectedTab: appState.settingsSelectedTab,
-            axTrusted: accessibilityTrusted
+            selectedTab: appState.settingsSelectedTab
         )
     }
 
     private struct ScanKey: Equatable {
         var enabled: Bool
         var selectedTab: SettingsTab
-        var axTrusted: Bool?
         var activationEpoch: UInt64
     }
 
@@ -203,16 +200,22 @@ struct MenuBarTidySettingsSection: View {
                             Label("輔助使用權限已授予", systemImage: "checkmark.circle")
                                 .font(.caption)
                                 .foregroundStyle(.green)
+                                .accessibilityIdentifier("menubar-tidy-accessibility-granted")
+                                .chorusRenderProbe("menubar-tidy-accessibility:granted")
                         } else {
                             HStack {
                                 Label("等待輔助使用權限…", systemImage: "exclamationmark.triangle")
                                     .font(.caption)
                                     .foregroundStyle(.orange)
+                                    .accessibilityIdentifier("menubar-tidy-accessibility-waiting")
+                                    .chorusRenderProbe("menubar-tidy-accessibility:waiting")
                                 Spacer()
                                 Button("打開輔助使用設定") {
                                     MenuBarScanner.openAccessibilitySettings()
                                 }
                                 .controlSize(.small)
+                                .accessibilityIdentifier("menubar-tidy-open-accessibility")
+                                .chorusRenderProbe("menubar-tidy-open-accessibility")
                             }
                         }
                     }
@@ -259,7 +262,6 @@ struct MenuBarTidySettingsSection: View {
         .task(id: ScanKey(
             enabled: settings.menuBarTidyEnabled,
             selectedTab: appState.settingsSelectedTab,
-            axTrusted: accessibilityTrusted,
             activationEpoch: activationEpoch
         )) {
             await runAccessibilityAndScan(controller: controller)

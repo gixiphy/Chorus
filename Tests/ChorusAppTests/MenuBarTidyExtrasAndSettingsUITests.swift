@@ -576,4 +576,173 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         #expect(controller2.lastScanRequestForTesting == nil)
         controller2.shutdown()
     }
+
+    @Test func hostedTidySectionWritesIconsOnFirstEntry() async throws {
+        guard #available(macOS 27, *) else {
+            Issue.record("hosted ScanKey tests require macOS 27+")
+            return
+        }
+        let gate = ScanPauseGate()
+        let harness = makeHostedTidyHarness(accessibilityTrusted: true) { await gate.wait() }
+        defer { harness.window.close() }
+
+        #expect(await gate.waitUntilWaiting(timeoutSeconds: 2))
+        // Pump a few frames so a buggy ScanKey(axTrusted:) would cancel mid-scan.
+        for _ in 0..<10 {
+            await Task.yield()
+            harness.hosting.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        await gate.release()
+
+        let wrote = await waitUntil(timeoutSeconds: 2) {
+            harness.hosting.layoutSubtreeIfNeeded()
+            return harness.state.settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"]
+        }
+        #expect(wrote)
+        #expect(harness.state.settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"])
+    }
+
+    @Test func hostedTidySectionWritesIconsWhenAccessibilityBecomesTrusted() async throws {
+        guard #available(macOS 27, *) else {
+            Issue.record("hosted ScanKey tests require macOS 27+")
+            return
+        }
+        let harness = makeHostedTidyHarness(accessibilityTrusted: false)
+        defer { harness.window.close() }
+
+        let sawUntrusted = await waitUntil(timeoutSeconds: 3) {
+            harness.hosting.layoutSubtreeIfNeeded()
+            return harness.sink.tokens.contains("menubar-tidy-accessibility:waiting")
+        }
+        #expect(sawUntrusted)
+        #expect(harness.controller.lastScanRequestForTesting == nil)
+        #expect(harness.state.settings.menuBarTidyMenuBarIconBundleIDs.isEmpty)
+
+        let gate = ScanPauseGate()
+        harness.controller.menuBarScanHandlerForTesting = {
+            await gate.wait()
+            return .init(found: ["com.example.a"], folded: [])
+        }
+        harness.controller.accessibilityTrustedForTesting = true
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+
+        #expect(await gate.waitUntilWaiting(timeoutSeconds: 2))
+        for _ in 0..<10 {
+            await Task.yield()
+            harness.hosting.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        await gate.release()
+
+        let wrote = await waitUntil(timeoutSeconds: 2) {
+            harness.hosting.layoutSubtreeIfNeeded()
+            return harness.state.settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"]
+        }
+        #expect(wrote)
+        #expect(harness.state.settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"])
+    }
+
+    private struct HostedTidyHarness {
+        var state: AppState
+        var controller: MenuBarTidyController
+        var hosting: NSHostingView<AnyView>
+        var window: NSWindow
+        var sink: ChorusRenderProbeSink
+    }
+
+    private func makeHostedTidyHarness(
+        accessibilityTrusted: Bool,
+        pauseScan: (() async -> Void)? = nil
+    ) -> HostedTidyHarness {
+        let name = "mbt-hosted-\(UUID().uuidString)"
+        let state = AppState(
+            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        )
+        state.settingsSelectedTab = .dock
+        state.settings.menuBarTidyEnabled = true
+        state.settings.menuBarTidyKnownBundleIDs = ["com.example.a"]
+        state.settings.menuBarTidyMenuBarIconBundleIDs = []
+        let controller = state.menuBarTidy
+        controller.accessibilityTrustedForTesting = accessibilityTrusted
+        controller.runningBundleIDsForTesting = ["com.example.a"]
+        controller.installLocationOKForTesting = true
+        controller.privateAPIAvailableForTesting = true
+        controller.clockTapOKForTesting = true
+        controller.osSupportsForTesting = true
+        if let pauseScan {
+            controller.menuBarScanHandlerForTesting = {
+                await pauseScan()
+                return .init(found: ["com.example.a"], folded: [])
+            }
+        }
+        let hosted = hostTidySection(state: state)
+        return HostedTidyHarness(
+            state: state,
+            controller: controller,
+            hosting: hosted.hosting,
+            window: hosted.window,
+            sink: hosted.sink
+        )
+    }
+
+    private func hostTidySection(
+        state: AppState
+    ) -> (hosting: NSHostingView<AnyView>, window: NSWindow, sink: ChorusRenderProbeSink) {
+        let sink = ChorusRenderProbeSink()
+        let hosting = NSHostingView(
+            rootView: AnyView(
+                ChorusRenderProbeHost(
+                    sink: sink,
+                    content: Form { MenuBarTidySettingsSection() }.environment(state)
+                )
+            )
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 560, height: 720)
+        )
+        return (hosting, window, sink)
+    }
+
+    private func waitUntil(
+        timeoutSeconds: TimeInterval,
+        _ condition: () -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if condition() { return true }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    private actor ScanPauseGate {
+        private var waiting = false
+        private var resume: CheckedContinuation<Void, Never>?
+
+        func wait() async {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                waiting = true
+                resume = cont
+            }
+        }
+
+        func waitUntilWaiting(timeoutSeconds: TimeInterval) async -> Bool {
+            let deadline = Date().addingTimeInterval(timeoutSeconds)
+            while Date() < deadline {
+                if waiting { return true }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return waiting
+        }
+
+        func release() {
+            let cont = resume
+            resume = nil
+            waiting = false
+            cont?.resume()
+        }
+    }
 }
