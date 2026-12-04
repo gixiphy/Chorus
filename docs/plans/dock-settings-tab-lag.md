@@ -50,6 +50,20 @@
 - [ ] 初始 `@State` 只讀 `accessibilityTrustedOverride`，正式狀態在首次自動檢查後填入。權限快照未知時，暫緩依 AX 結果才成立的提示。疊層啟用且快捷鍵需要 AX 或 tap 建立失敗時，在首次掛載後檢查，沿用每 3 秒的可見期輪詢。以 enabled、hotkey 和 tap failure 為 task key，切換鍵種、停用或離開時取消。自動檢查先讀 override，再以背景只讀的 AX 查詢取得 `Bool`。回 MainActor 確認 task 仍有效且本次檢查開始後沒有手動重查，再依最新輸入套用 `DockOverlayPermissionPolicy.decide`，狀態等值時略過寫入。手動重查沿用正式按鈕及 override-aware 行為，和自動路徑共用套用結果的邏輯。
 - [ ] 跑 focused suite、完整驗證及受控 smoke。比對兩版 trace，確認首屏與清單載入期間都可操作。若單次 metadata 讀取仍造成長 stall，先帶前後 stack 證據回報；留在目前檔案範圍內請協調者審查下一個取捨。驗證後只提交白名單產品檔。
 
+### 驗收退回步驟 6：修正掃描 task 自我取消（L1）
+
+依原計畫 `0c6e1c26b1392b02a9f89f4c10beeec0ee624250` 與 `.coord-evidence/acceptance-dock-lag.md`（SHA-256 `750f08abd976ed8586e5a457f46e88d63772755105e2628eb47465d83d8c174e`）。產品比較基線仍是 `5bf03289de23aecca30f89f68381f1ac7f228613`。從驗收退回的候選 `0c58bc77c0520f1dfdb7d9f9afdb6ffeff6121ea` 接續，在本補充計畫之後提交單一修正 commit。若需回滾，revert 該修正 commit 即可恢復原候選的產品內容。
+
+沿用「檔案」一節的五檔白名單。本輪只需修改 `Chorus/MenuBarTidy/MenuBarTidySettingsSection.swift` 與 `Tests/ChorusAppTests/MenuBarTidyExtrasAndSettingsUITests.swift`，保留既有測試斷言。權限到本機 commit 及原計畫授權的驗證。
+
+- [ ] **HIGH，先補掛載回歸測試。** 在 `MenuBarTidyExtrasAndSettingsUITests` 加入 `hostedTidySectionWritesIconsOnFirstEntry` 及 `hostedTidySectionWritesIconsWhenAccessibilityBecomesTrusted`。在 macOS 27+ 以隔離的 `AppState` 將 `Form { MenuBarTidySettingsSection() }.environment(state)` 掛到 `NSHostingView` 與測試視窗，結束時關窗。使用 `.dock`、Tidy 啟用、已知且執行中的 `com.example.a` 和空的 `menuBarTidyMenuBarIconBundleIDs`。以 `accessibilityTrustedForTesting` 控制權限，並用 `menuBarScanHandlerForTesting` 暫停掃描，讓掛載的 view 有機會套用權限更新後，再放回 `found: ["com.example.a"], folded: []`。以有期限的等待確認 view 更新和結果寫入，避免只靠固定等待。
+  - 首次進頁從未知權限讀到 `true`，掃描回傳後，圖示 ID 必須寫為 `["com.example.a"]`。
+  - 補掃在同一個掛載畫面先等到未授權提示出現，確認未起掃描且圖示 ID 仍為空，再將 override 改為 `true` 並送出 `NSApplication.didBecomeActiveNotification`。掃描回傳後，圖示 ID 必須寫為 `["com.example.a"]`。兩個案例都走 view 的 `.task(id:)`，並在修改 key 前各跑一次，確認失敗原因為掃描結果未寫入。
+- [ ] **HIGH，修正 `ScanKey`。** 從 `ScanKey` 及其建構式移除 `axTrusted`，只保留 `enabled`、`selectedTab`、`activationEpoch`。保留 `runAccessibilityAndScan(controller:)` 的權限快照及首次／補掃判斷。寫入 `accessibilityTrusted` 時掃描 key 維持穩定，讓已進行的 `refreshMenuBarIcons()` 提交有效結果。保留切頁、關窗、停用等生命週期取消，以及 controller 對取消或停用後結果的防護。
+- [ ] **LOW，修正 `ZonedKey`。** 從 `ZonedKey` 和 `zonedKey` 的建構式移除未被 `recomputeZonedAsync()` 使用的 `axTrusted`，讓權限提示更新時清單工作繼續執行。保留其餘 key 欄位及快照寫入前的比對。
+- **LOW，follow-up。** `preparedRowsKeepFamilyHiddenSemantics` 的 P1 合成父列 fixture 留待後續。補測時讓父列 ID 缺席原始 pool、子 app 帶有 `enclosingApp`，確認實際走合成父列分支，並驗證快照家族成員、隱藏與恢復。原計畫的真機家族操作驗收仍適用。
+- [ ] **重跑與交件。** 依下節指令，在指定 Apple Silicon Mac 用修正候選 SHA 的獨立 DerivedData／SPM scratch 跑三個既有 focused suites（`MenuBarTidyExtrasAndSettingsUITests` 含上述兩個掛載案例、`DockOverlaySettingsSectionTests`、`DockSettingsEffectTests`）、ChorusCore、Release build，以及原計畫的完整 App 測試。每個命令將 stdout/stderr 併流，經 `tee` 保留原始 log，再接 `xcsift -f toon -w -E` 保存摘要。使用 `pipefail` 並記錄各段退出碼，保留原始命令、測試數、SHA 和 log SHA-256。兩個掛載案例須在 macOS 27+ 實際執行通過，原 focused 與 Core 須全過，Release 須 exit 0。完整 App 測試若重現 `SystemMonitor` SIGSEGV，照實記錄並由驗收者比對既有證據。檢查修正 commit 只含本輪兩個檔案，產品基線到候選的累積 diff 只含原計畫檔及五檔白名單。提交後交獨立驗收，再按原計畫取得真機 Time Profiler 與 Fi smoke 證據。
+
 ## 測試
 
 ### 自動化與建置
