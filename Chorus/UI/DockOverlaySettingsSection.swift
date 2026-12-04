@@ -62,13 +62,23 @@ struct DockOverlaySettingsSection: View {
     @State private var recorder = DockOverlayChordRecorder()
     @State private var validationMessage: String?
     @State private var isRecording = false
-    /// Initial value must honor the test override — do not call `AXIsProcessTrusted()` here.
-    @State private var accessibilityTrusted = DockOverlaySettingsTesting.resolvedAccessibilityTrusted()
+    /// Override-only at init; real AX is read on the first automatic check.
+    @State private var accessibilityTrusted: Bool? = DockOverlaySettingsTesting.accessibilityTrustedOverride
     /// Last policy decision from `refreshPermissionState` — must not be discarded.
     @State private var permissionDecision: DockOverlayPermissionDecision?
+    /// Bumped on every manual recheck so in-flight automatic applies are dropped.
+    @State private var manualRecheckGeneration: UInt64 = 0
 
     private var tapCreationFailed: Bool {
-        appState.dockCoordinator.overlayTapCreationFailed
+        DockOverlaySettingsTesting.tapCreationFailedOverride
+            ?? appState.dockCoordinator.overlayTapCreationFailed
+    }
+
+    private struct PermissionTaskKey: Equatable {
+        var enabled: Bool
+        var hotKey: KeyChord
+        var tapFailed: Bool
+        var selectedTab: SettingsTab
     }
 
     var body: some View {
@@ -171,6 +181,7 @@ struct DockOverlaySettingsSection: View {
                 permissionGuidance
                 // AppKit button so effect tests can performClick the formal control.
                 DockOverlayRecheckPermissionsButton {
+                    manualRecheckGeneration &+= 1
                     refreshPermissionState()
                     DockOverlaySettingsTesting.recheckPermissionCount += 1
                 }
@@ -186,7 +197,7 @@ struct DockOverlaySettingsSection: View {
         }
         .onAppear {
             // Do not refresh here — first paint must reflect `@State` init (override-aware).
-            // Recheck button and the media-key `.task` still call `refreshPermissionState()`.
+            // Recheck button and the automatic `.task` still call `refreshPermissionState()`.
             DockOverlaySettingsTesting.startRecording = { startRecording() }
             DockOverlaySettingsTesting.restoreDefault = {
                 stopRecording()
@@ -196,7 +207,10 @@ struct DockOverlaySettingsSection: View {
                 appState.dockCoordinator.applySettings(dock)
                 validationMessage = nil
             }
-            DockOverlaySettingsTesting.recheckPermissions = { refreshPermissionState() }
+            DockOverlaySettingsTesting.recheckPermissions = {
+                manualRecheckGeneration &+= 1
+                refreshPermissionState()
+            }
         }
         .onDisappear {
             stopRecording()
@@ -204,11 +218,19 @@ struct DockOverlaySettingsSection: View {
             DockOverlaySettingsTesting.restoreDefault = nil
             DockOverlaySettingsTesting.recheckPermissions = nil
         }
-        .task(id: settings.dock.overlayHotKey) {
+        .task(id: PermissionTaskKey(
+            enabled: settings.dock.overlayEnabled,
+            hotKey: settings.dock.overlayHotKey,
+            tapFailed: tapCreationFailed,
+            selectedTab: appState.settingsSelectedTab
+        )) {
+            guard appState.settingsSelectedTab == .dock else { return }
+            guard settings.dock.overlayEnabled else { return }
             guard DockOverlayHotKeyPolicy.triggerRequiresAccessibility(settings.dock.overlayHotKey)
+                || tapCreationFailed
             else { return }
             while !Task.isCancelled {
-                refreshPermissionState()
+                await refreshPermissionStateAutomatic()
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -275,17 +297,18 @@ struct DockOverlaySettingsSection: View {
         let missing: Set<DockOverlayPermission> = {
             if let permissionDecision { return permissionDecision.missing }
             var set = Set<DockOverlayPermission>()
-            if !accessibilityTrusted { set.insert(.accessibility) }
+            if accessibilityTrusted == false { set.insert(.accessibility) }
             if tapCreationFailed { set.insert(.inputMonitoring) }
             return set
         }()
-        if missing.isEmpty, accessibilityTrusted, !tapCreationFailed {
+        if missing.isEmpty, accessibilityTrusted == true, !tapCreationFailed {
             Text("輔助使用權限已授予")
                 .font(.caption)
                 .foregroundStyle(.green)
                 .chorusRenderProbe("dock-overlay-permission:accessibility-granted")
         }
-        if missing.contains(.accessibility) || !accessibilityTrusted {
+        // Defer AX-dependent tips until the first check (or override) fills the state.
+        if missing.contains(.accessibility) || accessibilityTrusted == false {
             HStack {
                 Text("需要輔助使用權限")
                     .font(.caption)
@@ -384,16 +407,41 @@ struct DockOverlaySettingsSection: View {
     }
 
     private func refreshPermissionState() {
-        // Same resolver as `@State` init — override first; production still reads real AX.
-        accessibilityTrusted = DockOverlaySettingsTesting.resolvedAccessibilityTrusted()
-        // Keep and apply the policy result — AX alone is not enough for fn-hold guidance.
+        // Manual path: override first; production still reads real AX synchronously.
+        applyPermissionDecision(
+            trusted: DockOverlaySettingsTesting.resolvedAccessibilityTrusted()
+        )
+    }
+
+    private func refreshPermissionStateAutomatic() async {
+        let generationAtStart = manualRecheckGeneration
+        let trusted: Bool
+        if let override = DockOverlaySettingsTesting.accessibilityTrustedOverride {
+            trusted = override
+        } else {
+            let value = await Task.detached(priority: .utility) {
+                AXIsProcessTrusted()
+            }.value
+            DockOverlaySettingsTesting.realAccessibilityReadCount += 1
+            trusted = value
+        }
+        if Task.isCancelled { return }
+        guard generationAtStart == manualRecheckGeneration else { return }
+        applyPermissionDecision(trusted: trusted)
+    }
+
+    private func applyPermissionDecision(trusted: Bool) {
         let decision = DockOverlayPermissionPolicy.decide(
-            accessibilityTrusted: accessibilityTrusted,
+            accessibilityTrusted: trusted,
             tapCreationFailed: tapCreationFailed,
             triggerRequiresAccessibility: DockOverlayHotKeyPolicy.triggerRequiresAccessibility(
                 appState.settings.dock.overlayHotKey
             )
         )
+        if accessibilityTrusted == trusted, permissionDecision == decision {
+            return
+        }
+        accessibilityTrusted = trusted
         permissionDecision = decision
         DockOverlaySettingsTesting.lastPermissionDecision = decision
     }
@@ -530,6 +578,8 @@ enum DockOverlaySettingsTesting {
     static var openInputMonitoring: (() -> Void)?
     /// When set, `resolvedAccessibilityTrusted()` returns this instead of calling AX.
     static var accessibilityTrustedOverride: Bool?
+    /// When set, settings UI treats tap creation as failed without a live overlay controller.
+    static var tapCreationFailedOverride: Bool?
     /// Counts real `AXIsProcessTrusted()` reads via the resolver (for construction tests).
     static var realAccessibilityReadCount = 0
     static var openInputMonitoringCount = 0

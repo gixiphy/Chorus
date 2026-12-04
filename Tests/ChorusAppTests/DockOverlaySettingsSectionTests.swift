@@ -25,6 +25,7 @@ struct DockOverlaySettingsSectionTests {
         let state = AppState(instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"]))
         // --instance makes AppState non-primary; overlay registration requires primary.
         state.dockCoordinator.isPrimaryInstance = true
+        state.settingsSelectedTab = .dock
         var dock = DockSettings.default
         dock.overlayEnabled = true
         dock.overlayHotKey = DockOverlayHotKeyPolicy.defaultChord
@@ -219,6 +220,69 @@ struct DockOverlaySettingsSectionTests {
         #expect(harness.sink.tokens.contains("dock-overlay-open-accessibility"))
         #expect(harness.sink.tokens.contains("dock-overlay-permission-recheck"))
         // Override path: AppState/fn + settings must not touch real AX (count stays 0).
+        #expect(DockOverlaySettingsTesting.realAccessibilityReadCount == 0)
+    }
+
+    @Test("automaticPermissionRefreshHonorsOverride")
+    func automaticPermissionRefreshHonorsOverride() async throws {
+        DockOverlaySettingsTesting.accessibilityTrustedOverride = false
+        DockOverlaySettingsTesting.tapCreationFailedOverride = nil
+        DockOverlaySettingsTesting.realAccessibilityReadCount = 0
+        DockOverlaySettingsTesting.lastPermissionDecision = nil
+        DockOverlaySettingsTesting.recheckPermissionCount = 0
+        defer {
+            DockOverlaySettingsTesting.accessibilityTrustedOverride = nil
+            DockOverlaySettingsTesting.tapCreationFailedOverride = nil
+            DockOverlaySettingsTesting.realAccessibilityReadCount = 0
+            DockOverlaySettingsTesting.lastPermissionDecision = nil
+            DockOverlaySettingsTesting.recheckPermissionCount = 0
+            DockOverlaySettingsTesting.openInputMonitoring = nil
+        }
+
+        let harness = hostOverlaySection()
+        defer { harness.window.close() }
+        #expect(harness.state.settingsSelectedTab == .dock)
+
+        await waitForTokens(harness.sink, hosting: harness.hosting) {
+            $0 == "dock-overlay-permission:need-accessibility"
+        }
+        #expect(harness.sink.tokens.contains("dock-overlay-permission:need-accessibility"))
+        #expect(harness.sink.tokens.contains("dock-overlay-permission-recheck"))
+        #expect(DockOverlaySettingsTesting.realAccessibilityReadCount == 0)
+
+        // Visible automatic path: flipping the override must update guidance without real AX.
+        DockOverlaySettingsTesting.accessibilityTrustedOverride = true
+        var sawGranted = false
+        for _ in 0..<450 {
+            if harness.sink.tokens.contains("dock-overlay-permission:accessibility-granted") {
+                sawGranted = true
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(20))
+            harness.hosting.layoutSubtreeIfNeeded()
+        }
+        #expect(sawGranted)
+        #expect(DockOverlaySettingsTesting.realAccessibilityReadCount == 0)
+        #expect(DockOverlaySettingsTesting.lastPermissionDecision?.missing.isEmpty == true)
+
+        // Manual recheck still updates decision + input-monitoring tip via the formal hook.
+        DockOverlaySettingsTesting.tapCreationFailedOverride = true
+        for _ in 0..<40 where DockOverlaySettingsTesting.recheckPermissions == nil {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+            harness.hosting.layoutSubtreeIfNeeded()
+        }
+        let recheck = try #require(DockOverlaySettingsTesting.recheckPermissions)
+        recheck()
+        #expect(DockOverlaySettingsTesting.lastPermissionDecision?.missing.contains(.inputMonitoring) == true)
+        await waitForTokens(harness.sink, hosting: harness.hosting) {
+            $0 == "dock-overlay-tap-creation-failed" || $0 == "dock-overlay-tap-failed-zh"
+        }
+        #expect(
+            harness.sink.tokens.contains("dock-overlay-tap-creation-failed")
+                || harness.sink.tokens.contains("dock-overlay-tap-failed-zh")
+        )
         #expect(DockOverlaySettingsTesting.realAccessibilityReadCount == 0)
     }
 

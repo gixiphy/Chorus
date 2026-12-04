@@ -4,9 +4,134 @@ import ChorusCore
 import MenuBarTidyKit
 import SwiftUI
 
+/// Snapshot of the Dock settings menu-bar tidy list: zones plus per-row family sets.
+struct MenuBarTidyListSnapshot: Equatable {
+    var zoned: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
+    var relatedByBundleID: [String: Set<String>] = [:]
+
+    func isFamilyHidden(_ bundleID: String, hiddenIDs: Set<String>) -> Bool {
+        let related = relatedByBundleID[bundleID] ?? [bundleID]
+        return !related.isDisjoint(with: hiddenIDs)
+    }
+}
+
+/// Builds list snapshots from already-resolved entries / family members (test + view).
+@MainActor
+enum MenuBarTidyListPreparation {
+    static func makeSnapshot(
+        entries: [MenuBarTidyAppEntry],
+        iconIDs: Set<String>,
+        hiddenIDs: Set<String>,
+        controller: MenuBarTidyController
+    ) -> MenuBarTidyListSnapshot {
+        var entriesByID: [String: MenuBarTidyAppEntry] = [:]
+        for entry in entries where entriesByID[entry.bundleID] == nil {
+            entriesByID[entry.bundleID] = entry
+        }
+        var members: [MenuBarTidyController.FamilyMember] = entries.map {
+            MenuBarTidyController.FamilyMember(
+                bundleID: $0.bundleID,
+                displayName: $0.name,
+                bundlePath: $0.bundlePath,
+                kind: $0.activationKind,
+                enclosingApp: $0.enclosingApp
+            )
+        }
+        // P1 synthesized parents may not be in the original pool; add them then reclassify.
+        var verdicts = MenuBarAppClassifier.classify(
+            pool: members.map(candidate(from:)),
+            evidence: MenuBarEvidence(iconIDs: iconIDs, hiddenIDs: hiddenIDs)
+        )
+        for (bundleID, verdict) in verdicts {
+            guard case .listed = verdict, entriesByID[bundleID] == nil else { continue }
+            if let enclosing = entries.compactMap(\.enclosingApp).first(where: { $0.bundleID == bundleID }) {
+                let synthesized = MenuBarTidyAppEntry(synthesizedFrom: enclosing)
+                entriesByID[bundleID] = synthesized
+                members.append(
+                    MenuBarTidyController.FamilyMember(
+                        bundleID: synthesized.bundleID,
+                        displayName: synthesized.name,
+                        bundlePath: synthesized.bundlePath,
+                        kind: synthesized.activationKind,
+                        enclosingApp: synthesized.enclosingApp
+                    )
+                )
+            }
+        }
+        verdicts = MenuBarAppClassifier.classify(
+            pool: members.map(candidate(from:)),
+            evidence: MenuBarEvidence(iconIDs: iconIDs, hiddenIDs: hiddenIDs)
+        )
+
+        var listedEntries: [MenuBarTidyAppEntry] = []
+        var zoneByID: [String: MenuBarTidyZone] = [:]
+        var relatedByBundleID: [String: Set<String>] = [:]
+        for (bundleID, verdict) in verdicts {
+            guard case .listed(let zone, _) = verdict else { continue }
+            guard let entry = entriesByID[bundleID] else { continue }
+            listedEntries.append(entry)
+            zoneByID[bundleID] = zone
+            relatedByBundleID[bundleID] = controller.relatedBundleIDs(
+                for: bundleID,
+                members: members,
+                verdicts: verdicts
+            )
+        }
+
+        let asDock = listedEntries.map {
+            DockAppEntry(
+                identity: DockAppIdentity(
+                    bundleIdentifier: $0.bundleID,
+                    appURL: URL(fileURLWithPath: $0.bundlePath ?? "/Applications/\($0.name).app")
+                ),
+                displayName: $0.name
+            )
+        }
+        let keptIDs = Set(
+            DockAppDedupePolicy.collapsing(asDock, omitStandalone: false)
+                .map(\.identity.bundleIdentifier)
+        )
+        var grouped: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
+        var keptRelated: [String: Set<String>] = [:]
+        for entry in listedEntries where keptIDs.contains(entry.bundleID) {
+            guard let zone = zoneByID[entry.bundleID] else { continue }
+            grouped[zone, default: []].append(entry)
+            if let related = relatedByBundleID[entry.bundleID] {
+                keptRelated[entry.bundleID] = related
+            }
+        }
+        for key in Array(grouped.keys) {
+            grouped[key]?.sort {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }
+        return MenuBarTidyListSnapshot(zoned: grouped, relatedByBundleID: keptRelated)
+    }
+
+    static func entriesFromFamilyMembers(
+        _ members: [MenuBarTidyController.FamilyMember]
+    ) -> [MenuBarTidyAppEntry] {
+        members.map { MenuBarTidyAppEntry(familyMember: $0) }
+    }
+
+    private static func candidate(
+        from member: MenuBarTidyController.FamilyMember
+    ) -> MenuBarAppCandidate {
+        MenuBarAppCandidate(
+            bundleID: member.bundleID,
+            kind: member.kind,
+            bundlePath: member.bundlePath,
+            displayName: member.displayName,
+            enclosingApp: member.enclosingApp
+        )
+    }
+}
+
 struct MenuBarTidySettingsSection: View {
     @Environment(AppState.self) private var appState
-    @State private var zoned: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
+    @State private var listSnapshot = MenuBarTidyListSnapshot()
+    /// nil = unknown (first background check not back yet).
+    @State private var accessibilityTrusted: Bool?
 
     private struct ZonedKey: Equatable {
         var enabled: Bool
@@ -14,6 +139,8 @@ struct MenuBarTidySettingsSection: View {
         var known: [String]
         var scanned: [String]
         var menuBarIcons: [String]
+        var selectedTab: SettingsTab
+        var axTrusted: Bool?
     }
 
     private var zonedKey: ZonedKey {
@@ -22,14 +149,26 @@ struct MenuBarTidySettingsSection: View {
             hidden: appState.settings.menuBarTidyHiddenBundleIDs,
             known: appState.settings.menuBarTidyKnownBundleIDs,
             scanned: appState.menuBarTidy.scannedBundleIDs,
-            menuBarIcons: appState.settings.menuBarTidyMenuBarIconBundleIDs
+            menuBarIcons: appState.settings.menuBarTidyMenuBarIconBundleIDs,
+            selectedTab: appState.settingsSelectedTab,
+            axTrusted: accessibilityTrusted
         )
     }
+
+    private struct ScanKey: Equatable {
+        var enabled: Bool
+        var selectedTab: SettingsTab
+        var axTrusted: Bool?
+        var activationEpoch: UInt64
+    }
+
+    @State private var activationEpoch: UInt64 = 0
 
     var body: some View {
         @Bindable var settings = appState.settings
         let controller = appState.menuBarTidy
         let osOK = osSupports
+        let zoned = listSnapshot.zoned
 
         Group {
             Section("選單列整理") {
@@ -59,20 +198,22 @@ struct MenuBarTidySettingsSection: View {
                 }
 
                 if settings.menuBarTidyEnabled {
-                    if accessibilityTrusted {
-                        Label("輔助使用權限已授予", systemImage: "checkmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    } else {
-                        HStack {
-                            Label("等待輔助使用權限…", systemImage: "exclamationmark.triangle")
+                    if let trusted = accessibilityTrusted {
+                        if trusted {
+                            Label("輔助使用權限已授予", systemImage: "checkmark.circle")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
-                            Spacer()
-                            Button("打開輔助使用設定") {
-                                MenuBarScanner.openAccessibilitySettings()
+                                .foregroundStyle(.green)
+                        } else {
+                            HStack {
+                                Label("等待輔助使用權限…", systemImage: "exclamationmark.triangle")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                Spacer()
+                                Button("打開輔助使用設定") {
+                                    MenuBarScanner.openAccessibilitySettings()
+                                }
+                                .controlSize(.small)
                             }
-                            .controlSize(.small)
                         }
                     }
 
@@ -115,11 +256,19 @@ struct MenuBarTidySettingsSection: View {
                 }
             }
         }
-        .task(id: settings.menuBarTidyEnabled) {
-            await controller.refreshMenuBarIcons()
+        .task(id: ScanKey(
+            enabled: settings.menuBarTidyEnabled,
+            selectedTab: appState.settingsSelectedTab,
+            axTrusted: accessibilityTrusted,
+            activationEpoch: activationEpoch
+        )) {
+            await runAccessibilityAndScan(controller: controller)
         }
         .task(id: zonedKey) {
-            recomputeZoned()
+            await recomputeZonedAsync()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            activationEpoch &+= 1
         }
     }
 
@@ -130,7 +279,12 @@ struct MenuBarTidySettingsSection: View {
         settings: SettingsStore
     ) -> some View {
         Toggle(isOn: Binding(
-            get: { controller.isFamilyHidden(entry.bundleID) },
+            get: {
+                listSnapshot.isFamilyHidden(
+                    entry.bundleID,
+                    hiddenIDs: Set(settings.menuBarTidyHiddenBundleIDs)
+                )
+            },
             set: { hidden in
                 controller.setHidden(entry.bundleID, hidden: hidden)
             }
@@ -152,79 +306,95 @@ struct MenuBarTidySettingsSection: View {
         return false
     }
 
-    private var accessibilityTrusted: Bool {
-        AXIsProcessTrusted()
+    private func runAccessibilityAndScan(controller: MenuBarTidyController) async {
+        guard appState.settingsSelectedTab == .dock else { return }
+        guard appState.settings.menuBarTidyEnabled, osSupports else {
+            accessibilityTrusted = nil
+            return
+        }
+
+        try? await Task.sleep(for: .milliseconds(50))
+        if Task.isCancelled { return }
+
+        let trusted: Bool
+        if let override = controller.accessibilityTrustedForTesting {
+            trusted = override
+        } else {
+            trusted = await Task.detached(priority: .utility) {
+                AXIsProcessTrusted()
+            }.value
+        }
+        if Task.isCancelled { return }
+        let wasTrusted = accessibilityTrusted
+        accessibilityTrusted = trusted
+
+        guard trusted else { return }
+        // First scan when becoming trusted, or when entering while already trusted.
+        if wasTrusted != true {
+            await controller.refreshMenuBarIcons()
+        }
     }
 
-    private func recomputeZoned() {
-        let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
-        let icons = Set(appState.settings.menuBarTidyMenuBarIconBundleIDs)
-        let poolEntries = buildEntries()
-        var entriesByID: [String: MenuBarTidyAppEntry] = [:]
-        for entry in poolEntries where entriesByID[entry.bundleID] == nil {
-            entriesByID[entry.bundleID] = entry
+    private func recomputeZonedAsync() async {
+        let keyAtStart = zonedKey
+        guard keyAtStart.selectedTab == .dock else { return }
+        guard keyAtStart.enabled, osSupports else {
+            listSnapshot = MenuBarTidyListSnapshot()
+            return
         }
-        // Shared classifier (§3): structural exclusion, then evidence.
-        // No subtitle on parent rows (§3.5); a row is just name + icon.
-        let verdicts = MenuBarAppClassifier.classify(
-            pool: poolEntries.map(\.candidate),
-            evidence: MenuBarEvidence(iconIDs: icons, hiddenIDs: hidden)
-        )
-        var listedEntries: [MenuBarTidyAppEntry] = []
-        var zoneByID: [String: MenuBarTidyZone] = [:]
-        for (bundleID, verdict) in verdicts {
-            guard case .listed(let zone, _) = verdict else { continue }
-            let entry: MenuBarTidyAppEntry
-            if let existing = entriesByID[bundleID] {
-                entry = existing
-            } else if let enclosing = poolEntries
-                .compactMap(\.enclosingApp)
-                .first(where: { $0.bundleID == bundleID })
-            {
-                // P1 synthesized parent (e.g. Hazel), not itself in the pool.
-                entry = MenuBarTidyAppEntry(synthesizedFrom: enclosing)
-            } else {
-                continue
-            }
-            listedEntries.append(entry)
-            zoneByID[bundleID] = zone
-        }
-        // Final family collapse for structurally unrelated namesakes (§3.4).
-        let asDock = listedEntries.map {
-            DockAppEntry(
-                identity: DockAppIdentity(
-                    bundleIdentifier: $0.bundleID,
-                    appURL: URL(fileURLWithPath: $0.bundlePath ?? "/Applications/\($0.name).app")
-                ),
-                displayName: $0.name
-            )
-        }
-        let keptIDs = Set(
-            DockAppDedupePolicy.collapsing(asDock, omitStandalone: false)
-                .map(\.identity.bundleIdentifier)
-        )
-        var grouped: [MenuBarTidyZone: [MenuBarTidyAppEntry]] = [:]
-        for entry in listedEntries where keptIDs.contains(entry.bundleID) {
-            guard let zone = zoneByID[entry.bundleID] else { continue }
-            grouped[zone, default: []].append(entry)
-        }
-        for key in Array(grouped.keys) {
-            grouped[key]?.sort {
-                $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
-        }
-        zoned = grouped
-    }
 
-    private func buildEntries() -> [MenuBarTidyAppEntry] {
+        try? await Task.sleep(for: .milliseconds(50))
+        if Task.isCancelled { return }
+        guard zonedKey == keyAtStart else { return }
+
         let own = Bundle.main.bundleIdentifier ?? "com.hermes.Chorus"
-        let hidden = Set(appState.settings.menuBarTidyHiddenBundleIDs)
-        let known = Set(appState.settings.menuBarTidyKnownBundleIDs)
-        let scanned = Set(appState.menuBarTidy.scannedBundleIDs)
-        return Array(hidden.union(known).union(scanned))
-            .filter { $0 != own && !Allowlist.isAppleProcess($0) }
-            .map(MenuBarTidyAppEntry.init(bundleID:))
+        let pool = Array(
+            Set(keyAtStart.hidden)
+                .union(keyAtStart.known)
+                .union(keyAtStart.scanned)
+        )
+        .filter { $0 != own && !Allowlist.isAppleProcess($0) }
+        .sorted()
+
+        var resolved: [MenuBarTidyAppEntry] = []
+        resolved.reserveCapacity(pool.count)
+        var index = 0
+        let clock = ContinuousClock()
+        while index < pool.count {
+            if Task.isCancelled { return }
+            guard zonedKey == keyAtStart else { return }
+            let batchStart = clock.now
+            var batchCount = 0
+            while index < pool.count, batchCount < 4 {
+                let started = clock.now
+                resolved.append(MenuBarTidyAppEntry(bundleID: pool[index]))
+                index += 1
+                batchCount += 1
+                if clock.now - started > .milliseconds(8) { break }
+                if clock.now - batchStart > .milliseconds(8) { break }
+            }
+            if index < pool.count {
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        if Task.isCancelled { return }
+        guard zonedKey == keyAtStart else { return }
+
+        let snapshot = MenuBarTidyListPreparation.makeSnapshot(
+            entries: resolved,
+            iconIDs: Set(keyAtStart.menuBarIcons),
+            hiddenIDs: Set(keyAtStart.hidden),
+            controller: appState.menuBarTidy
+        )
+        if Task.isCancelled { return }
+        guard zonedKey == keyAtStart else { return }
+        listSnapshot = snapshot
     }
+}
+
+/// Counts expensive AppKit metadata resolution for regression tests.
+enum MenuBarTidyAppEntryTesting {
+    nonisolated(unsafe) static var metadataResolutionCount = 0
 }
 
 /// One hideable menu-bar app row: prefer localized name + icon over raw bundle id.
@@ -253,6 +423,7 @@ struct MenuBarTidyAppEntry: Identifiable {
     }
 
     init(bundleID: String) {
+        MenuBarTidyAppEntryTesting.metadataResolutionCount += 1
         self.bundleID = bundleID
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         let appURL = running?.bundleURL
@@ -286,6 +457,26 @@ struct MenuBarTidyAppEntry: Identifiable {
             kind: self.activationKind,
             bundlePath: appURL?.path,
             displayName: self.name
+        )
+    }
+
+    /// Fixture / snapshot path that does not hit AppKit metadata lookups.
+    init(familyMember: MenuBarTidyController.FamilyMember) {
+        self.bundleID = familyMember.bundleID
+        self.name = familyMember.displayName
+        self.bundlePath = familyMember.bundlePath
+        self.activationKind = familyMember.kind
+        self.enclosingApp = familyMember.enclosingApp
+        if let path = familyMember.bundlePath {
+            self.icon = NSWorkspace.shared.icon(forFile: path)
+        } else {
+            self.icon = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
+                ?? NSImage(size: NSSize(width: 18, height: 18))
+        }
+        self.isHelper = MenuBarTidyZonePolicy.isHelper(
+            kind: familyMember.kind,
+            bundlePath: familyMember.bundlePath,
+            displayName: familyMember.displayName
         )
     }
 
@@ -389,5 +580,16 @@ struct MenuBarTidyAppEntry: Identifiable {
     /// Display name is clearly a helper (e.g. "Helper", "Foo Helper", "Foo Helper (GPU)").
     static func nameLooksLikeHelper(_ name: String) -> Bool {
         MenuBarTidyZonePolicy.nameLooksLikeHelper(name)
+    }
+}
+
+extension MenuBarTidyAppEntry: Equatable {
+    static func == (lhs: MenuBarTidyAppEntry, rhs: MenuBarTidyAppEntry) -> Bool {
+        lhs.bundleID == rhs.bundleID
+            && lhs.name == rhs.name
+            && lhs.isHelper == rhs.isHelper
+            && lhs.activationKind == rhs.activationKind
+            && lhs.bundlePath == rhs.bundlePath
+            && lhs.enclosingApp == rhs.enclosingApp
     }
 }

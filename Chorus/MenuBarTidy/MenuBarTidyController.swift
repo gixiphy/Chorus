@@ -90,8 +90,12 @@ final class MenuBarTidyController {
     var pressHandlerForTesting: (@MainActor (MenuBarItem, PressMethod) async -> PressOutcome)?
     /// Test seam: injected scan result; nil means run the real scanner.
     var menuBarScanForTesting: MenuBarScanTestDouble?
+    /// Test seam: async scan injection that can pause mid-flight (cancel tests).
+    var menuBarScanHandlerForTesting: (() async -> MenuBarScanTestDouble?)?
     /// Test seam: bundle IDs sent into the most recent scan.
     private(set) var lastScanRequestForTesting: [String]?
+    /// Test seam: counts UserDefaults writes of icon evidence (equal-skip checks).
+    private(set) var iconEvidenceWriteCountForTesting = 0
     /// Test seam: shorten the post-reveal settle wait.
     var revealSettleDelayForTesting: Duration?
     private var revealScanTask: Task<Void, Never>?
@@ -196,46 +200,71 @@ final class MenuBarTidyController {
     /// Scans for menu-bar icons and updates `menuBarTidyMenuBarIconBundleIDs`.
     /// With `only`, just that launched app is evaluated; others keep their record.
     /// Returns nil when disabled, unsupported, or Accessibility is not granted
-    /// (in which case nothing is written).
+    /// (in which case nothing is written). Cancelled or disabled callers never write.
     @discardableResult
     func refreshMenuBarIcons(only launchedBundleID: String? = nil) async -> MenuBarScanTestDouble? {
         guard settings.menuBarTidyEnabled else { return nil }
         guard osSupportsForTesting ?? Self.osSupportsMenuBarTidy() else { return nil }
+        if Task.isCancelled { return nil }
 
         let evaluated: Set<String>
+        var preparedPIDs: [pid_t] = []
+        var preparedBundleIDs: [String] = []
         if let launchedBundleID {
             guard launchedBundleID != ownBundleID, !Allowlist.isAppleProcess(launchedBundleID) else {
                 return nil
             }
             evaluated = [launchedBundleID]
+            if menuBarScanForTesting == nil, menuBarScanHandlerForTesting == nil {
+                if let app = NSRunningApplication.runningApplications(withBundleIdentifier: launchedBundleID)
+                    .first(where: { !$0.isTerminated })
+                {
+                    preparedPIDs = [app.processIdentifier]
+                    preparedBundleIDs = [launchedBundleID]
+                }
+            }
         } else {
-            let running = runningBundleIDs()
+            let runningSnapshot = runningApplicationsSnapshot()
+            let runningIDs = Set(runningSnapshot.keys)
+            // Keep scannedBundleIDs in sync with the live running set (same as runningBundleIDs()).
+            if runningBundleIDsForTesting == nil {
+                scannedBundleIDs = Array(runningIDs).sorted()
+            }
             let pool = Set(settings.menuBarTidyHiddenBundleIDs)
                 .union(settings.menuBarTidyKnownBundleIDs)
                 .union(scannedBundleIDs)
-            evaluated = running.intersection(pool)
+            let ordered = runningIDs.intersection(pool)
                 .filter { $0 != ownBundleID && !Allowlist.isAppleProcess($0) }
+                .sorted()
+            evaluated = Set(ordered)
+            if menuBarScanForTesting == nil, menuBarScanHandlerForTesting == nil {
+                for id in ordered {
+                    if let pid = runningSnapshot[id] {
+                        preparedPIDs.append(pid)
+                        preparedBundleIDs.append(id)
+                    }
+                }
+            }
         }
         lastScanRequestForTesting = evaluated.sorted()
 
         let result: MenuBarScanTestDouble?
         var scanEvaluated = evaluated
-        if let injected = menuBarScanForTesting {
+        if let handler = menuBarScanHandlerForTesting {
+            if accessibilityTrustedForTesting == false {
+                result = nil
+            } else {
+                if Task.isCancelled { return nil }
+                result = await handler()
+            }
+        } else if let injected = menuBarScanForTesting {
             result = accessibilityTrustedForTesting == false ? nil : injected
         } else {
-            let sorted = evaluated.sorted()
-            var pids: [pid_t] = []
-            var bundleIDs: [String] = []
-            for id in sorted {
-                if let pid = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-                    .first(where: { !$0.isTerminated })?.processIdentifier
-                {
-                    pids.append(pid)
-                    bundleIDs.append(id)
-                }
-            }
-            scanEvaluated = Set(bundleIDs)
-            lastScanRequestForTesting = bundleIDs
+            scanEvaluated = Set(preparedBundleIDs)
+            lastScanRequestForTesting = preparedBundleIDs
+            let pids = preparedPIDs
+            let bundleIDs = preparedBundleIDs
+            if Task.isCancelled { return nil }
             result = await Task.detached {
                 let apps: [(pid: pid_t, bundleID: String)] = zip(pids, bundleIDs).map {
                     (pid: $0, bundleID: $1)
@@ -245,6 +274,8 @@ final class MenuBarTidyController {
                     found: Set(scan.items.map(\.bundleID)), folded: scan.folded)
             }.value
         }
+        if Task.isCancelled { return nil }
+        guard settings.menuBarTidyEnabled else { return nil }
         guard let result else { return nil }
         let updated = MenuBarTidyZonePolicy.updatedIconSet(
             previous: Set(settings.menuBarTidyMenuBarIconBundleIDs),
@@ -253,7 +284,11 @@ final class MenuBarTidyController {
             evaluated: scanEvaluated,
             hidden: Set(settings.menuBarTidyHiddenBundleIDs)
         )
-        settings.menuBarTidyMenuBarIconBundleIDs = Array(updated).sorted()
+        let sorted = Array(updated).sorted()
+        if sorted != settings.menuBarTidyMenuBarIconBundleIDs {
+            settings.menuBarTidyMenuBarIconBundleIDs = sorted
+            iconEvidenceWriteCountForTesting += 1
+        }
         return result
     }
 
@@ -269,13 +304,6 @@ final class MenuBarTidyController {
             .union(scannedBundleIDs)
             .union([bundleID])
         let members = familyMembers(in: pool)
-        guard let primary = members.first(where: { $0.bundleID == bundleID }) else {
-            return [bundleID]
-        }
-        var related: Set<String> = [bundleID]
-        // Classifier members: P1/P2 children assigned to this row, which
-        // includes H4 bundle-ID children (e.g. AllMyBatteriesMacHelper)
-        // that neither share a family name nor live inside the parent.
         let verdicts = MenuBarAppClassifier.classify(
             pool: members.map {
                 MenuBarAppCandidate(
@@ -291,6 +319,22 @@ final class MenuBarTidyController {
                 hiddenIDs: hiddenBundleIDs
             )
         )
+        return relatedBundleIDs(for: bundleID, members: members, verdicts: verdicts)
+    }
+
+    /// Shared family membership used by settings snapshots and `setHidden`.
+    func relatedBundleIDs(
+        for bundleID: String,
+        members: [FamilyMember],
+        verdicts: [String: MenuBarAppVerdict]
+    ) -> Set<String> {
+        guard let primary = members.first(where: { $0.bundleID == bundleID }) else {
+            return [bundleID]
+        }
+        var related: Set<String> = [bundleID]
+        // Classifier members: P1/P2 children assigned to this row, which
+        // includes H4 bundle-ID children (e.g. AllMyBatteriesMacHelper)
+        // that neither share a family name nor live inside the parent.
         if case .listed(_, let classifierMembers) = verdicts[bundleID] {
             related.formUnion(classifierMembers)
         }
@@ -315,6 +359,21 @@ final class MenuBarTidyController {
             }
         }
         return related
+    }
+
+    /// One-shot running-app map of bundleID → pid for full-scan preparation.
+    private func runningApplicationsSnapshot() -> [String: pid_t] {
+        if let runningBundleIDsForTesting {
+            return Dictionary(uniqueKeysWithValues: runningBundleIDsForTesting.map { ($0, pid_t(0)) })
+        }
+        var map: [String: pid_t] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            guard let id = app.bundleIdentifier, !app.isTerminated else { continue }
+            if map[id] == nil {
+                map[id] = app.processIdentifier
+            }
+        }
+        return map
     }
 
     private func familyMembers(in pool: Set<String>) -> [FamilyMember] {

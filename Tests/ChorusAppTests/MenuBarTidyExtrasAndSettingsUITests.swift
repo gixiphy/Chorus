@@ -99,12 +99,192 @@ struct MenuBarTidyExtrasAndSettingsUITests {
         #expect(active.contains("暫時顯示全部圖示"))
         #expect(active.contains("恢復隱藏"))
         #expect(active.contains("menubar-tidy-temporary-reveal"))
-        #expect(active.contains("isFamilyHidden"))
+        // Binding reads the prepared snapshot, not a fresh family walk on each get.
+        #expect(active.contains("listSnapshot.isFamilyHidden"))
+        #expect(active.contains("relatedByBundleID"))
         #expect(!active.contains("menubar-tidy-status-item-toggle"))
         #expect(!active.contains("在選單列顯示『選單列整理』圖示"))
         #expect(!active.contains("MenuBarTidyStatusItemToggle"))
         let dock = try SourceText.load(repoRelative: "Chorus/UI/DockSettingsView.swift")
         #expect(SourceText.withoutComments(dock).contains("MenuBarTidySettingsSection()"))
+    }
+
+    @Test func preparedRowsKeepFamilyHiddenSemantics() {
+        let suite = "test-mbt-prepared-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let controller = MenuBarTidyController(
+            settings: settings,
+            isPrimaryInstance: true,
+            ownBundleID: "com.hermes.Chorus",
+            backend: MenuBarTidyRecordingBackend()
+        )
+        // P1 parent + nested child, H4 helper child, same-name family, pathless standalone.
+        let members: [MenuBarTidyController.FamilyMember] = [
+            .init(
+                bundleID: "com.example.parent",
+                displayName: "Parent",
+                bundlePath: "/Applications/Parent.app",
+                kind: .regular
+            ),
+            .init(
+                bundleID: "com.example.parent.helper",
+                displayName: "Parent Helper",
+                bundlePath: "/Applications/Parent.app/Contents/Library/LoginItems/Parent Helper.app",
+                kind: .accessory
+            ),
+            .init(
+                bundleID: "com.example.parent.MacHelper",
+                displayName: "ParentMacHelper",
+                bundlePath: "/Applications/ParentMacHelper.app",
+                kind: .accessory
+            ),
+            .init(
+                bundleID: "com.example.twin.a",
+                displayName: "Twin",
+                bundlePath: "/Applications/TwinA.app",
+                kind: .regular
+            ),
+            .init(
+                bundleID: "com.example.twin.b",
+                displayName: "Twin",
+                bundlePath: "/Applications/TwinB.app",
+                kind: .regular
+            ),
+            .init(
+                bundleID: "com.example.solo",
+                displayName: "Solo",
+                bundlePath: nil,
+                kind: .accessory
+            ),
+        ]
+        controller.familyMembersForTesting = members
+        settings.menuBarTidyKnownBundleIDs = members.map(\.bundleID)
+        settings.menuBarTidyMenuBarIconBundleIDs = ["com.example.parent.helper"]
+        settings.menuBarTidyHiddenBundleIDs = ["com.example.parent.helper"]
+
+        let beforeMeta = MenuBarTidyAppEntryTesting.metadataResolutionCount
+        let entries = MenuBarTidyListPreparation.entriesFromFamilyMembers(members)
+        let snapshot = MenuBarTidyListPreparation.makeSnapshot(
+            entries: entries,
+            iconIDs: Set(settings.menuBarTidyMenuBarIconBundleIDs),
+            hiddenIDs: Set(settings.menuBarTidyHiddenBundleIDs),
+            controller: controller
+        )
+        let afterBuild = MenuBarTidyAppEntryTesting.metadataResolutionCount
+        #expect(afterBuild == beforeMeta)
+
+        for bundleID in snapshot.relatedByBundleID.keys {
+            let fromSnapshot = snapshot.relatedByBundleID[bundleID]!
+            let fromController = controller.relatedBundleIDs(for: bundleID)
+            #expect(fromSnapshot == fromController)
+        }
+
+        #expect(snapshot.isFamilyHidden(
+            "com.example.parent",
+            hiddenIDs: Set(settings.menuBarTidyHiddenBundleIDs)
+        ))
+        for _ in 0..<12 {
+            _ = snapshot.isFamilyHidden(
+                "com.example.parent",
+                hiddenIDs: Set(settings.menuBarTidyHiddenBundleIDs)
+            )
+            _ = snapshot.isFamilyHidden(
+                "com.example.solo",
+                hiddenIDs: Set(settings.menuBarTidyHiddenBundleIDs)
+            )
+        }
+        #expect(MenuBarTidyAppEntryTesting.metadataResolutionCount == afterBuild)
+
+        controller.setHidden("com.example.parent", hidden: false)
+        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.example.parent"))
+        #expect(!settings.menuBarTidyHiddenBundleIDs.contains("com.example.parent.helper"))
+        #expect(!snapshot.isFamilyHidden(
+            "com.example.parent",
+            hiddenIDs: Set(settings.menuBarTidyHiddenBundleIDs)
+        ))
+    }
+
+    @Test func cancelledRefreshDoesNotWriteIconEvidence() async {
+        let (settings, controller, suite) = makeScanController()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        settings.menuBarTidyKnownBundleIDs = ["com.example.a"]
+        settings.menuBarTidyMenuBarIconBundleIDs = ["com.example.a"]
+        settings.menuBarTidyHiddenBundleIDs = ["com.example.a"]
+        controller.runningBundleIDsForTesting = ["com.example.a"]
+
+        actor Gate {
+            private var waiting = false
+            private var resume: CheckedContinuation<Void, Never>?
+
+            func wait() async {
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    waiting = true
+                    resume = cont
+                }
+            }
+
+            func waitUntilWaiting() async {
+                for _ in 0..<200 {
+                    if waiting { return }
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+
+            func release() {
+                let cont = resume
+                resume = nil
+                waiting = false
+                cont?.resume()
+            }
+        }
+
+        let gate = Gate()
+        controller.menuBarScanHandlerForTesting = {
+            await gate.wait()
+            return .init(found: ["com.example.b"], folded: [])
+        }
+
+        let task = Task { await controller.refreshMenuBarIcons() }
+        await gate.waitUntilWaiting()
+        task.cancel()
+        await gate.release()
+        _ = await task.value
+        #expect(settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"])
+        #expect(settings.menuBarTidyHiddenBundleIDs == ["com.example.a"])
+        #expect(controller.lastScanRequestForTesting == ["com.example.a"])
+
+        let gate2 = Gate()
+        controller.menuBarScanHandlerForTesting = {
+            await gate2.wait()
+            return .init(found: ["com.example.b"], folded: [])
+        }
+        let disableTask = Task { await controller.refreshMenuBarIcons() }
+        await gate2.waitUntilWaiting()
+        settings.menuBarTidyEnabled = false
+        await gate2.release()
+        _ = await disableTask.value
+        #expect(settings.menuBarTidyMenuBarIconBundleIDs == ["com.example.a"])
+        #expect(settings.menuBarTidyHiddenBundleIDs == ["com.example.a"])
+
+        settings.menuBarTidyEnabled = true
+        controller.menuBarScanHandlerForTesting = nil
+        controller.menuBarScanForTesting = .init(found: [], folded: [])
+        await controller.refreshMenuBarIcons()
+        #expect(controller.lastScanRequestForTesting == ["com.example.a"])
+        // Empty found with non-nil folded keeps hidden IDs out of removable set.
+        #expect(settings.menuBarTidyHiddenBundleIDs == ["com.example.a"])
+
+        let afterEmpty = settings.menuBarTidyMenuBarIconBundleIDs
+        controller.menuBarScanForTesting = .init(
+            found: Set(afterEmpty),
+            folded: []
+        )
+        let writesBeforeEqual = controller.iconEvidenceWriteCountForTesting
+        await controller.refreshMenuBarIcons()
+        #expect(controller.iconEvidenceWriteCountForTesting == writesBeforeEqual)
+        #expect(settings.menuBarTidyMenuBarIconBundleIDs == afterEmpty)
     }
 
     @Test func setHiddenExpandsToFamilySatellites() {
