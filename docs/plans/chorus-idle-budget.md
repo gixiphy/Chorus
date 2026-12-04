@@ -2,9 +2,11 @@
 
 **任務** REQ-20261204-1，依 Fi 於 2026-12-04 拍板的任務理解卡。程式基線為 `b450eadf889583a7825aba9a55b091d2c7cfbb77`。
 
-**目標** 狀態 B 的 Chorus 程序組 CPU mean ≤0.5%，且 `top MEM` median ≤50 MB。狀態 A 用同一方法建立前後紀錄。建議 **L2**，因為取樣與子系統生命週期跨 App、ChorusCore 與多個功能入口，需驗證快速切換、失敗恢復和重啟後狀態。
+> Fi，2026-12-04：「採樣時間可以改成自動 不讓使用者調整」
 
-**界線** 保留所有功能、設定和 UI 外觀。helper XPC 介面、簽章驗證、watchdog、心跳、pmset、外部 SleepDisabled 保護與 Release 測試開關界線均維持現行規格。實作只做本機 commit。push、PR、merge、release、安裝、系統設定修改、helper 註冊及 sudo 均不在此計畫的授權內。
+**目標** 狀態 B 的 Chorus 程序組 CPU mean ≤0.5%，且 `top MEM` median ≤50,000,000 bytes。狀態 A 用同一方法建立前後紀錄。建議 **L2**，因為取樣與子系統生命週期跨 App、ChorusCore 與多個功能入口，需驗證快速切換、失敗恢復和重啟後狀態。
+
+**界線** Fi 已口頭核准移除 System Monitor 的間隔控制。此次 UI 改動僅移除該控制項，其餘外觀維持原樣，免再出深色／淺色設計圖。helper XPC 介面、簽章驗證、watchdog、心跳、pmset、外部 SleepDisabled 保護與 Release 測試開關界線均維持現行規格。實作只做本機 commit。push、PR、merge、release、安裝、系統設定修改、helper 註冊及 sudo 均不在此計畫的授權內。
 
 ## 一、檔案
 
@@ -14,13 +16,15 @@
 | --- | --- |
 | 0 基準 | `.coord-evidence/idle-budget/`，保存測試腳本與證據。 |
 | 1 選單列 | `Chorus/Monitor/SystemMonitorStatusItemController.swift`、`Chorus/MenuBarClock/MenuBarClockStatusItemController.swift`、`Packages/ChorusCore/Sources/ChorusCore/SystemMonitorStatusItem.swift`，負責更新觸發、畫面等價與提交。測試使用 `Tests/ChorusAppTests/SystemMonitorStatusItemControllerTests.swift`、`MenuBarClockStatusItemControllerTests.swift`、`StatusItemSharpnessTests.swift`（後兩項與下表相同，未加目錄的測試檔都在 `Tests/ChorusAppTests/`）。 |
-| 2 採樣與歷史 | `Packages/ChorusCore/Sources/ChorusCore/SystemMonitorCadence.swift`、`SystemMonitorHistory.swift`（位於同一目錄），`Chorus/Monitor/SystemMonitorStore.swift`、`SystemMonitorSampler.swift`，以及 `Chorus/Display/SystemNetworkReader.swift`。測試使用 `Packages/ChorusCore/Tests/ChorusCoreTests/SystemMonitorCadenceTests.swift`、`SystemMonitorHistoryTests.swift`（同目錄）、`Packages/ChorusCore/Tests/ChorusCoreTests/SystemMonitorStatusItemTests.swift`，以及 `SystemMonitorStoreTests.swift`、`SystemMonitorSamplerTests.swift`、`SMCSensorSessionTests.swift`。 |
+| 2 採樣、歷史與自動化 | ChorusCore 的 `Packages/ChorusCore/Sources/ChorusCore/SystemMonitorCadence.swift`、`SystemMonitorHistory.swift`、`SystemMonitor.swift`（含 `SystemMonitorInterval`、`SystemMonitorConfiguration` 及 request）。App 的 `Chorus/Monitor/SystemMonitorStore.swift`、`SystemMonitorSampler.swift`、`SystemMonitorPreferences.swift`、`SystemMonitorOneShot.swift`、`SystemMonitorStatusItemController.swift`（本批只接頁尾讀值），`Chorus/UI/SystemMonitorSettingsView.swift` 及 `Chorus/Display/SystemNetworkReader.swift`。Core 測試限 `Packages/ChorusCore/Tests/ChorusCoreTests/` 的 `SystemMonitorCadenceTests.swift`、`SystemMonitorHistoryTests.swift`、`SystemMonitorStatusItemTests.swift`、`SystemMonitorTests.swift`、`SystemMonitorPanelOrderTests.swift`、`SystemMonitorExtendedTests.swift`。App 測試限 `SystemMonitorStoreTests.swift`、`SystemMonitorSamplerTests.swift`、`SMCSensorSessionTests.swift`、`SystemMonitorPreferencesTests.swift`、`SystemMonitorSettingsEffectTests.swift`、`SystemMonitorStatusItemControllerTests.swift`、`SystemMonitorStyleRenderTests.swift`、`SystemMonitorPopoverHeightTests.swift`、`ChorusPanelChromeTests.swift`。 |
 | 3 面板暖機記憶體 | `Chorus/UI/SystemMonitorSparkline.swift`、`Chorus/UI/SystemMonitorDetailView.swift`、`Chorus/Monitor/SystemMonitorStatusItemController.swift`。測試使用 `SystemMonitorStyleRenderTests.swift`、`SystemMonitorPopoverHeightTests.swift`、`TopProcessesPanelTests.swift`。 |
 | 4 殘餘熱點 | 若批次 0–3 的證據歸因到相應路徑，才改 `Chorus/Audio/Taps/TapEngine.swift`、`Chorus/Audio/Taps/CoreAudioTapBackend.swift`、`Chorus/Sync/SyncSessionManager.swift`、`Chorus/MenuBarTidy/MenuBarTidyController.swift` 或 `Chorus/Dock/DockOverlayController.swift`。測試使用 `TapEngineTests.swift`、`SyncTransportTests.swift`、`MenuBarTidyControllerTests.swift`、`DockOverlayControllerTests.swift`。每個模組單獨一個 commit。 |
 
+`Chorus/Resources/Localizable.xcstrings` 禁止由實作批次提交。移除控制項後留下的未使用字串，由後續 A02／Antigravity 確認引用後清理。
+
 ### 熱點盤點
 
-以下從直接觀察到的堆疊與配置成本開始排序。後列項目已有靜態呼叫路徑，CPU、bytes/s 或常駐省幅仍待歸因，並依批次 0 的量測調整實作優先序。
+以下從直接觀察到的堆疊與配置成本開始排序。所述採樣與歷史行為以 build 169 程式基線為準。後列項目已有靜態呼叫路徑，CPU、bytes/s 或常駐省幅仍待歸因，並依批次 0 的量測調整實作優先序。
 
 | 優先 | 證據性質與路徑 | 關窗後的行為與處置 |
 | --- | --- | --- |
@@ -51,16 +55,25 @@ AirStats 作者自述 M3 Pro 選單列顯示、面板關閉，160 次同窗採�
 - [ ] 將 SystemMonitor 更新收斂到快照、顯示偏好、appearance 和 backing 變動。以當下 item window 的 backing change 與切換顯示器事件取代輪詢對 scale 的隱含覆蓋。先以相同輸入短路，再以現有 `SystemMonitorStatusRender` 配合 scale、可用高度和 a11y 內容判斷是否需要提交。用現有 snapshot observation 推送畫面，驗證 false occlusion 仍有更新後移除 500 ms 重複 loop。只允許把 `statusItemRefreshIntervalStays500Milliseconds` 替換成「無變更無重複更新，occluded 仍收到快照」的行為測試。保留 Release 離屏 rasterizer、Debug test seam 和 fallback。clock 只有批次 0 證明重複提交才加等價檢查，保留秒／分邊界與月圖示。
 - [ ] 以批次 0 的 fixture 記錄相同畫面與穩定 tick 的 refresh、render 和寫入次數，用既有測試驗證數字、VoiceOver 與縮放仍更新。真實 Release 的 AppKit mutations/s、raster/s、每 tick 分配、replicant 比例與省幅留待受控階段。通過對應測試後以 `perf: avoid redundant status item updates` 單獨 commit，回滾此 commit 可恢復原更新機制。
 
-### 2．讓 monitor 採樣與歷史跟隨可見內容
+### 2．讓 monitor 採樣與歷史自動跟隨可見內容
 
-- [ ] 先釘住 planner 與 Store 行為。單 item 的 fast 在新方案改為 max(設定, 5 s)，occluded 沿用乘 4。存在 detail 時走原設定 1／2／5 s，widget 原節奏獨立保留，兩者有共用 fast 時取最快需求。沒有任何 fast 欄位時省略 fast，保留已經在顯示的慢來源。既有精確 cadence 斷言僅依此調整，不能把 miss/resume 的失敗改成預期。
-- [ ] `SystemMonitorStatusItemTests.swift` 的既有契約只允許調整 `cadenceStatusItemConsumerAndOcclusion()` 內可見 fast 的兩個 2 s → 5 s、occluded fast 的兩個 8 s → 20 s，以及 occluded 參數表 `.one`、`.two` 的 8.0 → 20.0。`.five` 已是 20.0，其他既有斷言維持原意。
+基本採樣與歷史改動已提交（`perf: sample monitor metrics by visible demand`）。以下自動採樣契約取代原批次 2 的使用者間隔契約，並以獨立 follow-up commit 交付。
+
+- [ ] 移除 `SystemMonitorSettingsView` 的「更新頻率」區段與 1／2／5 秒 Picker。將採樣策略集中於 `SystemMonitorCadence`。從偏好組態、schedule 和 sample request 移除舊的 `SystemMonitorInterval`，以各來源實際 `periods` 驅動採樣。`SystemMonitorConfiguration` 解碼忽略舊 JSON 的 `interval`（包含 1／2／5、未知值、欄位缺失與舊欄位格式異常），仍讀取原本的 metrics 與 panel order。沿用 `chorus.monitor.configuration`，在下次正常寫入時省略 `interval`，載入時無須重寫 defaults。保留 detail 頁尾的唯讀頻率文案、版面與設定入口，秒數由同一個自動 detail fast 常數提供。一次性 HTTP 採樣保留既有 1 s 暖機與現行各來源間距。
+- [ ] 先釘住 planner 與 Store 行為。只要有 fast 欄位，實際可見的 item 使用 5 s，occluded 使用 20 s（5 s × 4）。detail 開啟且要求 fast 欄位時自動加速至 2 s，widget 獨立要求 2 s。共用 fast 取最快有效需求。沒有任何 fast 欄位時省略 fast，沒有消費需求時為 idle。各慢來源的既有需求條件照用，週期固定為 process 3 s、SMC 5 s、power／thermal 10 s、Wi-Fi 10 s、disk／battery health 60 s。detail 開啟即排採樣，關閉後回到其餘消費者的 cadence。Store 以有效 schedule 判斷是否換代，保留現有暖機、速率 baseline、取消與寫回防護。
+- [ ] 既有測試只允許變更下列採樣／偏好斷言。其他白名單測試若需配合型別修改，只調整 fixture 或呼叫簽章，維持原驗證語義。
+  - `SystemMonitorStatusItemTests.cadenceStatusItemConsumerAndOcclusion()` 保留可見 5 s、occluded 20 s 的 period 及 periods 斷言，移除舊設定參數表，detail 合併由 1 s 改驗 2 s。`SystemMonitorCadenceTests` 的 `sourcesFollowEnabledMetricsAndPeriods()`、`planEqualityTracksInterval()`、`statusItemOnlyFastFloorsAtFiveSeconds()` 改驗自動週期、相同需求同計畫以及需求改變時的週期差異。`desktopWidgetVisibleConsumesWidgetMetrics()` 補驗 widget 2 s，並覆蓋 widget 與 item 共存、detail 關閉後的需求重算。保留慢欄位、due 容差及 baseline 重建斷言。
+  - `SystemMonitorExtendedTests.cadenceSchedulesExtendedSources()` 改驗 process 固定 3 s，移除舊設定為 5 s 時的 5 s 斷言。`cadenceSchedulesSMCOnlyWhenEnabledAndNotBlocked()` 維持 SMC 5 s 與需求條件，去掉已移除的間隔參數。
+  - `SystemMonitorStoreTests.changingIntervalRestartsLoop()` 改驗 detail 開關造成的 5→2→5 s 週期切換及現有 baseline 保留。`enabledOpenExpandedStartsWithResetThenSample()` 以 request 的 fast period 2 s 取代舊 `interval:2` 記錄。`SystemMonitorSamplerTests` 的 fixture 改用各來源 period，保留 miss／resume、gap、暖機與速率斷言。
+  - `SystemMonitorTests` 的 `defaultConfigurationHasM1SevenMetricsAndTwoSecondInterval()`、`configurationJSONRoundTrip()`、`emptyEnabledMetricsRoundTripStaysEmpty()`、`unknownMetricSkippedAndUnknownIntervalBecomesTwo()` 改驗七項預設 metrics、既有 metrics／順序語義、舊 `interval` 被忽略及重存省略該欄位。`SystemMonitorPanelOrderTests.legacySevenItemSettingsKeepOrderAndSwitches()` 移除 `.five` 斷言並保留舊 JSON 順序與開關斷言。`SystemMonitorPreferencesTests.valuesRoundTripAcrossInstances()`、`emptyEnabledMetricsPersistsAsEmpty()` 移除舊間隔斷言，另驗舊 defaults 的 1／2／5 都進入相同自動策略且 metrics／順序仍在。
+  - `SystemMonitorSettingsEffectTests.intervalShownInFooter()` 改驗自動 detail 2 s 的唯讀顯示，並驗證正式設定頁沒有間隔 Picker。外觀、可存取性、面板高度和其他設定的既有斷言維持原意。
 - [ ] 在 `SystemMonitorCadence.plan` 產生固定 schedule，Store 重用該代的 periods 和 tick，不在每次 loop 重建不變資料。用 sampler 的 partial／due 資訊只更新本次採得的歷史序列，保留已存 24 小時趨勢、網速峰值、缺樣與正常零值的語義。process 列表依既有 detail＋已啟用欄位啟動，關閉就停；peer 摘要輪詢維持關窗取消。有 TEMP 以外的面板 SMC 讀取時，最後 SMC consumer 消失才在舊 loop 結束後停止；重開等待 stop 完成再重啟。介面分類只有批次 0 證明分配或成本顯著才快取，並測預設路由／介面變動即失效，保持 counter 合併與差分語義。
-- [ ] 慢 reader 在 open→close→open 或 disable→enable 期間只能讓最新一代寫回。沿用 Store 等待前一 loop 和 generation guard。速率重新暖機要用兩次樣本、重置後 follow-up 仍為 1 s；縮短／拉長 cadence 時保持 CPU/GPU／網速單位與 unavailable 值。本機用可控時鐘和 fake sampler 比較 reader 次數，覆蓋網路切換、stale sample、趨勢缺點、速率跳變與 SMC 重開失敗。通過對應測試後以 `perf: sample monitor metrics by visible demand` commit。真實 reader 成本、分配／bytes 與 A／B CPU 和 MEM 留待受控階段。可整批 revert 回批次 1。
+- [ ] 慢 reader 在 open→close→open 或 disable→enable 期間只能讓最新一代寫回。沿用 Store 等待前一 loop 和 generation guard。速率重新暖機要用兩次樣本、重置後 follow-up 仍為 1 s。縮短／拉長 cadence 時保持 CPU/GPU／網速單位與 unavailable 值。本機用可控時鐘和 fake sampler 比較 reader 次數，覆蓋網路切換、stale sample、趨勢缺點、速率跳變與 SMC 重開失敗。真實 reader 成本、分配／bytes 與 A／B CPU 和 MEM 留待受控階段。
+- [ ] 通過本批對應測試後，提交自動間隔、遷移與 Picker 移除，再產生正式受控候選版。單獨回滾 follow-up 可回到原批次 2，整批回滾可回到批次 1。回滾演練依第三節回復原 profile。
 
 ### 正式受控 Release A／B 與批次 3–4 閘門
 
-- [ ] 等 Fi 提供維護時段或獨立驗收機，在核准的環境依第三節順序量 build 169 和批次 1–2 候選 Release 的 A、B cold、B warm。兩版逐一啟動及量測，先核對各自的執行路徑、設定、簽章和 helper 身分。Fi 日常機上的工作維持批次 0–2 的唯讀與隔離界線。受控環境就緒前，批次 3–4 留待歸因，無需為已完成的批次 1–2 補開正式版。
+- [ ] Fi 於 2026-12-04（問題 #1）已核准本機維護時段，M5／mini／M1 皆可，本輪先用本機 M5。需求持續推進。實作 follow-up 完成後，在核准的維護窗暫停日常正式版，依第三節順序量 build 169 與含自動採樣 follow-up 的候選 Release 的 A、B cold、B warm。兩版逐一啟動及量測，先核對各自的執行路徑、設定、簽章和 helper 身分。非維護窗維持批次 0–2 的唯讀及隔離界線，禁止啟動 DerivedData Release 或覆寫日常 BTM／defaults。
 - [ ] 在受控環境另跑 3 次至少 30 秒 Time Profiler 與 Allocations，覆蓋 A、B cold、B warm，與正式 `top` 分時。以各 item 的 refresh 來源、畫面等價、title／image／length 寫入及 raster 時間對照 replicant，必要時按單一 item 操作做診斷。量 reader 次數、CPU／耗時與 tick 分配。比較 warm 前後的 `footprint`／`vmmap -summary`，以 thread stack 辨識 IOThread；Metal 映射需用前後差異及 render stack 歸因，僅看到庫名稱就記 loaded。診斷插樁限白名單模組，保存獨立 diff 並從正式量測產物移除。未歸因的熱點記未確認。
 - [ ] 若受控結果證實面板暖機保留成本，進批次 3。以批次 1–2 候選或批次 3 後候選的受控結果，判斷是否有可歸因的子系統空轉進批次 4。各批有改動時在核准環境重測對應前後值，最終候選再按第三節跑完整 A／B。證據不足時保留量測並跳過對應修改。
 
@@ -81,14 +94,14 @@ AirStats 作者自述 M3 Pro 選單列顯示、面板關閉，160 次同窗採�
 
 | 條件 | 設定與操作 |
 | --- | --- |
-| A．Fi 目前設定 | 由 Fi 在驗收環境確認並記錄目前 profile，包含監控欄位／樣式／間隔／SMC、widget、時鐘、音訊處理、各同步功能和 peer、Dock、Window Arrangement、MenuBarTidy、KeepAwake／Lid、亮度自動化、備份與 HTTP。保持原開關及有效裝置／peer；關閉互動視窗、popover、Dock overlay 和 Settings。若原本開啟 desktop widget，維持顯示並記錄。量測窗內不啟動外部播放，既有音量、EQ、route、tap 及背景服務保留。記錄 active sessions／probe、KeepAwake 模式及持有狀態。 |
-| B．純選單列監控 | 使用同一份測試 profile 比對兩個產物。System Monitor 與其 status item 開啟、item 實際可見，使用 `newInstall` 的雙行 combined 樣式與四組全部啟用（CPU/GPU、memory/disk、network/Wi-Fi、battery/thermal），間隔設定 2 s；面板 metrics 保存 `SystemMonitorConfiguration.default` 的七項。實驗 SMC、desktop widget、peer summaries（顯示與分享）、額外時鐘、Dock status item／overlay、Window Arrangement、MenuBarTidy、TapEngine、媒體鍵捕捉、KeepAwake 模式、Lid、亮度自動化、環境排程、HTTP、雲備份與同步亮度／音量關閉。使用無已配對 peer 的測試 profile、一般實體輸出而非 Chorus 虛擬輸出，沒有 playback、global 或 per-app tap、EQ／音量 DSP、probe 或 handoff。主選單列 item 照常存在。關所有視窗／選單／popover，保留無 peer 時現版固有的 background browse 與一般 HAL 通知。關閉後用畫面與診斷比對實際生效狀態。 |
+| A．Fi 目前設定 | 由 Fi 在驗收環境確認並記錄目前 profile，包含監控欄位／樣式／SMC、widget、時鐘、音訊處理、各同步功能和 peer、Dock、Window Arrangement、MenuBarTidy、KeepAwake／Lid、亮度自動化、備份與 HTTP。舊版記錄原間隔，新版記錄自動策略及生效週期。保持原開關及有效裝置／peer；關閉互動視窗、popover、Dock overlay 和 Settings。若原本開啟 desktop widget，維持顯示並記錄。量測窗內不啟動外部播放，既有音量、EQ、route、tap 及背景服務保留。記錄 active sessions／probe、KeepAwake 模式及持有狀態。 |
+| B．純選單列監控 | 使用同一份測試 profile 比對兩個產物。System Monitor 與其 status item 開啟、item 實際可見，使用 `newInstall` 的雙行 combined 樣式與四組全部啟用（CPU/GPU、memory/disk、network/Wi-Fi、battery/thermal），舊版間隔設定 2 s，新版依自動 cadence，並各自記錄。面板 metrics 保存 `SystemMonitorConfiguration.default` 的七項。實驗 SMC、desktop widget、peer summaries（顯示與分享）、額外時鐘、Dock status item／overlay、Window Arrangement、MenuBarTidy、TapEngine、媒體鍵捕捉、KeepAwake 模式、Lid、亮度自動化、環境排程、HTTP、雲備份與同步亮度／音量關閉。使用無已配對 peer 的測試 profile、一般實體輸出而非 Chorus 虛擬輸出，沒有 playback、global 或 per-app tap、EQ／音量 DSP、probe 或 handoff。主選單列 item 照常存在。關所有視窗／選單／popover，保留無 peer 時現版固有的 background browse 與一般 HAL 通知。關閉後用畫面與診斷比對實際生效狀態。 |
 | B cold | 預先保存 B 設定。於核准的驗收環境啟動受測版本後，該次程序從未開啟 detail／Settings／widget。完成 settle 後量測。 |
 | B warm | 同次程序完成 B cold 後，開監控 detail 15 秒讓圖表至少經過三次採樣，再關閉。開 Settings 的系統監控頁 15 秒後關閉。完成 settle 後量測，設定值保持 B。 |
 
 **二進位來源。** 舊版使用 `/Applications/Chorus.app` 1.16.1 build 169，新版使用實作 worktree 的本機 Release build，記錄 Git SHA、CFBundle 版本／build、實際執行路徑、二進位 UUID 或 SHA256、簽章組態、機型／OS／Xcode。App build number 可以相同，以 SHA 和 UUID 區分。保持同 Mac、OS、電源、語系、顯示器／縮放、網路與周邊，記錄系統負載及 memory pressure，正式測試器不與 Instruments 或其他 Chorus 同時執行。KeepAwake 和配對若需有憑證的 A fixture，由 Fi 在核准的驗收環境使用既有權限配置，紀錄有無及狀態即可。
 
-**需人工配合。** 正式受控量測須等 Fi 提供維護時段或獨立驗收機。由 Fi 或獲核准的驗證者確認 A 設定與外部裝置，依表切換 B 並回復原 profile。兩版使用核准的執行位置並依序執行，每次只啟動一版，核對 helper 是否對應該版。Fi 日常機禁止直接啟動 DerivedData Release build，平時也禁止切換正式版 B 設定。若 A 啟用 MenuBarTidy、helper 等受安裝位置或簽章約束的功能，Fi 須提供等價安裝位置及有效服務。若 A 有功能失效，標「A 有差異」並安排補跑。若 Fi 的現有 App 需繼續使用，兩版都在同一台獨立驗收 Mac 量測。Debug 或條件不匹配的數字獨立標為診斷；`--instance` 只隔離部分資料，Release 仍共用 bundle ID，禁止用它在 Fi 日常機啟動候選版。
+**維護窗操作。** Fi 已核准本機維護時段，M5／mini／M1 皆可，本輪預設本機 M5。由 Fi 或獲核准的驗證者確認 A 設定、外部裝置、執行位置及日常 BTM 狀態，保存原 profile（含舊間隔值）。在維護窗暫停日常正式版後，依上表及下列取樣順序執行已安裝的 build 169 與候選 Release。每次只啟動一版，核對 helper 是否對應該版。完成後退出候選版、回復原 profile 並核對日常 BTM 狀態後恢復正式版。非維護窗禁止啟動 DerivedData Release、覆寫日常 BTM／defaults 或將正式版切至 B。`--instance` 只隔離部分資料，Release 仍共用 bundle ID，不能用它繞過維護窗。若 A 啟用 MenuBarTidy、helper 等受安裝位置或簽章約束的功能，使用核准的等價執行位置及有效服務。若 A 有功能失效，標「A 有差異」並安排補跑。若正式版須持續使用，可改在同一台核准的驗收 Mac 順序量兩版。Debug 或條件不匹配的數字獨立標為診斷。
 
 ### 取樣指令與統計口徑
 
@@ -138,7 +151,7 @@ xcodebuild build -scheme Chorus -configuration Release \
 
 - [ ] **預算** 新版 B cold、B warm 各 3 個有效 run，每個 run ≥60 點，**逐次**符合 CPU mean ≤0.5% 且程序組 `top MEM` median ≤50,000,000 bytes。任一次超標即記失敗並分 cold／warm 追因，不能以其他 run 平均掩蓋。
 - [ ] **比較** 舊、新各有同機完整 A／B 表格。A 逐項保留 Fi profile／功能有效狀態並記錄變化，無預算門檻。正式表格每列填 `Git SHA／bundle version／二進位 UUID | 狀態／cold-warm／run | settings fingerprint／helpers／音訊狀態 | n | CPU mean／median／p95 | MEM median bytes／MiB | threads median／max | App footprint／peak | raw evidence 路徑及排除理由`。
-- [ ] **顯示及採樣** 選單列保持既有外觀、模式、單位、可見欄位與 VoiceOver 文字。固定同一輸入不得反覆寫 title／image／length。CPU/記憶體、GPU、網速、磁碟、電源、thermal、SMC、Wi-Fi、裝置與有效 unavailable 值對照現有 reader 或原版。面板開啟即安排一次採樣，速率暖機 follow-up 1 s，之後使用設定的 1／2／5 s。驗證五次開關、快速 close→reopen、換主副螢幕／縮放／亮暗色、介面切換、CPU 設定頻率變更、睡眠喚醒。狀態 B item 沒有凍結；未 occluded 的 fast 設計週期至多 5 s，慢欄位保留本來的刷新週期。
+- [ ] **顯示及採樣** 選單列保持既有外觀、模式、單位、可見欄位與 VoiceOver 文字。固定同一輸入不得反覆寫 title／image／length。CPU/記憶體、GPU、網速、磁碟、電源、thermal、SMC、Wi-Fi、裝置與有效 unavailable 值對照現有 reader 或原版。面板開啟即安排一次採樣，速率暖機 follow-up 1 s，之後按批次 2 的自動 cadence 採樣。驗證設定頁已移除間隔控制，舊 profile 載入後自動採樣且保留其餘偏好。驗證五次開關、快速 close→reopen、換主副螢幕／縮放／亮暗色、介面切換、睡眠喚醒。狀態 B item 沒有凍結，且可見 fast 週期為 5 s。另驗 occlusion 20 s、detail 2 s、widget 2 s、共用時取最快需求及慢來源固定週期。
 - [ ] **關窗生命週期** process list 和 peer summary 只在現有條件成立時啟動，關窗停止且重新開啟後恢復。仍顯示 TEMP 或 widget 時，相關採樣不被旁路取消。執行一次 slow reader／SMC unavailable 或中途取消，確認舊結果不覆蓋新畫面。確認歷史短長趨勢、重開後已有趨勢、網路峰值、雙線圖表與 panel layout 符合既有行為。
 - [ ] **音訊** 實機或等價真實 HAL 環境，從 B 啟用後依原流程完成權限探測，驗證 per-app 音量／EQ、全域處理和指定輸出，換裝置或停用後相應 callback／probe／sessions 收尾。重啟恢復已啟用的設定。用既有 fake backend 測 probe 失敗、重試、快速關閉再啟用及 handoff，確認首段聲音和原本路由生效。無使用者授權時，以證據標實機未驗收。
 - [ ] **背景功能** A 核對時鐘秒／分及日曆、同步有 peer／首次配對／被動發現與重連、已啟用的備份、Dock 快捷鍵、Tidy／Workspace、KeepAwake 來源、Lid 安全狀態與一般音控。實際觸碰需核准的系統功能由 Fi 或已獲核准的驗證者執行。確認 B 沒有停用功能造成的空轉回歸。驗收 diff 證明 helper 與安全界線維持基線，並跑既有 helper tests。
@@ -146,7 +159,7 @@ xcodebuild build -scheme Chorus -configuration Release \
 
 ### 假設與理由
 
-- 「純選單列監控」採新安裝的完整四組監控欄位、2 s 設定與可見 item，避免用精簡欄位達標。其他功能持續對使用者提供，B fixture 透過既有設定隔離它們的成本；未配置的固定背景服務照實量入。
+- 「純選單列監控」採新安裝的完整四組監控欄位與可見 item。舊版維持 2 s 設定，新版採自動週期。B fixture 透過既有設定隔離其他功能的成本，未配置的固定背景服務照實量入。
 - 以十進位解讀 50 MB，採與標竿同一個 `top MEM` 欄位並公布原始 binary 單位。用 warm 與 cold 都達標定義真實閒置，因使用者正常開窗後仍會回到 B。三個獨立 run、120 s settle、最近名次 p95 與保留高值是本計畫的量測決策。
-- 5 s 是可接受的選單列 fast 採樣起點，來源是既有支援的 `.five` 週期，屬待量測的工程目標。使用者設定在面板開啟時照原意運作。若以已批准的取捨仍未達標，先交數據，再提需要更改的明確範圍。
-- **目前需 Fi 決定事項** 無。驗收時段、真機切換、由誰操作有權限的驗證是後續人工安排。只有必須碰 helper／安全契約、發布或安裝等額外授權時，才提請 Fi 核准。
+- 選單列 fast 5 s 沿用批次 2 的設計底線，detail 與 widget 的 2 s 沿用原預設設定下的節奏。若以已核准的取捨仍未達標，先交數據，再提需要更改的明確範圍。
+- **目前需 Fi 決定事項** 無。受控量測已有核准環境，真機切換由 Fi 或獲核准的驗證者操作。碰 helper／安全契約、發布或安裝等事項仍需另行授權。
