@@ -64,34 +64,37 @@ struct SettingsVersionRowTests {
 
     @Test("VR-3 formal path has no test tag")
     func vr3FormalPathNoTag() {
+        // Tagged Debug builds (CHORUS_EXPECT_BUILD_TAG set) are covered by VR-1; VR-3 only
+        // locks the untagged formal path.
+        if ProcessInfo.processInfo.environment["CHORUS_EXPECT_BUILD_TAG"] != nil {
+            return
+        }
         let text = SettingsVersionRow.displayText(for: .main)
         #expect(!text.contains("測試版"))
-        #expect(SettingsVersionRow.buildTag(for: .main) == nil || ProcessInfo.processInfo.environment["CHORUS_EXPECT_BUILD_TAG"] != nil)
-        if ProcessInfo.processInfo.environment["CHORUS_EXPECT_BUILD_TAG"] == nil {
-            let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-            #expect(text == "\(short) (build \(build))")
+        #expect(SettingsVersionRow.buildTag(for: .main) == nil)
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        #expect(text == "\(short) (build \(build))")
 
-            let hosting = NSHostingView(
-                rootView: Form { SettingsVersionRow(bundle: .main) }.frame(width: 480, height: 80)
-            )
-            let window = AccessibilityRenderProbe.attachToWindow(
-                hosting,
-                size: CGSize(width: 480, height: 80)
-            )
-            defer { window.close() }
-            for _ in 0..<20 {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-                hosting.layoutSubtreeIfNeeded()
-            }
-            let expected = "\(short) (build \(build))"
-            #expect(SettingsVersionRow.displayText(for: .main) == expected)
-            let axValue = AccessibilityRenderProbe.textFieldStringValue(
-                forIdentifier: "settings-version-value",
-                in: hosting
-            )
-            #expect(axValue == expected)
-            #expect(axValue?.contains("測試版") != true)
+        let hosting = NSHostingView(
+            rootView: Form { SettingsVersionRow(bundle: .main) }.frame(width: 480, height: 80)
+        )
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting,
+            size: CGSize(width: 480, height: 80)
+        )
+        defer { window.close() }
+        for _ in 0..<20 {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            hosting.layoutSubtreeIfNeeded()
         }
+        let expected = "\(short) (build \(build))"
+        #expect(SettingsVersionRow.displayText(for: .main) == expected)
+        let axValue = AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "settings-version-value",
+            in: hosting
+        )
+        #expect(axValue == expected)
+        #expect(axValue?.contains("測試版") != true)
     }
 }
