@@ -308,18 +308,22 @@ public enum SystemMonitorNetworkCenterIcon: Equatable, Sendable {
 // MARK: - Status color thresholds (§3.1)
 
 public enum SystemMonitorStatusThresholds {
-    public static func cpuGPUMemory(percent: Double) -> SystemMonitorStatusItemTint {
-        guard percent.isFinite else { return .unavailable }
-        if percent >= 90 { return .critical }
-        if percent >= 70 { return .warning }
-        return .primary
+    public static func cpuGPU(percent: Double) -> SystemMonitorStatusItemTint {
+        SystemMonitorStatusThresholdSet.default.cpu.classify(percent)?.tint ?? .unavailable
     }
 
     public static func diskUsed(percent: Double) -> SystemMonitorStatusItemTint {
-        guard percent.isFinite else { return .unavailable }
-        if percent >= 95 { return .critical }
-        if percent >= 90 { return .warning }
-        return .primary
+        SystemMonitorStatusThresholdSet.default.disk.classify(percent)?.tint ?? .unavailable
+    }
+
+    /// Memory color follows macOS pressure; nil → neutral `.primary` (not green).
+    public static func memoryPressure(_ level: MemoryPressureLevel?) -> SystemMonitorStatusItemTint {
+        switch level {
+        case .normal: return .normal
+        case .warning: return .caution
+        case .critical: return .critical
+        case nil: return .primary
+        }
     }
 
     /// Combined / icon modes: uncharging battery ≤30 warning, ≤15 critical.

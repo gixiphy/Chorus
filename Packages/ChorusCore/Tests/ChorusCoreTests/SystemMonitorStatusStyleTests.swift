@@ -311,15 +311,15 @@ struct SystemMonitorStatusStyleTests {
 
     @Test("TH-1 status color thresholds")
     func th1Thresholds() {
-        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 69) == .primary)
-        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 70) == .warning)
-        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 89) == .warning)
-        #expect(SystemMonitorStatusThresholds.cpuGPUMemory(percent: 90) == .critical)
+        #expect(SystemMonitorStatusThresholds.cpuGPU(percent: 59.9) == .normal)
+        #expect(SystemMonitorStatusThresholds.cpuGPU(percent: 60) == .caution)
+        #expect(SystemMonitorStatusThresholds.cpuGPU(percent: 85) == .caution)
+        #expect(SystemMonitorStatusThresholds.cpuGPU(percent: 85.01) == .critical)
 
-        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 89) == .primary)
-        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 90) == .warning)
-        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 94) == .warning)
-        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 95) == .critical)
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 79.9) == .normal)
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 80) == .caution)
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 90) == .caution)
+        #expect(SystemMonitorStatusThresholds.diskUsed(percent: 90.01) == .critical)
 
         #expect(SystemMonitorStatusThresholds.batteryCombined(percent: 31, isCharging: false) == .primary)
         #expect(SystemMonitorStatusThresholds.batteryCombined(percent: 30, isCharging: false) == .warning)

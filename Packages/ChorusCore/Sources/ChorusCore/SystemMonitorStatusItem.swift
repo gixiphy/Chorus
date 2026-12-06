@@ -469,6 +469,10 @@ public enum SystemMonitorStatusItemTint: String, Sendable, Equatable, Hashable {
     case warning
     case critical
     case unavailable
+    /// Green — CPU / GPU / memory / disk in the normal band.
+    case normal
+    /// Yellow — CPU / GPU / memory / disk in the caution band (not `.warning` orange).
+    case caution
 }
 
 public struct SystemMonitorStatusPair: Sendable, Equatable {
@@ -628,7 +632,7 @@ public enum SystemMonitorStatusItemFormatting {
             case .cpu:
                 let raw = snapshot?.cpu ?? .nan
                 let text = SystemMonitorFormatting.percent(raw)
-                let statusTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: raw)
+                let statusTint = SystemMonitorStatusThresholds.cpuGPU(percent: raw)
                 let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
                 let gauge = mode == .valueOnly
                     ? nil
@@ -656,7 +660,7 @@ public enum SystemMonitorStatusItemFormatting {
                 }()
                 let statusTint: SystemMonitorStatusItemTint = unsupported
                     ? .unavailable
-                    : SystemMonitorStatusThresholds.cpuGPUMemory(percent: raw)
+                    : SystemMonitorStatusThresholds.cpuGPU(percent: raw)
                 let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
                 let gauge = mode == .valueOnly
                     ? nil
@@ -682,7 +686,7 @@ public enum SystemMonitorStatusItemFormatting {
                     }
                     return ("—", .nan)
                 }()
-                let statusTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: percent)
+                let statusTint = SystemMonitorStatusThresholds.memoryPressure(snapshot?.memory?.pressure)
                 let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
                 let gauge = mode == .valueOnly
                     ? nil
@@ -703,9 +707,7 @@ public enum SystemMonitorStatusItemFormatting {
             case .disk:
                 let (text, usedPercent): (String, Double) = {
                     if let disk = snapshot?.disk {
-                        let used: Double = disk.totalBytes > 0
-                            ? 100.0 * Double(disk.totalBytes - disk.availableBytes) / Double(disk.totalBytes)
-                            : .nan
+                        let used = SystemMonitorStatusLevels.diskUsedPercent(disk)
                         // Used percent (same integer+% shape as battery), not free capacity.
                         return (SystemMonitorFormatting.percent(used), used)
                     }
@@ -907,7 +909,7 @@ public enum SystemMonitorStatusItemFormatting {
     ) -> SystemMonitorStatusColumn {
         let cpuRaw = snapshot?.cpu ?? .nan
         let cpuText = SystemMonitorFormatting.percent(cpuRaw)
-        let cpuTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: cpuRaw)
+        let cpuTint = SystemMonitorStatusThresholds.cpuGPU(percent: cpuRaw)
         let cpuLevel = SystemMonitorStatusQuantization.percentBucket(cpuRaw)
 
         let (gpuText, gpuRaw, gpuUnsupported): (String, Double, Bool) = {
@@ -919,7 +921,7 @@ public enum SystemMonitorStatusItemFormatting {
         }()
         let gpuTint: SystemMonitorStatusItemTint = gpuUnsupported
             ? .unavailable
-            : SystemMonitorStatusThresholds.cpuGPUMemory(percent: gpuRaw)
+            : SystemMonitorStatusThresholds.cpuGPU(percent: gpuRaw)
         let gpuLevel = gpuUnsupported ? nil : SystemMonitorStatusQuantization.percentBucket(gpuRaw)
 
         let rings: SystemMonitorStatusRings? = mode == .valueOnly
@@ -960,14 +962,12 @@ public enum SystemMonitorStatusItemFormatting {
             }
             return ("—", .nan)
         }()
-        let memTint = SystemMonitorStatusThresholds.cpuGPUMemory(percent: memPercent)
+        let memTint = SystemMonitorStatusThresholds.memoryPressure(snapshot?.memory?.pressure)
         let memLevel = SystemMonitorStatusQuantization.percentBucket(memPercent)
 
         let (diskText, diskUsed): (String, Double) = {
             if let disk = snapshot?.disk {
-                let used: Double = disk.totalBytes > 0
-                    ? 100.0 * Double(disk.totalBytes - disk.availableBytes) / Double(disk.totalBytes)
-                    : .nan
+                let used = SystemMonitorStatusLevels.diskUsedPercent(disk)
                 // Used percent (same integer+% shape as battery 82%), not free capacity.
                 return (SystemMonitorFormatting.percent(used), used)
             }
