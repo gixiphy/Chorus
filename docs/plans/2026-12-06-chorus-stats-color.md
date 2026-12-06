@@ -1,7 +1,7 @@
-# 實作計畫：系統監控狀態色改為綠／黃／紅，加上遲滯，並出可辨識的測試版（r1）
+# 實作計畫：系統監控狀態色改為綠／黃／紅，加上遲滯，並出可辨識的測試版（r2）
 
 - 需求：REQ-20261206-1（任務鍵與通知鍵都是 `chorus-stats-color`）
-- 版本：**r1**（第一版，尚未經過計畫審查）
+- 版本：**r2**。依計畫審查 r1（`.coord-evidence/plan-review-r1.md`，sha256 `020023d302c508adf018afc8d1189e1aa4ec0812db1f2570249b5d9a8e4a40df`）修正三項 High，並順手處理兩項其他發現。r1 的 commit 是 `69b429e89c37db145a8497afeeb18909831476e6`，修訂對照見 §11。
 - 基線 commit：`1aadcae44b6765f12ff09f65eb7b4ad62b7bbdc2`（`origin/main`，已包含 PR #6 menubar-app-list 的合併；1.16.1 b170）
 - 分支／worktree：`gixiphy/stats-color`，`/Volumes/Coding/orca/workspaces/Chorus/stats-color`（M5）
 - 回滾點：`1aadcae44b6765f12ff09f65eb7b4ad62b7bbdc2`。本卡只改程式與 build 設定，不寫使用者設定，也不改資料格式，所以回滾只需回到這個 commit，不必還原任何資料（見 §7）。
@@ -131,7 +131,10 @@ public extension SystemMonitorStatusLevel { var tint: SystemMonitorStatusItemTin
 | `Chorus/UI/SystemMonitorDetailView.swift` | 新增 `var statusLevels: SystemMonitorStatusLevels = .init()`；`rowHeader` 新增可選參數 `statusTint: SystemMonitorStatusItemTint?`，套到圖示與 `MonitorHeadlineTextField`（新增 `textColor` 參數，預設 `.labelColor`）；只有 cpu／gpu／memory／disk 這四個模組會傳入非 nil 的值 |
 | `Chorus/Monitor/SystemMonitorStore.swift` | `private(set) var statusLevels`、`@ObservationIgnored private var statusLevelTracker`；`snapshot` 加上 `didSet { statusLevels = statusLevelTracker.update(snapshot) }` |
 | `Chorus/Monitor/SystemMonitorStatusItemController.swift` | `refreshTitle`（`:540`）與 `stackColumnsForTesting`（`:690`）傳入 `levels: store?.statusLevels`；建立 `SystemMonitorDetailView`（`:711`）時傳入 `statusLevels: store.statusLevels` |
-| `Chorus/UI/SettingsView.swift` | 只改「版本」列（`:159-165`），見 S7 |
+| `Chorus/UI/SettingsView.swift` | 只改「版本」列（`:159-165`）：整段 `LabeledContent("版本") { … }` 換成 `SettingsVersionRow(bundle: .main)`，見 S7 |
+| `Chorus/UI/SettingsVersionRow.swift`（新，r2） | 「版本」列元件，從傳入的 `Bundle` 讀值，見 S7 |
+| `Tests/ChorusAppTests/SettingsVersionRowTests.swift`（新，r2） | §4.2 VR 系列 |
+| `Tests/ChorusAppTests/SystemMonitorPanelStatusColorTests.swift`（新，r2） | §4.2 P-1（r1 未指定檔案，r2 固定放這裡） |
 | `project.yml`、`Chorus/Support/Info.plist`（由 xcodegen 重新產生） | D12。只新增 `ChorusBuildTag` 與 `CHORUS_BUILD_TAG: ""`，**不動**任何版本數字 |
 | `Tests/ChorusAppTests/SystemMonitorStatusGlyphRendererTests.swift` | 只改 G-4 contrast 測試中 cpuGPU 的段落（`:235-262`），見 §4.3；新增 §4.2 的測試 |
 | `Tests/ChorusAppTests/SystemMonitorPeerRowsTests.swift` | 只改 `:40-45` 的 isTemplate 斷言，見 §4.3 |
@@ -148,8 +151,9 @@ public extension SystemMonitorStatusLevel { var tint: SystemMonitorStatusItemTin
 1. 新增 `SystemMonitorStatusLevels.swift`（§1.2）。
 2. `SystemMonitorStatusItemTint` 新增 `.normal`、`.caution`。
 3. 修改 `SystemMonitorStatusThresholds`：`cpuGPU`、`diskUsed`、`memoryPressure`。
-4. 先寫好 §4.1 的 L、H、M、D 系列測試，再寫實作讓它們通過（TDD）。
-5. 跑 `swift test --package-path Packages/ChorusCore`。這時 App 會因為 switch 不完整而編譯失敗，這是預期內的，在 S3 修好。
+4. **同一步內**把 `SystemMonitorStatusItem.swift` 中所有 `cpuGPUMemory` 呼叫端換掉（r2，套件在本步結束時就要能編譯與通過測試）：cpu／gpu 改用 `cpuGPU(percent:)`；memory 改用 `memoryPressure(snapshot?.memory?.pressure)`（`:685`、`:963`）。同時依 §4.3 改寫 TH-1 的 `:314-322`。`levels` 參數留到 S2 才加。
+5. 先寫好 §4.1 的 L、H、M、D 系列測試，再寫實作讓它們通過（TDD）。
+6. 跑 `swift test --package-path Packages/ChorusCore`，必須全部通過。App target 這時會因為 tint 的 switch 不完整而無法編譯，這是預期內的，在 S3 修好；S1、S2 只跑套件測試。
 
 ### S2 — ChorusCore：欄位改用 Levels
 1. `stackColumns` 系列加上 `levels` 參數（§1.2）。
@@ -190,14 +194,28 @@ public extension SystemMonitorStatusLevel { var tint: SystemMonitorStatusItemTin
 ### S7 — 測試版標記（D12）
 1. 修改 `project.yml`：在 Chorus target 的 `info.properties` 新增 `ChorusBuildTag: "$(CHORUS_BUILD_TAG)"`，在 `settings.base` 新增 `CHORUS_BUILD_TAG: ""`。**不動** `CFBundleShortVersionString`、`CFBundleVersion`、`CURRENT_PROJECT_VERSION`、`MARKETING_VERSION`（app 與 helper 都不動）。
 2. 執行 `xcodegen generate`，重新產生 `Chorus/Support/Info.plist`。確認 diff 只多出 `ChorusBuildTag` 這一組 key 和 value。
-3. 修改 `SettingsView.swift:159-165`：讀取 `infoDictionary?["ChorusBuildTag"] as? String`。去掉空白後若是空字串，**保留原本的 `Text("\(short) (build \(build))")` 不變**（在地化 key 不變）。否則改用 `Text(verbatim: AppVersionDisplay.string(short:build:tag:))`。使用 verbatim 是為了不新增 xcstrings key；「測試版」這三個字只會出現在測試版中，英文介面也顯示中文，這點可以接受（見 §6 A5）。
-4. 跑 §4.1 的 V 系列測試。
+3. 新增 `Chorus/UI/SettingsVersionRow.swift`（r2）：
+   ```swift
+   struct SettingsVersionRow: View {
+       let bundle: Bundle
+       /// The exact string the row draws. Reads CFBundleShortVersionString,
+       /// CFBundleVersion and ChorusBuildTag from `bundle.infoDictionary`.
+       static func displayText(for bundle: Bundle) -> String
+       static func buildTag(for bundle: Bundle) -> String?   // trimmed; nil when empty
+       var body: some View   // LabeledContent("版本") { … }
+   }
+   ```
+   - `buildTag` 是 nil 時，body 保留原本的 `Text("\(short) (build \(build))")`（在地化 key 不變）；否則用 `Text(verbatim: AppVersionDisplay.string(short:build:tag:))`。兩種情況的值 `Text` 都加 `.accessibilityIdentifier("settings-version-value")`，並保留原本的 `.foregroundStyle(.secondary)`、`.textSelection(.enabled)`。
+   - `displayText(for:)` 必須和 body 畫出的字串相同（兩者都只透過 `AppVersionDisplay.string` 組字），測試靠它與 AX 值雙重確認。
+   - 使用 verbatim 是為了不新增 xcstrings key；「測試版」只出現在測試版，英文介面也顯示中文，這點可以接受（見 §6 A5）。
+4. `SettingsView.swift:159-165` 整段換成 `SettingsVersionRow(bundle: .main)`。`SettingsView` 不可以再自己讀 `CFBundleShortVersionString`／`CFBundleVersion` 來組版本列（`:1790` 的診斷用途不在此限）。
+5. 跑 §4.1 的 V 系列與 §4.2 的 VR-1、VR-3（VR-2 屬於候選包檢核，在 S10 跑）。
 
 ### S8 — 對比度與回歸測試
 §4.2 的 K 系列測試：新顏色在深淺兩種選單列背景與面板背景上的對比度都要 ≥3:1。然後跑 §4.4 的完整指令。
 
 ### S9 — 證據圖（實作階段產出，不是預覽）
-1. 新增測試 `SystemMonitorStatusColorEvidenceTests`。只有在環境變數 `CHORUS_EVIDENCE_DIR` 有設定時才輸出檔案，沒設定時直接 return 並且算通過。這是測試 target 的程式，Release App 不包含它。
+1. 新增測試 `SystemMonitorStatusColorEvidenceTests`，用 Swift Testing 的 `.enabled(if: ProcessInfo.processInfo.environment["CHORUS_EVIDENCE_DIR"] != nil)`（和 `DockOverlayKeySessionTests.swift:282` 的既有做法相同）。沒設定時測試報告顯示 skipped；有設定時，目錄不存在要自己建立，任何一張圖寫入失敗都要 `#expect` 失敗，不能默默跳過。測試行程看到的變數名是 `CHORUS_EVIDENCE_DIR`，由 xcodebuild 從 `TEST_RUNNER_CHORUS_EVIDENCE_DIR` 去掉前綴後注入（指令見 §4.4）。這是測試 target 的程式，Release App 不包含它。
 2. 用固定的樣本 snapshot，分成三種狀態：
    - 綠：CPU 30、GPU 20、記憶體壓力 normal、硬碟 50%。
    - 黃：CPU 70、GPU 65、記憶體壓力 warning、硬碟 85%。
@@ -211,24 +229,55 @@ public extension SystemMonitorStatusLevel { var tint: SystemMonitorStatusItemTin
 
    做法是用 `NSHostingView` 加上 `cacheDisplay`，寫成 PNG，檔名例如 `menubar-combined-twoLine-yellow-dark.png`。
 4. 樣本中不放任何檔名或使用者名稱。硬碟的 `volumeName` 設為 nil，對端列表設為空。
-5. 圖檔輸出到 `.coord-evidence/stats-color/screens/`。不寫入 `/Applications`，也不啟動已安裝的 Chorus。
+5. 圖檔輸出到 `.coord-evidence/stats-color/screens/`。共 3 種狀態 × 2 種外觀 × 5 種畫面 = **30 張 PNG**，§4.4 的檢查指令會數張數。不寫入 `/Applications`，也不啟動已安裝的 Chorus。
 
-### S10 — 未公證測試包（實作與驗收都通過之後；M5 建置名額與記憶體門檻見 §4.4）
+### S10 — 候選測試包與成品檢核（r2：在**功能驗收（§5A）PASS 之後**才做；M5 建置名額與記憶體門檻見 §4.4）
+r1 把「打包」放在驗收之後，卻又要求驗收檢查包，兩邊互相等待。r2 把驗收分成兩段：
+- **§5A 功能驗收**：只看程式 commit 與測試、證據圖，**不需要測試包**。
+- **§5B 候選包檢核**：在 §5A PASS 之後，由實作者依下列步驟打包，再由驗收者（與 §5A 同一位不同家驗收者，只讀）逐條檢核。**§5B PASS 是寫交件、發 `need-fi` 的前提條件**；§5B 不過，不交件。
+
+S10-a 打包（實作者；在 §5A PASS 的那個 commit 上，工作樹要乾淨）：
 ```sh
+cd /Volumes/Coding/orca/workspaces/Chorus/stats-color
+test -z "$(git status --porcelain -- . ':!.coord-evidence')" || { echo "worktree not clean" >&2; exit 1; }
+git rev-parse HEAD > .coord-evidence/stats-color/candidate.sha   # 必須等於 §5A PASS 的 SHA
 xcodegen generate
 { xcodebuild build -project Chorus.xcodeproj -scheme Chorus -configuration Release \
     -destination 'generic/platform=macOS' \
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData \
     CHORUS_BUILD_TAG=stats-color-t1 ; } 2>&1 | xcsift -f toon -w -E
 APP=~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData/Build/Products/Release/Chorus.app
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' -c 'Print :ChorusBuildTag' "$APP/Contents/Info.plist"
-# 預期依序輸出：1.16.1 / 170 / stats-color-t1
-mkdir -p /Volumes/Coding/orca/coord/chorus-stats-color-20261206/pkg
-ditto -c -k --keepParent "$APP" \
-  /Volumes/Coding/orca/coord/chorus-stats-color-20261206/pkg/Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip
+PKG=/Volumes/Coding/orca/coord/chorus-stats-color-20261206/pkg
+mkdir -p "$PKG"
+ditto -c -k --keepParent "$APP" "$PKG/Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip"
+shasum -a 256 "$PKG/Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip" > .coord-evidence/stats-color/candidate-zip.sha256
 ```
-- 測試包檔名格式為 `Chorus-<語意版本>-b<build>-<標記>-unnotarized.zip`。檔名中的 `stats-color-t1` 必須和「版本」列顯示的標記相同。
-- 若之後要重新打包，標記改成 `-t2`、`-t3`，依此類推，**不動 170**。
+
+S10-b 從**測試包本身**取值（驗收者；只讀，不安裝、不執行 `open`、不啟動解出來的 App）：
+```sh
+cd /Volumes/Coding/orca/workspaces/Chorus/stats-color
+PKG=/Volumes/Coding/orca/coord/chorus-stats-color-20261206/pkg
+CAND=.coord-evidence/stats-color/candidate-unzip
+shasum -a 256 -c .coord-evidence/stats-color/candidate-zip.sha256
+rm -rf "$CAND" && mkdir -p "$CAND"
+ditto -x -k "$PKG/Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip" "$CAND"
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' \
+    -c 'Print :ChorusBuildTag' "$CAND/Chorus.app/Contents/Info.plist" \
+    | tee .coord-evidence/stats-color/candidate-plist.txt
+# 預期三行依序為：1.16.1 / 170 / stats-color-t1
+{ TEST_RUNNER_CHORUS_CANDIDATE_APP="$PWD/$CAND/Chorus.app" \
+  xcodebuild test -scheme Chorus -destination 'platform=macOS' \
+    -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData \
+    -resultBundlePath .coord-evidence/stats-color/candidate-vr.xcresult \
+    -only-testing:ChorusAppTests/SettingsVersionRowTests ; } 2>&1 | xcsift -f toon -w -E
+xcrun xcresulttool get test-results tests --path .coord-evidence/stats-color/candidate-vr.xcresult \
+    > .coord-evidence/stats-color/candidate-vr-tests.json
+# 在 JSON 中確認 VR-2 的結果是 Passed，不是 Skipped
+```
+- VR-2 用解出來的 `Chorus.app` 建立 `Bundle(url:)`，把**實際的** `SettingsVersionRow` 元件離屏渲染，讀 AX 值並輸出 `version-row-candidate-light.png`、`version-row-candidate-dark.png`（§4.2）。這就是「關於」畫面版本列的證據，來源是測試包本身，不是寫死的字串。
+- 這一步重新編譯的是 Debug 測試 target，用來讀取候選包的 plist 並渲染元件；它不會修改候選包。檢核前後 zip 的 sha256 必須相同（第一行的 `-c` 檢查，結束時再跑一次）。
+- 測試包檔名格式為 `Chorus-<語意版本>-b<build>-<標記>-unnotarized.zip`。檔名中的 `stats-color-t1` 必須和版本列顯示的標記相同。
+- 若之後要重新打包，標記改成 `-t2`、`-t3`，依此類推，**不動 170**。任何程式改動都要重新走 §5A，再重新打包並重跑 §5B。
 - 不跑 `package.sh`、`release.sh`、`notarytool`，不執行 `open`，不安裝。
 
 ---
@@ -274,7 +323,10 @@ ditto -c -k --keepParent "$APP" \
 | ST-1 | SystemMonitorStoreTests | 依序 `replaceSnapshotForTesting` CPU 61、57、54.9：`statusLevels.cpu` 依序為 `.caution`、`.caution`、`.normal`；設成 nil 後變成 `.unavailable` |
 | ST-2 | SystemMonitorStoreTests | 記憶體壓力 warning、已用 20%：`statusLevels.memory == .caution` |
 | SC-1 | SystemMonitorStatusItemControllerTests | store 依序送入 CPU 61、57 之後，`stackColumnsForTesting()` 中 CPU 欄位的 tint 是 `.caution`，`statusRenderForTesting()` 也一樣。這證明遲滯有傳到選單列 |
-| P-1 | 新增面板測試（放在既有的面板測試檔或新檔） | 用 `statusLevels.cpu = .critical` 建立 DetailView，`monitor-headline-cpu` 這個 `NSTextField` 的 `textColor` 不是 `.labelColor`，且等於 Palette 的 critical。network 的標題文字仍是 `.labelColor` |
+| P-1 | `SystemMonitorPanelStatusColorTests.swift`（新） | 用 `statusLevels.cpu = .critical` 建立 DetailView，`monitor-headline-cpu` 這個 `NSTextField` 的 `textColor` 不是 `.labelColor`，且等於 Palette 的 critical。network 的標題文字仍是 `.labelColor` |
+| VR-1 | `SettingsVersionRowTests.swift`（新） | 用測試宿主的 `Bundle.main`（也就是本次建置出來的 Chorus.app）：`infoDictionary["ChorusBuildTag"]` 存在而且是 `String`（證明 project.yml → Info.plist 的接線）。若環境變數 `CHORUS_EXPECT_BUILD_TAG` 有設定，`SettingsVersionRow.buildTag(for: .main)` 必須等於它，否則必須是 nil；`displayText(for: .main)` 據此分別等於含或不含 `· 測試版 <tag>` 的字串 |
+| VR-2 | 同上 | `.enabled(if: env["CHORUS_CANDIDATE_APP"] != nil)`。用 `Bundle(url:)` 開啟候選包裡的 Chorus.app（只讀 Info.plist，不啟動）：`displayText == "1.16.1 (build 170) · 測試版 stats-color-t1"`；把 `SettingsVersionRow(bundle: candidate)` 放進 `NSHostingView`，在 aqua 與 darkAqua 下各渲染一次，找到 AX id `settings-version-value` 的元素，它的值要包含 `測試版 stats-color-t1`；PNG 寫到 `.coord-evidence/stats-color/screens/version-row-candidate-{light,dark}.png`（只在 S10-b 執行） |
+| VR-3 | 同上 | 一般建置（不帶 `CHORUS_BUILD_TAG`）時，`SettingsVersionRow` 渲染出的 AX 值等於 `"\(short) (build \(build))"`，而且不含「測試版」，也就是正式路徑和基線一樣 |
 
 ### 4.3 必須修改的舊測試（**只限下列這些**；其他舊測試若失敗，實作者要停下來回報，不可以自己改預期值）
 
@@ -308,19 +360,37 @@ xcodegen generate
 # 交驗收前，跑完整 app 測試：
 { xcodebuild test -scheme Chorus -destination 'platform=macOS' \
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData ; } 2>&1 | xcsift -f toon -w -E
-# 證據圖：
-CHORUS_EVIDENCE_DIR="$PWD/.coord-evidence/stats-color/screens" \
-{ xcodebuild test -scheme Chorus -destination 'platform=macOS' \
+# 版本列接線（帶標記的 Debug 測試建置；VR-1 會比對 CHORUS_EXPECT_BUILD_TAG）：
+{ TEST_RUNNER_CHORUS_EXPECT_BUILD_TAG=stats-color-t1 \
+  xcodebuild test -scheme Chorus -destination 'platform=macOS' \
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData \
+    CHORUS_BUILD_TAG=stats-color-t1 \
+    -only-testing:ChorusAppTests/SettingsVersionRowTests ; } 2>&1 | xcsift -f toon -w -E
+# 證據圖（r2：變數指派放在群組內、xcodebuild 前面；用 TEST_RUNNER_ 前綴注入測試行程）：
+EVID=/Volumes/Coding/orca/workspaces/Chorus/stats-color/.coord-evidence/stats-color/screens
+mkdir -p "$EVID"
+{ TEST_RUNNER_CHORUS_EVIDENCE_DIR="$EVID" \
+  xcodebuild test -scheme Chorus -destination 'platform=macOS' \
+    -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData \
+    -resultBundlePath /Volumes/Coding/orca/workspaces/Chorus/stats-color/.coord-evidence/stats-color/evidence.xcresult \
     -only-testing:ChorusAppTests/SystemMonitorStatusColorEvidenceTests ; } 2>&1 | xcsift -f toon -w -E
+# 張數必須是 30（S9 第 5 點）；不是 30 就算 S9 未完成：
+test "$(find "$EVID" -maxdepth 1 -name '*.png' ! -name 'version-row-*' | wc -l | tr -d ' ')" = 30 \
+  && echo "evidence png count OK" || echo "evidence png count WRONG"
 ```
+- r2 已用 `zsh -n` 與 `bash -n` 檢查過本段與 S10 兩段指令的語法（結果見 §11）。
+- 版本列那一次帶 `CHORUS_BUILD_TAG` 的建置會讓 DerivedData 中的 Debug App 帶有標記；之後跑一般測試時，xcodebuild 會依新的 build setting 重新處理 Info.plist，VR-1 在一般執行時會確認標記回到空值。
 - 判斷結果以 TOON 的 `status:` 為準，並記錄測試數量。完整輸出存到 `.coord-evidence/stats-color/`。
-- 若 `xcodebuild test` 沒有把 `CHORUS_EVIDENCE_DIR` 傳進測試行程，改用 `TEST_RUNNER_CHORUS_EVIDENCE_DIR=...`（xcodebuild 會去掉 `TEST_RUNNER_` 前綴後注入）。實際用了哪一種，寫進交接紀錄。
+- 環境變數一律用 `TEST_RUNNER_` 前綴，xcodebuild 會去掉前綴後注入測試行程。若證據測試顯示 skipped（`evidence.xcresult` 中查得到），代表變數沒有傳進去，S9 算未完成，要回報，不能用其他方式補圖。
 - 有一個既有測試在基線 commit 上就已經失敗時，先在基線 commit 重跑一次確認，記錄為既有問題，**不修**。
 
 ---
 
 ## 5. 驗收條件（驗收者逐條打勾，附證據）
+
+r2 分成兩段，見 S10 開頭的說明：**§5A** 是功能驗收，在實作 commit 上做，不需要測試包；**§5B** 是候選包檢核，在 §5A PASS 之後、交件之前做。兩段都 PASS，才可以寫交件並發 `need-fi`。
+
+### 5A 功能驗收（實作 commit；不需要測試包）
 
 1. **門檻**：L-1、L-2、M-1、M-2、D-1 通過。程式中 CPU／GPU 為 60／85、硬碟為 80／90，沒有其他數字。（以 `grep -n "60\|85\|80\|90" SystemMonitorStatusLevels.swift` 和 §1.1 對照）
 2. **遲滯**：H-1 到 H-10 通過，涵蓋剛好落在邊界、綠進黃、黃退綠、黃進紅、紅退黃，以及抖動。
@@ -332,9 +402,17 @@ CHORUS_EVIDENCE_DIR="$PWD/.coord-evidence/stats-color/screens" \
 8. **單色模式不變**：G-6 通過。
 9. **沒有默默改掉的舊規則**：C-5 通過；TH-1 中 battery、smc、thermal、wifi 的斷言沒改而且通過；`git diff 1aadcae -- Packages/ChorusCore/Sources/ChorusCore/SystemMonitorExtended.swift Chorus/UI/TopProcessRow.swift Chorus/UI/SystemMonitorPanelDesign.swift Packages/ChorusCore/Sources/ChorusCore/SystemSummaryMessage.swift` 沒有輸出。
 10. **舊測試**：只有 §4.3 列出的位置被修改（用 `git diff 1aadcae -- Packages/ChorusCore/Tests Tests` 檢查：除了新增的檔案與新增的測試函式，只有這 4 處有變動）；ChorusCore 全部測試通過；完整 app 測試通過，或者失敗項目已確認是基線既有的問題。
-11. **測試版標記**：V-1 通過；S10 的 PlistBuddy 輸出 `1.16.1`、`170`、`stats-color-t1`；`git diff 1aadcae -- project.yml` 中，`170`、`1.16.1`、`CURRENT_PROJECT_VERSION`、`MARKETING_VERSION` 都沒有變動；測試包檔名包含 `stats-color-t1` 與 `unnotarized`；「版本」列的截圖（從建置產物離屏渲染 `GeneralSettingsTab`，或用單元測試輸出字串）顯示 `· 測試版 stats-color-t1`。
-12. **正式路徑不受影響**：不帶 `CHORUS_BUILD_TAG` 建置時，`ChorusBuildTag` 是空字串，「版本」列和基線一樣，由 V-1 的空字串案例和 S7 程式分支確保。
+11. **測試版標記（程式與接線部分）**：V-1、VR-1（帶標記與不帶標記兩次執行都要通過）、VR-3 通過；`git diff 1aadcae -- project.yml` 中，`170`、`1.16.1`、`CURRENT_PROJECT_VERSION`、`MARKETING_VERSION` 都沒有變動；`SettingsView.swift` 的版本列只呼叫 `SettingsVersionRow(bundle: .main)`（用 `grep -n "SettingsVersionRow\|CFBundleShortVersionString" Chorus/UI/SettingsView.swift` 核對）。**只看 V-1 不算過**：V-1 只驗字串組法，不能取代 VR 系列。
+12. **正式路徑不受影響**：VR-3 通過，而且 VR-1 在不帶標記的那次執行中確認 `buildTag == nil`。
 13. **權限**：沒有 push、PR、合併、公證、安裝、`release.sh`、`package.sh`；沒有開啟或關閉正式版 Chorus；`/Applications/Chorus.app` 沒有被動過（驗收者可以比對 `stat -f %m` 前後的值）。
+14. **證據圖**：`evidence.xcresult` 中 `SystemMonitorStatusColorEvidenceTests` 是 Passed（不是 Skipped），而且 PNG 張數檢查輸出 `evidence png count OK`。
+
+### 5B 候選包檢核（§5A PASS 之後；交件前條件）
+B1. `candidate.sha` 等於 §5A PASS 的完整 SHA，而且打包時工作樹是乾淨的。
+B2. 測試包檔名是 `Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip`，`candidate-zip.sha256` 在檢核前後都對得上。
+B3. `candidate-plist.txt` 三行依序是 `1.16.1`、`170`、`stats-color-t1`。
+B4. `candidate-vr-tests.json` 中 VR-2 是 **Passed**（Skipped 或 Failed 都不算過）；`version-row-candidate-light.png` 與 `version-row-candidate-dark.png` 存在，圖中看得到 `測試版 stats-color-t1`。
+B5. 檢核過程沒有啟動解出來的 App，也沒有安裝；§5A 第 13 條在此再確認一次。
 
 ---
 
@@ -383,7 +461,7 @@ CHORUS_EVIDENCE_DIR="$PWD/.coord-evidence/stats-color/screens" \
 2. **風險等級**：理解卡寫 L1，本計畫改為 **L2**。理由：
    - 改的範圍跨了 ChorusCore、選單列、面板、對端列四個顯示面。
    - 還新增了 `project.yml` 與 Info.plist 的版本標記，以及測試包流程，這部分接近 §4.3 表中 L3 的「版本、打包」。
-   - 依「拿不準就往上標一級」，標為 L2。驗收時要另外核對 §5 第 11、12、13 條。
+   - 依「拿不準就往上標一級」，標為 L2。驗收時要另外核對 §5A 第 11–14 條與 §5B 全部。
 3. **對端「其他裝置」列也會變色**（0.8、D11）：卡上沒提到。這是共用路徑必然的結果，計畫中已經明示；對端的記憶體因為沒有壓力資料，會顯示中性色。
 4. **理解卡「不知道的事」中，測試版標法寫的是「CFBundle 非正式標記」**：本計畫改為**不動任何 CFBundle 版本欄位**，另外新增 `ChorusBuildTag` 這個 key（D12）。理由是 `CFBundleVersion` 也被 PowerHelper 用來比對版本。
 5. **記憶體沒有自己的遲滯**：卡上要求「要有遲滯」。本計畫只對 CPU、GPU、硬碟套用 margin。記憶體壓力是核心給的分級值，沒有百分比可以用來設 margin，所以不另加（D4）。
@@ -401,3 +479,17 @@ CHORUS_EVIDENCE_DIR="$PWD/.coord-evidence/stats-color/screens" \
 - commit 訊息要雙語，例如：
   `feat(monitor): green/yellow/red status colors with hysteresis`
   `功能（監控）：狀態色改為綠黃紅並加遲滯`
+
+---
+
+## 11. r2 修訂對照（第一輪計畫審查）
+
+| 審查項目 | r2 怎麼改 | 段落 |
+|---|---|---|
+| High 1：證據圖指令把環境變數放在 `{ … }` 前，語法錯誤 | 變數指派移到群組內、`xcodebuild` 前面，改用 `TEST_RUNNER_CHORUS_EVIDENCE_DIR`；先建目錄，加 `-resultBundlePath` 以便確認測試不是 skipped；加上「PNG 必須 30 張」的檢查；證據測試在變數存在時寫檔失敗就要失敗。§4.4 的所有指令與 S10-a、S10-b 都已抽出來跑過 `zsh -n` 與 `bash -n`，結果都是 0（無語法錯誤） | S9 第 1、5 點；§4.4；§5A 第 14 條 |
+| High 2：S10 在驗收後才打包，§5 第 11 條卻要求驗收看到包，互相等待 | 驗收拆成 §5A 功能驗收（不需要包）與 §5B 候選包檢核。打包（S10-a）在 §5A PASS 後、用同一個 SHA 進行；§5B 由同一位驗收者只讀檢核。§5B PASS 才能交件、發 `need-fi` | S10 開頭、S10-a、S10-b；§5 開頭；§5A 第 11 條；§5B |
+| High 3：版本列可以用 V-1 的寫死字串代替，標記沒顯示也能過 | 版本列抽成 `SettingsVersionRow(bundle:)`，`SettingsView` 只呼叫它。新增 VR-1（實際建置的 `Bundle.main` 帶有 `ChorusBuildTag`，並比對預期標記）、VR-2（從測試包解出的 App 讀 Info.plist，渲染實際元件並讀 AX 值、輸出 PNG）、VR-3（正式路徑不顯示標記）。§5A 明訂只有 V-1 不算過；§5B 要求 VR-2 是 Passed | S7 第 3–5 點；§2；§4.2 VR 系列；§5A 第 11、12 條；§5B B3、B4 |
+| 其他發現：S1 的套件測試切點過早 | S1 同時改名、換掉所有 `cpuGPUMemory` 呼叫端，並改寫 TH-1，套件在 S1 結束時就能通過 | S1 第 4、6 點 |
+| 其他發現：P-1 檔案範圍漏列 | 固定為新檔 `Tests/ChorusAppTests/SystemMonitorPanelStatusColorTests.swift`，已列入 §2 | §2；§4.2 P-1 |
+
+未改動：門檻數字、遲滯規則、顏色設計（D1–D12）、§6 假設、§8 研究結論、§9 差異。
