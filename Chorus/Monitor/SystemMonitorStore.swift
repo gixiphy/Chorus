@@ -6,6 +6,8 @@ import Observation
 @Observable
 final class SystemMonitorStore {
     private(set) var snapshot: SystemMonitorSnapshot?
+    /// Resolved CPU / GPU / memory / disk tints with hysteresis (single source for menu bar + panel).
+    private(set) var statusLevels = SystemMonitorStatusLevels()
     /// In-memory 24h sparklines; cleared on process restart.
     private(set) var history = SystemMonitorHistory()
     private(set) var isSampling = false
@@ -17,6 +19,7 @@ final class SystemMonitorStore {
     @ObservationIgnored private var currentPlan: SystemMonitorPlan = .idle
     @ObservationIgnored private var lastRead: [SystemMonitorSource: Double] = [:]
     @ObservationIgnored private var lastPlanLogAt: Double = 0
+    @ObservationIgnored private var statusLevelTracker = SystemMonitorStatusLevelTracker()
 
     @ObservationIgnored private let preferences: SystemMonitorPreferences
     @ObservationIgnored private let sampler: any SystemMonitorSampling
@@ -47,6 +50,13 @@ final class SystemMonitorStore {
         self.now = now
         self.lastSMCEnabled = preferences.smcEnabled
         self.lastModuleEnabled = preferences.enabled
+    }
+
+    /// Assigns `snapshot` and refreshes hysteresis-backed `statusLevels`.
+    /// Used instead of `didSet` because `@Observable` tracked properties reject property observers.
+    private func setSnapshot(_ value: SystemMonitorSnapshot?) {
+        snapshot = value
+        statusLevels = statusLevelTracker.update(value)
     }
 
     /// Inject peer-summary requester (does not sample local metrics).
@@ -83,7 +93,7 @@ final class SystemMonitorStore {
 
     /// Test seam: replace the live snapshot without waiting for a sampler tick.
     func replaceSnapshotForTesting(_ value: SystemMonitorSnapshot?) {
-        snapshot = value
+        setSnapshot(value)
         if let value, !historyFrozenForTesting {
             history.append(value)
         }
@@ -110,7 +120,7 @@ final class SystemMonitorStore {
             if var snap = snapshot {
                 snap.smc = nil
                 snap.smcUnavailable = nil
-                snapshot = snap
+                setSnapshot(snap)
             }
             smcStopTask = Task { await sampler.stopSMC() }
         }
@@ -174,7 +184,7 @@ final class SystemMonitorStore {
         let retainedMetrics = retainedMetrics(for: newPlan)
 
         if newPlan == currentPlan, loopTask != nil || newPlan == .idle {
-            snapshot = snapshot?.retaining(retainedMetrics)
+            setSnapshot(snapshot?.retaining(retainedMetrics))
             return
         }
 
@@ -245,7 +255,7 @@ final class SystemMonitorStore {
 
         switch newPlan {
         case .idle:
-            snapshot = nil
+            setSnapshot(nil)
             isSampling = false
             // Still drain the previous loop so a mid-flight sample cannot
             // mutate baselines / snapshot after we cleared them.
@@ -254,7 +264,7 @@ final class SystemMonitorStore {
             }
         case .active(let schedule):
             isSampling = true
-            snapshot = snapshot?.retaining(retainedMetrics)
+            setSnapshot(snapshot?.retaining(retainedMetrics))
             // Seed survives the await below if another MainActor turn clears
             // `snapshot` (idle) before the first sample merges.
             let seedSnapshot = snapshot
@@ -305,7 +315,7 @@ final class SystemMonitorStore {
                                 // Else keep sampler/sysctl pressure, or leave nil.
                                 merged.memory = memory
                             }
-                            self.snapshot = merged
+                            self.setSnapshot(merged)
                             self.history.append(merged, sources: due)
                             for source in due {
                                 self.lastRead[source] = t

@@ -10,6 +10,8 @@ struct SystemMonitorDetailView: View {
     /// Settings panel module order (including user drags); rows follow it.
     var panelModuleOrder: [SystemMonitorMetric] = SystemMonitorConfiguration.defaultPanelModuleOrder
     var snapshot: SystemMonitorSnapshot?
+    /// Hysteresis-resolved tints for CPU / GPU / memory / disk headers.
+    var statusLevels: SystemMonitorStatusLevels = .init()
     var history: SystemMonitorHistory = SystemMonitorHistory()
     var panelExpanded: Binding<Set<SystemMonitorMetric>>?
     var updateIntervalSeconds: Int = 2
@@ -202,6 +204,7 @@ struct SystemMonitorDetailView: View {
                 symbol: symbolName(for: module),
                 expanded: expanded,
                 value: headline(for: module),
+                statusTint: statusTint(for: module),
                 action: {
                     withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
                         SystemMonitorPanelDesign.Motion.disclosure
@@ -267,6 +270,16 @@ struct SystemMonitorDetailView: View {
         expanded != true
     }
 
+    private func statusTint(for module: SystemMonitorMetric) -> SystemMonitorStatusItemTint? {
+        switch module {
+        case .cpu: return statusLevels.cpu
+        case .gpu: return statusLevels.gpu
+        case .memory: return statusLevels.memory
+        case .disk: return statusLevels.disk
+        default: return nil
+        }
+    }
+
     /// Shared header for every panel row: fixed label, trend and value columns
     /// (`SystemMonitorPanelDesign.Row`). `expanded == nil` draws no chevron.
     private func rowHeader<Trend: View>(
@@ -275,11 +288,16 @@ struct SystemMonitorDetailView: View {
         symbol: String,
         expanded: Bool?,
         value: String,
+        statusTint: SystemMonitorStatusItemTint? = nil,
         action: (() -> Void)?,
         @ViewBuilder trend: () -> Trend
     ) -> some View {
+        let iconColor = statusTint.flatMap(SystemMonitorStatusPalette.panel)
+            ?? SystemMonitorPanelDesign.Palette.secondaryText
+        let headlineColor = statusTint.flatMap(SystemMonitorStatusPalette.panelNSColor)
+            ?? NSColor.labelColor
         // Formal NSView hosts the AX id so height / geometry tests can pressControl + frame.
-        ZStack(alignment: .leading) {
+        return ZStack(alignment: .leading) {
             if let action {
                 MonitorModuleDisclosureButton(
                     identifier: "monitor-module-\(identifier)",
@@ -301,7 +319,7 @@ struct SystemMonitorDetailView: View {
                 .frame(width: SystemMonitorPanelDesign.Row.chevronWidth)
                 Image(systemName: symbol)
                     .font(SystemMonitorPanelDesign.Text.sectionHeader)
-                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                    .foregroundStyle(iconColor)
                     .frame(width: SystemMonitorPanelDesign.Row.iconWidth)
                 MonitorModuleLabelTextField(
                     value: label,
@@ -314,7 +332,8 @@ struct SystemMonitorDetailView: View {
                     if Self.showsHeadline(expanded: expanded) {
                         MonitorHeadlineTextField(
                             value: value,
-                            identifier: "monitor-headline-\(identifier)"
+                            identifier: "monitor-headline-\(identifier)",
+                            textColor: headlineColor
                         )
                     } else {
                         // Keep the value column width so label/trend alignment
@@ -591,6 +610,7 @@ final class MonitorHeadlineNSTextField: NSTextField {
 private struct MonitorHeadlineTextField: NSViewRepresentable {
     var value: String
     var identifier: String
+    var textColor: NSColor = .labelColor
 
     func makeNSView(context: Context) -> MonitorHeadlineNSTextField {
         let field = MonitorHeadlineNSTextField(labelWithString: value)
@@ -600,7 +620,7 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
         field.drawsBackground = false
         field.alignment = .right
         field.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        field.textColor = .labelColor
+        field.textColor = textColor
         field.lineBreakMode = .byTruncatingTail
         field.maximumNumberOfLines = Self.lineCount(value)
         field.cell?.truncatesLastVisibleLine = true
@@ -618,6 +638,7 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
             field.maximumNumberOfLines = Self.lineCount(value)
             field.invalidateIntrinsicContentSize()
         }
+        field.textColor = textColor
         field.toolTip = value
         field.setAccessibilityIdentifier(identifier)
         field.spokenValue = Self.spokenValue(value)

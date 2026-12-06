@@ -541,7 +541,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
             snapshot: store?.snapshot,
             configuration: preferences.statusItem,
             smcCelsius: smcCelsius,
-            appearance: currentAppearance
+            appearance: currentAppearance,
+            levels: store?.statusLevels
         )
         if let real = handle as? NSStatusItemHandle, let button = real.item.button {
             // Unchanged content on the same display scale: do not touch the
@@ -690,7 +691,8 @@ final class SystemMonitorStatusItemController: NSObject, NSPopoverDelegate {
         return SystemMonitorStatusItemFormatting.stackColumns(
             snapshot: store?.snapshot,
             configuration: preferences.statusItem,
-            smcCelsius: smcCelsius
+            smcCelsius: smcCelsius,
+            levels: store?.statusLevels
         )
     }
 }
@@ -714,6 +716,7 @@ struct SystemMonitorPopoverRoot: View {
             metrics: preferences.configuration.enabledMetrics,
             panelModuleOrder: preferences.configuration.panelModuleOrder,
             snapshot: store.snapshot,
+            statusLevels: store.statusLevels,
             history: store.history,
             panelExpanded: Binding(
                 get: { preferences.panelExpanded },

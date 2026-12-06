@@ -240,20 +240,16 @@ struct SystemMonitorStatusGlyphRendererTests {
                 outer: SystemMonitorStatusRingValue(shape: .continuous, level: 18, tint: .critical),
                 inner: SystemMonitorStatusRingValue(shape: .continuous, level: 10, tint: .warning)
             )
-            // Non-network combined glyphs are templates (black alpha). Simulate the
-            // menu-bar tint that AppKit applies for each appearance.
+            // Status-mode cpuGPU paints absolute colors (not a template).
             for appearance in [SystemMonitorStatusAppearance.light, .dark] {
                 let image = SystemMonitorStatusGlyphRenderer.image(for: .init(
                     group: .cpuGPU, rings: rings, ring: .default, appearance: appearance, scale: 2
                 ))
-                #expect(image.isTemplate)
+                #expect(!image.isTemplate)
                 let bg = appearance == .light
                     ? NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.965, alpha: 1)
                     : NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
-                let tint = appearance == .light
-                    ? NSColor(calibratedWhite: 0.12, alpha: 1)
-                    : NSColor(calibratedWhite: 0.92, alpha: 1)
-                #expect(maxContrastRatio(image, against: bg, templateTint: tint) >= 3.0)
+                #expect(maxContrastRatio(image, against: bg) >= 3.0)
             }
             // Network keeps absolute colors (not a template).
             let network = SystemMonitorStatusRings(
@@ -285,6 +281,112 @@ struct SystemMonitorStatusGlyphRendererTests {
             ))
             let bg = NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
             #expect(maxContrastRatio(image, against: bg) >= 3.0)
+        }
+    }
+
+    @Test("G-5 status-mode cpuGPU/memoryDisk absolute colors differ by tint")
+    func g5StatusModeAbsoluteColors() async {
+        await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            for group in [SystemMonitorStatusGroup.cpuGPU, .memoryDisk] {
+                @MainActor
+                func image(_ tint: SystemMonitorStatusItemTint, appearance: SystemMonitorStatusAppearance) -> NSImage {
+                    SystemMonitorStatusGlyphRenderer.image(for: .init(
+                        group: group,
+                        rings: SystemMonitorStatusRings(
+                            outer: SystemMonitorStatusRingValue(shape: .continuous, level: 12, tint: tint),
+                            inner: SystemMonitorStatusRingValue(shape: .continuous, level: 8, tint: tint)
+                        ),
+                        ring: .default,
+                        appearance: appearance,
+                        scale: 2
+                    ))
+                }
+                let normal = image(.normal, appearance: .dark)
+                let caution = image(.caution, appearance: .dark)
+                let critical = image(.critical, appearance: .dark)
+                #expect(!normal.isTemplate)
+                #expect(!caution.isTemplate)
+                #expect(!critical.isTemplate)
+                #expect(normal.tiffRepresentation != caution.tiffRepresentation)
+                #expect(caution.tiffRepresentation != critical.tiffRepresentation)
+                #expect(normal.tiffRepresentation != critical.tiffRepresentation)
+                #expect(normal.tiffRepresentation != image(.normal, appearance: .light).tiffRepresentation)
+            }
+        }
+    }
+
+    @Test("G-6 monochrome mode stays template and tint-invariant")
+    func g6MonochromeTemplateInvariant() async {
+        await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            let mono = SystemMonitorRingStyle(thickness: .regular, size: .large, colorMode: .monochrome)
+            @MainActor
+            func image(_ tint: SystemMonitorStatusItemTint) -> NSImage {
+                SystemMonitorStatusGlyphRenderer.image(for: .init(
+                    group: .cpuGPU,
+                    rings: SystemMonitorStatusRings(
+                        outer: SystemMonitorStatusRingValue(shape: .continuous, level: 12, tint: tint),
+                        inner: SystemMonitorStatusRingValue(shape: .continuous, level: 8, tint: tint)
+                    ),
+                    ring: mono,
+                    appearance: .dark,
+                    scale: 2
+                ))
+            }
+            let normal = image(.normal)
+            let caution = image(.caution)
+            let critical = image(.critical)
+            #expect(normal.isTemplate)
+            #expect(caution.isTemplate)
+            #expect(critical.isTemplate)
+            #expect(normal.tiffRepresentation == caution.tiffRepresentation)
+            #expect(caution.tiffRepresentation == critical.tiffRepresentation)
+        }
+    }
+
+    @Test("K-1 status colors contrast ≥ 3:1 on menu-bar backgrounds")
+    func k1StatusContrastMenuBar() async {
+        await withExclusiveGlyphAccess {
+            SystemMonitorStatusGlyphRenderer.resetCacheForTesting()
+            let lightBG = NSColor(calibratedRed: 0.965, green: 0.965, blue: 0.965, alpha: 1)
+            let darkBG = NSColor(calibratedRed: 0.118, green: 0.118, blue: 0.118, alpha: 1)
+            for tint in [SystemMonitorStatusItemTint.normal, .caution, .critical] {
+                for appearance in [SystemMonitorStatusAppearance.light, .dark] {
+                    let image = SystemMonitorStatusGlyphRenderer.image(for: .init(
+                        group: .cpuGPU,
+                        rings: SystemMonitorStatusRings(
+                            outer: SystemMonitorStatusRingValue(shape: .continuous, level: 14, tint: tint),
+                            inner: SystemMonitorStatusRingValue(shape: .continuous, level: 10, tint: tint)
+                        ),
+                        ring: .default,
+                        appearance: appearance,
+                        scale: 2
+                    ))
+                    let bg = appearance == .light ? lightBG : darkBG
+                    #expect(maxContrastRatio(image, against: bg) >= 3.0)
+                }
+            }
+        }
+    }
+
+    @Test("K-2 palette normal/caution contrast ≥ 3:1 on panel backgrounds")
+    func k2PaletteContrastPanel() {
+        let pairs: [(NSAppearance.Name, NSColor)] = [
+            (.aqua, .white),
+            (.darkAqua, NSColor(srgbRed: 0x1E / 255, green: 0x1E / 255, blue: 0x1E / 255, alpha: 1)),
+        ]
+        for (appearanceName, bg) in pairs {
+            let appearance = NSAppearance(named: appearanceName)!
+            appearance.performAsCurrentDrawingAppearance {
+                for color in [SystemMonitorStatusPalette.normal, SystemMonitorStatusPalette.caution] {
+                    let resolved = color.usingColorSpace(.deviceRGB) ?? color
+                    let bgL = relativeLuminance(bg)
+                    let l = relativeLuminance(resolved)
+                    let ratio = (max(l, bgL) + 0.05) / (min(l, bgL) + 0.05)
+                    #expect(ratio >= 3.0)
+                }
+            }
         }
     }
 

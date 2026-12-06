@@ -22,6 +22,8 @@
 	<string>1.16.1</string>
 	<key>CFBundleVersion</key>
 	<string>170</string>
+	<key>ChorusBuildTag</key>
+	<string>$(CHORUS_BUILD_TAG)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSUIElement</key>

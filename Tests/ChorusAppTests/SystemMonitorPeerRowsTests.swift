@@ -38,9 +38,7 @@ struct SystemMonitorPeerRowsTests {
             #expect(image.size.height == SystemMonitorStatusGlyphRenderer.combinedSide)
             #expect(SystemMonitorStatusGlyphRenderer.renderCountForTesting == before + 1)
             switch group {
-            case .cpuGPU, .memoryDisk:
-                #expect(image.isTemplate)
-            case .networkWiFi, .batteryThermal:
+            case .cpuGPU, .memoryDisk, .networkWiFi, .batteryThermal:
                 #expect(!image.isTemplate)
             }
         }
