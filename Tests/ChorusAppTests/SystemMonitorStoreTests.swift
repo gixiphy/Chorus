@@ -1164,4 +1164,42 @@ struct SystemMonitorStoreTests {
         let later = Array(await sampler.callNames().dropFirst(afterUnavailable))
         #expect(later.contains(where: { $0.contains("smc") }) != true)
     }
+
+    @Test("ST-1 CPU hysteresis through store statusLevels")
+    func st1CPUHysteresisStatusLevels() {
+        let (prefs, suite) = makePreferences(metrics: [.cpu])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: FakeSystemMonitorSampler()
+        )
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 61))
+        #expect(store.statusLevels.cpu == .caution)
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 57))
+        #expect(store.statusLevels.cpu == .caution)
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 54.9))
+        #expect(store.statusLevels.cpu == .normal)
+        store.replaceSnapshotForTesting(nil)
+        #expect(store.statusLevels.cpu == .unavailable)
+    }
+
+    @Test("ST-2 memory pressure warning maps to caution")
+    func st2MemoryPressureWarning() {
+        let (prefs, suite) = makePreferences(metrics: [.memory])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: FakeSystemMonitorSampler()
+        )
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(
+            memory: MemoryUsage(
+                totalBytes: 100,
+                usedBytes: 20,
+                compressedBytes: 0,
+                swapUsedBytes: 0,
+                pressure: .warning
+            )
+        ))
+        #expect(store.statusLevels.memory == .caution)
+    }
 }

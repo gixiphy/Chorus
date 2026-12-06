@@ -87,12 +87,28 @@ struct SystemMonitorPeerRows: View {
     }
 
     private func usesAbsoluteCombinedColors(_ group: SystemMonitorStatusGroup) -> Bool {
-        group == .networkWiFi || group == .batteryThermal
+        switch group {
+        case .networkWiFi, .batteryThermal:
+            return true
+        case .cpuGPU, .memoryDisk:
+            // Peer rows use `.default` ring (status mode).
+            return true
+        }
     }
 
     private func primaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
         if column.group == .networkWiFi {
             return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkDownColor)
+        }
+        if column.group == .cpuGPU || column.group == .memoryDisk {
+            // Peer strip is value+icon two-line; keep label for two-line ring style,
+            // but status color still applies when valueOnly (no rings).
+            if column.mode == .valueOnly {
+                return Color(nsColor: SystemMonitorStatusPalette.menuBar(
+                    column.tint, colorMode: .status, isText: true
+                ))
+            }
+            return SystemMonitorPanelDesign.Palette.primaryText
         }
         return SystemMonitorPanelDesign.Palette.primaryText
     }
@@ -104,6 +120,14 @@ struct SystemMonitorPeerRows: View {
         // Battery/thermal text: same threshold tint path as the local status item.
         if column.group == .batteryThermal {
             return tintColor(column.secondaryTint)
+        }
+        if column.group == .cpuGPU || column.group == .memoryDisk {
+            if column.mode == .valueOnly {
+                return Color(nsColor: SystemMonitorStatusPalette.menuBar(
+                    column.secondaryTint, colorMode: .status, isText: true
+                ))
+            }
+            return SystemMonitorPanelDesign.Palette.primaryText
         }
         return SystemMonitorPanelDesign.Palette.primaryText
     }
@@ -120,6 +144,10 @@ struct SystemMonitorPeerRows: View {
             return Color(nsColor: .systemRed)
         case .unavailable:
             return SystemMonitorPanelDesign.Palette.tertiaryText
+        case .normal:
+            return Color(nsColor: SystemMonitorStatusPalette.normal)
+        case .caution:
+            return Color(nsColor: SystemMonitorStatusPalette.caution)
         }
     }
 

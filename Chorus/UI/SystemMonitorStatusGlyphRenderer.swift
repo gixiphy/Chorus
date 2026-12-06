@@ -52,19 +52,27 @@ enum SystemMonitorStatusGlyphRenderer {
             self.innerShape = rings.inner.shape
             self.innerCenterFilled = rings.inner.centerFilled
             // Combined Status Trio glyphs ignore the size/thickness picker.
-            // cpu/memory stay template (menu bar tints them); network and
-            // batteryThermal paint absolute colors, so appearance stays in the key.
+            // Status-mode cpu/memory paint absolute colors (appearance stays in the key);
+            // monochrome keeps the template path.
+            let resolvedMode: SystemMonitorRingColorMode = {
+                switch group {
+                case .cpuGPU, .memoryDisk:
+                    return ring.colorMode
+                case .networkWiFi, .batteryThermal:
+                    return .monochrome
+                }
+            }()
             _ = ring
             self.ring = SystemMonitorRingStyle(
                 thickness: .regular,
                 size: .large,
-                colorMode: .monochrome
+                colorMode: resolvedMode
             )
             switch group {
             case .networkWiFi, .batteryThermal:
                 self.appearance = appearance
             case .cpuGPU, .memoryDisk:
-                self.appearance = .light
+                self.appearance = ring.colorMode == .status ? appearance : .light
             }
             self.scale = scale <= 1.5 ? 1 : 2
         }
@@ -170,8 +178,8 @@ enum SystemMonitorStatusGlyphRenderer {
         if case .group(let group) = key.kind {
             switch group {
             case .cpuGPU, .memoryDisk:
-                // Alpha-only template so light/dark menu bars tint without a second cache entry.
-                image.isTemplate = true
+                // Status mode paints absolute colors; monochrome stays template-tinted.
+                image.isTemplate = key.ring.colorMode == .monochrome
             case .networkWiFi, .batteryThermal:
                 // Absolute colors (network blue/orange; thermal white/orange/red).
                 image.isTemplate = false
@@ -202,29 +210,46 @@ enum SystemMonitorStatusGlyphRenderer {
         size: CGFloat
     ) {
         _ = size
-        let mainColor: NSColor
+        let mainTrackColor: NSColor
+        let mainProgressColor: NSColor
         let bottomTrackColor: NSColor
         let bottomProgressColor: NSColor
         let centerColor: NSColor
         switch group {
         case .networkWiFi:
-            mainColor = networkDownColor
+            mainTrackColor = networkDownColor
+            mainProgressColor = networkDownColor
             bottomTrackColor = networkUpColor
             bottomProgressColor = networkUpColor
             centerColor = NSColor.labelColor
         case .batteryThermal:
             // Dark menu bar: white; light: foreground — so normal thermal stays readable.
             let primary = menuBarPrimary(for: key.appearance)
-            mainColor = primary
+            mainTrackColor = primary
+            mainProgressColor = primary
             centerColor = primary
             bottomTrackColor = primary
             bottomProgressColor = thermalAccent(tint: key.innerTint, primary: primary)
         case .cpuGPU, .memoryDisk:
-            // Black alpha for template tinting.
-            mainColor = .black
-            bottomTrackColor = .black
-            bottomProgressColor = .black
-            centerColor = .black
+            if key.ring.colorMode == .status {
+                let primary = menuBarPrimary(for: key.appearance)
+                mainTrackColor = primary
+                bottomTrackColor = primary
+                centerColor = primary
+                mainProgressColor = SystemMonitorStatusPalette.menuBar(
+                    key.outerTint, colorMode: .status, isText: false
+                )
+                bottomProgressColor = SystemMonitorStatusPalette.menuBar(
+                    key.innerTint, colorMode: .status, isText: false
+                )
+            } else {
+                // Black alpha for template tinting.
+                mainTrackColor = .black
+                mainProgressColor = .black
+                bottomTrackColor = .black
+                bottomProgressColor = .black
+                centerColor = .black
+            }
         }
         let mainProgress = trioProgress(
             level: key.outerLevel,
@@ -240,9 +265,9 @@ enum SystemMonitorStatusGlyphRenderer {
         )
 
         cg.setLineCap(.round)
-        strokeTrioMainTrack(in: cg, color: mainColor)
+        strokeTrioMainTrack(in: cg, color: mainTrackColor)
         if let mainProgress {
-            strokeTrioMainProgress(in: cg, progress: mainProgress, color: mainColor)
+            strokeTrioMainProgress(in: cg, progress: mainProgress, color: mainProgressColor)
         }
         strokeTrioBottomTrack(in: cg, color: bottomTrackColor)
         if let bottomProgress {
@@ -269,10 +294,12 @@ enum SystemMonitorStatusGlyphRenderer {
         primary: NSColor
     ) -> NSColor {
         switch tint {
-        case .primary, .secondary:
+        case .primary, .secondary, .normal:
             return primary
-        case .warning:
-            return .systemOrange
+        case .warning, .caution:
+            return tint == .caution
+                ? SystemMonitorStatusPalette.caution
+                : .systemOrange
         case .critical:
             return .systemRed
         case .unavailable:
@@ -708,18 +735,6 @@ enum SystemMonitorStatusGlyphRenderer {
         appearance: SystemMonitorStatusAppearance
     ) -> CGColor {
         _ = appearance
-        if mode == .monochrome {
-            return NSColor.labelColor.cgColor
-        }
-        switch tint {
-        case .primary, .secondary:
-            return NSColor.labelColor.cgColor
-        case .warning:
-            return NSColor.systemOrange.cgColor
-        case .critical:
-            return NSColor.systemRed.cgColor
-        case .unavailable:
-            return NSColor.secondaryLabelColor.cgColor
-        }
+        return SystemMonitorStatusPalette.menuBar(tint, colorMode: mode, isText: false).cgColor
     }
 }

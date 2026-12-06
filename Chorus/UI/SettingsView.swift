@@ -156,13 +156,7 @@ struct GeneralSettingsTab: View {
                 }
             ))
 
-            LabeledContent("版本") {
-                let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-                let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-                Text("\(short) (build \(build))")
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
+            SettingsVersionRow(bundle: .main)
             LabeledContent("診斷紀錄") {
                 HStack {
                     Text((DiagnosticLog.shared.fileURL.path as NSString).abbreviatingWithTildeInPath)

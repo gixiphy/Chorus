@@ -864,6 +864,38 @@ struct SystemMonitorStatusItemControllerTests {
         #expect(after == before)
         #expect(store.isSampling == false)
     }
+
+    @Test("SC-1 hysteresis reaches stackColumns and statusRender")
+    func sc1HysteresisReachesStatusItem() {
+        let hosting = FakeStatusHosting()
+        let controller = SystemMonitorStatusItemController(hosting: hosting)
+        let suite = "test-status-sc1-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.statusItem = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: FakeSystemMonitorSampler()
+        )
+        controller.attach(store: store, preferences: preferences)
+
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 61))
+        controller.preferencesChanged()
+        #expect(controller.stackColumnsForTesting().first { $0.metric == .cpu }?.tint == .caution)
+
+        store.replaceSnapshotForTesting(SystemMonitorSnapshot(cpu: 57))
+        controller.preferencesChanged()
+        #expect(controller.stackColumnsForTesting().first { $0.metric == .cpu }?.tint == .caution)
+        let renderTint = controller.statusRenderForTesting()?.columns.first {
+            $0.metric == .cpu || $0.group == .cpuGPU
+        }?.tint
+        #expect(renderTint == .caution)
+    }
 }
 
 @MainActor

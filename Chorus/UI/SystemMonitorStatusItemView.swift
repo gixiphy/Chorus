@@ -441,16 +441,29 @@ struct SystemMonitorStatusItemView: View {
     }
 
     private func usesAbsoluteCombinedColors(_ group: SystemMonitorStatusGroup) -> Bool {
-        group == .networkWiFi || group == .batteryThermal
+        switch group {
+        case .networkWiFi, .batteryThermal:
+            return true
+        case .cpuGPU, .memoryDisk:
+            return ring.colorMode == .status
+        }
     }
 
     /// Battery percent stays menu-bar foreground (not thermal tint). Network uses down-link blue.
-    /// Single-line cpuGPU / memoryDisk keep threshold tint from column.tint.
+    /// Single-line / valueOnly cpuGPU / memoryDisk keep threshold tint from column.tint.
     private func combinedPrimaryValueColor(_ column: SystemMonitorStatusColumn) -> Color {
         if column.group == .networkWiFi {
             return Color(nsColor: SystemMonitorStatusGlyphRenderer.networkDownColor)
         }
         if column.group == .batteryThermal {
+            return Color(nsColor: .labelColor)
+        }
+        if column.group == .cpuGPU || column.group == .memoryDisk {
+            if layout == .singleLine || column.mode == .valueOnly {
+                return Color(nsColor: SystemMonitorStatusPalette.menuBar(
+                    column.tint, colorMode: ring.colorMode, isText: true
+                ))
+            }
             return Color(nsColor: .labelColor)
         }
         if layout == .singleLine {
@@ -466,6 +479,14 @@ struct SystemMonitorStatusItemView: View {
         }
         if column.group == .batteryThermal {
             return tintColor(column.secondaryTint)
+        }
+        if column.group == .cpuGPU || column.group == .memoryDisk {
+            if layout == .singleLine || column.mode == .valueOnly {
+                return Color(nsColor: SystemMonitorStatusPalette.menuBar(
+                    column.secondaryTint, colorMode: ring.colorMode, isText: true
+                ))
+            }
+            return Color(nsColor: .labelColor)
         }
         return Color(nsColor: .labelColor)
     }
@@ -667,13 +688,9 @@ struct SystemMonitorStatusItemView: View {
     }
 
     private func tintColor(_ tint: SystemMonitorStatusItemTint) -> Color {
-        switch tint {
-        case .primary: return Color(nsColor: .labelColor)
-        case .secondary: return Color(nsColor: .secondaryLabelColor)
-        case .warning: return Color(nsColor: .systemOrange)
-        case .critical: return Color(nsColor: .systemRed)
-        case .unavailable: return Color(nsColor: .secondaryLabelColor)
-        }
+        Color(nsColor: SystemMonitorStatusPalette.menuBar(
+            tint, colorMode: ring.colorMode, isText: true
+        ))
     }
 
     private func accessibilityLabel(for column: SystemMonitorStatusColumn) -> String {

@@ -122,6 +122,7 @@ targets:
         # 建置時把 SwiftUI 字面值與 String(localized:) 抽進 Chorus/Resources/*.xcstrings
         SWIFT_EMIT_LOC_STRINGS: YES
         LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        CHORUS_BUILD_TAG: ""
     dependencies:
       - package: ChorusCore
       - package: MenuBarTidyKit
@@ -171,6 +172,7 @@ targets:
         CFBundleIconFile: Chorus
         CFBundleShortVersionString: "1.16.1"
         CFBundleVersion: "170"
+        ChorusBuildTag: "$(CHORUS_BUILD_TAG)"
         LSUIElement: true
         NSLocalNetworkUsageDescription: Chorus 會在區域網路上尋找你的其他 Mac，以同步亮度與音量。
         # 系統音訊擷取（CoreAudio process taps，B6）。這個 key 不在 Xcode 的
