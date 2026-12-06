@@ -1,7 +1,7 @@
-# 修法計畫：選單列 App 名單缺漏與調度「選單列沒有空間」（修訂 r2）
+# 修法計畫：選單列 App 名單缺漏與調度「選單列沒有空間」（修訂 r3）
 
 - 需求：REQ-20261206-1（任務鍵 `chorus-menubar-app-list`）
-- 版本：**r2**，依第一輪計畫審查 `.coord-evidence/REVIEW-plan.md`（sha256 `98fbb819c767d633177946f8eb7a356cbae69e1eb62251534e949043303d166c`）修訂。r1 的 commit 是 `e67bded5e149a0f5546db861c61ef7a1f24f3d12`，各條修訂對照見 §11。
+- 版本：**r3**。r3 只補 H2 第 2 輪的驗收缺口（`.coord-evidence/REVIEW-plan-r2.md`，sha256 `200d086981fb7da8bdf99d3eb66fb1a01549a89c30027696608d8cbacd438392`）：讓既有測試也能取得擁有者，見 S5.3a 和 §11 的 r3 列；H1、H3、H4 不變。r2 的 commit 是 `1694cc38e5604b8711d0e1e5accf8c69cd72942a`。r2 依第一輪計畫審查 `.coord-evidence/REVIEW-plan.md`（sha256 `98fbb819c767d633177946f8eb7a356cbae69e1eb62251534e949043303d166c`）修訂。r1 的 commit 是 `e67bded5e149a0f5546db861c61ef7a1f24f3d12`，各條修訂對照見 §11。
 - 基線 commit：`2437b4a60539dbade88a553198bf6cc18afef564`（1.16.1 b170）
 - 分支／worktree：`gixiphy/menubar-app-list`，`/Volumes/Coding/orca/workspaces/Chorus/menubar-app-list`（M5）
 - 風險等級：**L2**。理由：會寫入使用者設定 `chorus.menuBarTidy.menuBarIconBundleIDs` 與 `chorus.menuBarTidy.iconlessBundleIDs`，也會改動「用 AX 按選單列圖示、暫時改 allowlist」的流程。
@@ -151,6 +151,16 @@ let removable = evaluated.subtracting(found.union(folded)).subtracting(hidden).s
    - 第二優先（`.slot`）：如果都沒拿到，對每個候選呼叫 `MenuBarScanner.hasSlot(pid:)`，取第一個回 true 的。這就是「Box UI 已經有 slot、但 AX 項目還沒發佈」的情況，擁有者會是 Box UI，不會是主行程。
    - 都沒有就回 nil。這時**不要**退回主行程當擁有者。
    - 測試替身：`menuBarOwnerResolverForTesting: ((Set<String>, _ phase: OwnerPhase) async -> Owner?)?`，其中 `OwnerPhase` 是 `.initial` 或 `.afterRoom`。
+3a. **擁有者解析的選用順序，以及既有測試的相容規則**（r3，回應 H2 第 2 輪）。實作一個私有函式 `ownerFor(phase:family:rootBundleID:rootPID:)`，依下列順序決定由誰解析擁有者，三條互斥：
+   1. `menuBarOwnerResolverForTesting != nil`：直接用這個替身的回傳值。新增的 H2 測試（4.2 #11、#12）用這條。
+   2. `menuBarOwnerResolverForTesting == nil` 但 `pressHandlerForTesting != nil`（**舊測試模式**）：`.initial` 和 `.afterRoom` 兩個階段都回傳 `Owner(bundleID: rootBundleID, pid: rootPID, source: .axItems)`。這條不碰 AX，也不呼叫 `waitForItems`、`hasSlot`、`roomForSettleForTesting`。它的效果和 r1 以前的行為一樣：按的是傳入的 root。
+   3. 兩個替身都是 nil：正式流程，也就是步驟 3 的 AX → slot → nil。
+
+   這三條保證以下既有測試**不必修改任何一行**，原本的斷言照樣成立（`familyMembersForTesting` 是 nil 時，家族會用真實的 AppKit 查詢：虛構的 bundle ID 解析出來的顯示名稱是 bundle ID 的最後一段，例如 `icon`、`a`、`b`、`folded`、`other`、`outside`、`visible`，彼此的 familyKey 都不同，所以 `family == [target]`，併入家族不會改變 allowlist）：
+   - `revealAndPressRetriesWithRoomForWhenNotDrawn`（`MenuBarTidyControllerTests.swift:138-178`）：`.initial` 回傳 root 的 `.axItems` → 第 1 次按回 `.notDrawn` → `makesRoom` 成立（resolvedCopy 和 sameApp 都是 true）→ roomFor allowlist 是 `compute(roomFor: target) ∪ {target}`，也就是 `{target, com.hermes.Chorus, com.apple.controlcenter}`，與原斷言的集合相等 → `.afterRoom` 回傳 root → 第 2 次按回 `.finished` → `.activated`。`pressCount == 2`，`activations >= 2` 也成立。
+   - `revealAndPressReturnsNoRoomWhenRoomForStillNotDrawn`（同檔 180-197）：兩次按都回 `.notDrawn`。fallback 依 S5.7 的相容規則（`fallbackOpenForTesting == nil` 且設有 `pressHandlerForTesting`，就當作沒有開出視窗），結果是 `.menuBarNoRoom`。allowlist 會包含 `{target, com.hermes.Chorus}`。
+   - `revealAndPressSkipsRoomForOutsideApplications`（同檔 199-224）：第 1 次按回 `.notDrawn` → `resolvedApplicationsCopyForTesting = false`，所以 `makesRoom` 不成立，不做 roomFor → fallback 也當作沒有開出視窗，加上沒做過 roomFor，結果是 `.menuBarNotDrawn`。`pressCount == 1`；allowlist 從來沒有縮成 `{target, own}`，而且包含 clutter。
+   - 實作時，如果發現某個舊測試的 `family` 不是 `[target]`，這不是可以順手改測試的理由。只能把 `familyMembersForTesting` 為 nil 時家族的算法回報協調者，**不准改舊測試**。
 4. 擁有者的 `source` 是 `.axItems` 時，按 `MenuBarItem(bundleID: owner.bundleID, pid: owner.pid, index: 0, label: nil)`。按的結果是 `.finished` 或 `.noResponse` 時，直接跳到步驟 7。
 5. 擁有者是 nil、是 `.slot`，或第一次按的結果是 `.notDrawn` 時，進入 roomFor。先判斷是否該騰空間：`Allowlist.makesRoom(after: .notDrawn, isSameApp: root 的 pid 仍屬於 root 的 bundle ID, isResolvedCopy: root 位於 /Applications, madeRoom: false)`。判斷成立就做：
    - `roomTarget = owner?.bundleID ?? bundleID`。
@@ -298,8 +308,9 @@ ChorusCore 用 Swift Testing。app 測試沿用各檔案原本的 `@Suite`／`@T
 
 `MenuBarTidySettingsTests.swift`：
 30. `unhiddenMenuBarOnlyRowStaysListed`
+31. **`legacyPressHandlerDefaultsOwnerToRoot`**（r3，H2）：只設 `pressHandlerForTesting`，不設 `menuBarOwnerResolverForTesting`，用的 bundle ID 和 pid 與家族無關。檢查：兩次按收到的 `item.bundleID` 和 `item.pid` 都是傳入的 root；過程中沒有呼叫 `roomForSettleForTesting`。另外，同時設定兩個替身時，以 resolver 的回傳值為準，也就是規則 1 優先於規則 2。
 
-合計：ChorusCore 新增 12 條（§4.1），app 新增 30 條（§4.2 #1–#30；#6 寫在 `DockCoordinatorMenuBarTidyRoutingTests.swift`）。
+合計：ChorusCore 新增 12 條（§4.1），app 新增 31 條（§4.2 #1–#31；#6 寫在 `DockCoordinatorMenuBarTidyRoutingTests.swift`）。
 
 ### 4.3 指令（在 M5 上，一次只跑一個 xcodebuild；遵守 CLAUDE.md §6、§7）
 ```sh
@@ -327,12 +338,12 @@ ChorusCore 用 Swift Testing。app 測試沿用各檔案原本的 `@Suite`／`@T
 |---|---|---|
 | A1 | `git diff --name-only 2437b4a..<候選>` 只包含 §2 的 11 個檔案、本計畫和交接檔 | diff 輸出 |
 | A2 | ChorusCore 全部通過，包含新增的 12 條；既有 `updatedIconSet*` 測試函式內容沒有變動 | xcsift 結果與測試數量；`git diff` |
-| A3 | §4.2 指定的類別全部通過，包含新增的 30 條 | xcsift 結果與測試數量 |
+| A3 | §4.2 指定的類別全部通過，包含新增的 31 條。**既有的** `revealAndPressRetriesWithRoomForWhenNotDrawn`、`revealAndPressReturnsNoRoomWhenRoomForStillNotDrawn`、`revealAndPressSkipsRoomForOutsideApplications` 也要通過，而且 `git diff 2437b4a..<候選> -- Tests/ChorusAppTests/MenuBarTidyControllerTests.swift` 只能有新增的行，不能刪改舊的行 | xcsift 結果與測試數量 |
 | A4 | 解除隱藏後，App 仍在圖示紀錄與清單裡 | 4.2 #1、#30 |
 | A5 | accessory App 漏掃不刪；regular App 的行為不變；一般掃描不降級 | 4.2 #3、#4、#8 |
 | **A6（H1）** | **零證據、沒有 extras、也沒有 slot，但正在跑的 Box 與 Google Drive，在補掃後回到「僅選單列」清單和調度面板；補掃前兩份名單都沒有它們（前後對照）** | 4.2 #5、#6；4.1 #5、#10 |
 | A6b | 只有在「暫時顯示全部」的完整版面下確認沒有圖示，被補上的 App 才會降級；之後找到圖示時會從 iconless 移除 | 4.2 #7、#9；4.1 #8 |
-| **A7（H2）** | **Box UI 只有 slot、或首輪沒有任何 AX 項目時，roomFor 的 allowlist 一定包含整個家族，最後按的是 Box UI，主行程從來沒被按過** | 4.2 #10、#11、#12 |
+| **A7（H2）** | **Box UI 只有 slot、或首輪沒有任何 AX 項目時，roomFor 的 allowlist 一定包含整個家族，最後按的是 Box UI，主行程從來沒被按過** | 4.2 #10、#11、#12、#31；既有的三個 `revealAndPress*` 測試照原斷言通過（S5.3a） |
 | **A8（H3）** | **非隱藏調度只有在「開出視窗」或「按到畫出的圖示」時才回 `.activated`；所有備援都失敗時，回 `.menuBarNotDrawn` 或 `.menuBarNoRoom`** | 4.2 #21–#24、#13 |
 | **A9（H4）** | **新入口在每一種暫停原因、安裝位置問題、暫時顯示，以及時鐘監聽失敗時都不會動 allowlist；原本沒有持有限制時，操作成功或失敗後都會回到 clear** | 4.2 #14–#17 |
 | A10（M1） | 補掃的節流與去重可以分開驗證；`reloadCatalog` 不會被掃描阻塞 | 4.2 #18、#19、#25 |
@@ -408,4 +419,5 @@ ChorusCore 用 Swift Testing。app 測試沿用各檔案原本的 `@Suite`／`@T
 | H3 全部失敗仍回報 `.activated` | F7；S7.3–S7.4；S5.7；4.2 #13、#21–#24；A8 | 只有開出視窗或按到圖示才算成功；全部失敗時回 `.menuBarNotDrawn` 或 `.menuBarNoRoom` |
 | H4 新入口繞過暫停條件、沒有還原 | F6；S6.2–S6.3；S5.8；4.2 #14–#17；A9 | 條件改為 `evaluatePauseReason() ∈ {.none, .nothingHiddenRunning}` 加上時鐘監聽；進入時再檢查一次；結束時無條件 `reevaluate` |
 | M1 節流測法 | S4.1；4.2 #18、#19、#25；A10 | 分開「已完成」與「已開始」的計數；用掛住的掃描分別證明去重與不阻塞 |
+| H2 第 2 輪（r3）：新的擁有者解析會讓兩個既有測試按不到 | S5.3a；4.2 #31；A3、A7 | 擁有者解析的三條互斥規則：有 resolver 替身就用替身；只有 press 替身的舊測試，root 就是擁有者；兩者都沒有才走正式的 AX → slot。三個既有測試不必修改，原斷言逐條推導成立；允許修改的檔案清單不變 |
 | M2 資料回滾 | §7 | 明確寫出只回滾程式、各 key 的去留、測試已隔離，以及實機用 export／import 備份整個 domain |
