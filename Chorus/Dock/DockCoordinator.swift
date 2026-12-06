@@ -78,6 +78,7 @@ final class DockCoordinator {
             running: catalog.snapshot.running.count,
             at: Date()
         )
+        menuBarTidyRouter?.requestIconRefresh()
     }
 
     func previewOverlay() {
@@ -85,9 +86,21 @@ final class DockCoordinator {
     }
 
     /// Overlay activation: hidden menu-bar-only apps go through menu-bar tidy when active.
+    /// Non-hidden menu-bar-only apps report success only when a window opens or an icon is pressed.
     func perform(_ entry: DockAppEntry) async -> DockActionResult {
         if let router = menuBarTidyRouter, router.shouldHandle(entry) {
             return await router.perform(entry)
+        }
+        if let outcome = await actionExecutor.performMenuBarOnly(entry) {
+            switch outcome {
+            case .shownWindow, .pressed:
+                return .activated
+            case .notPressed:
+                if let result = await menuBarTidyRouter?.makeRoomAndPress(entry) {
+                    return result
+                }
+                return .menuBarNotDrawn
+            }
         }
         return await actionExecutor.perform(entry)
     }

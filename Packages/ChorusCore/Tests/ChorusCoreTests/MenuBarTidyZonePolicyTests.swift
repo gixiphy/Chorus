@@ -142,4 +142,146 @@ struct MenuBarTidyZonePolicyTests {
             previous: [], found: [], folded: ["com.example.a"], evaluated: ["com.example.a"], hidden: [])
         #expect(result == ["com.example.a"])
     }
+
+    @Test func keepIfMissingKeepsMenuBarOnlyApp() {
+        let result = MenuBarTidyZonePolicy.updatedIconSet(
+            previous: ["com.example.menu"],
+            found: [],
+            folded: [],
+            evaluated: ["com.example.menu"],
+            hidden: [],
+            keepIfMissing: ["com.example.menu"]
+        )
+        #expect(result == ["com.example.menu"])
+    }
+
+    @Test func keepIfMissingDoesNotProtectRegularApp() {
+        // keepIfMissing is empty for regular apps — they still drop.
+        let result = MenuBarTidyZonePolicy.updatedIconSet(
+            previous: ["com.example.regular"],
+            found: [],
+            folded: [],
+            evaluated: ["com.example.regular"],
+            hidden: [],
+            keepIfMissing: []
+        )
+        #expect(result.isEmpty)
+    }
+
+    @Test func keepIfMissingStillAddsFound() {
+        let result = MenuBarTidyZonePolicy.updatedIconSet(
+            previous: ["com.example.old"],
+            found: ["com.example.new"],
+            folded: [],
+            evaluated: ["com.example.old", "com.example.new"],
+            hidden: [],
+            keepIfMissing: ["com.example.old"]
+        )
+        #expect(result == ["com.example.old", "com.example.new"])
+    }
+
+    @Test func iconSetAfterUnhideKeepsEvidence() {
+        let result = MenuBarTidyZonePolicy.iconSetAfterUnhide(
+            previous: ["com.example.a"],
+            unhidden: ["com.example.b", "com.example.a"]
+        )
+        #expect(result == ["com.example.a", "com.example.b"])
+    }
+
+    @Test func seedsRunningAccessoryRootFromZeroEvidence() {
+        let box = MenuBarAppCandidate(
+            bundleID: "com.box.desktop", kind: .accessory,
+            bundlePath: "/Applications/Box.app", displayName: "Box"
+        )
+        let boxUI = MenuBarAppCandidate(
+            bundleID: "com.box.desktop.ui", kind: .accessory,
+            bundlePath: "/Applications/Box.app/Contents/Resources/Box UI.app",
+            displayName: "Box UI",
+            enclosingApp: EnclosingApp(
+                bundleID: "com.box.desktop", kind: .accessory,
+                bundlePath: "/Applications/Box.app", displayName: "Box"
+            )
+        )
+        let boxHelper = MenuBarAppCandidate(
+            bundleID: "com.box.desktop.helper", kind: .accessory,
+            bundlePath: "/Library/Application Support/Box/Box/Autoupdater/Box Helper.app",
+            displayName: "Box Helper"
+        )
+        let drive = MenuBarAppCandidate(
+            bundleID: "com.google.drivefs", kind: .accessory,
+            bundlePath: "/Applications/Google Drive.app", displayName: "Google Drive"
+        )
+        let finderSync = MenuBarAppCandidate(
+            bundleID: "com.google.drivefs.finderhelper.findersync", kind: .prohibited,
+            bundlePath: "/Applications/Google Drive.app/Contents/Applications/FinderHelper.app/Contents/PlugIns/FinderSyncExtension.appex",
+            displayName: "Google Drive"
+        )
+        let seeded = MenuBarTidyZonePolicy.seededAccessoryIDs(
+            running: [box, boxUI, boxHelper, drive, finderSync],
+            iconless: [],
+            ownBundleID: "com.hermes.Chorus"
+        )
+        #expect(seeded == ["com.box.desktop", "com.google.drivefs"])
+    }
+
+    @Test func seedSkipsIconlessRegularHelperAndOwn() {
+        let iconless = MenuBarAppCandidate(
+            bundleID: "com.example.iconless", kind: .accessory,
+            bundlePath: "/Applications/Iconless.app", displayName: "Iconless"
+        )
+        let regular = MenuBarAppCandidate(
+            bundleID: "com.example.regular", kind: .regular,
+            bundlePath: "/Applications/Regular.app", displayName: "Regular"
+        )
+        let helper = MenuBarAppCandidate(
+            bundleID: "com.example.helper", kind: .accessory,
+            bundlePath: "/Applications/Foo Helper.app", displayName: "Foo Helper"
+        )
+        let own = MenuBarAppCandidate(
+            bundleID: "com.hermes.Chorus", kind: .accessory,
+            bundlePath: "/Applications/Chorus.app", displayName: "Chorus"
+        )
+        let apple = MenuBarAppCandidate(
+            bundleID: "com.apple.controlcenter", kind: .accessory,
+            bundlePath: "/System/Library/CoreServices/ControlCenter.app", displayName: "Control Center"
+        )
+        let ok = MenuBarAppCandidate(
+            bundleID: "com.example.ok", kind: .accessory,
+            bundlePath: "/Applications/OK.app", displayName: "OK"
+        )
+        let seeded = MenuBarTidyZonePolicy.seededAccessoryIDs(
+            running: [iconless, regular, helper, own, apple, ok],
+            iconless: ["com.example.iconless"],
+            ownBundleID: "com.hermes.Chorus"
+        )
+        #expect(seeded == ["com.example.ok"])
+    }
+
+    @Test func seedSkipsNonApplicationsPath() {
+        let grok = MenuBarAppCandidate(
+            bundleID: "com.example.grokbot", kind: .accessory,
+            bundlePath: "/Users/u/.grokbot/Grok Bot Computer Use.app",
+            displayName: "Grok Bot Computer Use"
+        )
+        let seeded = MenuBarTidyZonePolicy.seededAccessoryIDs(
+            running: [grok],
+            iconless: [],
+            ownBundleID: "com.hermes.Chorus"
+        )
+        #expect(seeded.isEmpty)
+    }
+
+    @Test func demotesOnlyWhenAgentAnswered() {
+        let seeded: Set<String> = ["com.box.desktop", "com.google.drivefs"]
+        let evaluated = seeded
+        #expect(
+            MenuBarTidyZonePolicy.demotedAccessoryIDs(
+                seeded: seeded, evaluated: evaluated, found: [], folded: nil, hidden: []
+            ).isEmpty
+        )
+        let demoted = MenuBarTidyZonePolicy.demotedAccessoryIDs(
+            seeded: seeded, evaluated: evaluated, found: [], folded: [], hidden: ["com.google.drivefs"]
+        )
+        #expect(demoted == ["com.box.desktop"])
+    }
 }

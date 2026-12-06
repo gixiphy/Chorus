@@ -96,15 +96,47 @@ final class MenuBarTidyController {
     private(set) var lastScanRequestForTesting: [String]?
     /// Test seam: counts UserDefaults writes of icon evidence (equal-skip checks).
     private(set) var iconEvidenceWriteCountForTesting = 0
+    /// Test seam: counts iconless list writes.
+    private(set) var iconlessWriteCountForTesting = 0
     /// Test seam: shorten the post-reveal settle wait.
     var revealSettleDelayForTesting: Duration?
+    /// Test seam: inject running candidates for F0 seeding (skips live AppKit snapshot).
+    var runningCandidatesForTesting: [MenuBarAppCandidate]?
+    /// Test seam: override owner resolution (H2 tests).
+    var menuBarOwnerResolverForTesting: ((Set<String>, OwnerPhase) async -> Owner?)?
+    /// Test seam: skip post-roomFor settle wait.
+    var roomForSettleForTesting: (() async -> Void)?
+    /// Test seam: fallback open-window probe for revealAndPress.
+    var fallbackOpenForTesting: ((String, pid_t) async -> Bool)?
+    /// Test seam: background refresh throttle interval (default 60s).
+    var backgroundRefreshMinIntervalForTesting: Duration?
+    private(set) var backgroundRefreshStartCountForTesting = 0
+    private(set) var backgroundRefreshCompletedCountForTesting = 0
     private var revealScanTask: Task<Void, Never>?
     private var launchScanTask: Task<Void, Never>?
-    /// Bundle ID kept revealed while a press is in flight (survives workspace reevaluate).
-    private var pressingRevealedBundleID: String?
+    private var backgroundRefreshTask: Task<Void, Never>?
+    private var lastBackgroundRefreshCompletedAt: ContinuousClock.Instant?
+    /// Bundle IDs kept revealed while a press is in flight (whole family).
+    private var pressingRevealedBundleIDs: Set<String> = []
     /// Test seam: mark assertion held without waiting for MenuBarAgent.
     func forceHoldingForTesting(_ holding: Bool) {
         isHoldingAssertion = holding
+    }
+
+    enum OwnerPhase: Sendable {
+        case initial
+        case afterRoom
+    }
+
+    enum OwnerSource: String, Sendable {
+        case axItems
+        case slot
+    }
+
+    struct Owner: Sendable, Equatable {
+        var bundleID: String
+        var pid: pid_t
+        var source: OwnerSource
     }
 
     struct FamilyMember: Equatable, Sendable {
@@ -173,12 +205,12 @@ final class MenuBarTidyController {
                 try? await Task.sleep(for: self.revealSettleDelayForTesting ?? .milliseconds(1500))
                 if Task.isCancelled { return }
                 guard self.isTemporarilyRevealed else { return }
-                let scan = await self.refreshMenuBarIcons()
+                let scan = await self.refreshMenuBarIcons(demoteMissingAccessory: true)
                 if let scan, scan.folded == nil, self.isTemporarilyRevealed {
                     try? await Task.sleep(for: self.revealSettleDelayForTesting ?? .seconds(1))
                     if Task.isCancelled { return }
                     guard self.isTemporarilyRevealed else { return }
-                    _ = await self.refreshMenuBarIcons()
+                    _ = await self.refreshMenuBarIcons(demoteMissingAccessory: true)
                 }
             }
         }
@@ -191,6 +223,25 @@ final class MenuBarTidyController {
         if hidden {
             list.formUnion(targets)
         } else {
+            let unhidden = targets.intersection(list)
+            if !unhidden.isEmpty {
+                let nextIcons = MenuBarTidyZonePolicy.iconSetAfterUnhide(
+                    previous: Set(settings.menuBarTidyMenuBarIconBundleIDs),
+                    unhidden: unhidden
+                )
+                let sortedIcons = Array(nextIcons).sorted()
+                if sortedIcons != settings.menuBarTidyMenuBarIconBundleIDs {
+                    settings.menuBarTidyMenuBarIconBundleIDs = sortedIcons
+                    iconEvidenceWriteCountForTesting += 1
+                }
+                var iconless = Set(settings.menuBarTidyIconlessBundleIDs)
+                iconless.subtract(unhidden)
+                let sortedIconless = Array(iconless).sorted()
+                if sortedIconless != settings.menuBarTidyIconlessBundleIDs {
+                    settings.menuBarTidyIconlessBundleIDs = sortedIconless
+                    iconlessWriteCountForTesting += 1
+                }
+            }
             list.subtract(targets)
         }
         settings.menuBarTidyHiddenBundleIDs = Array(list).sorted()
@@ -202,7 +253,10 @@ final class MenuBarTidyController {
     /// Returns nil when disabled, unsupported, or Accessibility is not granted
     /// (in which case nothing is written). Cancelled or disabled callers never write.
     @discardableResult
-    func refreshMenuBarIcons(only launchedBundleID: String? = nil) async -> MenuBarScanTestDouble? {
+    func refreshMenuBarIcons(
+        only launchedBundleID: String? = nil,
+        demoteMissingAccessory: Bool = false
+    ) async -> MenuBarScanTestDouble? {
         guard settings.menuBarTidyEnabled else { return nil }
         guard osSupportsForTesting ?? Self.osSupportsMenuBarTidy() else { return nil }
         if Task.isCancelled { return nil }
@@ -210,23 +264,33 @@ final class MenuBarTidyController {
         let evaluated: Set<String>
         var preparedPIDs: [pid_t] = []
         var preparedBundleIDs: [String] = []
+        var seedCandidates: [MenuBarAppCandidate] = []
         if let launchedBundleID {
             guard launchedBundleID != ownBundleID, !Allowlist.isAppleProcess(launchedBundleID) else {
                 return nil
             }
             evaluated = [launchedBundleID]
-            if menuBarScanForTesting == nil, menuBarScanHandlerForTesting == nil {
+            if let injected = runningCandidatesForTesting {
+                seedCandidates = injected.filter { $0.bundleID == launchedBundleID }
+            } else if menuBarScanForTesting == nil, menuBarScanHandlerForTesting == nil {
                 if let app = NSRunningApplication.runningApplications(withBundleIdentifier: launchedBundleID)
                     .first(where: { !$0.isTerminated })
                 {
                     preparedPIDs = [app.processIdentifier]
                     preparedBundleIDs = [launchedBundleID]
+                    seedCandidates = [candidateFromRunningApp(app)]
                 }
+            } else {
+                seedCandidates = [MenuBarAppCandidate(
+                    bundleID: launchedBundleID,
+                    kind: .accessory,
+                    bundlePath: nil,
+                    displayName: launchedBundleID
+                )]
             }
         } else {
-            let runningSnapshot = runningApplicationsSnapshot()
+            let runningSnapshot = runningApplicationsDetailedSnapshot()
             let runningIDs = Set(runningSnapshot.keys)
-            // Keep scannedBundleIDs in sync with the live running set (same as runningBundleIDs()).
             if runningBundleIDsForTesting == nil {
                 scannedBundleIDs = Array(runningIDs).sorted()
             }
@@ -237,10 +301,15 @@ final class MenuBarTidyController {
                 .filter { $0 != ownBundleID && !Allowlist.isAppleProcess($0) }
                 .sorted()
             evaluated = Set(ordered)
+            if let injected = runningCandidatesForTesting {
+                seedCandidates = injected
+            } else {
+                seedCandidates = Array(runningSnapshot.values.map(\.candidate))
+            }
             if menuBarScanForTesting == nil, menuBarScanHandlerForTesting == nil {
                 for id in ordered {
-                    if let pid = runningSnapshot[id] {
-                        preparedPIDs.append(pid)
+                    if let entry = runningSnapshot[id] {
+                        preparedPIDs.append(entry.pid)
                         preparedBundleIDs.append(id)
                     }
                 }
@@ -277,19 +346,145 @@ final class MenuBarTidyController {
         if Task.isCancelled { return nil }
         guard settings.menuBarTidyEnabled else { return nil }
         guard let result else { return nil }
-        let updated = MenuBarTidyZonePolicy.updatedIconSet(
+
+        let iconless = Set(settings.menuBarTidyIconlessBundleIDs)
+        let accessoryIDs = Set(seedCandidates.filter { $0.kind == .accessory }.map(\.bundleID))
+        let keepIfMissing = scanEvaluated.intersection(accessoryIDs)
+        let seeded = MenuBarTidyZonePolicy.seededAccessoryIDs(
+            running: seedCandidates,
+            iconless: iconless,
+            ownBundleID: ownBundleID
+        )
+        var updated = MenuBarTidyZonePolicy.updatedIconSet(
             previous: Set(settings.menuBarTidyMenuBarIconBundleIDs),
             found: result.found,
             folded: result.folded,
             evaluated: scanEvaluated,
-            hidden: Set(settings.menuBarTidyHiddenBundleIDs)
-        )
+            hidden: Set(settings.menuBarTidyHiddenBundleIDs),
+            keepIfMissing: keepIfMissing
+        ).union(seeded)
+
+        var nextIconless = iconless
+        let proven = result.found.union(result.folded ?? [])
+        nextIconless.subtract(proven)
+
+        if demoteMissingAccessory, isTemporarilyRevealed, result.folded != nil {
+            let demoted = MenuBarTidyZonePolicy.demotedAccessoryIDs(
+                seeded: seeded,
+                evaluated: scanEvaluated.union(seeded),
+                found: result.found,
+                folded: result.folded,
+                hidden: Set(settings.menuBarTidyHiddenBundleIDs)
+            )
+            if !demoted.isEmpty {
+                nextIconless.formUnion(demoted)
+                updated.subtract(demoted)
+                log("demoted count=\(demoted.count) seeded=\(seeded.count)")
+            }
+        }
+
         let sorted = Array(updated).sorted()
         if sorted != settings.menuBarTidyMenuBarIconBundleIDs {
             settings.menuBarTidyMenuBarIconBundleIDs = sorted
             iconEvidenceWriteCountForTesting += 1
         }
+        let sortedIconless = Array(nextIconless).sorted()
+        if sortedIconless != settings.menuBarTidyIconlessBundleIDs {
+            settings.menuBarTidyIconlessBundleIDs = sortedIconless
+            iconlessWriteCountForTesting += 1
+        }
+        if !seeded.isEmpty {
+            log("seeded count=\(seeded.count) found=\(result.found.count)")
+        }
         return result
+    }
+
+    /// Throttled, deduped background refresh for overlay open (F3).
+    func requestBackgroundIconRefresh() {
+        guard settings.menuBarTidyEnabled else { return }
+        guard osSupportsForTesting ?? Self.osSupportsMenuBarTidy() else { return }
+        guard isPrimaryInstance else { return }
+        let trusted = accessibilityTrustedForTesting ?? AXIsProcessTrusted()
+        guard trusted else { return }
+        if backgroundRefreshTask != nil { return }
+        let minInterval = backgroundRefreshMinIntervalForTesting ?? .seconds(60)
+        if let last = lastBackgroundRefreshCompletedAt,
+           ContinuousClock.now - last < minInterval
+        {
+            return
+        }
+        backgroundRefreshStartCountForTesting += 1
+        backgroundRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.refreshMenuBarIcons()
+            self.lastBackgroundRefreshCompletedAt = .now
+            self.backgroundRefreshCompletedCountForTesting += 1
+            self.backgroundRefreshTask = nil
+        }
+    }
+
+    private struct RunningAppDetail {
+        var pid: pid_t
+        var candidate: MenuBarAppCandidate
+    }
+
+    private func runningApplicationsDetailedSnapshot() -> [String: RunningAppDetail] {
+        if let runningCandidatesForTesting {
+            var map: [String: RunningAppDetail] = [:]
+            for candidate in runningCandidatesForTesting {
+                if map[candidate.bundleID] == nil {
+                    map[candidate.bundleID] = RunningAppDetail(pid: 0, candidate: candidate)
+                }
+            }
+            if let runningBundleIDsForTesting {
+                for id in runningBundleIDsForTesting where map[id] == nil {
+                    map[id] = RunningAppDetail(
+                        pid: 0,
+                        candidate: MenuBarAppCandidate(
+                            bundleID: id, kind: .unknown, bundlePath: nil, displayName: id
+                        )
+                    )
+                }
+            }
+            return map
+        }
+        if let runningBundleIDsForTesting {
+            return Dictionary(uniqueKeysWithValues: runningBundleIDsForTesting.map {
+                ($0, RunningAppDetail(
+                    pid: 0,
+                    candidate: MenuBarAppCandidate(
+                        bundleID: $0, kind: .unknown, bundlePath: nil, displayName: $0
+                    )
+                ))
+            })
+        }
+        var map: [String: RunningAppDetail] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            guard let id = app.bundleIdentifier, !app.isTerminated else { continue }
+            if map[id] == nil {
+                map[id] = RunningAppDetail(pid: app.processIdentifier, candidate: candidateFromRunningApp(app))
+            }
+        }
+        return map
+    }
+
+    private func candidateFromRunningApp(_ app: NSRunningApplication) -> MenuBarAppCandidate {
+        let path = app.bundleURL?.path
+        let kind: MenuBarTidyActivationKind
+        switch app.activationPolicy {
+        case .regular: kind = .regular
+        case .accessory: kind = .accessory
+        case .prohibited: kind = .prohibited
+        @unknown default: kind = .unknown
+        }
+        let enclosing = path.flatMap { MenuBarTidyAppEntry.enclosingApp(for: $0) }
+        return MenuBarAppCandidate(
+            bundleID: app.bundleIdentifier ?? "",
+            kind: kind,
+            bundlePath: path,
+            displayName: app.localizedName ?? app.bundleIdentifier ?? "",
+            enclosingApp: enclosing
+        )
     }
 
     /// True when any family member (including satellites) is in the hidden list.
@@ -404,6 +599,8 @@ final class MenuBarTidyController {
         revealScanTask = nil
         launchScanTask?.cancel()
         launchScanTask = nil
+        backgroundRefreshTask?.cancel()
+        backgroundRefreshTask = nil
         keeper?.cancel()
         clockBridge.disarm()
         clockArmed = false
@@ -419,7 +616,18 @@ final class MenuBarTidyController {
     func shouldRouteHiddenMenuBarOnly(_ bundleID: String) -> Bool {
         settings.menuBarTidyEnabled
             && isHoldingAssertion
-            && hiddenBundleIDs.contains(bundleID)
+            && isFamilyHidden(bundleID)
+    }
+
+    /// Whether the make-room path may temporarily shrink the allowlist (F6).
+    func canMakeRoom(for bundleID: String) -> Bool {
+        guard bundleID != ownBundleID, !Allowlist.isAppleProcess(bundleID) else { return false }
+        let reason = evaluatePauseReason()
+        guard reason == .none || reason == .nothingHiddenRunning else { return false }
+        if pauseReason == .clockTapFailed { return false }
+        armClockIfNeeded()
+        guard clockArmed else { return false }
+        return true
     }
 
     func revealAndPress(
@@ -427,57 +635,210 @@ final class MenuBarTidyController {
         pid: pid_t,
         preferred: PressMethod = .accessibility
     ) async -> DockActionResult {
-        // Router owns busy/serialization; this path does the temporary reveal + press.
-        let item = MenuBarItem(bundleID: bundleID, pid: pid, index: 0, label: nil)
-        let previousRevealed = isTemporarilyRevealed
-        pressingRevealedBundleID = bundleID
-        // Temporarily add to allowlist by revealing.
+        let family = relatedBundleIDs(for: bundleID)
+        pressingRevealedBundleIDs = family
+        defer {
+            pressingRevealedBundleIDs = []
+            reevaluate(reason: "press-finished")
+        }
+
         var known = Set(settings.menuBarTidyKnownBundleIDs)
-        known.insert(bundleID)
+        known.formUnion(family)
         settings.menuBarTidyKnownBundleIDs = Array(known).sorted()
 
-        await applyAllowlist(
-            revealed: [bundleID],
-            roomFor: nil
-        )
+        await applyAllowlist(revealed: family, roomFor: nil, extraAllowed: [])
 
         var madeRoom = false
-        var outcome = await pressItem(item, preferred: preferred)
+        var firstPress: PressOutcome?
+        var secondPress: PressOutcome?
+        var owner = await ownerFor(
+            phase: .initial, family: family, rootBundleID: bundleID, rootPID: pid
+        )
+        log(
+            "revealAndPress bundle=\(bundleID) familyCount=\(family.count) owner=\(owner?.bundleID ?? "nil") ownerSource=\(owner?.source.rawValue ?? "nil") ownerPID=\(owner?.pid ?? -1)"
+        )
 
-        // Menu bar full: macOS folds the icon (HUD「資源耗盡 無法顯示區塊」). Make room once.
+        var outcome: PressOutcome = .notDrawn
+        if let owner, owner.source == .axItems {
+            let item = MenuBarItem(
+                bundleID: owner.bundleID, pid: owner.pid, index: 0, label: nil
+            )
+            outcome = await pressItem(item, preferred: preferred)
+            firstPress = outcome
+            if case .finished = outcome {
+                log("revealAndPress firstPress=finished result=activated")
+                return .activated
+            }
+            if case .noResponse = outcome {
+                log("revealAndPress firstPress=noResponse result=menuBarNoResponse")
+                return .menuBarNoResponse
+            }
+        }
+
         let isSameApp = sameAppForTesting
             ?? (NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundleID)
         let isResolvedCopy = resolvedApplicationsCopyForTesting
             ?? Self.isResolvedApplicationsCopy(bundleID: bundleID)
-        if Allowlist.makesRoom(
-            after: outcome,
+        let needsRoom = Allowlist.makesRoom(
+            after: .notDrawn,
             isSameApp: isSameApp,
             isResolvedCopy: isResolvedCopy,
             madeRoom: madeRoom
-        ) {
+        )
+        if needsRoom {
             madeRoom = true
-            await applyAllowlist(revealed: [bundleID], roomFor: bundleID)
-            outcome = await pressItem(item, preferred: preferred)
+            let roomTarget = owner?.bundleID ?? bundleID
+            await applyAllowlist(revealed: family, roomFor: roomTarget, extraAllowed: family)
+            if let settle = roomForSettleForTesting {
+                await settle()
+            }
+            owner = await ownerFor(
+                phase: .afterRoom, family: family, rootBundleID: bundleID, rootPID: pid
+            )
+            log(
+                "revealAndPress roomFor=\(roomTarget) owner=\(owner?.bundleID ?? "nil") ownerSource=\(owner?.source.rawValue ?? "nil")"
+            )
+            if let owner {
+                let item = MenuBarItem(
+                    bundleID: owner.bundleID, pid: owner.pid, index: 0, label: nil
+                )
+                outcome = await pressItem(item, preferred: preferred)
+                secondPress = outcome
+            } else {
+                outcome = .notDrawn
+                secondPress = .notDrawn
+            }
         }
 
-        pressingRevealedBundleID = nil
-        // Restore hide after menu closes.
-        if !previousRevealed {
-            reevaluate(reason: "press-finished")
-        }
-
-        switch outcome {
-        case .finished:
+        if case .finished = outcome {
+            log(
+                "revealAndPress firstPress=\(String(describing: firstPress)) secondPress=\(String(describing: secondPress)) roomFor=\(madeRoom) result=activated"
+            )
             return .activated
-        case .notDrawn:
-            return madeRoom ? .menuBarNoRoom : .menuBarNotDrawn
-        case .noResponse:
+        }
+        if case .noResponse = outcome {
+            log("revealAndPress result=menuBarNoResponse")
             return .menuBarNoResponse
+        }
+
+        let opened = await fallbackOpen(bundleID: bundleID, pid: pid, family: family)
+        if opened {
+            log("revealAndPress fallback=opened result=activated")
+            return .activated
+        }
+        let result: DockActionResult = madeRoom ? .menuBarNoRoom : .menuBarNotDrawn
+        log(
+            "revealAndPress firstPress=\(String(describing: firstPress)) secondPress=\(String(describing: secondPress)) roomFor=\(madeRoom) fallback=false result=\(result)"
+        )
+        return result
+    }
+
+    private func ownerFor(
+        phase: OwnerPhase,
+        family: Set<String>,
+        rootBundleID: String,
+        rootPID: pid_t
+    ) async -> Owner? {
+        if let resolver = menuBarOwnerResolverForTesting {
+            return await resolver(family, phase)
+        }
+        if pressHandlerForTesting != nil {
+            // Legacy test mode (r3 S5.3a): root is the owner; no AX/slot probes.
+            return Owner(bundleID: rootBundleID, pid: rootPID, source: .axItems)
+        }
+        return await resolveMenuBarOwner(family: family, rootPID: rootPID, phase: phase)
+    }
+
+    private func resolveMenuBarOwner(
+        family: Set<String>,
+        rootPID: pid_t,
+        phase: OwnerPhase
+    ) async -> Owner? {
+        let candidates: [(bundleID: String, pid: pid_t)] = family.compactMap { id in
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .first(where: { !$0.isTerminated })
+            {
+                return (id, app.processIdentifier)
+            }
+            return nil
+        }
+        guard !candidates.isEmpty else { return nil }
+
+        let timeout: TimeInterval = phase == .initial ? 1.5 : 3.0
+        let axOwner: Owner? = await withTaskGroup(of: Owner?.self) { group in
+            for candidate in candidates {
+                group.addTask {
+                    let items = MenuBarScanner.waitForItems(
+                        pid: candidate.pid, bundleID: candidate.bundleID, timeout: timeout
+                    )
+                    guard !items.isEmpty else { return nil }
+                    return Owner(
+                        bundleID: candidate.bundleID, pid: candidate.pid, source: .axItems
+                    )
+                }
+            }
+            for await result in group {
+                if let result {
+                    group.cancelAll()
+                    return result
+                }
+            }
+            return nil
+        }
+        if let axOwner { return axOwner }
+        if phase == .afterRoom { return nil }
+        for candidate in candidates {
+            if MenuBarScanner.hasSlot(pid: candidate.pid) {
+                return Owner(bundleID: candidate.bundleID, pid: candidate.pid, source: .slot)
+            }
+        }
+        _ = rootPID
+        return nil
+    }
+
+    private func fallbackOpen(bundleID: String, pid: pid_t, family: Set<String>) async -> Bool {
+        if let override = fallbackOpenForTesting {
+            return await override(bundleID, pid)
+        }
+        // Legacy press-handler tests: treat missing fallback as no window opened.
+        if pressHandlerForTesting != nil {
+            return false
+        }
+        let url = NSRunningApplication(processIdentifier: pid)?.bundleURL
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        if let url {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        }
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            _ = app.activate()
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        return family.contains { id in
+            NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .contains { !$0.isTerminated && Self.hasLayerZeroWindow(pid: $0.processIdentifier) }
         }
     }
 
-    private func applyAllowlist(revealed: Set<String>, roomFor: String?) async {
-        let allow = Allowlist.compute(
+    private static func hasLayerZeroWindow(pid: pid_t) -> Bool {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        return info.contains { entry in
+            guard let owner = entry[kCGWindowOwnerPID as String] as? pid_t, owner == pid else {
+                return false
+            }
+            let layer = entry[kCGWindowLayer as String] as? Int ?? -1
+            return layer == 0
+        }
+    }
+
+    private func applyAllowlist(
+        revealed: Set<String>,
+        roomFor: String?,
+        extraAllowed: Set<String> = []
+    ) async {
+        var allow = Allowlist.compute(
             running: runningBundleIDs(),
             known: Set(settings.menuBarTidyKnownBundleIDs),
             hidden: hiddenBundleIDs,
@@ -485,6 +846,7 @@ final class MenuBarTidyController {
             roomFor: roomFor,
             ownBundleID: ownBundleID
         )
+        allow.formUnion(extraAllowed)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             restriction.apply(allowing: allow, force: true) { _ in cont.resume() }
         }
@@ -541,10 +903,7 @@ final class MenuBarTidyController {
             return
         }
 
-        var revealed = Set<String>()
-        if let pressingRevealedBundleID {
-            revealed.insert(pressingRevealedBundleID)
-        }
+        let revealed = pressingRevealedBundleIDs
         let allow = Allowlist.compute(
             running: runningBundleIDs(),
             known: Set(settings.menuBarTidyKnownBundleIDs),
