@@ -76,18 +76,84 @@ public enum MenuBarTidyZonePolicy {
     /// Merges one scan into the persisted set of bundle IDs known to have a menu-bar icon.
     /// Only IDs in `evaluated` may be removed or added; `folded == nil` means
     /// MenuBarAgent did not answer, so nothing is removed.
+    /// `keepIfMissing` protects menu-bar-only accessory IDs from one missed scan.
     public static func updatedIconSet(
         previous: Set<String>,
         found: Set<String>,
         folded: Set<String>?,
         evaluated: Set<String>,
-        hidden: Set<String>
+        hidden: Set<String>,
+        keepIfMissing: Set<String> = []
     ) -> Set<String> {
         let hits = found.union(folded ?? []).intersection(evaluated)
         guard let folded else {
             return previous.union(hits)
         }
-        let removable = evaluated.subtracting(found.union(folded)).subtracting(hidden)
+        let removable = evaluated
+            .subtracting(found.union(folded))
+            .subtracting(hidden)
+            .subtracting(keepIfMissing)
         return previous.subtracting(removable).union(hits)
+    }
+
+    /// Evidence kept when unhiding: previous icon record ∪ unhidden IDs.
+    public static func iconSetAfterUnhide(previous: Set<String>, unhidden: Set<String>) -> Set<String> {
+        previous.union(unhidden)
+    }
+
+    /// Running menu-bar-only row roots that need no AX/slot proof to be listed.
+    public static func seededAccessoryIDs(
+        running candidates: [MenuBarAppCandidate],
+        iconless: Set<String>,
+        ownBundleID: String
+    ) -> Set<String> {
+        let pool = Dictionary(uniqueKeysWithValues: candidates.map { ($0.bundleID, $0) })
+        var result: Set<String> = []
+        for candidate in candidates {
+            guard candidate.kind == .accessory else { continue }
+            guard candidate.bundleID != ownBundleID else { continue }
+            guard !candidate.bundleID.hasPrefix("com.apple.") else { continue }
+            guard !iconless.contains(candidate.bundleID) else { continue }
+            guard let path = candidate.bundlePath, isSeedableApplicationsPath(path) else { continue }
+            guard MenuBarAppClassifier.structuralExclusion(candidate, pool: pool) == nil else { continue }
+            result.insert(candidate.bundleID)
+        }
+        return result
+    }
+
+    /// When MenuBarAgent answered (`folded != nil`), seeded accessories with
+    /// neither extras nor a slot (and not hidden) are demoted to iconless.
+    public static func demotedAccessoryIDs(
+        seeded: Set<String>,
+        evaluated: Set<String>,
+        found: Set<String>,
+        folded: Set<String>?,
+        hidden: Set<String>
+    ) -> Set<String> {
+        guard let folded else { return [] }
+        return seeded.intersection(evaluated)
+            .subtracting(found)
+            .subtracting(folded)
+            .subtracting(hidden)
+    }
+
+    /// `/Applications/<Name>.app` or `/Applications/<OneFolder>/<Name>.app`, not nested.
+    public static func isSeedableApplicationsPath(_ path: String) -> Bool {
+        var trimmed = path
+        if trimmed.hasSuffix("/") { trimmed.removeLast() }
+        guard trimmed.hasSuffix(".app") else { return false }
+        if DockAppDedupePolicy.isNestedAppBundle(path: trimmed) { return false }
+        let prefix = "/Applications/"
+        guard trimmed.hasPrefix(prefix) else { return false }
+        let rest = String(trimmed.dropFirst(prefix.count))
+        let parts = rest.split(separator: "/", omittingEmptySubsequences: true)
+        switch parts.count {
+        case 1:
+            return parts[0].hasSuffix(".app")
+        case 2:
+            return !parts[0].hasSuffix(".app") && parts[1].hasSuffix(".app")
+        default:
+            return false
+        }
     }
 }

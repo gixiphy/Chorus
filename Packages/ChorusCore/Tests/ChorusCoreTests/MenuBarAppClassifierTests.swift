@@ -394,4 +394,54 @@ struct MenuBarAppClassifierTests {
         #expect(listed(verdicts, "com.noodlesoft.Hazel") == nil)
         #expect(listed(verdicts, "com.lagagggggg.MyBatteries") == nil)
     }
+
+    @Test func boxFamilyListedFromUIChildEvidence() {
+        let pool = m5Pool().filter {
+            $0.bundleID.hasPrefix("com.box.desktop")
+        }
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: pool,
+            evidence: MenuBarEvidence(iconIDs: ["com.box.desktop.ui"], hiddenIDs: [])
+        )
+        #expect(listed(verdicts, "com.box.desktop")?.zone == .menuBarOnly)
+        #expect(listed(verdicts, "com.box.desktop")?.members == [
+            "com.box.desktop", "com.box.desktop.ui", "com.box.desktop.helper",
+        ])
+    }
+
+    @Test func boxFamilyListedFromSeededRootEvidence() {
+        let pool = m5Pool().filter {
+            $0.bundleID.hasPrefix("com.box.desktop")
+        }
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: pool,
+            evidence: MenuBarEvidence(iconIDs: ["com.box.desktop"], hiddenIDs: [])
+        )
+        #expect(listed(verdicts, "com.box.desktop")?.zone == .menuBarOnly)
+        #expect(listed(verdicts, "com.box.desktop")?.members == [
+            "com.box.desktop", "com.box.desktop.ui", "com.box.desktop.helper",
+        ])
+    }
+
+    @Test func boxFamilyDisappearsWithoutEvidence() {
+        let pool = m5Pool().filter {
+            $0.bundleID.hasPrefix("com.box.desktop")
+        }
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: pool,
+            evidence: MenuBarEvidence(iconIDs: [], hiddenIDs: [])
+        )
+        #expect(listed(verdicts, "com.box.desktop") == nil)
+    }
+
+    @Test func googleDriveListedWithOwnEvidence() {
+        let pool = m5Pool().filter {
+            $0.bundleID.hasPrefix("com.google.drivefs")
+        }
+        let verdicts = MenuBarAppClassifier.classify(
+            pool: pool,
+            evidence: MenuBarEvidence(iconIDs: ["com.google.drivefs"], hiddenIDs: [])
+        )
+        #expect(listed(verdicts, "com.google.drivefs")?.zone == .menuBarOnly)
+    }
 }

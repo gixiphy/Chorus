@@ -712,4 +712,86 @@ struct DockActionExecutorTests {
         #expect(ok)
         #expect(unhideCount == 1)
     }
+
+    @Test func menuBarOnlyPressesFamilyOwnerPID() async {
+        let root = fakeRef(activationPolicy: .accessory, pid: 1450)
+        let child = DockRunningAppRef(
+            bundleIdentifier: "com.chorus.fake-dock-target.ui",
+            appURL: URL(fileURLWithPath: "/Applications/FakeDockTarget.app/Contents/Resources/UI.app"),
+            processIdentifier: 1913,
+            activationPolicy: .accessory,
+            isHidden: false,
+            hasMinimizedWindows: false
+        )
+        var pressed: [pid_t] = []
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { _ in NSRunningApplication.current },
+            reopenRunning: { _ in NSRunningApplication.current },
+            runningApplications: { [root, child] },
+            unhide: { _ in },
+            restoreMinimized: { _ in },
+            activate: { _ in true },
+            hasOnScreenWindow: { _ in false },
+            pressExtrasMenuBar: { pid in
+                pressed.append(pid)
+                return pid == 1913
+            },
+            familyPIDs: { _ in [1450, 1913] }
+        )
+        let outcome = await DockActionExecutor(launcher: launcher).performMenuBarOnly(
+            fakeEntry(isMenuBarOnly: true)
+        )
+        #expect(outcome == .pressed)
+        #expect(pressed.contains(1913))
+    }
+
+    @Test func menuBarOnlyNotPressedWhenNoFamilyItem() async {
+        let root = fakeRef(activationPolicy: .accessory, pid: 1450)
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { _ in NSRunningApplication.current },
+            reopenRunning: { _ in NSRunningApplication.current },
+            runningApplications: { [root] },
+            unhide: { _ in },
+            restoreMinimized: { _ in },
+            activate: { _ in true },
+            hasOnScreenWindow: { _ in false },
+            pressExtrasMenuBar: { _ in false },
+            familyPIDs: { [$0.processIdentifier] }
+        )
+        let outcome = await DockActionExecutor(launcher: launcher).performMenuBarOnly(
+            fakeEntry(isMenuBarOnly: true)
+        )
+        #expect(outcome == .notPressed)
+    }
+
+    @Test func menuBarOnlyWindowShownSkipsPress() async {
+        let root = fakeRef(activationPolicy: .accessory, pid: 1450)
+        var pressed = 0
+        let launcher = DockWorkspaceLaunching(
+            openApplication: { _ in NSRunningApplication.current },
+            reopenRunning: { _ in NSRunningApplication.current },
+            runningApplications: { [root] },
+            unhide: { _ in },
+            restoreMinimized: { _ in },
+            activate: { _ in true },
+            hasOnScreenWindow: { _ in true },
+            pressExtrasMenuBar: { _ in
+                pressed += 1
+                return true
+            }
+        )
+        let outcome = await DockActionExecutor(launcher: launcher).performMenuBarOnly(
+            fakeEntry(isMenuBarOnly: true)
+        )
+        #expect(outcome == .shownWindow)
+        #expect(pressed == 0)
+    }
+
+    @Test func performMenuBarOnlyNilForNotRunning() async {
+        let launcher = makeLauncher(running: [])
+        let outcome = await DockActionExecutor(launcher: launcher).performMenuBarOnly(
+            fakeEntry(isMenuBarOnly: true)
+        )
+        #expect(outcome == nil)
+    }
 }
