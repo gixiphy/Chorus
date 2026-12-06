@@ -1,11 +1,12 @@
-# 修法計畫：選單列 App 名單缺漏與調度「選單列沒有空間」
+# 修法計畫：選單列 App 名單缺漏與調度「選單列沒有空間」（修訂 r2）
 
 - 需求：REQ-20261206-1（任務鍵 `chorus-menubar-app-list`）
+- 版本：**r2**，依第一輪計畫審查 `.coord-evidence/REVIEW-plan.md`（sha256 `98fbb819c767d633177946f8eb7a356cbae69e1eb62251534e949043303d166c`）修訂。r1 的 commit 是 `e67bded5e149a0f5546db861c61ef7a1f24f3d12`，各條修訂對照見 §11。
 - 基線 commit：`2437b4a60539dbade88a553198bf6cc18afef564`（1.16.1 b170）
 - 分支／worktree：`gixiphy/menubar-app-list`，`/Volumes/Coding/orca/workspaces/Chorus/menubar-app-list`（M5）
-- 風險等級：**L2**（會改寫使用者設定中的圖示證據 `chorus.menuBarTidy.menuBarIconBundleIDs`，並改動以 AX 按選單列圖示與暫時改 allowlist 的流程）
-- UI：**不改 UI**。不新增、不移除畫面元件，不改版面、顏色、字級，也不新增在地化字串。清單只是多出原本就該有的列；調度失敗時沿用現有的 OSD 文字。
-- 回滾點：`2437b4a60539dbade88a553198bf6cc18afef564`。資料面見 §7。
+- 風險等級：**L2**。理由：會寫入使用者設定 `chorus.menuBarTidy.menuBarIconBundleIDs` 與 `chorus.menuBarTidy.iconlessBundleIDs`，也會改動「用 AX 按選單列圖示、暫時改 allowlist」的流程。
+- UI：**不改 UI**。不新增、不移除畫面元件，不改版面、顏色、字級，也不新增在地化字串。清單只會多出原本就該有的列；調度失敗時沿用現有的 OSD 文字（`AppState.swift:660-671`）。
+- 回滾點：`2437b4a60539dbade88a553198bf6cc18afef564`（只回滾程式；資料見 §7）。
 
 ---
 
@@ -13,16 +14,14 @@
 
 | # | 現象 | 根因（已查證到程式行） | 證據強度 |
 |---|---|---|---|
-| 1 | 曾隱藏又改回顯示的 App 從「僅選單列」清單消失 | 清單與調度面板共用同一道「證據門檻」：只有在 **圖示紀錄 ∪ 隱藏清單** 裡的列才會出現（`MenuBarAppClassifier.swift:283-295`）。App 被隱藏時靠「隱藏清單」撐著；它被藏的期間圖示不會畫出，掃描找不到，所以**從來沒進圖示紀錄**（`MenuBarTidyZonePolicy.swift:79-92` 只加入 found／folded）。使用者改回顯示時，`setHidden(false)`（`MenuBarTidyController.swift:187-198`）把它從隱藏清單拿掉，**唯一的證據沒了**，下一次重算清單就看不到它。之後也沒有任何流程主動補掃，因為設定頁只在進 Dock 分頁、第一次確認有輔助使用權限時掃一次（`MenuBarTidySettingsSection.swift:333-337`）。另外，就算掃到了，只要某次完整掃描時它「沒畫出、也不在 MenuBarAgent 的位置裡」，`updatedIconSet` 也會把它刪掉（`removable = evaluated − found − folded − hidden`），而選單列 App 正是最容易被瀏海擠掉的 | 程式路徑確定；M1 上的實際設定值**未確認**（不能讀 M1） |
-| 2 | Box、Google Drive 正在跑，卻不在清單也不在調度面板 | 與 #1 同一道門檻：調度面板的選單列格（`DockCatalog.swift:172-200`）要求 `.listed`，也就是要有證據。Box 的圖示屬於子行程 `com.box.desktop.ui`（`/Applications/Box.app/Contents/Resources/Box UI.app`），Google Drive 屬於 `com.google.drivefs`。兩者以前被隱藏，調度失敗（見 #3）後被改回顯示，就照 #1 的機制失去證據，所以兩處**同時**消失。分類規則本身沒問題：有證據時 Box 會以 `com.box.desktop` 為列，成員包含 Box UI 和 Box Helper | 程式路徑確定；「Fi 曾把兩者改回顯示」是根據 Fi 原話與現象做的推論，**未確認** |
-| 3 | 以前調度 Box／Google Drive 會出現「選單列沒有空間」 | 「選單列沒有空間」是 **Chorus 自己的 OSD 文字**（`AppState.swift:669`，對應 `.menuBarNoRoom`），不是 macOS 的警告。隱藏中的選單列 App 走 `MenuBarTidyOverlayRouter` → `revealAndPress`（`MenuBarTidyController.swift:425-477`）：**(a) Box**：調度格的 pid 是主行程 `com.box.desktop`，但圖示屬於 `com.box.desktop.ui`。`revealAndPress` 只把 `com.box.desktop` 加進 allowlist，Box UI 仍在隱藏清單，所以圖示永遠不會畫出；而且它到主行程的 pid 下找 `AXExtrasMenuBar`，那裡本來就沒有圖示。結果是 notDrawn → 做 roomFor 重試，還是畫不出 → `.menuBarNoRoom`。**這是必然失敗，跟選單列擠不擠無關。**（b）**Google Drive**：只有單一行程，路徑正確，但 roomFor 之後只等 `drawTimeout = 1.5 s`（`ItemPresser.swift:65`）。這段時間 MenuBarAgent 要重排整條選單列（有動畫），而且「在隱藏狀態下建立的圖示，要畫過一次才會發佈 AX 元件」（`Allowlist.swift:67-71`），1.5 秒內可能還沒出現 → `.menuBarNoRoom`。失敗後沒有任何備用做法，只跳 OSD。沒隱藏的選單列 App 走 `DockActionExecutor`：先 reopen 和 activate，再對**主行程** pid 按第一個 extras 項目（`DockActionExecutor.swift:279-297`）。這一步不檢查圖示有沒有真的畫在選單列，Box 也一樣按錯行程 | (a) 程式路徑確定；(b) 是推論，**未確認**；macOS 是否另外跳出自己的 HUD「資源耗盡 無法顯示區塊」也**未確認** |
+| 1 | 曾隱藏又改回顯示的 App 從「僅選單列」清單消失 | 清單和調度面板共用同一道證據門檻：列要出現，必須在 **圖示紀錄 ∪ 隱藏清單** 裡（`MenuBarAppClassifier.swift:283-295`）。App 被隱藏時圖示不會畫出，所以**從來沒進圖示紀錄**，只靠隱藏清單撐著（`MenuBarTidyZonePolicy.swift:79-92` 只加入 found／folded）。`setHidden(false)`（`MenuBarTidyController.swift:187-198`）一拿掉隱藏清單，唯一的證據就沒了；之後也沒有任何流程補掃。另外，某次完整掃描時只要它沒畫出、也不在 MenuBarAgent 的 slot，就會被刪掉證據，而選單列 App 正是最容易被瀏海擠掉的 | 程式路徑確定；M1 的實際設定值**未確認** |
+| 2 | Box、Google Drive 正在跑，卻不在清單也不在調度面板 | 與 #1 同一道門檻：調度面板的選單列格（`DockCatalog.swift:172-200`）要求 `.listed`。Box 的圖示屬於子行程 `com.box.desktop.ui`；Google Drive 的屬於 `com.google.drivefs`。兩者曾被隱藏，被改回顯示後就照 #1 的方式失去證據，所以清單和面板**同時**沒有它們。分類規則本身沒錯，只要有證據就會列出 | 程式路徑確定；「Fi 曾把兩者改回顯示」是推論，**未確認** |
+| 3 | 以前調度 Box／Google Drive 會出現「選單列沒有空間」 | 這段文字是 **Chorus 自己的 OSD**（`AppState.swift:669`，對應 `.menuBarNoRoom`），不是 macOS 的警告。<br>**(a) Box**：調度格的 pid 是主行程，但圖示屬於 `com.box.desktop.ui`。`revealAndPress`（`MenuBarTidyController.swift:425-477`）只 reveal 主行程，也只到主行程的 pid 找 `AXExtrasMenuBar`，roomFor 同樣只留主行程，所以**必然**失敗並回 `.menuBarNoRoom`。<br>**(b) Google Drive**：只有一個行程；roomFor 之後只等 `drawTimeout = 1.5 s`（`ItemPresser.swift:65`），而在隱藏狀態下建立的圖示要畫過一次才會發佈 AX 元件（`Allowlist.swift:67-71`），可能來不及。<br>兩條路徑失敗後都沒有任何備用做法。非隱藏路徑（`DockActionExecutor.swift:350-372`）只對主行程按 extras，也不檢查圖示是否真的畫在選單列上，而且無論結果如何都回 `.activated` | (a) 確定；(b) 是推論，**未確認**；macOS 是否另外跳出自己的 HUD，**未確認** |
 
-### M5 唯讀觀察（佐證，非 M1 資料）
-證據檔 `.coord-evidence/m5-observations.txt`，在 M5 上用 macOS 27.2.1 觀察：
-- Box 由三個行程組成：`com.box.desktop`（accessory，LSUIElement=1）、`com.box.desktop.ui`（accessory，位於 Box.app 裡的巢狀 .app）、`com.box.desktop.helper`（位於 `/Library/Application Support/Box/...`）。**只有 `com.box.desktop.ui` 有 `AXExtrasMenuBar` 項目**，主行程讀到的是 `kAXErrorNoValue`（-25212）。
-- Google Drive：`com.google.drivefs`（accessory，LSUIElement=1），以及兩個 FinderSync `.appex`（prohibited）。它在 M5 處於隱藏狀態，讀到的是沒有 extras，也沒有 MenuBarAgent 位置。
-- AlDente、MyBatteries、Orca Menu Bar 沒有被隱藏，卻沒畫出（沒有 extras），但在 MenuBarAgent 的位置裡（folded）。這表示瀏海機上的選單列確實很擠，「沒畫出」是常態。
-- M5 的 Chorus 設定裡，Box 與 Google Drive 都在隱藏清單，也都在圖示紀錄裡，所以 M5 不會出現 #2。M1 的狀態不同，**未確認**。
+M5 唯讀觀察（佐證，不是 M1 的資料）：`.coord-evidence/m5-observations.txt`。重點如下：
+- Box 有三個行程，只有 `com.box.desktop.ui` 有 extras 項目。
+- Google Drive 只有 `com.google.drivefs` 一個主行程，兩個 FinderSync 是 `.appex`。
+- AlDente、MyBatteries、Orca Menu Bar 沒被隱藏，卻沒畫出，只在 MenuBarAgent 的 slot 裡（folded），代表瀏海機上選單列擁擠是常態。
 
 ---
 
@@ -30,20 +29,21 @@
 
 | 修法 | 解決 | 摘要 |
 |---|---|---|
-| F1 證據不會因「改回顯示」而消失 | #1 #2 | `setHidden(false)` 把要解除隱藏的 ID 先併入圖示紀錄，再從隱藏清單移除 |
-| F2 選單列 App 不會因一次沒畫出就被刪掉 | #1 #2 | `updatedIconSet` 新增 `keepIfMissing` 參數，accessory（僅選單列）App 漏掉一次掃描時不刪除。regular App 的刪除行為維持原樣 |
-| F3 調度面板打開時順手補掃（有節流） | #2 | 已經失去證據的使用者（例如 M1 現況），只要圖示畫出或 folded，下次開面板就會補回 |
-| F4 以整個家族為單位叫出圖示，並找到真正擁有圖示的行程 | #3(a) | reveal 整個家族；從家族成員裡找出有 `AXExtrasMenuBar` 項目的行程來按；roomFor 指向該行程 |
-| F5 roomFor 之後等圖示真的出現再按 | #3(b) | roomFor 套用後，先等擁有者的 extras 項目出現（最多 3 秒）再按 |
-| F6 沒隱藏的選單列 App：圖示沒畫出時改走「騰出空間」 | #3 | 執行器只按真的畫在選單列上的家族項目；按不到且 tidy 可用時，交給 controller 走 reveal＋roomFor |
-| F7 最後備用：仍按不到時打開 App 本身 | #3 | 對主行程送 reopen 並 activate。App 有視窗出現就算成功；仍什麼都沒有才回 `.menuBarNoRoom`（沿用現有文字） |
-| F8 診斷 log | 全部 | 在 `DiagnosticLog` 的 `menuBarTidy` 分類記錄每個階段：owner、pid、drawn、slot、roomFor、fallback |
+| F0 **從零補回證據**（r2 新增，回應 H1） | #1 #2 | 掃描時，把「正在跑、accessory、位於 `/Applications`、通過結構規則 H1–H5、不在 iconless 名單」的列根寫進圖示紀錄。不需要 AX 或 slot，App 就能回到兩份名單。只有在「暫時顯示全部圖示」的完整版面下，MenuBarAgent 有回應、App 卻沒有 extras 也沒有 slot 時，才把它移到 iconless |
+| F1 解除隱藏時保留證據 | #1 #2 | `setHidden(false)` 先把要解除的 ID 併入圖示紀錄，再改隱藏清單 |
+| F2 accessory App 漏掃一次不刪 | #1 #2 | `updatedIconSet` 新增 `keepIfMissing`，regular App 的行為不變 |
+| F3 開面板時節流補掃 | #2 | 補掃（含 F0）每 60 秒最多一次，不阻塞面板 |
+| F4 以家族為單位找圖示擁有者 | #3(a) | 先 reveal 整個家族；擁有者依「AX 項目 → MenuBarAgent slot → 未定」的順序選 |
+| F5 roomFor 保留整個家族，事後重新找擁有者（r2，回應 H2） | #3 | roomFor 的 allowlist 一定包含整個家族，所以不會把真正的擁有者擋在外面；套用後並行等每個家族成員發佈 AX 項目，誰先出現就按誰 |
+| F6 非隱藏 App 按不到時改走騰出空間（r2 收緊，回應 H4） | #3 | 入口條件直接沿用 `evaluatePauseReason()`，只有 `.none`／`.nothingHiddenRunning` 可以走；`.temporarilyRevealed` 與所有暫停、安裝路徑條件都擋掉。不論成功或失敗，結束一律 `reevaluate`，把暫時限制還原 |
+| F7 結果誠實（r2，回應 H3） | #3 | 只有「真的開出視窗」或「真的按到畫在選單列上的圖示」才算成功；所有備援都失敗時，回 `.menuBarNoRoom`／`.menuBarNotDrawn`，不回 `.activated` |
+| F8 診斷 log | 全部 | 記錄每個階段的 owner、pid、slot、roomFor、fallback 與結果 |
 
-不改 `Packages/MenuBarTidyKit`（`Allowlist`、`ItemPresser`、`MenuBarScanner` 的公開 API 都已經夠用：`Allowlist.compute(roomFor:)`、`MenuBarScanner.waitForItems`、`MenuBarScanner.hasSlot`）。
+不改 `Packages/MenuBarTidyKit`，只用它已公開的 API：`Allowlist.compute`、`Allowlist.makesRoom`、`MenuBarScanner.waitForItems`、`MenuBarScanner.hasSlot`、`MenuBarScanner.scan`。
 
 ---
 
-## 2. 允許修改的檔案（範圍）
+## 2. 允許修改的檔案（範圍與 r1 相同）
 
 產品程式：
 1. `Packages/ChorusCore/Sources/ChorusCore/MenuBarTidy/MenuBarTidyZonePolicy.swift`
@@ -52,7 +52,7 @@
 4. `Chorus/Dock/DockActionExecutor.swift`
 5. `Chorus/Dock/DockCoordinator.swift`
 
-測試（只新增 `@Test`／測試方法，不改既有測試的預期值）：
+測試：只新增測試，不改既有測試的預期值。
 6. `Packages/ChorusCore/Tests/ChorusCoreTests/MenuBarTidyZonePolicyTests.swift`
 7. `Packages/ChorusCore/Tests/ChorusCoreTests/MenuBarAppClassifierTests.swift`
 8. `Tests/ChorusAppTests/MenuBarTidyControllerTests.swift`
@@ -60,132 +60,249 @@
 10. `Tests/ChorusAppTests/DockActionExecutorTests.swift`
 11. `Tests/ChorusAppTests/MenuBarTidySettingsTests.swift`
 
-**非目標（不可修改）**：`Packages/MenuBarTidyKit/**`、`Chorus/MenuBarTidy/MenuBarTidySettingsSection.swift`（不改 UI）、`Chorus/App/AppState.swift`（不改 OSD 文字）、`Chorus/Dock/DockCatalog.swift`、`MenuBarAppClassifier.swift` 的分類規則（H1–H5、P1／P2）、`*.xcstrings`、`project.yml`、任何 release 或打包腳本。這次不新增檔案，所以不需要跑 `xcodegen generate`。真的必須新增檔案時，先回報協調者。
+**非目標（不可修改）**：
+- `Packages/MenuBarTidyKit/**`
+- `Chorus/MenuBarTidy/MenuBarTidySettingsSection.swift`
+- `Chorus/App/AppState.swift`
+- `Chorus/Dock/DockCatalog.swift`
+- `Chorus/Persistence/SettingsStore.swift`：`menuBarTidyIconlessBundleIDs` 這個屬性已經存在，直接用即可
+- `MenuBarAppClassifier.swift` 的分類規則
+- `*.xcstrings`、`project.yml`、release 與打包腳本
+
+本次不新增檔案，所以不需要跑 `xcodegen generate`。
+
+**F0 為什麼不必改設定頁或 DockCatalog**：補回的證據會寫進既有的 `menuBarIconBundleIDs`，而設定頁（`zonedKey.menuBarIcons`）和調度面板（`DockCoordinator` 的 evidence provider）本來就讀這個 key，兩邊會自動生效。
 
 ---
 
-## 3. 步驟（依序；每步完成後跑對應的測試）
+## 3. 步驟（依序；每步完成後跑對應測試）
 
 ### S1 — `updatedIconSet` 加 `keepIfMissing`（F2，純邏輯）
-`MenuBarTidyZonePolicy.updatedIconSet(previous:found:folded:evaluated:hidden:)` 新增最後一個參數 `keepIfMissing: Set<String> = []`：
+在 `MenuBarTidyZonePolicy.updatedIconSet(previous:found:folded:evaluated:hidden:)` 最後加一個參數 `keepIfMissing: Set<String> = []`：
 ```swift
 let removable = evaluated.subtracting(found.union(folded)).subtracting(hidden).subtracting(keepIfMissing)
 ```
-- 預設值是空集合，既有的 9 個 `updatedIconSet*` 測試不用改，行為也一樣。
-- `folded == nil` 的分支不變（只會加，不會刪）。
+預設值是空集合，所以既有 9 個 `updatedIconSet*` 測試的結果不變。
 
-### S2 — 解除隱藏時保留證據（F1，純邏輯＋controller）
-1. 在 `MenuBarTidyZonePolicy` 新增純函式：
-   ```swift
-   /// IDs leaving the hidden list keep the evidence the hidden list gave them.
-   public static func iconSetAfterUnhide(previous: Set<String>, unhidden: Set<String>) -> Set<String> {
-       previous.union(unhidden)
-   }
-   ```
-2. 修改 `MenuBarTidyController.setHidden(_:hidden:)`：`hidden == false` 時，先算 `unhidden = targets ∩ 原本的隱藏清單`，用 `iconSetAfterUnhide` 寫回 `settings.menuBarTidyMenuBarIconBundleIDs`（排序後與原值相同就不寫，與 `refreshMenuBarIcons` 的 equal-skip 一致），**再**改隱藏清單。順序很重要：先寫證據，`zonedKey` 重算時才不會出現「列消失一下」的空窗。
+### S2 — 解除隱藏時保留證據（F1）
+1. 新增純函式 `MenuBarTidyZonePolicy.iconSetAfterUnhide(previous: Set<String>, unhidden: Set<String>) -> Set<String>`，回傳 `previous ∪ unhidden`。
+2. 修改 `MenuBarTidyController.setHidden(_:hidden:)`。當 `hidden == false`：
+   - 算出 `unhidden = targets ∩ 原本的隱藏清單`。
+   - **先**把證據寫進 `menuBarTidyMenuBarIconBundleIDs`（排序後與原本相同就不寫）。
+   - **再**改隱藏清單。
+   - 同時把 `unhidden` 從 `menuBarTidyIconlessBundleIDs` 移除，因為使用者剛在清單上操作過它，它就是有圖示。
 3. `hidden == true` 的路徑不變。
 
-### S3 — 掃描時把 accessory App 當作「沒畫出也保留」（F2 接線）
-修改 `MenuBarTidyController.refreshMenuBarIcons(only:)`：
-- 完整掃描時，從 `runningApplicationsSnapshot()` 的同一份快照，額外收集 `activationPolicy == .accessory` 的 bundle ID（在建快照的迴圈裡一起記，不要再列一次 runningApplications）。`keepIfMissing = evaluated ∩ accessoryIDs`。
-- 只掃單一剛啟動的 App（`only:`）時，用該 App 的 `NSRunningApplication.activationPolicy` 判斷。
-- 測試替身：新增 `var accessoryBundleIDsForTesting: Set<String>?`。不是 nil 時直接拿它當 accessory 集合。
-- 呼叫 `updatedIconSet(..., keepIfMissing: keepIfMissing)`。
-- 理由：`Allowlist.missingIcon` 已經寫明「選單列 App 本來就是為了圖示而存在，找不到多半是慢，不是沒有圖示」，只有 Dock App 會被判成無圖示。S3 把同一個判斷套用到證據的刪除上。
-
-### S4 — 面板打開時節流補掃（F3）
-1. `MenuBarTidyController` 新增 `func requestBackgroundIconRefresh()`：
-   - 以下任一條件不成立就直接 return：`settings.menuBarTidyEnabled`、OS 支援、主要實例、AX 已授權。
-   - 節流：距離上次**開始**的補掃不到 60 秒就 return（時間用 `ContinuousClock`；新增 test seam `backgroundRefreshMinIntervalForTesting: Duration?`）。
-   - 已有 `backgroundRefreshTask` 在跑就 return。否則啟動 `Task { await refreshMenuBarIcons() }`。`shutdown()` 時取消它。
-2. `MenuBarTidyOverlayRouter` 新增轉呼叫 `func requestIconRefresh()`。
-3. `DockCoordinator.reloadCatalog()` 在 `catalog.reload()` **之後**呼叫 `menuBarTidyRouter?.requestIconRefresh()`。這一輪的面板仍顯示 reload 當下的快照，補掃結果在下一次開面板時生效，不阻塞面板。
-
-### S5 — 以家族為單位 reveal，按真正擁有圖示的行程（F4、F5）
-修改 `MenuBarTidyController.revealAndPress(bundleID:pid:preferred:)`：
-1. `family = relatedBundleIDs(for: bundleID)`（已經包含 P1／P2 子行程與 familyKey 成員，Box 時是 desktop、desktop.ui、desktop.helper）。
-2. 第一階段 reveal：`applyAllowlist(revealed: family, roomFor: nil)`。`pressingRevealedBundleID` 改成 `pressingRevealedBundleIDs: Set<String>`，`reevaluate` 中的 `revealed` 用整個集合，避免 workspace 事件把家族成員又藏回去。
-3. 找出擁有者 `resolveMenuBarOwner(family:preferredPID:)`，回傳 `(bundleID, pid)?`：
-   - 候選：家族中正在跑的行程（每個 bundle ID 取第一個沒有結束的 pid），排序規則：在圖示紀錄裡的優先 → 傳入的 `pid` → 其餘依 bundle ID 字母序。
-   - 對每個候選呼叫 `MenuBarScanner.waitForItems(pid:bundleID:timeout:)`，在 detached task 裡跑，不佔主執行緒。總預算 1.5 秒，平均分給候選。第一個拿到非空項目的就是擁有者。
-   - 都拿不到時，退回 `(bundleID, pid)`，也就是現在的行為。
-   - test seam：`var menuBarOwnerResolverForTesting: ((Set<String>, pid_t) async -> (bundleID: String, pid: pid_t)?)?`。
-4. `item = MenuBarItem(bundleID: owner.bundleID, pid: owner.pid, index: 0, label: nil)`。`isSameApp` 與 `isResolvedCopy` 改用 owner 的 bundle ID 和 pid 判斷（`/Applications/Box.app/Contents/Resources/Box UI.app` 會通過 `InstallLocation.isInApplications`）。
-5. 第一次 `pressItem` 得到 `.notDrawn` 且 `Allowlist.makesRoom(...)` 為真時：`applyAllowlist(revealed: family, roomFor: owner.bundleID)`，然後**等圖示出現**（F5）：在 detached task 裡跑 `MenuBarScanner.waitForItems(pid: owner.pid, bundleID: owner.bundleID, timeout: 3)`（test seam `roomForSettleForTesting: (() async -> Void)?`，測試時直接 return），之後再 `pressItem`。
-6. 結果對應：`.finished` → `.activated`；`.noResponse` → `.menuBarNoResponse`；`.notDrawn` → 進 S7 的最後備用（**不**直接回 `.menuBarNoRoom`）。
-7. `defer` 或在所有出口：`pressingRevealedBundleIDs = []`，`previousRevealed == false` 時呼叫 `reevaluate(reason: "press-finished")`（與現在相同）。
-
-### S6 — Router：家族隱藏判定，並開放「騰出空間」入口（F4、F6）
-1. `MenuBarTidyController.shouldRouteHiddenMenuBarOnly(_:)`：把 `hiddenBundleIDs.contains(bundleID)` 改成 `isFamilyHidden(bundleID)`。原因是 Box 可能只有 `com.box.desktop.ui` 在隱藏清單裡（M5 現況就是兩個 ID 都在）。
-2. 新增 `func canMakeRoom(for bundleID: String) -> Bool`：`settings.menuBarTidyEnabled`、主要實例、OS 支援、`restriction.isAvailable`（或 `privateAPIAvailableForTesting`）、AX 已授權、沒有 upstream CapyBar 在跑，而且 `bundleID != ownBundleID`、不是 Apple 行程。**不**要求 `isHoldingAssertion`，因為什麼都沒隱藏時本來就不會持有 assertion。
-3. `MenuBarTidyOverlayRouter` 新增 `func makeRoomAndPress(_ entry: DockAppEntry) async -> DockActionResult`：與 `perform` 共用 busy 與 pid 檢查，然後呼叫 `controller.revealAndPress`。現有的 `perform` 不變。
-
-### S7 — 執行器：只按真的畫出來的家族圖示；按不到就交回（F6、F7）
-修改 `DockActionExecutor`（`DockWorkspaceLaunching` 的 `pressExtrasMenuBar` 簽名不改，以免既有測試失效）：
-1. 新增 `var familyPIDs: (DockRunningAppRef) -> [pid_t]`。正式實作：從 `runningApplications()` 中挑出同家族的行程，條件是 `bundleIdentifier == ref.bundleIdentifier`，或 bundle ID 以 `ref.bundleIdentifier + "."` 開頭，或 `bundleURL.path` 以 `ref.appURL.path + "/"` 開頭（巢狀 .app）。主 pid 排第一。兩個初始化器都給預設值 `{ [$0.processIdentifier] }`，既有測試的行為不變。
-2. 正式的 `pressExtrasMenuBar` 加一道防線：只按 frame 在選單列內的項目（用 `kAXPosition`／`kAXSize`，與 `ItemPresser.isInMenuBar` 同樣的幾何規則：寬高大於 0、不超過 400×48、頂端距螢幕上緣 8 pt 以內）。**沒畫出的項目一律不按**，避免觸發 macOS 自己的「沒有空間」HUD（這條原因未確認，但不按也沒有壞處）。
-3. 新增 `enum MenuBarOnlyOutcome { case shownWindow, pressed, notPressed }` 與 `func performMenuBarOnly(_ entry:) async -> (DockActionResult, MenuBarOnlyOutcome)`。`perform(_:)` 遇到選單列分支時呼叫它，只回傳 `.0`，所以 `perform` 對外的結果與現在完全一樣（仍是 `.activated`）。
-   - 流程：reopen → bringToFront → 等 300 ms → 有 on-screen 視窗就是 `.shownWindow`；否則依 `familyPIDs` 的順序呼叫 `pressExtrasMenuBar`，第一個成功就是 `.pressed`；全部失敗就是 `.notPressed`。
-4. `DockCoordinator.perform(_:)` 的新順序：
-   ```text
-   if router.shouldHandle(entry)            → result = await router.perform(entry)   // 隱藏中：S5
-   else if entry.isMenuBarOnly             → (r, o) = await actionExecutor.performMenuBarOnly(entry)
-        if o == .notPressed, router.canMakeRoom(entry)  → result = await router.makeRoomAndPress(entry)
-        else result = r
-   else                                     → result = await actionExecutor.perform(entry)
+### S3 — 從零補回證據，並建立 iconless 名單（F0，回應 H1）
+1. 在 `MenuBarTidyZonePolicy` 新增純函式：
+   ```swift
+   /// Running menu-bar-only row roots that need no AX/slot proof to be listed.
+   public static func seededAccessoryIDs(
+       running candidates: [MenuBarAppCandidate],
+       iconless: Set<String>,
+       ownBundleID: String
+   ) -> Set<String>
    ```
-   `makeRoomAndPress` 回 `.menuBarNoRoom` 或 `.menuBarNotDrawn` 時，因為執行器已經 reopen 並 activate 過 App，改回 `.activated`，**不跳錯**。
-5. 隱藏中的 App 經 S5 仍然 `.notDrawn` 時（S7 最後備用）：controller 回傳前，呼叫 `fallbackOpen(bundleID:pid:)`。這個函式送 reopen 並 activate 主行程，用的是與執行器同一組 `NSWorkspace.openApplication(at:configuration:)` 與 `activate()`（test seam `fallbackOpenForTesting: ((String, pid_t) async -> Bool)?`），等 300 ms 後檢查主行程或家族有沒有 on-screen 視窗：有就回 `.activated`；沒有才回 `.menuBarNoRoom`（若做過 roomFor）或 `.menuBarNotDrawn`。
+   符合以下**全部**條件的才回傳：
+   - `kind == .accessory`
+   - `bundlePath` 是 `/Applications/<名稱>.app`，或 `/Applications/<一層子資料夾>/<名稱>.app`，而且不是巢狀 `.app`（呼叫 `DockAppDedupePolicy.isNestedAppBundle`）
+   - `MenuBarAppClassifier.structuralExclusion(candidate, pool:)` 回傳 nil，pool 就是同一批 candidates，所以 H1–H5 都適用，名稱以 Helper／Agent 結尾的會被排除
+   - 不在 `iconless` 裡，不是 `ownBundleID`，也不是 `com.apple.` 開頭
+
+   補充：
+   - 這不是「放寬分類器」。分類器仍然要求證據，F0 只是決定**哪些 ID 可以寫進證據**。
+   - Box 會補上 `com.box.desktop`；巢狀的 Box UI 不會被補，但它本來就是列成員。Google Drive 會補上 `com.google.drivefs`。
+2. 新增純函式 `MenuBarTidyZonePolicy.demotedAccessoryIDs(seeded:evaluated:found:folded:hidden:) -> Set<String>`。`folded == nil` 時回傳空集合；否則回傳 `(seeded ∩ evaluated) − found − folded − hidden`。
+3. 修改 `MenuBarTidyController.refreshMenuBarIcons(only:)`。新增參數 `demoteMissingAccessory: Bool = false`：
+   - **完整掃描**時，從同一份 `runningApplicationsSnapshot()` 取得每個執行中行程的 `bundleURL`、`activationPolicy` 和名稱。在快照迴圈裡順便記下來，不要再列一次 `runningApplications`。用這些資料組出 `MenuBarAppCandidate`，路徑是巢狀時，`enclosingApp` 用 `MenuBarTidyAppEntry.enclosingApp(for:)` 補上。
+   - **只掃單一剛啟動的 App** 時，只用該 App 本身的資料組 candidate。
+   - 測試替身：新增 `runningCandidatesForTesting: [MenuBarAppCandidate]?`。
+   - `accessoryIDs` 取所有 `kind == .accessory` 的 candidate（包含 Box UI 這類巢狀子行程）；`keepIfMissing = evaluated ∩ accessoryIDs`（S1）。
+   - `seeded = seededAccessoryIDs(running:iconless:ownBundleID:)`。
+   - 寫入新的圖示紀錄：`updatedIconSet(..., keepIfMissing:) ∪ seeded`。
+   - 讀到的 `found ∪ folded` 會從 iconless 名單移除，表示它其實有圖示。
+   - 只有在 `demoteMissingAccessory == true`、`self.isTemporarilyRevealed == true`，而且 `folded != nil` 時：算出 `demoted = demotedAccessoryIDs(...)`，把它們加進 iconless，同時從圖示紀錄移除。
+   - iconless 寫回時，排序後與原值相同就不寫。新增 `iconlessWriteCountForTesting`。
+4. `setTemporarilyRevealed(true)` 的掃描 task（`MenuBarTidyController.swift:165-183`）改成 `refreshMenuBarIcons(demoteMissingAccessory: true)`。只有這個「全部圖示都已解除限制、版面已穩定」的掃描會做降級。一般掃描永遠不降級（F2）。
+5. **從零恢復的流程**（H1 的審查情境：iconIDs 與 hiddenIDs 都沒有該家族、App 正在跑、沒有 extras、也沒有 slot）：
+   1. 下一次完整掃描時，`seeded` 包含 `com.box.desktop` 和 `com.google.drivefs`，它們被寫進圖示紀錄。完整掃描的時機：設定頁進入 Dock 分頁、S4 的面板補掃、暫時顯示全部。
+   2. 設定頁的 `zonedKey` 跟著改變並重算，兩個 App 列進「僅選單列」。
+   3. 下一次開調度面板時，`DockCatalog.reload` 讀到新的證據，兩個 App 出現在選單列格。
+   4. 之後調度時，F4–F7 負責把圖示叫出來。
+
+### S4 — 開面板時節流補掃（F3）
+1. 在 `MenuBarTidyController` 新增 `func requestBackgroundIconRefresh()`：
+   - 以下條件都成立才往下走，否則直接 return：`settings.menuBarTidyEnabled`、作業系統支援、這是主要實例、已取得輔助使用權限（`accessibilityTrustedForTesting ?? AXIsProcessTrusted()`）。
+   - 已有 `backgroundRefreshTask` 在跑時，直接 return（**去重**）。
+   - 距離上一次補掃**完成**還不到 `backgroundRefreshMinIntervalForTesting ?? .seconds(60)` 時，直接 return（**節流**）。時間用 `ContinuousClock` 量。
+   - 否則把 `backgroundRefreshStartCountForTesting` 加一，啟動 `backgroundRefreshTask = Task { await refreshMenuBarIcons(); 記錄完成時間; backgroundRefreshCompletedCountForTesting += 1; backgroundRefreshTask = nil }`。
+   - `shutdown()` 時取消這個 task。
+2. `MenuBarTidyOverlayRouter` 新增 `requestIconRefresh()`，直接轉呼叫上面的函式。
+3. `DockCoordinator.reloadCatalog()` 在 `catalog.reload()` **之後**呼叫 `menuBarTidyRouter?.requestIconRefresh()`。這個函式是同步的，只負責啟動 Task，不等待結果。
+
+### S5 — 隱藏中 App 的調度：家族 reveal、選擇擁有者、roomFor 保留整個家族（F4、F5，回應 H2）
+改寫 `MenuBarTidyController.revealAndPress(bundleID:pid:preferred:)`，以下 `root` 指的是傳入的 `bundleID` 與 `pid`。
+
+1. 取得家族成員：`family = relatedBundleIDs(for: bundleID)`。用 `pressingRevealedBundleIDs: Set<String>` 取代原本的單一 ID，讓 `reevaluate` 的 `revealed` 帶上整個家族。
+2. 第一階段 reveal：`applyAllowlist(revealed: family, roomFor: nil)`。
+3. 選擇擁有者 `resolveMenuBarOwner(family:rootPID:)`，回傳 `Owner?`，其中 `Owner = (bundleID: String, pid: pid_t, source: .axItems | .slot)`。這段在 detached task 裡跑：
+   - 候選：家族中正在跑的每個 bundle ID，各取第一個沒有結束的 pid。
+   - 第一優先（`.axItems`）：在 1.5 秒的總預算內，**並行**對每個候選呼叫 `MenuBarScanner.waitForItems(pid:bundleID:timeout:)`。第一個拿到非空結果的就是擁有者。
+   - 第二優先（`.slot`）：如果都沒拿到，對每個候選呼叫 `MenuBarScanner.hasSlot(pid:)`，取第一個回 true 的。這就是「Box UI 已經有 slot、但 AX 項目還沒發佈」的情況，擁有者會是 Box UI，不會是主行程。
+   - 都沒有就回 nil。這時**不要**退回主行程當擁有者。
+   - 測試替身：`menuBarOwnerResolverForTesting: ((Set<String>, _ phase: OwnerPhase) async -> Owner?)?`，其中 `OwnerPhase` 是 `.initial` 或 `.afterRoom`。
+4. 擁有者的 `source` 是 `.axItems` 時，按 `MenuBarItem(bundleID: owner.bundleID, pid: owner.pid, index: 0, label: nil)`。按的結果是 `.finished` 或 `.noResponse` 時，直接跳到步驟 7。
+5. 擁有者是 nil、是 `.slot`，或第一次按的結果是 `.notDrawn` 時，進入 roomFor。先判斷是否該騰空間：`Allowlist.makesRoom(after: .notDrawn, isSameApp: root 的 pid 仍屬於 root 的 bundle ID, isResolvedCopy: root 位於 /Applications, madeRoom: false)`。判斷成立就做：
+   - `roomTarget = owner?.bundleID ?? bundleID`。
+   - `allow = Allowlist.compute(running:known:hidden:revealed:roomFor: roomTarget, ownBundleID:)` **∪ family**。這一步在 controller 裡另外併入家族，所以不用改 Kit。即使 roomTarget 選錯，Box UI 也一定在 allowlist 裡。
+   - 用 `restriction.apply(allowing: allow, force: true)` 套用。把原本的 `applyAllowlist(revealed:roomFor:)` 擴充成可以帶入額外 ID 的版本。
+   - 再選一次擁有者：用 `.afterRoom` 階段，對**每個**家族成員並行呼叫 `waitForItems`，總預算 3 秒，誰先發佈 AX 項目就選誰。測試時可用 `roomForSettleForTesting` 跳過等待。
+   - 選到擁有者就按它；選不到，結果就是 `.notDrawn`。
+6. 每個出口都要記一筆 F8 的 log。
+7. 結果對應：
+   - `.finished` → `.activated`
+   - `.noResponse` → `.menuBarNoResponse`
+   - `.notDrawn` → 呼叫 `fallbackOpen(bundleID:pid:family:)`：對 root 送 reopen 並 activate（用 `NSWorkspace.openApplication(at:configuration:)` 和 `activate()`），等 300 ms 後檢查家族中任何一個 pid 有沒有 layer 0 的螢幕視窗。**有**就回 `.activated`；**沒有**時，做過 roomFor 就回 `.menuBarNoRoom`，否則回 `.menuBarNotDrawn`。測試替身是 `fallbackOpenForTesting: ((String, pid_t) async -> Bool)?`。為了讓既有測試 `revealAndPressReturnsNoRoomWhenRoomForStillNotDrawn` 不必修改：沒有設定這個替身、但有設定 `pressHandlerForTesting` 時，視為「沒有開出視窗」。
+8. **還原**（回應 H4）：用 `defer` 確保無論從哪個出口離開，都會先清空 `pressingRevealedBundleIDs`，再**無條件**呼叫 `reevaluate(reason: "press-finished")`，不再用 `previousRevealed` 判斷要不要跳過。`reevaluate` 會依當下狀態決定要不要持有限制：
+   - `.none`：重新套用一般 allowlist。
+   - `.nothingHiddenRunning`、`.temporarilyRevealed`、所有暫停原因：`clearRestriction`。
+
+   因此 roomFor 留下的縮小 allowlist 一定會被清除或覆蓋。
+
+### S6 — Router 與新入口的條件（F6，回應 H4）
+1. `shouldRouteHiddenMenuBarOnly(_:)` 改成 `settings.menuBarTidyEnabled && isHoldingAssertion && isFamilyHidden(bundleID)`，也就是用 `isFamilyHidden` 取代原本的 `hiddenBundleIDs.contains`。
+2. 新增 `func canMakeRoom(for bundleID: String) -> Bool`，以下**全部**成立才回 true：
+   - `bundleID != ownBundleID`，而且不是 Apple 行程。
+   - `evaluatePauseReason()` 的結果是 `.none` 或 `.nothingHiddenRunning`。這個函式已經依序檢查：已啟用（`.disabled`）、主要實例（`.notPrimaryInstance`）、作業系統（`.unsupportedOS`）、私有 API（`.privateAPIUnavailable`）、**安裝位置**（`.installLocation`，透過 `installProblem()`）、輔助使用權限（`.accessibilityMissing`）、CapyBar（`.upstreamCapyBar`）、**暫時顯示**（`.temporarilyRevealed`）。只要其中任何一項成立，就回 false。
+   - `pauseReason != .clockTapFailed`，而且 `armClockIfNeeded()` 之後 `clockArmed == true`。這樣在騰出空間、選單打開的期間，點時鐘仍然能暫時解除限制，與既有持有路徑的行為一致。
+3. `MenuBarTidyOverlayRouter.makeRoomAndPress(_:)` 與 `perform` 共用 busy 旗標與 pid 檢查。它在進入時**再呼叫一次** `canMakeRoom`，因為條件可能在兩次呼叫之間改變；不成立就回 `nil`。成立才呼叫 `controller.revealAndPress`。回傳型別是 `DockActionResult?`，nil 代表「沒有走」。
+
+### S7 — 非隱藏 App 的調度：只把真正成功的結果算成成功（F6、F7，回應 H3）
+1. `DockWorkspaceLaunching` 新增 `familyPIDs: (DockRunningAppRef) -> [pid_t]`：
+   - 正式實作會從 `runningApplications()` 找出以下任一種行程：bundle ID 與目標相同、bundle ID 以「目標 ID + `.`」開頭，或 `bundleURL.path` 以「目標 `appURL.path` + `/`」開頭。主 pid 排在最前面。
+   - 兩個初始化器都給預設值 `{ [$0.processIdentifier] }`，所以既有測試不受影響。
+2. 正式的 `pressExtrasMenuBar` 只按 frame 落在選單列裡的項目，判斷規則和 `ItemPresser.isInMenuBar` 一樣：寬、高都大於 0，最大 400×48，頂端距離螢幕上緣 8 pt 以內。沒畫出的項目不按。
+3. 新增 `enum MenuBarOnlyOutcome { case shownWindow, pressed, notPressed }`，以及 `func performMenuBarOnly(_ entry: DockAppEntry) async -> MenuBarOnlyOutcome?`：
+   - 只處理「App 正在跑，而且 `isMenuBarOnly` 或 accessory」的分支，其餘回 nil。
+   - 流程：reopen → bringToFront → 等 300 ms → 家族中任一 pid 有螢幕視窗就回 `.shownWindow` → 否則依 `familyPIDs` 的順序呼叫 `pressExtrasMenuBar`，第一個成功的回 `.pressed` → 全部失敗回 `.notPressed`。
+   - 既有的 `perform(_:)` 完全不動，所以既有測試（例如 `DockActionExecutorTests.swift:161-162`）不受影響。正式的調度只會經過 `DockCoordinator`，唯一的呼叫點是 `AppState.swift:287`。
+4. 改寫 `DockCoordinator.perform(_:)`：
+   ```text
+   if router?.shouldHandle(entry) == true        → return await router.perform(entry)        // 隱藏中，走 S5
+   if let outcome = await actionExecutor.performMenuBarOnly(entry) {
+       switch outcome {
+       case .shownWindow, .pressed:              → return .activated                         // 確認過才算成功
+       case .notPressed:
+           if let r = await router?.makeRoomAndPress(entry) { return r }                     // S5 的結果照實回傳
+           return .menuBarNotDrawn                                                            // 不能騰空間，也沒開出東西
+       }
+   }
+   return await actionExecutor.perform(entry)                                                // 沒在跑的 App：走原本的流程
+   ```
+   `makeRoomAndPress` 走的是 S5 的完整流程，包含最後的 fallbackOpen，所以它回 `.activated` 時，一定是真的按到了圖示或開出了視窗；其餘結果照實回傳，**不再改寫成 `.activated`**。
 
 ### S8 — 診斷 log（F8）
-在 `revealAndPress`、`makeRoomAndPress` 與執行器選單列分支的每個階段，用既有的 `log(_:)`（30 秒內同一句只寫一次）或 `DiagnosticLog.shared.write(category: "menuBarTidy")`，記錄 `bundle=`、`owner=`、`ownerPID=`、`familyCount=`、`firstPress=`、`roomFor=`、`secondPress=`、`fallback=`、`result=`。不記錄視窗標題或檔名（Box 視窗可能含個人檔名）。
+在 S5、S6、S7 的每個階段，用既有的 `log(_:)` 或 `DiagnosticLog.shared.write(category: "menuBarTidy")` 寫一行，欄位包括 `bundle=`、`owner=`、`ownerSource=`、`ownerPID=`、`familyCount=`、`firstPress=`、`roomFor=`、`secondPress=`、`fallback=`、`result=`、`seeded=`、`demoted=`。不要記錄視窗標題或檔名。
 
 ---
 
-## 4. 測試（Swift Testing `@Test`／`#expect`；app 測試沿用檔案原本的框架）
+## 4. 測試
+
+ChorusCore 用 Swift Testing。app 測試沿用各檔案原本的 `@Suite`／`@Test`。
 
 ### 4.1 ChorusCore（`swift test --package-path Packages/ChorusCore`）
 `MenuBarTidyZonePolicyTests.swift` 新增：
-- `keepIfMissingKeepsMenuBarOnlyApp`：previous 有 `drivefs`，evaluated 有，found 與 folded 都沒有，`keepIfMissing=[drivefs]` → 保留。
-- `keepIfMissingDoesNotProtectRegularApp`：同樣條件，但 keepIfMissing 是空集合 → 刪除（同現有 `updatedIconSetRemovesEvaluatedNotFound`）。
-- `keepIfMissingStillAddsFound`：keepIfMissing 不影響新增。
-- `iconSetAfterUnhideKeepsEvidence`：previous 為空，unhidden=[box.desktop, box.desktop.ui] → 結果包含兩者。
+1. `keepIfMissingKeepsMenuBarOnlyApp`
+2. `keepIfMissingDoesNotProtectRegularApp`
+3. `keepIfMissingStillAddsFound`
+4. `iconSetAfterUnhideKeepsEvidence`
+5. `seedsRunningAccessoryRootFromZeroEvidence`：用 M5 的真實路徑建立 Box 三件組與 Google Drive 的 candidates，`iconless=[]` → 結果是 `{com.box.desktop, com.google.drivefs}`。Box UI（巢狀）、Box Helper（Application Support）、FinderSync（`.appex`）都不在結果裡。
+6. `seedSkipsIconlessRegularHelperAndOwn`：iconless 裡的 ID、regular App、名稱以 Helper 結尾的、自己、`com.apple.*` 都不會被補上。
+7. `seedSkipsNonApplicationsPath`：`~/.grokbot/.../Grok Bot Computer Use.app` 這類路徑不會被補上。
+8. `demotesOnlyWhenAgentAnswered`：`folded == nil` 時結果是空集合；`folded = []`、`found = []` 時，seeded 裡的 ID 會被降級；hidden 裡的不會。
 
-`MenuBarAppClassifierTests.swift` 新增（使用 M5 觀察到的真實路徑當 fixture）：
-- `boxFamilyListedFromUIChildEvidence`：pool 有 `com.box.desktop`（accessory，`/Applications/Box.app`）、`com.box.desktop.ui`（accessory，`/Applications/Box.app/Contents/Resources/Box UI.app`，enclosingApp=Box），以及 `com.box.desktop.helper`（accessory，`/Library/Application Support/Box/Box/Autoupdater/Box Helper.app`）。evidence 的 iconIDs=[box.desktop.ui]、hidden=[] → `com.box.desktop` 為 `.listed(.menuBarOnly)`，members 包含 ui 與 helper。
-- `boxFamilyDisappearsWithoutEvidence`：同一個 pool，evidence 全空 → `com.box.desktop` 為 `.excluded(.noEvidence)`。這是把 #2 現象固定下來的回歸基準。
-- `googleDriveListedWithOwnEvidence`：`com.google.drivefs`（accessory），兩個 findersync `.appex`（prohibited），iconIDs=[drivefs] → listed；appex 被排除。
+`MenuBarAppClassifierTests.swift` 新增：
+9. `boxFamilyListedFromUIChildEvidence`
+10. `boxFamilyListedFromSeededRootEvidence`：iconIDs 只有 `com.box.desktop` → 列為 `.listed(.menuBarOnly)`，成員包含 ui 和 helper。
+11. `boxFamilyDisappearsWithoutEvidence`：這是 #2 的回歸基準。
+12. `googleDriveListedWithOwnEvidence`
 
-### 4.2 App 測試（`xcodebuild test -scheme Chorus -only-testing:...`）
+### 4.2 App 測試
 `MenuBarTidyControllerTests.swift`：
-- `unhideKeepsIconEvidence`：hidden=[box.desktop, box.desktop.ui]、icon=[]，執行 `setHidden("com.box.desktop", hidden: false)` → icon 包含兩者，hidden 不再包含兩者。
-- `hideDoesNotTouchIconEvidence`：`hidden: true` 時 icon 不變。
-- `fullScanKeepsAccessoryAppNotDrawn`：`accessoryBundleIDsForTesting=[drivefs]`，`menuBarScanForTesting` 的 found 與 folded 都是空集合 → drivefs 仍在 icon 裡。
-- `fullScanStillDropsRegularAppNotDrawn`：regular App 的條件相同 → 被刪除（行為不變）。
-- `revealAndPressRevealsWholeFamilyAndPressesOwner`：familyMembersForTesting=Box 三件組，`menuBarOwnerResolverForTesting` 回傳 `(box.desktop.ui, 1913)`，`pressHandlerForTesting` 記下收到的 item → item 是 bundleID ui、pid 1913；第一份 allowlist 包含 desktop 與 ui。
-- `roomForTargetsOwnerBundleID`：第一次按回 `.notDrawn`、第二次回 `.finished` → roomFor 那份 allowlist 包含 `com.box.desktop.ui`、自己，以及 Apple 項目；結果是 `.activated`。
-- `notDrawnAfterRoomForFallsBackToOpen`：兩次都 `.notDrawn`，`fallbackOpenForTesting` 回 true → `.activated`；回 false → `.menuBarNoRoom`（保留現有 `revealAndPressReturnsNoRoomWhenRoomForStillNotDrawn` 的語意：fallback 失敗時仍是 noRoom）。
-  - 注意：既有測試 `revealAndPressReturnsNoRoomWhenRoomForStillNotDrawn` 沒設定 `fallbackOpenForTesting`。實作時，`fallbackOpenForTesting == nil` 而且有設定 `pressHandlerForTesting` 的情況，fallback 視同失敗，讓既有測試不需要改。
-- `requestBackgroundIconRefreshThrottles`：60 秒內連呼叫兩次只掃一次（用 `lastScanRequestForTesting` 或計數器確認）。
+1. `unhideKeepsIconEvidence`（同時檢查 iconless 被移除）
+2. `hideDoesNotTouchIconEvidence`
+3. `fullScanKeepsAccessoryAppNotDrawn`
+4. `fullScanStillDropsRegularAppNotDrawn`
+5. **`zeroEvidenceRunningFamilyRecoversAfterScan`**（H1）：
+   - 初始狀態：iconIDs 和 hiddenIDs 都是空的；`runningCandidatesForTesting` 放入 Box 三件組與 drivefs；`menuBarScanForTesting` 回傳 `found = []`、`folded = []`（沒有 extras，也沒有 slot）。
+   - 掃描**前**：用 `MenuBarTidyListPreparation.makeSnapshot` 建立快照，確認 `.menuBarOnly` 裡沒有 Box 和 Google Drive。
+   - 執行 `await refreshMenuBarIcons()`。
+   - 掃描**後**：圖示紀錄包含 `com.box.desktop` 和 `com.google.drivefs`；再建一次快照，`.menuBarOnly` 裡有這兩列。
+6. **`zeroEvidenceRecoveryReachesDockOverlay`**（H1，在 `DockCoordinatorMenuBarTidyRoutingTests.swift`）：
+   - 用同一個 `SettingsStore` 建立 `DockCoordinator(menuBarTidySettingsStore:)`。
+   - 掃描前：`catalog.reload(records:)`，records 裡有 Box 三件組（accessory）與 drivefs → `snapshot.menuBarOnly` 不包含它們。
+   - 執行 controller 的 `refreshMenuBarIcons()` 後，再 reload 一次 → `menuBarOnly` 包含 `com.box.desktop` 和 `com.google.drivefs`。
+7. `revealAllScanDemotesIconlessAccessory`：設 `setTemporarilyRevealed(true)`，`revealSettleDelayForTesting = .zero`，掃描回傳 `folded = []`、`found = []` → 被補上的 ID 進入 iconless，也從圖示紀錄移除；之後的一般掃描不會再補它。
+8. `normalScanNeverDemotes`：條件相同，但沒有暫時顯示 → 不會降級。
+9. `foundClearsIconless`
+10. `revealAndPressRevealsWholeFamilyAndPressesAXOwner`
+11. **`slotOnlyOwnerGetsRoomForWithWholeFamily`**（H2）：
+    - 替身設定：`.initial` 階段回傳 `(com.box.desktop.ui, 1913, .slot)`；`.afterRoom` 階段回傳 `(com.box.desktop.ui, 1913, .axItems)`；`pressHandlerForTesting` 記錄收到的 item，回傳 `.finished`。
+    - 預期：roomFor 那一份 allowlist 包含 `com.box.desktop.ui` **和** `com.box.desktop`；實際按到的 item 是 pid 1913、bundle `com.box.desktop.ui`；結果是 `.activated`。
+12. **`noAXNoSlotFirstThenUIAppearsAfterRoom`**（H2）：
+    - 替身設定：`.initial` 回傳 nil（沒有 extras，也沒有 slot）；`.afterRoom` 回傳 Box UI 的 `.axItems`。
+    - 預期：roomFor 那一份 allowlist 包含整個家族；按到的是 Box UI；主行程 pid 從來沒有被按過。
+13. `notDrawnAfterRoomForFallsBackToOpen`：替身回 true → `.activated`；回 false → `.menuBarNoRoom`。
+14. **`canMakeRoomRespectsPauseReasons`**（H4）：用既有的 test seam 逐一設定以下狀態，每一種都要得到 `canMakeRoom == false`：停用、`isPrimaryInstance=false`、`osSupportsForTesting=false`、`privateAPIAvailableForTesting=false`、`installLocationOKForTesting=false`、`accessibilityTrustedForTesting=false`、`setTemporarilyRevealed(true)`、`clockTapOKForTesting=false`。條件全部正常而且沒有隱藏任何 App（`.nothingHiddenRunning`）時，得到 true。CapyBar 那一項沒有 seam，靠同一個 `evaluatePauseReason()` 函式涵蓋，在交接說明裡註明。
+15. **`makeRoomRestoresNoAssertionAfterSuccess`**（H4）：
+    - 前提：沒有隱藏任何 App，所以沒有持有限制。
+    - 經 router 的 `makeRoomAndPress`，替身回 `.finished`。
+    - 預期：過程中 backend 收到 roomFor allowlist；結束後 `isHoldingAssertion == false`，`restriction.allowed == nil`，也就是已經 clear。
+16. **`makeRoomRestoresNoAssertionAfterFailure`**（H4）：與上一條相同，但兩次按都回 `.notDrawn`，fallback 也回 false → 結果是 `.menuBarNoRoom`，結束後限制同樣已經 clear。
+17. **`temporarilyRevealedBlocksMakeRoom`**（H4）：
+    - 先 `setTemporarilyRevealed(true)`，記下 backend 收到的 allowlist 數量。
+    - 經 coordinator 調度一個非隱藏、而且 `.notPressed` 的 entry。
+    - 預期：`makeRoomAndPress` 回 nil；backend 沒有收到新的 allowlist；結果是 `.menuBarNotDrawn`；暫時顯示的狀態維持不變。
+18. **`backgroundRefreshThrottlesAfterCompletion`**（M1）：
+    - 設定 `backgroundRefreshMinIntervalForTesting = .seconds(60)`，掃描替身會立即完成。
+    - 第一次請求，`await` 等它完成 → `completedCount == 1`。
+    - 第二次請求（已經完成，但還在 60 秒內）→ `startCount` 仍然是 1，證明這是**節流**擋下的。
+    - 把間隔改成 `.zero` 再請求一次 → `startCount == 2`。
+19. **`backgroundRefreshDedupesWhileRunning`**（M1）：
+    - 用 `menuBarScanHandlerForTesting` 掛住一個 continuation，讓掃描停在半途。
+    - 第一次請求後，`startCount == 1`。
+    - 在 continuation 還沒放行時再請求一次 → `startCount` 仍然是 1，證明這是**去重**擋下的。
+    - 放行之後 → `completedCount == 1`。
 
 `DockCoordinatorMenuBarTidyRoutingTests.swift`：
-- `routesWhenOnlyUIChildHidden`：hidden=[box.desktop.ui]，entry 是 box.desktop 且 isMenuBarOnly → `shouldHandle == true`。
-- `nonHiddenNotPressedUsesMakeRoom`：執行器回 `.notPressed`，`canMakeRoom` 為真 → 呼叫 router 的 `makeRoomAndPress`。
-- `nonHiddenMakeRoomFailureStillActivated`：makeRoom 回 `.menuBarNoRoom` → coordinator 回 `.activated`。
-- `nonHiddenPressedSkipsMakeRoom`：執行器回 `.pressed` → 不呼叫 router。
-- `reloadCatalogRequestsIconRefresh`：`reloadCatalog()` 之後 controller 的補掃計數加一。
+20. `routesWhenOnlyUIChildHidden`
+21. `nonHiddenPressedIsActivatedWithoutMakeRoom`
+22. `nonHiddenWindowShownIsActivated`
+23. `nonHiddenNotPressedUsesMakeRoomAndReturnsItsResult`：makeRoom 替身回 `.activated` → `.activated`；回 `.menuBarNoRoom` → **`.menuBarNoRoom`**。
+24. **`nonHiddenAllFallbacksFailIsNotActivated`**（H3）：
+    - 執行器：沒有視窗，`pressExtrasMenuBar` 對所有家族 pid 都回 false。
+    - 情況 1，`canMakeRoom` 為 false → 結果是 `.menuBarNotDrawn`。
+    - 情況 2，`canMakeRoom` 為 true，而 S5 的兩次按都是 `.notDrawn`、fallback 也回 false → 結果是 `.menuBarNoRoom`。
+    - 兩種情況都要有 `result != .activated` 的斷言。
+25. **`reloadCatalogDoesNotBlockOnRefresh`**（M1）：
+    - 掃描替身掛住不放。
+    - 呼叫 `coordinator.reloadCatalog()`。它是同步函式，能回到下一行就證明沒有被掃描阻塞。
+    - 此時 `startCount == 1`、`completedCount == 0`。
+    - 放行掃描後 → `completedCount == 1`。
 
 `DockActionExecutorTests.swift`：
-- `menuBarOnlyPressesFamilyOwnerPID`：`familyPIDs` 回 `[1450, 1913]`，`pressExtrasMenuBar` 只對 1913 回 true → outcome 為 `.pressed`，而且 1913 有被呼叫。
-- `menuBarOnlyNotPressedWhenNoFamilyItem`：全部回 false → `.notPressed`，`perform` 仍回 `.activated`。
-- `menuBarOnlyWindowShownSkipsPress`：`hasOnScreenWindow` 為 true → `.shownWindow`，不呼叫 press。
+26. `menuBarOnlyPressesFamilyOwnerPID`
+27. `menuBarOnlyNotPressedWhenNoFamilyItem`：檢查 outcome 是 `.notPressed`；舊的 `perform` 回什麼不在這條驗。
+28. `menuBarOnlyWindowShownSkipsPress`
+29. `performMenuBarOnlyNilForNotRunning`
 
 `MenuBarTidySettingsTests.swift`：
-- `unhiddenMenuBarOnlyRowStaysListed`：用 `MenuBarTidyListPreparation.makeSnapshot`。先以 hidden=[X]、icon=[] 確認 X 出現；呼叫 controller `setHidden(X, false)` 後，再用新的 hidden 與 icon 重算 → X 仍在 `.menuBarOnly`，而且 `isFamilyHidden == false`。
+30. `unhiddenMenuBarOnlyRowStaysListed`
 
-### 4.3 指令（M5；一次只跑一個 xcodebuild；遵守 CLAUDE.md §6、§7）
+合計：ChorusCore 新增 12 條（§4.1），app 新增 30 條（§4.2 #1–#30；#6 寫在 `DockCoordinatorMenuBarTidyRoutingTests.swift`）。
+
+### 4.3 指令（在 M5 上，一次只跑一個 xcodebuild；遵守 CLAUDE.md §6、§7）
 ```sh
-# 建置快取不進 iCloud（worktree 不在 ~/Documents，仍照規則在 ~/Library/Caches）
 { swift test --package-path Packages/ChorusCore ; } 2>&1 | xcsift -f toon -w -E
 { xcodebuild test -scheme Chorus -destination 'platform=macOS' \
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_menubar-app-list_DerivedData \
@@ -195,51 +312,59 @@ let removable = evaluated.subtracting(found.union(folded)).subtracting(hidden).s
     -only-testing:ChorusAppTests/MenuBarTidySettingsTests \
     -only-testing:ChorusAppTests/MenuBarTidyExtrasAndSettingsUITests \
     -only-testing:ChorusAppTests/DockCoordinatorTests ; } 2>&1 | xcsift -f toon -w -E
-# 完整 app 測試（合併前）：
+# 合併前，跑完整 app 測試：
 { xcodebuild test -scheme Chorus -destination 'platform=macOS' \
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_menubar-app-list_DerivedData ; } 2>&1 | xcsift -f toon -w -E
 ```
-- 輸出導向 `.coord-evidence/`。判斷結果以 TOON 的 `status:` 為準，並附測試數量。
-- `MenuBarTidyKit` 沒有改，不需要跑；要跑也只是佐證。
-- 不跑 `release.sh` 和 `package.sh`，不安裝，不碰 `/Applications/Chorus.app`。
+- 完整輸出導向 `.coord-evidence/`。判斷結果以 TOON 的 `status:` 為準，並附測試數量。
+- 不跑 release.sh 或 package.sh，不安裝，不碰 `/Applications/Chorus.app`。
 
 ---
 
-## 5. 驗收條件（逐條可檢查）
+## 5. 驗收條件
 
 | # | 條件 | 證據 |
 |---|---|---|
-| A1 | `git diff --name-only 2437b4a..<候選>` 只包含 §2 列出的 11 個檔案，以及本計畫檔、交接檔 | diff 輸出 |
-| A2 | ChorusCore `swift test` 全部通過，含 §4.1 新增的 7 個測試；既有的 `updatedIconSet*` 測試沒有被改動 | xcsift `status: success`、測試數、`git diff` 沒有改到既有測試函式 |
-| A3 | §4.2 指定的 app 測試類別全部通過，含新增的 17 個測試 | xcsift 摘要與數量 |
-| A4 | 解除隱藏後，該 App（含家族成員）仍在圖示紀錄裡，清單快照仍然列出它 | `unhideKeepsIconEvidence`、`unhiddenMenuBarOnlyRowStaysListed` |
-| A5 | accessory App 一次沒畫出不會失去證據；regular App 的刪除行為不變 | `fullScanKeepsAccessoryAppNotDrawn`、`fullScanStillDropsRegularAppNotDrawn` |
-| A6 | Box 家族有 Box UI 的證據時，在清單與面板都會出現；沒有證據時固定為消失（回歸基準） | 兩個 `boxFamily*` 測試；面板與清單共用 classifier（`DockCatalog.swift:141-143`） |
-| A7 | 隱藏的 Box 被調度時，reveal 整個家族、按 Box UI 的 pid，roomFor 指向 Box UI | `revealAndPressRevealsWholeFamilyAndPressesOwner`、`roomForTargetsOwnerBundleID` |
-| A8 | 圖示畫不出來時有備用做法：沒隱藏的走騰出空間，最後 reopen 並 activate；只有全部失敗而且 App 沒有任何視窗時，才出現「選單列沒有空間」 | `notDrawnAfterRoomForFallsBackToOpen`、`nonHidden*` 三個測試 |
-| A9 | 不改 UI：`MenuBarTidySettingsSection.swift`、`AppState.swift`、`*.xcstrings` 沒有出現在 diff 裡 | A1 的 diff |
-| A10 | 面板打開會觸發補掃，60 秒內最多一次，而且不阻塞面板 | `requestBackgroundIconRefreshThrottles`、`reloadCatalogRequestsIconRefresh` |
-| A11（需人工） | 在 M5 用本分支 build 實機確認：Box 與 Google Drive 在跑時出現在「僅選單列」清單與調度面板；在選單列擠滿時調度能叫出（或至少打開 App），不會只跳 OSD | **未驗證，需 Fi 核准**：選單列整理要求 App 在 `/Applications`（`installProblem()`），實機驗證必須安裝測試版。本卡禁止安裝，依目標卡要 `need-fi` |
+| A1 | `git diff --name-only 2437b4a..<候選>` 只包含 §2 的 11 個檔案、本計畫和交接檔 | diff 輸出 |
+| A2 | ChorusCore 全部通過，包含新增的 12 條；既有 `updatedIconSet*` 測試函式內容沒有變動 | xcsift 結果與測試數量；`git diff` |
+| A3 | §4.2 指定的類別全部通過，包含新增的 30 條 | xcsift 結果與測試數量 |
+| A4 | 解除隱藏後，App 仍在圖示紀錄與清單裡 | 4.2 #1、#30 |
+| A5 | accessory App 漏掃不刪；regular App 的行為不變；一般掃描不降級 | 4.2 #3、#4、#8 |
+| **A6（H1）** | **零證據、沒有 extras、也沒有 slot，但正在跑的 Box 與 Google Drive，在補掃後回到「僅選單列」清單和調度面板；補掃前兩份名單都沒有它們（前後對照）** | 4.2 #5、#6；4.1 #5、#10 |
+| A6b | 只有在「暫時顯示全部」的完整版面下確認沒有圖示，被補上的 App 才會降級；之後找到圖示時會從 iconless 移除 | 4.2 #7、#9；4.1 #8 |
+| **A7（H2）** | **Box UI 只有 slot、或首輪沒有任何 AX 項目時，roomFor 的 allowlist 一定包含整個家族，最後按的是 Box UI，主行程從來沒被按過** | 4.2 #10、#11、#12 |
+| **A8（H3）** | **非隱藏調度只有在「開出視窗」或「按到畫出的圖示」時才回 `.activated`；所有備援都失敗時，回 `.menuBarNotDrawn` 或 `.menuBarNoRoom`** | 4.2 #21–#24、#13 |
+| **A9（H4）** | **新入口在每一種暫停原因、安裝位置問題、暫時顯示，以及時鐘監聽失敗時都不會動 allowlist；原本沒有持有限制時，操作成功或失敗後都會回到 clear** | 4.2 #14–#17 |
+| A10（M1） | 補掃的節流與去重可以分開驗證；`reloadCatalog` 不會被掃描阻塞 | 4.2 #18、#19、#25 |
+| A11 | 不改 UI：`MenuBarTidySettingsSection.swift`、`AppState.swift`、`DockCatalog.swift`、`SettingsStore.swift`、`*.xcstrings` 都不在 diff 裡 | A1 的輸出 |
+| A12（需人工） | 在 M5 實機確認：Box 和 Google Drive 出現在清單與面板；選單列擠滿時，調度能叫出選單或開出視窗，或照實顯示錯誤 | **未驗證，需要 need-fi**：選單列整理要求 App 從 `/Applications` 執行，實機驗證必須安裝測試版，而本卡禁止安裝 |
 
 ---
 
 ## 6. 假設與理由
 
-1. **「僅選單列」清單＝accessory 列**：zone 是以列根的 kind 決定（`root.kind == .regular ? .regular : .menuBarOnly`）。Box 與 Google Drive 的主行程在 M5 都是 accessory（LSUIElement=1），假設 M1 相同。
-2. **Fi 以前隱藏過 Box／Google Drive**：Fi 說「之前調度他們會出沒有空間的錯誤」。隱藏中的 App 才會走 router，而 router 是唯一會回 `.menuBarNoRoom` 的路徑（`MenuBarTidyController.swift:473`），所以推論它們當時是隱藏的；之後又不在清單裡，與 #1 的「改回顯示就失去證據」吻合。**未確認**（沒有 M1 設定值）。
-3. **把「解除隱藏」當作有圖示的證據**：只有清單或面板上出現過、而且使用者主動切換過的 App 才會在隱藏清單裡，代表它曾被判定有選單列圖示（或是使用者明確選擇過）。保留這份證據不會讓沒有圖示的 App 冒出來：沒有圖示的 regular App 下一次掃描時仍會被刪除（S3 只保護 accessory）。
-4. **accessory App 漏掃不刪**：理由同 `Allowlist.missingIcon` 的既有設計。副作用是：accessory App 如果真的把圖示永久關掉，仍會留在清單裡（開關仍然可用、無害），等使用者結束它之後，因為它不在 running 裡，自然不會出現在面板。理論上可以改成「連續 N 次漏掃才刪」，但需要新增持久化狀態，這裡不做（§4.2 極少見邊緣狀況先問再加）。
-5. **#3(b) Google Drive 的失敗原因**（1.5 秒等太短，或圖示在隱藏狀態下建立）是推論。F5（多等 3 秒）與 F7（最後 reopen）不論真正原因是哪一個都有效，F8 的 log 可以在實機上確認。
-6. **「選單列沒有空間」是 Chorus 的 OSD**：文字與 `AppState.swift:669` 一字不差。macOS 是否也跳出自己的 HUD，**未確認**；S7.2 不按沒畫出的項目，可以避免這種可能。
-7. **不改 MenuBarTidyKit**：controller 檔頭註記這個套件的範圍不能改，現有公開 API 也夠用。
+1. **列在「僅選單列」的是 accessory 列根。** M5 上 Box 與 Google Drive 的主行程都是 accessory（LSUIElement=1），假設 M1 也一樣。
+2. **Fi 以前曾把 Box 與 Google Drive 設為隱藏**（推論，未確認）。F0 不依賴這個假設：不論過去發生什麼，只要它們正在跑，都能補回。
+3. **F0 的補證據條件**：正在跑、accessory、位於 `/Applications` 的最上層、通過 H1–H5。依據是在 M5 實測，符合條件的行程（AdGuard、AlDente、Box、Google Drive、CodexBar、Switchbar、Tailscale、Sill）全部都有選單列圖示；沒有圖示的 accessory 行程，則都被路徑規則（巢狀、Application Support、`~/.grokbot`）或名稱規則（Helper）排除。偶爾補錯一個沒有圖示的 App 時，影響只是多出一列無害的開關，調度它也會照實回報錯誤（F7）；使用者按一次「暫時顯示全部圖示」，就會把它降級。
+4. **只在「暫時顯示全部」時降級**：這時所有圖示都已解除限制，而且等了 1.5 秒讓版面穩定，MenuBarAgent 有回應，App 卻沒有 extras 也沒有 slot，這是最強的「沒有圖示」證據。一般掃描不降級，避免 #1 的誤刪再次發生。
+5. **roomFor 一定併入整個家族**：圖示擁有者可能還沒發佈 AX 項目，誰是擁有者在當下不一定能判斷。把整個家族都放進 allowlist，比猜一個 pid 安全；代價是 allowlist 多出 2～3 個家族 ID，但同一個家族的其他行程本來就沒有圖示，不會佔選單列空間。
+6. **錯誤訊息的取捨**：照實回報錯誤，比回一個假的 `.activated` 好。目標卡要求的「不能只跳錯」，由回報前一定先跑完的備援鏈負責：reopen 與 activate、按家族的圖示、騰出空間、最後再 reopen。
+7. **不改 MenuBarTidyKit**：controller 檔頭註明這個套件不在修改範圍內，而且它已公開的 API 足夠使用。
 
 ---
 
-## 7. 回滾
+## 7. 回滾（回應 M2）
 
-- 程式：回到 `2437b4a60539dbade88a553198bf6cc18afef564`（或 `git revert` 本卡的實作 commit）。
-- 資料：本修法只會讓 `chorus.menuBarTidy.menuBarIconBundleIDs` **多出** ID（S2、S3 只加不刪），不改隱藏清單的語意。回滾後，舊版第一次完整掃描會照舊規則刪除沒畫出的 ID，不需要手動還原。真的要清，可以用 `defaults delete com.hermes.Chorus chorus.menuBarTidy.menuBarIconBundleIDs`；這一步只能寫成給 Fi 的步驟，本卡不執行。
-- `knownBundleIDs`、`hiddenBundleIDs` 的寫入時機與現在相同（`revealAndPress` 既有的 known 插入保留）。
+- **程式**：退回 `2437b4a60539dbade88a553198bf6cc18afef564`，或對本卡的實作 commit 做 `git revert`。
+- **資料：本卡只回滾程式，不回滾設定。** 候選版本執行之後，下列設定會保留它當時的結果，回到基線後也不會自動恢復：
+  - `chorus.menuBarTidy.menuBarIconBundleIDs`：F0、F1 新增的 ID 會留著。另外，regular App 依照既有規則被刪掉的 ID，基線本來就可能刪掉，所以無法救回。
+  - `chorus.menuBarTidy.iconlessBundleIDs`：基線完全不讀這個 key，留著也沒有任何作用。
+  - `hiddenBundleIDs`、`knownBundleIDs`：寫入的語意和寫入時機都與基線相同。
+
+  回到基線後，這些多出來的證據只會讓清單或面板多出幾列可以切換的 App，**不會**改變隱藏的結果。基線的完整掃描會依照它自己的規則，刪掉目前正在跑、卻沒畫出的 ID。
+- **自動測試**用的是測試自己建立的 `SettingsStore`、`UserDefaults` suite，不會碰到使用者的 `com.hermes.Chorus`，所以測試這一層不需要回滾資料。
+- **實機（A12，需要 Fi 核准才會發生）**：要求在安裝測試版之前，先執行 `defaults export com.hermes.Chorus <備份檔>`；要回到原本的資料時，先結束 Chorus，再執行 `defaults import com.hermes.Chorus <備份檔>`。這會還原**整個 domain**，不只選單列整理的 key。這段只寫成給 Fi 的步驟，本卡不執行。
+- 不再建議使用 `defaults delete` 清掉單一 key，因為它也會一併刪掉不相關的舊證據（r1 的寫法已移除）。
 
 ---
 
@@ -247,26 +372,40 @@ let removable = evaluated.subtracting(found.union(folded)).subtracting(hidden).s
 
 | 風險 | 影響 | 緩解 |
 |---|---|---|
-| reveal 整個家族會讓 allowlist 一次多出幾個 ID，MenuBarAgent 多做一次重排動畫 | 低：只在使用者主動調度時發生 | 只在 `revealAndPress` 期間生效，結束時 `reevaluate` 還原 |
-| `waitForItems` 會逐一輪詢候選，最壞情況多等約 1.5 秒加 3 秒 | 中：隱藏中的 App 調度變慢 | 在 detached task 裡跑，不佔主執行緒；有時間上限；router 的 busy 防止重入 |
-| 背景補掃增加 AX 流量 | 低 | 60 秒節流；只在 AX 已授權而且 tidy 啟用時才跑；掃描本身已有 0.25 秒逾時與 8 條平行 lane |
-| accessory App 的證據只增不減 | 低：已經沒有圖示的選單列 App 仍可能留在清單 | 列出的條件仍要求它在 known 或 running；寫進交接，之後再評估「連續 N 次漏掃」 |
-| 實機行為（瀏海、MenuBarAgent 版本差異）無法在不安裝的前提下驗證 | 中 | A11 標成需人工；靠 F8 的 log 讓實機問題可以追查 |
+| F0 補到沒有圖示的 accessory App | 低：清單多一列無害的開關 | 路徑與名稱規則排除；按「暫時顯示全部」會降級；調度它時照實回報錯誤 |
+| reveal 與 roomFor 併入整個家族 | 低 | 只在使用者主動調度時發生，結束後一律 `reevaluate` |
+| 擁有者選擇加 roomFor 的等待，最壞可能慢約 4.5 秒 | 中 | 在 detached task 中進行；設有時間上限；router 用 busy 旗標防止重入 |
+| 非隱藏 App 改為照實回報錯誤 | 低到中：使用者會看到以前看不到的 OSD | 只在所有備援都失敗後才出現，而且文字是既有的 |
+| 背景補掃增加 AX 流量 | 低 | 60 秒節流加上去重；需要 tidy 已啟用、AX 已授權才會跑 |
+| 實機差異（瀏海、MenuBarAgent 版本） | 中 | A12 交給 need-fi；F8 的 log 可供追查 |
 
 ---
 
 ## 9. 與任務理解卡的差異
 
-1. 理解卡寫「macOS『選單列沒有空間』警告」。查證後，這段文字是 **Chorus 自己的 OSD**（`.menuBarNoRoom`）。修法的重點因此是 Chorus 的調度流程（找錯行程、等太短、沒有備用做法），而不是避開 macOS 的系統警告；仍順手加上「不按沒畫出的項目」的防線。
-2. 理解卡把問題 2 當成獨立問題。查證後，#1 與 #2 是**同一個根因**（解除隱藏時證據被移除，加上漏掃一次就被刪），Box 另外多一個「圖示在子行程」的調度問題（#3a）。
-3. 理解卡要求「實機上完整出現並可調度」。這必須安裝測試版（選單列整理要求從 `/Applications` 執行），本卡禁止安裝，所以 A11 列為 need-fi。
+1. 「選單列沒有空間」是 Chorus 自己的 OSD，不是 macOS 的警告。
+2. #1 和 #2 是同一個根因。Box 另外還有「圖示在子行程」的問題。
+3. 實機驗收必須安裝測試版，所以需要 need-fi（A12）。
+4. （r2）非隱藏調度在全部失敗時，現在會照實顯示既有的錯誤 OSD，不再回報「已啟用」。這對應理解卡的「不能只跳錯」：先跑完備援鏈，才報錯。
 
 ---
 
 ## 10. 給實作者的注意事項
 
-- 開工前確認 `git rev-parse HEAD` 是本計畫的 commit，而且 `git status` 乾淨。
-- 只改 §2 的檔案；不要改既有測試的預期值。如果某個既有測試因為簽名改變而編譯不過，代表簽名改錯了：S1 和 S7 都要求用預設值保持相容。
-- `Localizable.xcstrings` 若被 Xcode 自動改動，提交前用 `git checkout` 還原。
-- commit 使用雙語 conventional commit，例如 `fix: keep menu-bar app evidence on unhide` ／ `修復：解除隱藏時保留選單列 App 證據`。
-- 不 push、不開 PR、不合併、不跑 release.sh 或 package.sh、不安裝。
+- 開工前確認 `git rev-parse HEAD` 是本計畫（r2）的 commit，而且 `git status` 乾淨（`.coord-evidence/` 是未追蹤的證據，不屬於異常）。
+- 只修改 §2 列出的檔案，不改既有測試的預期值；新的參數一律給預設值，以保持相容。
+- `Localizable.xcstrings` 如果被自動修改，提交前用 `git checkout` 還原。
+- commit 使用雙語 conventional commit。不 push、不開 PR、不合併、不跑 release.sh 或 package.sh、不安裝。
+
+---
+
+## 11. r2 修訂對照（第一輪審查）
+
+| 審查 | 修訂位置 | 摘要 |
+|---|---|---|
+| H1 零證據無法補回 | F0；S3.1–S3.5；4.1 #5–#8、#10；4.2 #5–#9；A6、A6b | 新增「正在跑的 accessory 列根」作為證據來源；只在「暫時顯示全部」時降級；用前後對照驗證兩份名單 |
+| H2 slot 有、AX 沒有時打錯行程 | F5；S5.3、S5.5；4.2 #10–#12；A7 | 擁有者依 AX → slot → nil 選擇，不再退回主行程；roomFor allowlist 一定併入整個家族；騰出空間後，對全家族重新找擁有者 |
+| H3 全部失敗仍回報 `.activated` | F7；S7.3–S7.4；S5.7；4.2 #13、#21–#24；A8 | 只有開出視窗或按到圖示才算成功；全部失敗時回 `.menuBarNotDrawn` 或 `.menuBarNoRoom` |
+| H4 新入口繞過暫停條件、沒有還原 | F6；S6.2–S6.3；S5.8；4.2 #14–#17；A9 | 條件改為 `evaluatePauseReason() ∈ {.none, .nothingHiddenRunning}` 加上時鐘監聽；進入時再檢查一次；結束時無條件 `reevaluate` |
+| M1 節流測法 | S4.1；4.2 #18、#19、#25；A10 | 分開「已完成」與「已開始」的計數；用掛住的掃描分別證明去重與不阻塞 |
+| M2 資料回滾 | §7 | 明確寫出只回滾程式、各 key 的去留、測試已隔離，以及實機用 export／import 備份整個 domain |
