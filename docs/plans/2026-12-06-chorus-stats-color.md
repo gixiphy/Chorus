@@ -1,7 +1,7 @@
-# 實作計畫：系統監控狀態色改為綠／黃／紅，加上遲滯，並出可辨識的測試版（r2）
+# 實作計畫：系統監控狀態色改為綠／黃／紅，加上遲滯，並出可辨識的測試版（r3）
 
 - 需求：REQ-20261206-1（任務鍵與通知鍵都是 `chorus-stats-color`）
-- 版本：**r2**。依計畫審查 r1（`.coord-evidence/plan-review-r1.md`，sha256 `020023d302c508adf018afc8d1189e1aa4ec0812db1f2570249b5d9a8e4a40df`）修正三項 High，並順手處理兩項其他發現。r1 的 commit 是 `69b429e89c37db145a8497afeeb18909831476e6`，修訂對照見 §11。
+- 版本：**r3**。r3 只修第二輪複審（`.coord-evidence/plan-review-r2.md`，sha256 `150a986551d649b2abaacb37ec83f2526b00055d7aebbebb0c603a30f9f056cc`）殘留的 High 1：證據與候選包檢核改成每次執行都用新的結果路徑和空的輸出目錄，先確認當次測試通過，再只驗當次產物（§3.1、§4.4、S10-b、§5A 第 14 條、§5B B4，對照見 §11.1）。r2 的 commit 是 `aace93abfa3053318e9ca297a68e9e35af1a86a4`。r2 依計畫審查 r1（`.coord-evidence/plan-review-r1.md`，sha256 `020023d302c508adf018afc8d1189e1aa4ec0812db1f2570249b5d9a8e4a40df`）修正三項 High，並順手處理兩項其他發現。r1 的 commit 是 `69b429e89c37db145a8497afeeb18909831476e6`，修訂對照見 §11。
 - 基線 commit：`1aadcae44b6765f12ff09f65eb7b4ad62b7bbdc2`（`origin/main`，已包含 PR #6 menubar-app-list 的合併；1.16.1 b170）
 - 分支／worktree：`gixiphy/stats-color`，`/Volumes/Coding/orca/workspaces/Chorus/stats-color`（M5）
 - 回滾點：`1aadcae44b6765f12ff09f65eb7b4ad62b7bbdc2`。本卡只改程式與 build 設定，不寫使用者設定，也不改資料格式，所以回滾只需回到這個 commit，不必還原任何資料（見 §7）。
@@ -229,7 +229,7 @@ public extension SystemMonitorStatusLevel { var tint: SystemMonitorStatusItemTin
 
    做法是用 `NSHostingView` 加上 `cacheDisplay`，寫成 PNG，檔名例如 `menubar-combined-twoLine-yellow-dark.png`。
 4. 樣本中不放任何檔名或使用者名稱。硬碟的 `volumeName` 設為 nil，對端列表設為空。
-5. 圖檔輸出到 `.coord-evidence/stats-color/screens/`。共 3 種狀態 × 2 種外觀 × 5 種畫面 = **30 張 PNG**，§4.4 的檢查指令會數張數。不寫入 `/Applications`，也不啟動已安裝的 Chorus。
+5. 圖檔輸出到**當次執行目錄**的 `screens/`（`$RUN/screens`，見 §3.1；r3 起不再用固定的 `.coord-evidence/stats-color/screens/`）。共 3 種狀態 × 2 種外觀 × 5 種畫面 = **30 張 PNG**，§4.4 的檢查指令會數張數。不寫入 `/Applications`，也不啟動已安裝的 Chorus。
 
 ### S10 — 候選測試包與成品檢核（r2：在**功能驗收（§5A）PASS 之後**才做；M5 建置名額與記憶體門檻見 §4.4）
 r1 把「打包」放在驗收之後，卻又要求驗收檢查包，兩邊互相等待。r2 把驗收分成兩段：
@@ -253,32 +253,81 @@ ditto -c -k --keepParent "$APP" "$PKG/Chorus-1.16.1-b170-stats-color-t1-unnotari
 shasum -a 256 "$PKG/Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip" > .coord-evidence/stats-color/candidate-zip.sha256
 ```
 
-S10-b 從**測試包本身**取值（驗收者；只讀，不安裝、不執行 `open`、不啟動解出來的 App）：
+S10-b 從**測試包本身**取值（驗收者；只讀，不安裝、不執行 `open`、不啟動解出來的 App；r3：每次檢核用新的執行目錄，規則見 §3.1）：
 ```sh
 cd /Volumes/Coding/orca/workspaces/Chorus/stats-color
+set -o pipefail
 PKG=/Volumes/Coding/orca/coord/chorus-stats-color-20261206/pkg
-CAND=.coord-evidence/stats-color/candidate-unzip
-shasum -a 256 -c .coord-evidence/stats-color/candidate-zip.sha256
-rm -rf "$CAND" && mkdir -p "$CAND"
-ditto -x -k "$PKG/Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip" "$CAND"
+ZIP="$PKG/Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip"
+RUN=".coord-evidence/stats-color/runs/candidate-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+test ! -e "$RUN" || { echo "run dir exists: $RUN" >&2; exit 1; }
+mkdir -p "$RUN/unzip" "$RUN/screens"
+shasum -a 256 -c .coord-evidence/stats-color/candidate-zip.sha256 | tee "$RUN/checks.log" || exit 1
+ditto -x -k "$ZIP" "$RUN/unzip"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' \
-    -c 'Print :ChorusBuildTag' "$CAND/Chorus.app/Contents/Info.plist" \
-    | tee .coord-evidence/stats-color/candidate-plist.txt
-# 預期三行依序為：1.16.1 / 170 / stats-color-t1
-{ TEST_RUNNER_CHORUS_CANDIDATE_APP="$PWD/$CAND/Chorus.app" \
+    -c 'Print :ChorusBuildTag' "$RUN/unzip/Chorus.app/Contents/Info.plist" \
+    | tee "$RUN/candidate-plist.txt"
+printf '1.16.1\n170\nstats-color-t1\n' | cmp -s - "$RUN/candidate-plist.txt" \
+  || { echo "candidate plist WRONG" | tee -a "$RUN/checks.log"; exit 1; }
+echo "candidate plist OK" | tee -a "$RUN/checks.log"
+{ TEST_RUNNER_CHORUS_CANDIDATE_APP="$PWD/$RUN/unzip/Chorus.app" \
+  TEST_RUNNER_CHORUS_VR_OUT="$PWD/$RUN/screens" \
   xcodebuild test -scheme Chorus -destination 'platform=macOS' \
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData \
-    -resultBundlePath .coord-evidence/stats-color/candidate-vr.xcresult \
-    -only-testing:ChorusAppTests/SettingsVersionRowTests ; } 2>&1 | xcsift -f toon -w -E
-xcrun xcresulttool get test-results tests --path .coord-evidence/stats-color/candidate-vr.xcresult \
-    > .coord-evidence/stats-color/candidate-vr-tests.json
-# 在 JSON 中確認 VR-2 的結果是 Passed，不是 Skipped
+    -resultBundlePath "$PWD/$RUN/candidate-vr.xcresult" \
+    -only-testing:ChorusAppTests/SettingsVersionRowTests ; } 2>&1 \
+  | tee "$RUN/xcodebuild.log" | xcsift -f toon -w -E
+rc=$?
+test "$rc" -eq 0 || { echo "candidate VR run FAILED rc=$rc ($RUN)" | tee -a "$RUN/checks.log"; exit 1; }
+xcrun xcresulttool get test-results tests --path "$RUN/candidate-vr.xcresult" > "$RUN/tests.json"
+python3 -I .coord-evidence/stats-color/check-xcresult.py "$RUN/tests.json" SettingsVersionRowTests vr2CandidateVersionRow \
+  | tee -a "$RUN/checks.log" || exit 1
+test -s "$RUN/screens/version-row-candidate-light.png" && test -s "$RUN/screens/version-row-candidate-dark.png" \
+  || { echo "version row png MISSING ($RUN)" | tee -a "$RUN/checks.log"; exit 1; }
+shasum -a 256 -c .coord-evidence/stats-color/candidate-zip.sha256 | tee -a "$RUN/checks.log" || exit 1
+echo "$RUN" > .coord-evidence/stats-color/latest-candidate-run.txt
 ```
 - VR-2 用解出來的 `Chorus.app` 建立 `Bundle(url:)`，把**實際的** `SettingsVersionRow` 元件離屏渲染，讀 AX 值並輸出 `version-row-candidate-light.png`、`version-row-candidate-dark.png`（§4.2）。這就是「關於」畫面版本列的證據，來源是測試包本身，不是寫死的字串。
-- 這一步重新編譯的是 Debug 測試 target，用來讀取候選包的 plist 並渲染元件；它不會修改候選包。檢核前後 zip 的 sha256 必須相同（第一行的 `-c` 檢查，結束時再跑一次）。
+- 這一步重新編譯的是 Debug 測試 target，用來讀取候選包的 plist 並渲染元件；它不會修改候選包。檢核前後 zip 的 sha256 必須相同（區塊開頭與結尾各跑一次 `-c`）。
 - 測試包檔名格式為 `Chorus-<語意版本>-b<build>-<標記>-unnotarized.zip`。檔名中的 `stats-color-t1` 必須和版本列顯示的標記相同。
 - 若之後要重新打包，標記改成 `-t2`、`-t3`，依此類推，**不動 170**。任何程式改動都要重新走 §5A，再重新打包並重跑 §5B。
 - 不跑 `package.sh`、`release.sh`、`notarytool`，不執行 `open`，不安裝。
+
+### 3.1 每次執行的結果目錄與當次結果檢查（r3，回應複審 High 1）
+`xcodebuild` 遇到已存在的 `-resultBundlePath` 會直接報錯結束（`man xcodebuild` 的 `-resultBundlePath` 說明），而舊的 PNG 和舊的 xcresult 仍留在原處，所以固定路徑在重跑時會讓檢查看到「上一次」的產物。r3 規定：
+
+1. 每次執行 S9 證據圖或 S10-b 候選包檢核，都先建立**新的**執行目錄 `RUN=.coord-evidence/stats-color/runs/<種類>-<UTC 時間>-<PID>`。目錄已存在就停止，不覆寫、不沿用。PNG 輸出目錄 `$RUN/screens` 在執行前必須是空的（剛建立）。
+2. `-resultBundlePath` 一律指向 `$RUN/<名稱>.xcresult`，這個路徑在執行前不存在。
+3. 用 `set -o pipefail` 取得 `xcodebuild | xcsift -E` 的結束碼。**結束碼不是 0 就停止**，不跑後面的計數或檢查，該次執行算失敗。
+4. 結束碼是 0 之後，才用 `xcresulttool` 匯出**當次** xcresult 的 JSON，交給下面的檢查器。檢查器要求指定的 suite 底下至少有一個 test case，而且全部都是 `Passed`（`Skipped`、`Failed`、`Expected Failure` 都算不過）；有指定 test case 名稱時，那一個也必須是 `Passed`。
+5. 檢查器通過之後，才計算 **`$RUN/screens`** 裡的 PNG 張數。只計當次目錄，不看任何舊目錄。
+6. 全部通過後，把 `$RUN` 的相對路徑寫進 `.coord-evidence/stats-color/latest-<種類>-run.txt`，並在交接紀錄寫明。驗收者只驗收這個檔案指到的目錄；目錄內必須同時有 xcresult、tests JSON、PNG 和 `checks.log`。
+7. 舊的 `runs/` 目錄保留作為歷史，不刪除，也不拿來當本次證據。
+
+檢查器（S9 和 S10-b 共用；用 `python3 -I` 執行，只讀 JSON）：
+```sh
+cat > .coord-evidence/stats-color/check-xcresult.py <<'EOF'
+import json, sys
+path, suite = sys.argv[1], sys.argv[2]
+case = sys.argv[3] if len(sys.argv) > 3 else None
+data = json.load(open(path))
+def walk(nodes):
+    for n in nodes:
+        yield n
+        yield from walk(n.get("children", []))
+suites = [n for n in walk(data.get("testNodes", [])) if n.get("nodeType") == "Test Suite" and suite in n.get("name", "")]
+cases = [c for s in suites for c in walk(s.get("children", [])) if c.get("nodeType") == "Test Case"]
+bad = [(c.get("name"), c.get("result")) for c in cases if c.get("result") != "Passed"]
+ok = bool(cases) and not bad
+if case is not None:
+    hit = [c for c in cases if case in c.get("name", "")]
+    ok = ok and bool(hit) and all(c.get("result") == "Passed" for c in hit)
+print(f"suite={suite} cases={len(cases)} notPassed={bad} requiredCase={case} -> {'PASS' if ok else 'FAIL'}")
+sys.exit(0 if ok else 1)
+EOF
+```
+- 這個檢查器是放在 `.coord-evidence/`（未追蹤）的驗證工具，不是產品程式，也不需要 commit。
+- 若本機 `xcresulttool` 的 JSON 欄位名稱和上面不同（例如 `nodeType` 的值不同），檢查器會因為找不到 test case 而回報 FAIL，不會誤判成通過；遇到時回報協調者，不要放寬條件。
 
 ---
 
@@ -325,7 +374,7 @@ xcrun xcresulttool get test-results tests --path .coord-evidence/stats-color/can
 | SC-1 | SystemMonitorStatusItemControllerTests | store 依序送入 CPU 61、57 之後，`stackColumnsForTesting()` 中 CPU 欄位的 tint 是 `.caution`，`statusRenderForTesting()` 也一樣。這證明遲滯有傳到選單列 |
 | P-1 | `SystemMonitorPanelStatusColorTests.swift`（新） | 用 `statusLevels.cpu = .critical` 建立 DetailView，`monitor-headline-cpu` 這個 `NSTextField` 的 `textColor` 不是 `.labelColor`，且等於 Palette 的 critical。network 的標題文字仍是 `.labelColor` |
 | VR-1 | `SettingsVersionRowTests.swift`（新） | 用測試宿主的 `Bundle.main`（也就是本次建置出來的 Chorus.app）：`infoDictionary["ChorusBuildTag"]` 存在而且是 `String`（證明 project.yml → Info.plist 的接線）。若環境變數 `CHORUS_EXPECT_BUILD_TAG` 有設定，`SettingsVersionRow.buildTag(for: .main)` 必須等於它，否則必須是 nil；`displayText(for: .main)` 據此分別等於含或不含 `· 測試版 <tag>` 的字串 |
-| VR-2 | 同上 | `.enabled(if: env["CHORUS_CANDIDATE_APP"] != nil)`。用 `Bundle(url:)` 開啟候選包裡的 Chorus.app（只讀 Info.plist，不啟動）：`displayText == "1.16.1 (build 170) · 測試版 stats-color-t1"`；把 `SettingsVersionRow(bundle: candidate)` 放進 `NSHostingView`，在 aqua 與 darkAqua 下各渲染一次，找到 AX id `settings-version-value` 的元素，它的值要包含 `測試版 stats-color-t1`；PNG 寫到 `.coord-evidence/stats-color/screens/version-row-candidate-{light,dark}.png`（只在 S10-b 執行） |
+| VR-2 | 同上 | `.enabled(if: env["CHORUS_CANDIDATE_APP"] != nil)`。用 `Bundle(url:)` 開啟候選包裡的 Chorus.app（只讀 Info.plist，不啟動）：`displayText == "1.16.1 (build 170) · 測試版 stats-color-t1"`；把 `SettingsVersionRow(bundle: candidate)` 放進 `NSHostingView`，在 aqua 與 darkAqua 下各渲染一次，找到 AX id `settings-version-value` 的元素，它的值要包含 `測試版 stats-color-t1`；PNG 寫到環境變數 `CHORUS_VR_OUT` 指定的目錄（S10-b 傳入當次執行目錄的 `screens/`），檔名 `version-row-candidate-{light,dark}.png`；`CHORUS_VR_OUT` 沒設定時 VR-2 要失敗。測試函式名稱固定為 `vr2CandidateVersionRow`，讓 §3.1 的檢查器可以點名（只在 S10-b 執行） |
 | VR-3 | 同上 | 一般建置（不帶 `CHORUS_BUILD_TAG`）時，`SettingsVersionRow` 渲染出的 AX 值等於 `"\(short) (build \(build))"`，而且不含「測試版」，也就是正式路徑和基線一樣 |
 
 ### 4.3 必須修改的舊測試（**只限下列這些**；其他舊測試若失敗，實作者要停下來回報，不可以自己改預期值）
@@ -366,22 +415,32 @@ xcodegen generate
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData \
     CHORUS_BUILD_TAG=stats-color-t1 \
     -only-testing:ChorusAppTests/SettingsVersionRowTests ; } 2>&1 | xcsift -f toon -w -E
-# 證據圖（r2：變數指派放在群組內、xcodebuild 前面；用 TEST_RUNNER_ 前綴注入測試行程）：
-EVID=/Volumes/Coding/orca/workspaces/Chorus/stats-color/.coord-evidence/stats-color/screens
-mkdir -p "$EVID"
-{ TEST_RUNNER_CHORUS_EVIDENCE_DIR="$EVID" \
+# 證據圖（r3：每次用新的執行目錄與 xcresult，先確認當次測試通過，再只數當次 PNG；規則見 §3.1）：
+cd /Volumes/Coding/orca/workspaces/Chorus/stats-color
+set -o pipefail
+RUN=".coord-evidence/stats-color/runs/evidence-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+test ! -e "$RUN" || { echo "run dir exists: $RUN" >&2; exit 1; }
+mkdir -p "$RUN/screens"
+{ TEST_RUNNER_CHORUS_EVIDENCE_DIR="$PWD/$RUN/screens" \
   xcodebuild test -scheme Chorus -destination 'platform=macOS' \
     -derivedDataPath ~/Library/Caches/DevBuild/Chorus_stats-color_DerivedData \
-    -resultBundlePath /Volumes/Coding/orca/workspaces/Chorus/stats-color/.coord-evidence/stats-color/evidence.xcresult \
-    -only-testing:ChorusAppTests/SystemMonitorStatusColorEvidenceTests ; } 2>&1 | xcsift -f toon -w -E
-# 張數必須是 30（S9 第 5 點）；不是 30 就算 S9 未完成：
-test "$(find "$EVID" -maxdepth 1 -name '*.png' ! -name 'version-row-*' | wc -l | tr -d ' ')" = 30 \
-  && echo "evidence png count OK" || echo "evidence png count WRONG"
+    -resultBundlePath "$PWD/$RUN/evidence.xcresult" \
+    -only-testing:ChorusAppTests/SystemMonitorStatusColorEvidenceTests ; } 2>&1 \
+  | tee "$RUN/xcodebuild.log" | xcsift -f toon -w -E
+rc=$?
+test "$rc" -eq 0 || { echo "evidence run FAILED rc=$rc ($RUN)" | tee "$RUN/checks.log"; exit 1; }
+xcrun xcresulttool get test-results tests --path "$RUN/evidence.xcresult" > "$RUN/tests.json"
+python3 -I .coord-evidence/stats-color/check-xcresult.py "$RUN/tests.json" SystemMonitorStatusColorEvidenceTests \
+  | tee "$RUN/checks.log" || exit 1
+n=$(find "$RUN/screens" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')
+test "$n" = 30 || { echo "evidence png count WRONG: $n ($RUN)" | tee -a "$RUN/checks.log"; exit 1; }
+echo "evidence png count OK: $n ($RUN)" | tee -a "$RUN/checks.log"
+echo "$RUN" > .coord-evidence/stats-color/latest-evidence-run.txt
 ```
-- r2 已用 `zsh -n` 與 `bash -n` 檢查過本段與 S10 兩段指令的語法（結果見 §11）。
+- 本段與 S10、§3.1 的指令都已用 `zsh -n` 與 `bash -n` 檢查過語法（r3 結果見 §11.1）。上面的 `exit 1` 是給「整段貼進一個新 shell 或存成腳本執行」用的；不要在自己常用的互動 shell 裡逐行貼上，以免 `exit` 關掉該 shell。
 - 版本列那一次帶 `CHORUS_BUILD_TAG` 的建置會讓 DerivedData 中的 Debug App 帶有標記；之後跑一般測試時，xcodebuild 會依新的 build setting 重新處理 Info.plist，VR-1 在一般執行時會確認標記回到空值。
 - 判斷結果以 TOON 的 `status:` 為準，並記錄測試數量。完整輸出存到 `.coord-evidence/stats-color/`。
-- 環境變數一律用 `TEST_RUNNER_` 前綴，xcodebuild 會去掉前綴後注入測試行程。若證據測試顯示 skipped（`evidence.xcresult` 中查得到），代表變數沒有傳進去，S9 算未完成，要回報，不能用其他方式補圖。
+- 環境變數一律用 `TEST_RUNNER_` 前綴，xcodebuild 會去掉前綴後注入測試行程。若檢查器回報 suite 下的 test case 是 `Skipped`，代表變數沒有傳進去，S9 算未完成，要回報，不能用其他方式補圖。
 - 有一個既有測試在基線 commit 上就已經失敗時，先在基線 commit 重跑一次確認，記錄為既有問題，**不修**。
 
 ---
@@ -405,13 +464,13 @@ r2 分成兩段，見 S10 開頭的說明：**§5A** 是功能驗收，在實作
 11. **測試版標記（程式與接線部分）**：V-1、VR-1（帶標記與不帶標記兩次執行都要通過）、VR-3 通過；`git diff 1aadcae -- project.yml` 中，`170`、`1.16.1`、`CURRENT_PROJECT_VERSION`、`MARKETING_VERSION` 都沒有變動；`SettingsView.swift` 的版本列只呼叫 `SettingsVersionRow(bundle: .main)`（用 `grep -n "SettingsVersionRow\|CFBundleShortVersionString" Chorus/UI/SettingsView.swift` 核對）。**只看 V-1 不算過**：V-1 只驗字串組法，不能取代 VR 系列。
 12. **正式路徑不受影響**：VR-3 通過，而且 VR-1 在不帶標記的那次執行中確認 `buildTag == nil`。
 13. **權限**：沒有 push、PR、合併、公證、安裝、`release.sh`、`package.sh`；沒有開啟或關閉正式版 Chorus；`/Applications/Chorus.app` 沒有被動過（驗收者可以比對 `stat -f %m` 前後的值）。
-14. **證據圖**：`evidence.xcresult` 中 `SystemMonitorStatusColorEvidenceTests` 是 Passed（不是 Skipped），而且 PNG 張數檢查輸出 `evidence png count OK`。
+14. **證據圖（當次執行）**：`.coord-evidence/stats-color/latest-evidence-run.txt` 指到的 `$RUN` 必須是在本次受驗 commit 上新建的目錄（交接紀錄寫明 commit 與 `$RUN`）；`$RUN/checks.log` 含檢查器的 `-> PASS` 與 `evidence png count OK: 30`；`$RUN/evidence.xcresult` 與 `$RUN/tests.json` 存在；30 張 PNG 都在 `$RUN/screens`。驗收者可以自己用 §3.1 的檢查器對 `$RUN/tests.json` 再跑一次。舊的 `runs/` 目錄、舊的固定路徑 `screens/` 或 `evidence.xcresult` 都不算數。
 
 ### 5B 候選包檢核（§5A PASS 之後；交件前條件）
 B1. `candidate.sha` 等於 §5A PASS 的完整 SHA，而且打包時工作樹是乾淨的。
-B2. 測試包檔名是 `Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip`，`candidate-zip.sha256` 在檢核前後都對得上。
-B3. `candidate-plist.txt` 三行依序是 `1.16.1`、`170`、`stats-color-t1`。
-B4. `candidate-vr-tests.json` 中 VR-2 是 **Passed**（Skipped 或 Failed 都不算過）；`version-row-candidate-light.png` 與 `version-row-candidate-dark.png` 存在，圖中看得到 `測試版 stats-color-t1`。
+B2. 測試包檔名是 `Chorus-1.16.1-b170-stats-color-t1-unnotarized.zip`，`candidate-zip.sha256` 在檢核前後都對得上（`$RUN/checks.log` 中有兩次 `OK`）。以下 B3、B4 的 `$RUN` 一律是 `.coord-evidence/stats-color/latest-candidate-run.txt` 指到、在這次打包之後新建的目錄。
+B3. `$RUN/candidate-plist.txt` 三行依序是 `1.16.1`、`170`、`stats-color-t1`。
+B4. `$RUN/checks.log` 中檢查器對 `SettingsVersionRowTests` 與 `vr2CandidateVersionRow` 的結果是 `-> PASS`（Skipped 或 Failed 都不算過）；`$RUN/screens/version-row-candidate-light.png` 與 `-dark.png` 存在，圖中看得到 `測試版 stats-color-t1`。
 B5. 檢核過程沒有啟動解出來的 App，也沒有安裝；§5A 第 13 條在此再確認一次。
 
 ---
@@ -493,3 +552,12 @@ B5. 檢核過程沒有啟動解出來的 App，也沒有安裝；§5A 第 13 條
 | 其他發現：P-1 檔案範圍漏列 | 固定為新檔 `Tests/ChorusAppTests/SystemMonitorPanelStatusColorTests.swift`，已列入 §2 | §2；§4.2 P-1 |
 
 未改動：門檻數字、遲滯規則、顏色設計（D1–D12）、§6 假設、§8 研究結論、§9 差異。
+
+### 11.1 r3 修訂對照（第二輪複審）
+
+| 複審項目 | r3 怎麼改 | 段落 |
+|---|---|---|
+| High 1（第 2 輪）：固定的 `evidence.xcresult`／`candidate-vr.xcresult` 與 `screens/` 路徑，重跑時 xcodebuild 因結果路徑已存在而報錯結束，舊 PNG 計數卻仍可能印出 OK | 每次執行都建立新的 `runs/<種類>-<UTC 時間>-<PID>` 目錄（已存在就停止）；xcresult、PNG、log 都寫在這個目錄內；用 `pipefail` 取得結束碼，不是 0 就停止；之後用檢查器確認**當次** xcresult 中指定 suite／test case 全部 Passed；確認之後才數**當次** `screens/` 的 PNG。S10-b 同樣改用執行目錄，`CHORUS_VR_OUT` 也指到當次目錄，候選包解壓縮也放在當次目錄。驗收只看 `latest-*-run.txt` 指到的目錄 | §3.1；§4.4 證據圖段；S9 第 5 點；§4.2 VR-2；S10-b；§5A 第 14 條；§5B B2–B4 |
+
+- 語法：§3.1、§4.4、S10-a、S10-b 的 shell 區塊都已抽出來跑過 `zsh -n` 與 `bash -n`，結果都是 0。檢查器的 Python 也跑過 `python3 -I -m py_compile`。
+- 未改動：High 2、High 3 的修法（§5A／§5B 的分段、`SettingsVersionRow`、VR-1／VR-3），以及所有功能設計、門檻與遲滯規則。
