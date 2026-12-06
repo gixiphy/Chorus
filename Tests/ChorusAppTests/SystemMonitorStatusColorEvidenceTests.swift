@@ -7,7 +7,7 @@ import Testing
 
 /// Offscreen evidence PNGs for green / yellow / red × light / dark × five surfaces.
 @MainActor
-@Suite("SystemMonitorStatusColorEvidence", .serialized)
+@Suite("SystemMonitorStatusColorEvidenceTests", .serialized)
 struct SystemMonitorStatusColorEvidenceTests {
     private enum Band: String {
         case green, yellow, red
