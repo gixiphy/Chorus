@@ -585,10 +585,16 @@ public enum SystemMonitorStatusItemFormatting {
         snapshot: SystemMonitorSnapshot?,
         configuration: SystemMonitorStatusItemConfiguration,
         smcCelsius: Double? = nil,
-        appearance: SystemMonitorStatusAppearance
+        appearance: SystemMonitorStatusAppearance,
+        levels: SystemMonitorStatusLevels? = nil
     ) -> SystemMonitorStatusRender {
         SystemMonitorStatusRender(
-            columns: stackColumns(snapshot: snapshot, configuration: configuration, smcCelsius: smcCelsius),
+            columns: stackColumns(
+                snapshot: snapshot,
+                configuration: configuration,
+                smcCelsius: smcCelsius,
+                levels: levels
+            ),
             layout: configuration.layout,
             ring: configuration.ring,
             appearance: appearance
@@ -609,13 +615,25 @@ public enum SystemMonitorStatusItemFormatting {
     public static func stackColumns(
         snapshot: SystemMonitorSnapshot?,
         configuration: SystemMonitorStatusItemConfiguration,
-        smcCelsius: Double? = nil
+        smcCelsius: Double? = nil,
+        levels: SystemMonitorStatusLevels? = nil
     ) -> [SystemMonitorStatusColumn] {
+        let resolved = levels ?? .stateless(snapshot)
         switch configuration.presentation {
         case .modules:
-            return moduleColumns(snapshot: snapshot, configuration: configuration, smcCelsius: smcCelsius)
+            return moduleColumns(
+                snapshot: snapshot,
+                configuration: configuration,
+                smcCelsius: smcCelsius,
+                levels: resolved
+            )
         case .combined:
-            return combinedColumns(snapshot: snapshot, configuration: configuration, smcCelsius: smcCelsius)
+            return combinedColumns(
+                snapshot: snapshot,
+                configuration: configuration,
+                smcCelsius: smcCelsius,
+                levels: resolved
+            )
         }
     }
 
@@ -624,7 +642,8 @@ public enum SystemMonitorStatusItemFormatting {
     private static func moduleColumns(
         snapshot: SystemMonitorSnapshot?,
         configuration: SystemMonitorStatusItemConfiguration,
-        smcCelsius: Double?
+        smcCelsius: Double?,
+        levels: SystemMonitorStatusLevels
     ) -> [SystemMonitorStatusColumn] {
         configuration.metrics.compactMap { metric -> SystemMonitorStatusColumn? in
             let mode = configuration.displayMode(for: metric)
@@ -632,14 +651,13 @@ public enum SystemMonitorStatusItemFormatting {
             case .cpu:
                 let raw = snapshot?.cpu ?? .nan
                 let text = SystemMonitorFormatting.percent(raw)
-                let statusTint = SystemMonitorStatusThresholds.cpuGPU(percent: raw)
-                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let tint = levels.cpu
                 let gauge = mode == .valueOnly
                     ? nil
                     : SystemMonitorStatusGauge(
                         kind: .percent,
                         level: SystemMonitorStatusQuantization.percentBucket(raw),
-                        tint: statusTint,
+                        tint: tint,
                         isUnavailable: !raw.isFinite
                     )
                 return SystemMonitorStatusColumn(
@@ -658,16 +676,13 @@ public enum SystemMonitorStatusItemFormatting {
                     case nil: return ("—", .nan, false)
                     }
                 }()
-                let statusTint: SystemMonitorStatusItemTint = unsupported
-                    ? .unavailable
-                    : SystemMonitorStatusThresholds.cpuGPU(percent: raw)
-                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let tint = levels.gpu
                 let gauge = mode == .valueOnly
                     ? nil
                     : SystemMonitorStatusGauge(
                         kind: .percent,
                         level: unsupported ? nil : SystemMonitorStatusQuantization.percentBucket(raw),
-                        tint: statusTint,
+                        tint: tint,
                         isUnavailable: unsupported || !raw.isFinite
                     )
                 return SystemMonitorStatusColumn(
@@ -686,14 +701,13 @@ public enum SystemMonitorStatusItemFormatting {
                     }
                     return ("—", .nan)
                 }()
-                let statusTint = SystemMonitorStatusThresholds.memoryPressure(snapshot?.memory?.pressure)
-                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let tint = levels.memory
                 let gauge = mode == .valueOnly
                     ? nil
                     : SystemMonitorStatusGauge(
                         kind: .percent,
                         level: SystemMonitorStatusQuantization.percentBucket(percent),
-                        tint: statusTint,
+                        tint: tint,
                         isUnavailable: !percent.isFinite
                     )
                 return SystemMonitorStatusColumn(
@@ -713,14 +727,13 @@ public enum SystemMonitorStatusItemFormatting {
                     }
                     return ("—", .nan)
                 }()
-                let statusTint = SystemMonitorStatusThresholds.diskUsed(percent: usedPercent)
-                let tint: SystemMonitorStatusItemTint = mode == .valueOnly ? .primary : statusTint
+                let tint = levels.disk
                 let gauge = mode == .valueOnly
                     ? nil
                     : SystemMonitorStatusGauge(
                         kind: .percent,
                         level: SystemMonitorStatusQuantization.percentBucket(usedPercent),
-                        tint: statusTint,
+                        tint: tint,
                         isUnavailable: !usedPercent.isFinite
                     )
                 return SystemMonitorStatusColumn(
@@ -873,14 +886,16 @@ public enum SystemMonitorStatusItemFormatting {
     private static func combinedColumns(
         snapshot: SystemMonitorSnapshot?,
         configuration: SystemMonitorStatusItemConfiguration,
-        smcCelsius: Double?
+        smcCelsius: Double?,
+        levels: SystemMonitorStatusLevels
     ) -> [SystemMonitorStatusColumn] {
         configuration.groups.map { group in
             combinedColumn(
                 for: group,
                 snapshot: snapshot,
                 mode: configuration.displayMode(for: group),
-                smcCelsius: smcCelsius
+                smcCelsius: smcCelsius,
+                levels: levels
             )
         }
     }
@@ -889,13 +904,14 @@ public enum SystemMonitorStatusItemFormatting {
         for group: SystemMonitorStatusGroup,
         snapshot: SystemMonitorSnapshot?,
         mode: SystemMonitorStatusDisplayMode,
-        smcCelsius: Double?
+        smcCelsius: Double?,
+        levels: SystemMonitorStatusLevels
     ) -> SystemMonitorStatusColumn {
         switch group {
         case .cpuGPU:
-            return cpuGPUColumn(snapshot: snapshot, mode: mode)
+            return cpuGPUColumn(snapshot: snapshot, mode: mode, levels: levels)
         case .memoryDisk:
-            return memoryDiskColumn(snapshot: snapshot, mode: mode)
+            return memoryDiskColumn(snapshot: snapshot, mode: mode, levels: levels)
         case .networkWiFi:
             return networkWiFiColumn(snapshot: snapshot, mode: mode)
         case .batteryThermal:
@@ -905,11 +921,12 @@ public enum SystemMonitorStatusItemFormatting {
 
     private static func cpuGPUColumn(
         snapshot: SystemMonitorSnapshot?,
-        mode: SystemMonitorStatusDisplayMode
+        mode: SystemMonitorStatusDisplayMode,
+        levels: SystemMonitorStatusLevels
     ) -> SystemMonitorStatusColumn {
         let cpuRaw = snapshot?.cpu ?? .nan
         let cpuText = SystemMonitorFormatting.percent(cpuRaw)
-        let cpuTint = SystemMonitorStatusThresholds.cpuGPU(percent: cpuRaw)
+        let cpuTint = levels.cpu
         let cpuLevel = SystemMonitorStatusQuantization.percentBucket(cpuRaw)
 
         let (gpuText, gpuRaw, gpuUnsupported): (String, Double, Bool) = {
@@ -919,9 +936,7 @@ public enum SystemMonitorStatusItemFormatting {
             case nil: return ("—", .nan, false)
             }
         }()
-        let gpuTint: SystemMonitorStatusItemTint = gpuUnsupported
-            ? .unavailable
-            : SystemMonitorStatusThresholds.cpuGPU(percent: gpuRaw)
+        let gpuTint = levels.gpu
         let gpuLevel = gpuUnsupported ? nil : SystemMonitorStatusQuantization.percentBucket(gpuRaw)
 
         let rings: SystemMonitorStatusRings? = mode == .valueOnly
@@ -947,13 +962,15 @@ public enum SystemMonitorStatusItemFormatting {
             mode: mode,
             rings: rings,
             secondaryHeader: "GPU",
-            secondaryValue: mode == .iconOnly ? nil : gpuText
+            secondaryValue: mode == .iconOnly ? nil : gpuText,
+            secondaryTint: gpuTint
         )
     }
 
     private static func memoryDiskColumn(
         snapshot: SystemMonitorSnapshot?,
-        mode: SystemMonitorStatusDisplayMode
+        mode: SystemMonitorStatusDisplayMode,
+        levels: SystemMonitorStatusLevels
     ) -> SystemMonitorStatusColumn {
         let (memText, memPercent): (String, Double) = {
             if let memory = snapshot?.memory, memory.totalBytes > 0 {
@@ -962,7 +979,7 @@ public enum SystemMonitorStatusItemFormatting {
             }
             return ("—", .nan)
         }()
-        let memTint = SystemMonitorStatusThresholds.memoryPressure(snapshot?.memory?.pressure)
+        let memTint = levels.memory
         let memLevel = SystemMonitorStatusQuantization.percentBucket(memPercent)
 
         let (diskText, diskUsed): (String, Double) = {
@@ -973,7 +990,7 @@ public enum SystemMonitorStatusItemFormatting {
             }
             return ("—", .nan)
         }()
-        let diskTint = SystemMonitorStatusThresholds.diskUsed(percent: diskUsed)
+        let diskTint = levels.disk
         let diskLevel = SystemMonitorStatusQuantization.percentBucket(diskUsed)
 
         let rings: SystemMonitorStatusRings? = mode == .valueOnly
@@ -999,7 +1016,8 @@ public enum SystemMonitorStatusItemFormatting {
             mode: mode,
             rings: rings,
             secondaryHeader: "DISK",
-            secondaryValue: mode == .iconOnly ? nil : diskText
+            secondaryValue: mode == .iconOnly ? nil : diskText,
+            secondaryTint: diskTint
         )
     }
 

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import ChorusCore
 
@@ -174,5 +175,185 @@ struct SystemMonitorStatusLevelTests {
             SystemMonitorSnapshot(disk: DiskCapacity(availableBytes: 0, totalBytes: 0))
         )
         #expect(levels.disk == .unavailable)
+    }
+
+    // MARK: - C: columns use levels
+
+    @Test("C-1 combined cpuGPU tints from levels")
+    func c1CombinedCPUGPU() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.cpuGPU]
+        config.setDisplayMode(.iconAndValue, for: .cpuGPU)
+        let levels = SystemMonitorStatusLevels(
+            cpu: .caution,
+            gpu: .critical,
+            memory: .unavailable,
+            disk: .unavailable
+        )
+        let col = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(cpu: 10, gpu: .percent(10)),
+            configuration: config,
+            levels: levels
+        ).first
+        #expect(col?.tint == .caution)
+        #expect(col?.secondaryTint == .critical)
+        #expect(col?.rings?.outer.tint == .caution)
+        #expect(col?.rings?.inner.tint == .critical)
+    }
+
+    @Test("C-2 combined memoryDisk tints from levels")
+    func c2CombinedMemoryDisk() {
+        var config = SystemMonitorStatusItemConfiguration.newInstall
+        config.enabledGroups = [.memoryDisk]
+        config.setDisplayMode(.iconAndValue, for: .memoryDisk)
+        let levels = SystemMonitorStatusLevels(
+            cpu: .unavailable,
+            gpu: .unavailable,
+            memory: .critical,
+            disk: .normal
+        )
+        let col = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: SystemMonitorSnapshot(
+                memory: MemoryUsage(
+                    totalBytes: 100, usedBytes: 50, compressedBytes: 0, swapUsedBytes: 0,
+                    pressure: .normal
+                ),
+                disk: DiskCapacity(availableBytes: 50, totalBytes: 100)
+            ),
+            configuration: config,
+            levels: levels
+        ).first
+        #expect(col?.tint == .critical)
+        #expect(col?.secondaryTint == .normal)
+        #expect(col?.rings?.outer.tint == .critical)
+        #expect(col?.rings?.inner.tint == .normal)
+    }
+
+    @Test("C-3 module valueOnly keeps status tint")
+    func c3ValueOnlyKeepsTint() {
+        let levels = SystemMonitorStatusLevels(
+            cpu: .caution,
+            gpu: .critical,
+            memory: .normal,
+            disk: .caution
+        )
+        for metric in [SystemMonitorMetric.cpu, .gpu, .memory, .disk] {
+            var config = SystemMonitorStatusItemConfiguration(
+                enabled: true,
+                metrics: [metric]
+            )
+            config.setDisplayMode(.valueOnly, for: metric)
+            let col = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    cpu: 70,
+                    gpu: .percent(90),
+                    memory: MemoryUsage(
+                        totalBytes: 100, usedBytes: 20, compressedBytes: 0, swapUsedBytes: 0,
+                        pressure: .normal
+                    ),
+                    disk: DiskCapacity(availableBytes: 20, totalBytes: 100)
+                ),
+                configuration: config,
+                levels: levels
+            ).first
+            switch metric {
+            case .cpu: #expect(col?.tint == .caution)
+            case .gpu: #expect(col?.tint == .critical)
+            case .memory: #expect(col?.tint == .normal)
+            case .disk: #expect(col?.tint == .caution)
+            default: Issue.record("unexpected metric")
+            }
+        }
+    }
+
+    @Test("C-4 explicit levels override stateless classify")
+    func c4LevelsOverrideStateless() {
+        var config = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.cpu]
+        )
+        config.setDisplayMode(.iconAndValue, for: .cpu)
+        let snap = SystemMonitorSnapshot(cpu: 57)
+        let forced = SystemMonitorStatusLevels(cpu: .caution)
+        #expect(
+            SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: snap, configuration: config, levels: forced
+            ).first?.tint == .caution
+        )
+        #expect(
+            SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: snap, configuration: config
+            ).first?.tint == .normal
+        )
+    }
+
+    @Test("C-5 battery thermal wifi tints unchanged across modes")
+    func c5BatteryThermalWiFiRegression() {
+        for mode in SystemMonitorStatusDisplayMode.allCases {
+            var batteryConfig = SystemMonitorStatusItemConfiguration(
+                enabled: true, metrics: [.battery]
+            )
+            batteryConfig.setDisplayMode(mode, for: .battery)
+            let battery = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    power: PowerReading(
+                        hasInternalBattery: true,
+                        battery: BatteryDetail(
+                            percent: 19, isCharging: false, onAC: false,
+                            minutesToEmpty: nil, minutesToFull: nil
+                        ),
+                        thermal: .nominal
+                    )
+                ),
+                configuration: batteryConfig
+            ).first
+            #expect(battery?.tint == .critical)
+
+            var thermalConfig = SystemMonitorStatusItemConfiguration(
+                enabled: true, metrics: [.thermal]
+            )
+            thermalConfig.setDisplayMode(mode, for: .thermal)
+            let thermal = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    power: PowerReading(
+                        hasInternalBattery: true,
+                        battery: BatteryDetail(
+                            percent: 80, isCharging: false, onAC: false,
+                            minutesToEmpty: nil, minutesToFull: nil
+                        ),
+                        thermal: .fair
+                    )
+                ),
+                configuration: thermalConfig
+            ).first
+            #expect(thermal?.tint == .warning)
+
+            var wifiConfig = SystemMonitorStatusItemConfiguration(
+                enabled: true, metrics: [.wifiSignal]
+            )
+            wifiConfig.setDisplayMode(mode, for: .wifiSignal)
+            let wifi = SystemMonitorStatusItemFormatting.stackColumns(
+                snapshot: SystemMonitorSnapshot(
+                    wifi: WiFiSignal(rssi: -80, noise: -90, channel: nil, band: nil, txRateMbps: nil)
+                ),
+                configuration: wifiConfig
+            ).first
+            #expect(wifi?.tint == .warning)
+        }
+    }
+
+    @Test("C-6 peerSummaryColumns memory without pressure is primary")
+    func c6PeerSummaryMemoryPrimary() {
+        let summary = SystemSummary(
+            sampledAt: Date(timeIntervalSince1970: 0),
+            cpu: 70,
+            memoryUsedPercent: 80,
+            diskUsedPercent: 50
+        )
+        let columns = SystemMonitorStatusItemFormatting.peerSummaryColumns(from: summary)
+        let cpuGPU = columns.first { $0.group == .cpuGPU }
+        let memoryDisk = columns.first { $0.group == .memoryDisk }
+        #expect(cpuGPU?.tint == .caution)
+        #expect(memoryDisk?.tint == .primary)
     }
 }
