@@ -203,29 +203,6 @@ struct SystemMonitorSettingsTab: View {
                 }
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
-
-            Section("桌面小工具") {
-                Toggle(
-                    "顯示桌面小工具",
-                    isOn: Binding(
-                        get: { appState.systemMonitorPreferences.desktopWidget.enabled },
-                        set: { newValue in
-                            var widget = appState.systemMonitorPreferences.desktopWidget
-                            widget.enabled = newValue
-                            appState.systemMonitorPreferences.desktopWidget = widget
-                            appState.systemMonitor.preferencesChanged()
-                            appState.systemMonitorDesktopWidget.preferencesChanged()
-                        }
-                    )
-                )
-                Text("預設關閉。以 App 內桌面層視窗顯示彩色長條，不做 WidgetKit。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                desktopWidgetMetricToggle("CPU", .cpu)
-                desktopWidgetMetricToggle("記憶體", .memory)
-                desktopWidgetMetricToggle("網路", .network)
-            }
-            .disabled(!appState.systemMonitorPreferences.enabled)
         }
         .formStyle(.grouped)
     }
@@ -368,31 +345,6 @@ struct SystemMonitorSettingsTab: View {
         appState.systemMonitorPreferences.statusItem = statusItem
         appState.systemMonitor.preferencesChanged()
         appState.systemMonitorStatusItem.preferencesChanged()
-    }
-
-    private func desktopWidgetMetricToggle(_ title: String, _ metric: SystemMonitorMetric) -> some View {
-        Toggle(
-            title,
-            isOn: Binding(
-                get: {
-                    appState.systemMonitorPreferences.desktopWidget.metrics.contains(metric)
-                },
-                set: { enabled in
-                    var widget = appState.systemMonitorPreferences.desktopWidget
-                    var metrics = widget.metrics
-                    if enabled {
-                        if !metrics.contains(metric) { metrics.append(metric) }
-                    } else {
-                        metrics.removeAll { $0 == metric }
-                    }
-                    widget.metrics = SystemMonitorDesktopWidgetConfiguration.sanitize(metrics)
-                    appState.systemMonitorPreferences.desktopWidget = widget
-                    appState.systemMonitor.preferencesChanged()
-                    appState.systemMonitorDesktopWidget.preferencesChanged()
-                }
-            )
-        )
-        .disabled(!appState.systemMonitorPreferences.desktopWidget.enabled)
     }
 
     private func statusItemEnabledBinding(_ metric: SystemMonitorMetric) -> Binding<Bool> {

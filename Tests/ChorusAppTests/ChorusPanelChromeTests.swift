@@ -361,10 +361,9 @@ struct ChorusPanelChromeTests {
             repoRelative: "Chorus/WindowManagement/WindowArrangementMenuSection.swift"
         )
         let osd = try SourceText.load(repoRelative: "Chorus/MediaKeys/KeyOSDController.swift")
-        let widget = try SourceText.load(repoRelative: "Chorus/UI/SystemMonitorDesktopWidget.swift")
         for (label, source) in [
             ("menu", menu), ("monitor", monitor), ("calendar", calendar),
-            ("overlay", overlay), ("arrangement", arrangement), ("osd", osd), ("widget", widget),
+            ("overlay", overlay), ("arrangement", arrangement), ("osd", osd),
         ] {
             let active = SourceText.withoutComments(source)
             #expect(active.contains("chorusPanelSurface"), "\(label) missing chorusPanelSurface")

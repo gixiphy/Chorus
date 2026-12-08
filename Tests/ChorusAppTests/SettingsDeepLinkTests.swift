@@ -157,49 +157,41 @@ struct SettingsDeepLinkTests {
         _ = settingsVisible
     }
 
-    @Test("desktopWidgetSettingsUsesFormalAppStateAttach")
-    func desktopWidgetSettingsUsesFormalAppStateAttach() async throws {
-        try assertChorusAppSceneRegistersOpenSettings()
-        let name = "widget-settings-\(UUID().uuidString)"
-        let state = AppState(
-            instance: InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+    @Test("startupIgnoresLegacyDesktopPreferences")
+    func startupIgnoresLegacyDesktopPreferences() throws {
+        let name = "legacy-desktop-\(UUID().uuidString)"
+        let instance = InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        let defaults = instance.defaults
+        let suiteName = "\(Bundle.main.bundleIdentifier ?? "com.hermes.Chorus").instance-\(name)"
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(true, forKey: "chorus.monitor.directMenuBarApplied")
+        defaults.set(true, forKey: "chorus.monitor.enabled")
+        let disabledStatus = SystemMonitorStatusItemConfiguration(enabled: false, metrics: [.cpu])
+        let statusData = try #require(try? JSONEncoder().encode(disabledStatus))
+        defaults.set(statusData, forKey: "chorus.monitor.statusItem")
+
+        let legacyWidgetPayload = Data(#"{"enabled":true,"metrics":["cpu"]}"#.utf8)
+        let legacyFrame = NSStringFromRect(NSRect(x: 40, y: 80, width: 220, height: 96))
+        defaults.set(legacyWidgetPayload, forKey: "chorus.monitor.desktopWidget")
+        defaults.set(legacyFrame, forKey: "chorus.monitor.widgetFrame")
+
+        let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+        let windowsBefore = Set(
+            NSApp.windows
+                .filter { $0.isVisible && $0.level == desktopLevel }
+                .map { ObjectIdentifier($0) }
         )
-        #expect(state.openSettingsAction == nil)
 
-        state.settingsSelectedTab = .dock
-        var widget = state.systemMonitorPreferences.desktopWidget
-        widget.enabled = true
-        widget.metrics = [.cpu]
-        state.systemMonitorPreferences.desktopWidget = widget
-        state.systemMonitorDesktopWidget.preferencesChanged()
+        let state = AppState(instance: instance)
 
-        let controller = state.systemMonitorDesktopWidget
-        #expect(controller.isPanelVisibleForTesting)
-        #expect(controller.hostedOpenSettingsForTesting != nil)
-
-        let sink = ChorusRenderProbeSink()
-        guard let panel = controller.panel,
-              let hosting = panel.contentView as? NSHostingView<SystemMonitorDesktopWidgetView>
-        else {
-            Issue.record("formal widget panel missing hosted view")
-            return
+        let newDesktopPanels = NSApp.windows.filter {
+            $0.isVisible && $0.level == desktopLevel && !windowsBefore.contains(ObjectIdentifier($0))
         }
-        let probed = NSHostingView(
-            rootView: ChorusRenderProbeHost(sink: sink, content: hosting.rootView)
-        )
-        panel.contentView = probed
-        probed.layoutSubtreeIfNeeded()
-        for _ in 0..<40 {
-            if sink.tokens.contains("widget-open-settings") { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-            probed.layoutSubtreeIfNeeded()
-        }
-        #expect(sink.tokens.contains("widget-open-settings"))
-        #expect(
-            AccessibilityRenderProbe.pressControl(identifier: "widget-open-settings", in: probed)
-        )
-        #expect(state.settingsSelectedTab == .systemMonitor)
-        #expect(state.openSystemMonitorSettingsRequested == true)
+        #expect(newDesktopPanels.isEmpty)
+        #expect(state.systemMonitor.currentPlanForTesting == .idle)
+        #expect(!state.systemMonitor.isSampling)
+        #expect(defaults.data(forKey: "chorus.monitor.desktopWidget") == legacyWidgetPayload)
+        #expect(defaults.string(forKey: "chorus.monitor.widgetFrame") == legacyFrame)
     }
 }

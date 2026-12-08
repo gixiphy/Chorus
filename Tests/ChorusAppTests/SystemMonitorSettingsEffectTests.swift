@@ -79,25 +79,21 @@ struct SystemMonitorSettingsEffectTests {
         return sink.tokens
     }
 
-    @Test("masterOffIdlesSamplerAndHidesWidget")
-    func masterOffIdlesSamplerAndHidesWidget() {
+    @Test("masterOffIdlesSampler")
+    func masterOffIdlesSampler() {
         let (preferences, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        var widget = preferences.desktopWidget
-        widget.enabled = true
-        preferences.desktopWidget = widget
         let store = SystemMonitorStore(
             preferences: preferences,
             sampler: FakeSystemMonitorSampler()
         )
-        store.desktopWidgetVisibilityChanged(true)
         store.statusItemDetailChanged(open: true)
         #expect(store.isSampling)
 
         preferences.enabled = false
         store.preferencesChanged()
-        store.desktopWidgetVisibilityChanged(false)
         #expect(!store.isSampling)
+        #expect(store.currentPlanForTesting == .idle)
     }
 
     @Test("panelModuleToggleChangesPanelRows")
@@ -239,70 +235,6 @@ struct SystemMonitorSettingsEffectTests {
             forIdentifier: "monitor-footer-interval",
             in: hosting
         )
-    }
-
-    @Test("desktopWidgetToggle")
-    func desktopWidgetToggle() async {
-        let (preferences, suite) = makePreferences()
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        let store = SystemMonitorStore(
-            preferences: preferences,
-            sampler: FakeSystemMonitorSampler()
-        )
-        let controller = SystemMonitorDesktopWidgetController()
-        controller.attach(store: store, preferences: preferences)
-        #expect(!controller.isPanelVisibleForTesting)
-
-        var widget = preferences.desktopWidget
-        widget.enabled = true
-        widget.metrics = [.cpu, .network]
-        preferences.desktopWidget = widget
-        store.preferencesChanged()
-        controller.preferencesChanged()
-        #expect(controller.isPanelVisibleForTesting)
-
-        let two = await collectWidgetTokens(controller: controller)
-        #expect(two.contains("widget-row-cpu"))
-        #expect(two.contains("widget-row-network"))
-        #expect(!two.contains("widget-row-memory"))
-
-        widget.metrics = [.cpu, .memory, .network]
-        preferences.desktopWidget = widget
-        controller.preferencesChanged()
-        #expect(controller.isPanelVisibleForTesting)
-        let three = await collectWidgetTokens(controller: controller)
-        // Body ForEach must follow preferences — local `let metrics = [.cpu]` fails here.
-        #expect(three.contains("widget-row-cpu"))
-        #expect(three.contains("widget-row-memory"))
-        #expect(three.contains("widget-row-network"))
-
-        widget.enabled = false
-        preferences.desktopWidget = widget
-        controller.preferencesChanged()
-        #expect(!controller.isPanelVisibleForTesting)
-        #expect(controller.panel == nil)
-    }
-
-    private func collectWidgetTokens(
-        controller: SystemMonitorDesktopWidgetController
-    ) async -> [String] {
-        guard let panel = controller.panel,
-              let hosting = panel.contentView as? NSHostingView<SystemMonitorDesktopWidgetView>
-        else { return [] }
-        let sink = ChorusRenderProbeSink()
-        let probed = NSHostingView(
-            rootView: ChorusRenderProbeHost(sink: sink, content: hosting.rootView)
-        )
-        panel.contentView = probed
-        panel.orderFrontRegardless()
-        probed.layoutSubtreeIfNeeded()
-        for _ in 0..<40 {
-            if sink.tokens.contains(where: { $0.hasPrefix("widget-row-") }) { break }
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(5))
-            probed.layoutSubtreeIfNeeded()
-        }
-        return sink.tokens
     }
 
     @Test("smcToggleSwitchesTempColumnSource")

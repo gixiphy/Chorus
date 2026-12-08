@@ -29,7 +29,6 @@ final class SystemMonitorStore {
     @ObservationIgnored private var statusItemVisible = false
     @ObservationIgnored private var statusItemOccluded = false
     @ObservationIgnored private var statusItemDetailOpen = false
-    @ObservationIgnored private var desktopWidgetVisible = false
     @ObservationIgnored private var lastSMCEnabled: Bool
     @ObservationIgnored private var lastModuleEnabled: Bool
     /// After SMC (or module) stop, the next active loop must `reset()` once baselines are safe again.
@@ -81,11 +80,6 @@ final class SystemMonitorStore {
         statusItemDetailOpen = open
         reevaluate()
         updatePeerPoll()
-    }
-
-    func desktopWidgetVisibilityChanged(_ visible: Bool) {
-        desktopWidgetVisible = visible
-        reevaluate()
     }
 
     /// When true, sampling / snapshot seams no longer append into sparkline history.
@@ -169,9 +163,7 @@ final class SystemMonitorStore {
             statusItemMetrics: preferences.statusItem.requiredMetrics,
             smcEnabled: preferences.smcEnabled,
             smcBlocked: smcUnavailable,
-            statusItemDetailOpen: statusItemDetailOpen,
-            desktopWidgetVisible: desktopWidgetVisible,
-            desktopWidgetMetrics: Set(preferences.desktopWidget.metrics)
+            statusItemDetailOpen: statusItemDetailOpen
         )
     }
 
