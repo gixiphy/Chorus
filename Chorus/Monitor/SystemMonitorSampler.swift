@@ -249,6 +249,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             if request.metrics.contains(.cpuCores) {
                 switch readCoreLoads(request: request, sampledAt: sampledAt) {
                 case .warmingUp:
+                    // Clear retained loads so merging/UI cannot show stale cores as live.
+                    partial.cpuCores = .sampled(nil)
                     partial.states[.cpuCores] = .warmingUp
                 case .unavailable(let reason):
                     partial.cpuCores = .sampled(nil)

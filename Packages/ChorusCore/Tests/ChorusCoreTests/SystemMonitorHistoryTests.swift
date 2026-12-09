@@ -155,4 +155,43 @@ struct SystemMonitorHistoryTests {
         #expect(stats?.max == 30)
         #expect(stats?.average == 20)
     }
+
+    @Test("detailTwoSecondSamplingDrawsRecentLine")
+    func detailTwoSecondSamplingDrawsRecentLine() {
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        // Detail fast cadence is 2s into 1s recent buckets → alternating value/nil.
+        for i in 0..<10 {
+            history.append(
+                .cpu,
+                Double(10 + i),
+                at: start.addingTimeInterval(Double(i) * SystemMonitorCadence.detailFastPeriod)
+            )
+        }
+        let values = history.detailValues(for: .cpu, window: .recent)
+        #expect(values.compactMap { $0 }.count == 10)
+        let unbridged = SystemMonitorHistory.drawableAdjacentPairCount(
+            values,
+            maxBridgeableEmptyBuckets: 0
+        )
+        #expect(unbridged == 0)
+        let bridged = SystemMonitorHistory.drawableAdjacentPairCount(
+            values,
+            maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+        )
+        #expect(bridged == 9)
+        #expect(SystemMonitorHistory.recentMaxBridgeableEmptyBuckets == 1)
+    }
+
+    @Test("longerRecentGapsStillBreakStroke")
+    func longerRecentGapsStillBreakStroke() {
+        // Two samples with three empty 1s buckets between → beyond bridge budget.
+        let values: [Double?] = [10, nil, nil, nil, 20]
+        #expect(
+            SystemMonitorHistory.drawableAdjacentPairCount(
+                values,
+                maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+            ) == 0
+        )
+    }
 }

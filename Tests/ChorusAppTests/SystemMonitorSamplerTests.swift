@@ -693,6 +693,43 @@ struct SystemMonitorSamplerTests {
         #expect(topologyCalls.value == 2)
     }
 
+    @Test func staleCoreBaselineClearsLoadsOnWarmup() async {
+        // gap > 3×period → warmingUp must emit sampled(nil), not retain prior loads.
+        let clock = SteadyClock(values: [0, 2, 10])
+        let ticks = [
+            (0..<2).map { _ in CPUTicks(user: 10, system: 0, nice: 0, idle: 90) },
+            (0..<2).map { _ in CPUTicks(user: 20, system: 0, nice: 0, idle: 180) },
+            (0..<2).map { _ in CPUTicks(user: 30, system: 0, nice: 0, idle: 270) },
+        ]
+        let index = Counter()
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            coreLoadReadHook: {
+                let i = min(index.value, ticks.count - 1)
+                index.increment()
+                return ticks[i]
+            },
+            topologyReadHook: { _ in [.efficiency, .performance] }
+        )
+        _ = await sampler.sample(request(metrics: [.cpuCores], periods: [.fast: 2]))
+        let ready = await sampler.sample(request(metrics: [.cpuCores], periods: [.fast: 2]))
+        #expect(ready.states[.cpuCores] != .warmingUp)
+        if case .sampled(let loads?) = ready.cpuCores {
+            #expect(!loads.values.isEmpty)
+        } else {
+            Issue.record("expected ready core loads before gap")
+        }
+
+        let afterGap = await sampler.sample(request(metrics: [.cpuCores], periods: [.fast: 2]))
+        #expect(afterGap.states[.cpuCores] == .warmingUp)
+        #expect(afterGap.cpuCores == .sampled(nil))
+
+        let previous = SystemMonitorSnapshot.empty.merging(ready)
+        let merged = previous.merging(afterGap)
+        #expect(merged.cpuCores == nil)
+        #expect(merged.states[.cpuCores] == .warmingUp)
+    }
+
     @Test func topologyResolveKindsEPAndAmbiguousSP() {
         let ep = SystemCPUCoreTopologyReader.resolveKinds(
             expectedCount: 10,

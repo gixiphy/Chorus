@@ -45,16 +45,33 @@ struct SystemMonitorDetailHistory: View {
     private var chart: some View {
         let primary = history.detailValues(for: series, window: window)
         let secondary = secondarySeries.map { history.detailValues(for: $0, window: window) } ?? []
-        let ready = primary.compactMap { $0 }.count >= 2
+        let bridge = window == .recent
+            ? SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+            : 0
+        let ready = SystemMonitorHistory.drawableAdjacentPairCount(
+            primary,
+            maxBridgeableEmptyBuckets: bridge
+        ) >= 1
         ZStack {
             if ready {
-                DetailHistoryShape(values: primary, range: range)
+                DetailHistoryShape(
+                    values: primary,
+                    range: range,
+                    maxBridgeableEmptyBuckets: bridge
+                )
                     .stroke(
                         ChorusPanelChrome.primaryText.opacity(0.9),
                         style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
                     )
-                if secondary.compactMap({ $0 }).count >= 2 {
-                    DetailHistoryShape(values: secondary, range: range)
+                if SystemMonitorHistory.drawableAdjacentPairCount(
+                    secondary,
+                    maxBridgeableEmptyBuckets: bridge
+                ) >= 1 {
+                    DetailHistoryShape(
+                        values: secondary,
+                        range: range,
+                        maxBridgeableEmptyBuckets: bridge
+                    )
                         .stroke(
                             ChorusPanelChrome.primaryText.opacity(0.4),
                             style: StrokeStyle(
@@ -97,10 +114,12 @@ struct SystemMonitorDetailHistory: View {
     }
 }
 
-/// Detail chart shape that preserves nil gaps as stroke breaks (true gaps).
+/// Detail chart shape: time-based X; short empty runs (normal sampling) are
+/// bridged; longer nil runs break the stroke (true gaps / missed samples).
 private struct DetailHistoryShape: Shape {
     var values: [Double?]
     var range: ClosedRange<Double>
+    var maxBridgeableEmptyBuckets: Int = 0
 
     func path(in rect: CGRect) -> Path {
         guard values.count >= 2 else { return Path() }
@@ -110,12 +129,17 @@ private struct DetailHistoryShape: Shape {
         let drawHeight = max(rect.height - inset * 2, 1)
         var path = Path()
         var drawing = false
+        var emptyRun = 0
         let last = CGFloat(max(values.count - 1, 1))
         for (index, value) in values.enumerated() {
             guard let value, value.isFinite else {
-                drawing = false
+                emptyRun += 1
+                if emptyRun > maxBridgeableEmptyBuckets {
+                    drawing = false
+                }
                 continue
             }
+            emptyRun = 0
             let x = rect.minX + inset + drawWidth * CGFloat(index) / last
             let normalized = (value - range.lowerBound) / span
             let y = rect.minY + inset + drawHeight * (1 - CGFloat(min(1, max(0, normalized))))

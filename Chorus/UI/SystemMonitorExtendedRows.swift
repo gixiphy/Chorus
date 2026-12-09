@@ -40,7 +40,13 @@ struct SystemMonitorExtendedRows: View {
     @ViewBuilder
     private func coreLoadsRow(_ snapshot: SystemMonitorSnapshot?) -> some View {
         VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xs) {
-            if let loads = snapshot?.cpuCores, !loads.values.isEmpty {
+            // warmingUp first: never paint retained loads as live while re-arming.
+            if case .warmingUp = snapshot?.states[.cpuCores] {
+                MonitorDetailValueTextField(
+                    value: SystemMonitorDetailStrings.warmingUp,
+                    identifier: "monitor-cpuCores-state"
+                )
+            } else if let loads = snapshot?.cpuCores, !loads.values.isEmpty {
                 HStack {
                     Spacer(minLength: 0)
                     MonitorDetailValueTextField(

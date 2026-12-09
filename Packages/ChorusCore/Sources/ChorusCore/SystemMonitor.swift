@@ -492,6 +492,10 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.power { next.power = value }
         if case .sampled(let value) = partial.disk { next.disk = value }
         if case .sampled(let value) = partial.cpuCores { next.cpuCores = value }
+        // ready→warmingUp must not keep stale per-core loads (detail must not lie).
+        if case .warmingUp = partial.states[.cpuCores] {
+            next.cpuCores = nil
+        }
         if case .sampled(let value) = partial.cpuLoadAverage { next.cpuLoadAverage = value }
         if case .sampled(let value) = partial.diskIO { next.diskIO = value }
         if case .sampled(let value) = partial.batteryHealth { next.batteryHealth = value }

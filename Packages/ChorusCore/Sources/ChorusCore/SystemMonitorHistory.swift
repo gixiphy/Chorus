@@ -222,6 +222,12 @@ public struct SystemMonitorHistory: Sendable, Equatable {
         return raw.compactMap { $0 }.map { Optional($0) }
     }
 
+    /// Empty 1s buckets bridged when detail samples every `detailFastPeriod` (2s).
+    /// Longer empty runs stay stroke breaks (missed samples / true gaps).
+    public static var recentMaxBridgeableEmptyBuckets: Int {
+        max(0, Int(SystemMonitorCadence.detailFastPeriod / recentBucketSeconds) - 1)
+    }
+
     /// Detail-panel history series for the selected window (keeps nil gaps).
     public func detailValues(for series: Series, window: DetailWindow) -> [Double?] {
         switch window {
@@ -230,6 +236,32 @@ public struct SystemMonitorHistory: Sendable, Equatable {
         case .day:
             return long[series]?.orderedValues() ?? []
         }
+    }
+
+    /// How many adjacent non-nil pairs a detail chart can stroke when short empty
+    /// runs (normal slow sampling into fine buckets) are bridged.
+    public static func drawableAdjacentPairCount(
+        _ values: [Double?],
+        maxBridgeableEmptyBuckets: Int
+    ) -> Int {
+        var count = 0
+        var lastDrawableIndex: Int?
+        var emptyRun = 0
+        for (index, value) in values.enumerated() {
+            guard let value, value.isFinite else {
+                emptyRun += 1
+                if emptyRun > maxBridgeableEmptyBuckets {
+                    lastDrawableIndex = nil
+                }
+                continue
+            }
+            emptyRun = 0
+            if let previous = lastDrawableIndex, index > previous {
+                count += 1
+            }
+            lastDrawableIndex = index
+        }
+        return count
     }
 
     public func detailStatistics(

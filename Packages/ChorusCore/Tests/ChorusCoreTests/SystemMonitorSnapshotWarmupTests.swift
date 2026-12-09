@@ -21,6 +21,28 @@ struct SystemMonitorSnapshotWarmupTests {
         #expect(cleared.states[.network] == nil)
     }
 
+    @Test func cpuCoresWarmingUpClearsPreviousLoads() {
+        let ready = SystemMonitorSnapshot(
+            cpuCores: CoreLoads(values: [10, 20], kinds: [.efficiency, .performance])
+        )
+        #expect(ready.cpuCores?.values.count == 2)
+
+        // State-only warmingUp (no sampled field) must still drop stale cores.
+        let stateOnly = ready.merging(SystemMonitorPartial(
+            states: [.cpuCores: .warmingUp]
+        ))
+        #expect(stateOnly.cpuCores == nil)
+        #expect(stateOnly.states[.cpuCores] == .warmingUp)
+
+        // Sampler path: sampled(nil) + warmingUp.
+        let fromSampler = ready.merging(SystemMonitorPartial(
+            cpuCores: .sampled(nil),
+            states: [.cpuCores: .warmingUp]
+        ))
+        #expect(fromSampler.cpuCores == nil)
+        #expect(fromSampler.states[.cpuCores] == .warmingUp)
+    }
+
     @Test func stickyUnavailablesSurviveSentinelSamples() {
         let merged = SystemMonitorSnapshot.empty.merging(SystemMonitorPartial(
             gpu: .sampled(.unsupported),
