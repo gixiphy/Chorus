@@ -183,7 +183,7 @@ struct SystemMonitorThermalMergeTests {
             ("monitor-detail-TCHP", "38°C"),
             ("monitor-detail-TB0T", "32°C"),
             ("monitor-detail-最高", "49°C"),
-            ("monitor-detail-風扇-0", "1200 rpm"),
+            ("monitor-detail-風扇-1", "1200 rpm"),
         ]
         let ids = expected.map(\.0)
         #expect(Self.detailIDsInOrder(ids, in: hosting) == ids)
@@ -496,8 +496,9 @@ struct SystemMonitorThermalMergeTests {
             fansName = "real"
             fansReason = "fans=\(fans.count)"
             for fan in fans {
+                // Accessibility id follows the 1-based display title.
                 #expect(AccessibilityRenderProbe.textFieldStringValue(
-                    forIdentifier: "monitor-detail-風扇-\(fan.index)", in: hosting
+                    forIdentifier: "monitor-detail-風扇-\(fan.index + 1)", in: hosting
                 ) == SystemMonitorThermalPanel.rpmText(fan.rpm))
             }
             #expect(!allDetailIDs.contains("monitor-detail-風扇"))
@@ -510,7 +511,9 @@ struct SystemMonitorThermalMergeTests {
                 #expect(AccessibilityRenderProbe.textFieldStringValue(
                     forIdentifier: "monitor-detail-風扇", in: hosting
                 ) == "—")
-                #expect(fans.filter { allDetailIDs.contains("monitor-detail-風扇-\($0.index)") }.isEmpty)
+                #expect(fans.filter {
+                    allDetailIDs.contains("monitor-detail-風扇-\($0.index + 1)")
+                }.isEmpty)
             }
         }
 

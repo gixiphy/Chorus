@@ -75,7 +75,7 @@ enum StatusValueMetrics {
         return samples.map { ceil(($0 as NSString).size(withAttributes: attrs).width) }.max() ?? 28
     }
 
-    static let percentSamples = ["100%", "N/A", "—"]
+    static let percentSamples = ["100%", "0%", "—"]
     /// Disk combined/module values are used percent (e.g. 76%), not free capacity.
     static let diskSamples = ["100%", "—"]
     static let batterySamples = ["100%", "—"]

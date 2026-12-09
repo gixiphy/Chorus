@@ -128,7 +128,7 @@ struct SystemMonitorThermalPanelTests {
             case .note(let text): return text
             }
         }
-        #expect(titles == ["熱狀態", "k1", "k2", "k3", "最高", "風扇 0", "風扇 1"])
+        #expect(titles == ["熱狀態", "k1", "k2", "k3", "最高", "風扇 1", "風扇 2"])
     }
 
     @Test("Nil or NaN fan rpm shows a dash")
@@ -139,8 +139,21 @@ struct SystemMonitorThermalPanelTests {
         let lines = SystemMonitorThermalPanel.detailLines(
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
         )
-        #expect(lines.contains(.row(title: "風扇 0", value: "—")))
         #expect(lines.contains(.row(title: "風扇 1", value: "—")))
+        #expect(lines.contains(.row(title: "風扇 2", value: "—")))
+    }
+
+    @Test("Fan display titles are 1-based while SMCFan.index stays 0-based")
+    func fanDisplayIsOneBased() {
+        let r = reading(temps: [("k1", 40)], fans: [SMCFan(index: 0, rpm: 900)])
+        let lines = SystemMonitorThermalPanel.detailLines(
+            thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
+        )
+        #expect(lines.contains(.row(title: "風扇 1", value: "900 rpm")))
+        #expect(!lines.contains(where: {
+            if case .row(let title, _) = $0 { return title == "風扇 0" }
+            return false
+        }))
     }
 
     @Test("Non-finite temperatures do not count toward 最高")

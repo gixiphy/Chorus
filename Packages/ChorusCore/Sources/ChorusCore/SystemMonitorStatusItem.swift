@@ -669,21 +669,28 @@ public enum SystemMonitorStatusItemFormatting {
                     gauge: gauge
                 )
             case .gpu:
-                let (text, raw, unsupported): (String, Double, Bool) = {
+                let (text, raw): (String, Double) = {
                     switch snapshot?.gpu {
-                    case .percent(let v): return (SystemMonitorFormatting.percent(v), v, false)
-                    case .unsupported: return ("N/A", .nan, true)
-                    case nil: return ("—", .nan, false)
+                    case .percent(let v): return (SystemMonitorFormatting.percent(v), v)
+                    // Unreadable GPU: show 0%, not N/A. History still skips .unsupported.
+                    case .unsupported: return (SystemMonitorFormatting.percent(0), 0)
+                    case nil: return ("—", .nan)
                     }
                 }()
-                let tint = levels.gpu
+                // Unreadable GPU is shown as 0%; tint follows the 0% band, not .unavailable.
+                let tint: SystemMonitorStatusItemTint = {
+                    if case .unsupported = snapshot?.gpu {
+                        return SystemMonitorStatusThresholds.cpuGPU(percent: 0)
+                    }
+                    return levels.gpu
+                }()
                 let gauge = mode == .valueOnly
                     ? nil
                     : SystemMonitorStatusGauge(
                         kind: .percent,
-                        level: unsupported ? nil : SystemMonitorStatusQuantization.percentBucket(raw),
+                        level: raw.isFinite ? SystemMonitorStatusQuantization.percentBucket(raw) : nil,
                         tint: tint,
-                        isUnavailable: unsupported || !raw.isFinite
+                        isUnavailable: !raw.isFinite
                     )
                 return SystemMonitorStatusColumn(
                     header: "GPU",
@@ -929,15 +936,21 @@ public enum SystemMonitorStatusItemFormatting {
         let cpuTint = levels.cpu
         let cpuLevel = SystemMonitorStatusQuantization.percentBucket(cpuRaw)
 
-        let (gpuText, gpuRaw, gpuUnsupported): (String, Double, Bool) = {
+        let (gpuText, gpuRaw): (String, Double) = {
             switch snapshot?.gpu {
-            case .percent(let v): return (SystemMonitorFormatting.percent(v), v, false)
-            case .unsupported: return ("N/A", .nan, true)
-            case nil: return ("—", .nan, false)
+            case .percent(let v): return (SystemMonitorFormatting.percent(v), v)
+            // Unreadable GPU: show 0%, not N/A. History still skips .unsupported.
+            case .unsupported: return (SystemMonitorFormatting.percent(0), 0)
+            case nil: return ("—", .nan)
             }
         }()
-        let gpuTint = levels.gpu
-        let gpuLevel = gpuUnsupported ? nil : SystemMonitorStatusQuantization.percentBucket(gpuRaw)
+        let gpuTint: SystemMonitorStatusItemTint = {
+            if case .unsupported = snapshot?.gpu {
+                return SystemMonitorStatusThresholds.cpuGPU(percent: 0)
+            }
+            return levels.gpu
+        }()
+        let gpuLevel = gpuRaw.isFinite ? SystemMonitorStatusQuantization.percentBucket(gpuRaw) : nil
 
         let rings: SystemMonitorStatusRings? = mode == .valueOnly
             ? nil
@@ -948,7 +961,7 @@ public enum SystemMonitorStatusItemFormatting {
                     tint: cpuTint
                 ),
                 inner: SystemMonitorStatusRingValue(
-                    shape: gpuUnsupported ? .dashedTrack : .continuous,
+                    shape: .continuous,
                     level: gpuLevel,
                     tint: gpuTint
                 )

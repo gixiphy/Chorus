@@ -765,9 +765,9 @@ extension SystemMonitorDetailView {
                 if case .percent(let value) = snapshot?.gpu {
                     return SystemMonitorFormatting.percent(value)
                 }
-                // Long unavailable copy belongs in the detail row, not the headline.
+                // Unreadable / unsupported GPU displays as 0%, not an error string.
                 if case .unavailable = state {
-                    return "無法讀取"
+                    return SystemMonitorFormatting.percent(0)
                 }
                 return SystemMonitorPlainText.text(for: state, metric: module)
             case .battery, .memory:
@@ -783,8 +783,7 @@ extension SystemMonitorDetailView {
             switch snapshot?.gpu {
             case .percent(let value): return SystemMonitorFormatting.percent(value)
             case .unsupported:
-                // Short headline; long plain-language copy lives in the detail row.
-                return "無法讀取"
+                return SystemMonitorFormatting.percent(0)
             case nil:
                 return SystemMonitorPlainText.text(for: .warmingUp, metric: .gpu)
             }
@@ -887,23 +886,11 @@ extension SystemMonitorDetailView {
                 usageBar(fraction: value / 100)
                 detailRow("使用率", SystemMonitorFormatting.percent(value))
             } else if case .unsupported = snapshot?.gpu {
-                detailRow(
-                    "使用率",
-                    "無法讀取",
-                    wrappingNote: SystemMonitorPlainText.text(
-                        for: .unavailable(.gpuNotExposed),
-                        metric: .gpu
-                    )
-                )
+                usageBar(fraction: 0)
+                detailRow("使用率", SystemMonitorFormatting.percent(0))
             } else if case .unavailable(.gpuNotExposed) = snapshot?.states[.gpu] {
-                detailRow(
-                    "使用率",
-                    "無法讀取",
-                    wrappingNote: SystemMonitorPlainText.text(
-                        for: .unavailable(.gpuNotExposed),
-                        metric: .gpu
-                    )
-                )
+                usageBar(fraction: 0)
+                detailRow("使用率", SystemMonitorFormatting.percent(0))
             } else {
                 detailRow("使用率", headline(for: .gpu))
             }

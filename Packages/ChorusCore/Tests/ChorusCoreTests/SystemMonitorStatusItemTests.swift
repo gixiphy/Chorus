@@ -252,4 +252,44 @@ struct SystemMonitorStatusItemTests {
         #expect(schedule.sources.contains(.disk))
         #expect(schedule.sources.contains(.power))
     }
+
+    @Test func unsupportedGPUFormatsAsZeroPercent() {
+        let snap = SystemMonitorSnapshot(gpu: .unsupported)
+        var moduleConfig = SystemMonitorStatusItemConfiguration(
+            enabled: true,
+            metrics: [.gpu]
+        )
+        moduleConfig.setDisplayMode(.iconAndValue, for: .gpu)
+        let module = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snap,
+            configuration: moduleConfig,
+            smcCelsius: nil
+        )
+        #expect(module.count == 1)
+        #expect(module[0].value == SystemMonitorFormatting.percent(0))
+        #expect(module[0].value != "N/A")
+        #expect(module[0].gauge?.isUnavailable == false)
+        #expect(module[0].gauge?.level == SystemMonitorStatusQuantization.percentBucket(0))
+
+        let combined = SystemMonitorStatusItemFormatting.stackColumns(
+            snapshot: snap,
+            configuration: SystemMonitorStatusItemConfiguration(
+                enabled: true,
+                order: SystemMonitorStatusItemConfiguration.defaultOrder,
+                enabledMetrics: [.cpu, .gpu],
+                presentation: .combined,
+                layout: .twoLine,
+                displayModes: SystemMonitorStatusItemConfiguration.legacyDisplayModes,
+                groupDisplayModes: [.cpuGPU: .iconAndValue],
+                groupOrder: [.cpuGPU],
+                enabledGroups: [.cpuGPU],
+                ring: .default
+            ),
+            smcCelsius: nil
+        )
+        #expect(combined.count == 1)
+        #expect(combined[0].secondaryValue == SystemMonitorFormatting.percent(0))
+        #expect(combined[0].rings?.inner.shape == .continuous)
+        #expect(combined[0].rings?.inner.level == SystemMonitorStatusQuantization.percentBucket(0))
+    }
 }

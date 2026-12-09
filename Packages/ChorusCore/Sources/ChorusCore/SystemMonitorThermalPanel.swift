@@ -71,7 +71,8 @@ public enum SystemMonitorThermalPanel {
             lines.append(.row(title: "風扇", value: "—"))
         } else {
             for fan in fans {
-                lines.append(.row(title: "風扇 \(fan.index)", value: rpmText(fan.rpm)))
+                // UI is 1-based; SMCFan.index stays 0-based for SMC keys.
+                lines.append(.row(title: "風扇 \(fan.index + 1)", value: rpmText(fan.rpm)))
             }
         }
         return lines

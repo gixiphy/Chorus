@@ -378,15 +378,17 @@ struct SystemMonitorStyleRenderTests {
                         #expect(!drawn.contains(short), "unexpected short battery copy in \(drawn)")
                         #expect(!drawn.contains(expected), "unexpected battery copy in \(drawn)")
                     } else if metric == .gpu, case .unavailable = state {
-                        // Detail still carries the long GPU copy / 無法讀取.
+                        // Unreadable GPU shows as 0%, not an error / long copy.
+                        // Do not assert global wrapping-note absence — network rows reuse that id.
                         #expect(
                             headline == nil,
                             "expanded headline gpu want nil got \(String(describing: headline))"
                         )
                         #expect(
-                            drawn.contains(expected) || drawn.contains("無法讀取"),
-                            "missing gpu copy in \(drawn)"
+                            drawn.contains(SystemMonitorFormatting.percent(0)),
+                            "missing gpu 0% in \(drawn)"
                         )
+                        #expect(!drawn.contains(expected), "unexpected gpu unavailable copy in \(drawn)")
                     } else {
                         #expect(headline == nil, "expanded headline \(metric) want nil got \(String(describing: headline))")
                     }
@@ -490,7 +492,7 @@ struct SystemMonitorStyleRenderTests {
         #expect(headline2 != "5")
     }
 
-    @Test func panelStaysFixedWidthWithLongGPUText() async throws {
+    @Test func panelStaysFixedWidthWithUnreadableGPUAsZero() async throws {
         let suite = "panel-width-\(UUID().uuidString)"
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let defaults = UserDefaults(suiteName: suite)!
@@ -509,27 +511,28 @@ struct SystemMonitorStyleRenderTests {
             preferences: preferences,
             sampler: SystemMonitorSampler(now: { 0 })
         )
-        let longGPU = SystemMonitorPlainText.text(
+        let zeroGPU = SystemMonitorFormatting.percent(0)
+        let unavailableCopy = SystemMonitorPlainText.text(
             for: .unavailable(.gpuNotExposed),
             metric: .gpu
         )
-        #expect(longGPU == "這台 Mac 的顯示卡沒有提供使用率")
-        store.replaceSnapshotForTesting(
-            SystemMonitorSnapshot(
-                cpu: 12,
-                gpu: .unsupported,
-                memory: MemoryUsage(
-                    totalBytes: 16_000_000_000,
-                    usedBytes: 8_000_000_000,
-                    compressedBytes: 1_000_000_000,
-                    swapUsedBytes: 500_000_000,
-                    cachedBytes: 2_000_000_000
-                ),
-                network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
-                cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
-                states: [.gpu: .unavailable(.gpuNotExposed)]
-            )
+        let unreadableGPUSnapshot = SystemMonitorSnapshot(
+            cpu: 12,
+            gpu: .unsupported,
+            memory: MemoryUsage(
+                totalBytes: 16_000_000_000,
+                usedBytes: 8_000_000_000,
+                compressedBytes: 1_000_000_000,
+                swapUsedBytes: 500_000_000,
+                cachedBytes: 2_000_000_000
+            ),
+            network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
+            cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
+            // Keep CPU threads from rendering the generic「無法讀取」label.
+            taskCounts: SystemTaskCounts(threads: 100, tasks: 40),
+            states: [.gpu: .unavailable(.gpuNotExposed)]
         )
+        store.replaceSnapshotForTesting(unreadableGPUSnapshot)
 
         await StatusBarTestGate.acquire()
         defer { StatusBarTestGate.release() }
@@ -573,23 +576,8 @@ struct SystemMonitorStyleRenderTests {
         #expect(popoverShown)
         #expect(statusItem.popoverIsShownForTesting())
 
-        // Re-assert the long-GPU snapshot after open — sampling must not wipe the fixture.
-        store.replaceSnapshotForTesting(
-            SystemMonitorSnapshot(
-                cpu: 12,
-                gpu: .unsupported,
-                memory: MemoryUsage(
-                    totalBytes: 16_000_000_000,
-                    usedBytes: 8_000_000_000,
-                    compressedBytes: 1_000_000_000,
-                    swapUsedBytes: 500_000_000,
-                    cachedBytes: 2_000_000_000
-                ),
-                network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
-                cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
-                states: [.gpu: .unavailable(.gpuNotExposed)]
-            )
-        )
+        // Re-assert the unreadable-GPU snapshot after open — sampling must not wipe the fixture.
+        store.replaceSnapshotForTesting(unreadableGPUSnapshot)
         let content = try #require(statusItem.popoverContentViewForTesting())
         guard let hosting = content as? NSHostingView<SystemMonitorPopoverRoot> else {
             Issue.record("formal popover must host SystemMonitorPopoverRoot")
@@ -617,22 +605,7 @@ struct SystemMonitorStyleRenderTests {
 
         // Geometry only after formal show + isShown, on that same hosting — never
         // attachToWindow / setFrameSize to invent a 320pt viewport.
-        store.replaceSnapshotForTesting(
-            SystemMonitorSnapshot(
-                cpu: 12,
-                gpu: .unsupported,
-                memory: MemoryUsage(
-                    totalBytes: 16_000_000_000,
-                    usedBytes: 8_000_000_000,
-                    compressedBytes: 1_000_000_000,
-                    swapUsedBytes: 500_000_000,
-                    cachedBytes: 2_000_000_000
-                ),
-                network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
-                cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
-                states: [.gpu: .unavailable(.gpuNotExposed)]
-            )
-        )
+        store.replaceSnapshotForTesting(unreadableGPUSnapshot)
         let width: CGFloat = 320
         #expect(statusItem.popoverIsShownForTesting(), "measure only while formal popover is shown")
         #expect(hosting.window != nil, "formal popover hosting must be in the shown popover window")
@@ -646,37 +619,38 @@ struct SystemMonitorStyleRenderTests {
         #expect(abs(hosting.frame.width - width) < 1.0, "formal hosting width \(hosting.frame.width)")
         #expect(statusItem.popoverIsShownForTesting())
 
-        // Long GPU copy must appear as the wrapping-note field and stay inside 320.
-        // Substring / headline-only fallbacks are not enough.
-        var gpuNote: String?
+        // Unreadable GPU must show 0% — no wrapping unavailable note / error copy.
+        // CPU is also expanded with「使用率」, so assert via drawn texts + label geometry.
+        var sawZeroGPU = false
         for _ in 0..<80 {
             hosting.layoutSubtreeIfNeeded()
-            gpuNote = AccessibilityRenderProbe.textFieldStringValue(
-                forIdentifier: "monitor-detail-wrapping-note",
-                in: hosting
-            )
-            if gpuNote == longGPU { break }
-            // Re-assert fixture — live sampler must not wipe unsupported GPU copy.
-            store.replaceSnapshotForTesting(
-                SystemMonitorSnapshot(
-                    cpu: 12,
-                    gpu: .unsupported,
-                    memory: MemoryUsage(
-                        totalBytes: 16_000_000_000,
-                        usedBytes: 8_000_000_000,
-                        compressedBytes: 1_000_000_000,
-                        swapUsedBytes: 500_000_000,
-                        cachedBytes: 2_000_000_000
-                    ),
-                    network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
-                    cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
-                    states: [.gpu: .unavailable(.gpuNotExposed)]
-                )
-            )
+            let drawn = AccessibilityRenderProbe.textFieldStrings(in: hosting)
+            if drawn.contains(zeroGPU)
+                && AccessibilityRenderProbe.textFieldStringValue(
+                    forIdentifier: "monitor-detail-wrapping-note",
+                    in: hosting
+                ) == nil
+            {
+                sawZeroGPU = true
+                break
+            }
+            // Re-assert fixture — live sampler must not wipe unsupported GPU.
+            store.replaceSnapshotForTesting(unreadableGPUSnapshot)
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))
         }
-        #expect(gpuNote == longGPU)
+        #expect(sawZeroGPU)
+        #expect(
+            AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-detail-wrapping-note",
+                in: hosting
+            ) == nil
+        )
+        let drawn = AccessibilityRenderProbe.textFieldStrings(in: hosting)
+        #expect(drawn.contains(zeroGPU))
+        #expect(!drawn.contains(unavailableCopy))
+        #expect(!drawn.contains("無法讀取"))
+        #expect(!drawn.contains("N/A"))
 
         // Prefer NSView.convert frames; fall back to accessibility. Always express
         // in the formal hosting's visible (frame-local) coordinates so a bounds
@@ -702,26 +676,11 @@ struct SystemMonitorStyleRenderTests {
                 }
             }
             guard statusItem.popoverIsShownForTesting() else { continue }
-            store.replaceSnapshotForTesting(
-                SystemMonitorSnapshot(
-                    cpu: 12,
-                    gpu: .unsupported,
-                    memory: MemoryUsage(
-                        totalBytes: 16_000_000_000,
-                        usedBytes: 8_000_000_000,
-                        compressedBytes: 1_000_000_000,
-                        swapUsedBytes: 500_000_000,
-                        cachedBytes: 2_000_000_000
-                    ),
-                    network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 500),
-                    cpuCores: CoreLoads(Array(repeating: 10.0, count: 10)),
-                    states: [.gpu: .unavailable(.gpuNotExposed)]
-                )
-            )
+            store.replaceSnapshotForTesting(unreadableGPUSnapshot)
             hosting.layoutSubtreeIfNeeded()
             hosting.window?.layoutIfNeeded()
             gpuFrame = AccessibilityRenderProbe.visibleFrame(
-                forIdentifier: "monitor-detail-wrapping-note",
+                forIdentifier: "monitor-label-gpu",
                 in: hosting
             )
             if let gpuFrame, gpuFrame.minX >= -0.5, gpuFrame.maxX <= width + 0.5 {
@@ -732,7 +691,7 @@ struct SystemMonitorStyleRenderTests {
         }
         #expect(statusItem.popoverIsShownForTesting(), "GPU frame must be measured on shown popover")
         let resolvedGPUFrame = try #require(gpuFrame)
-        assertInside320(resolvedGPUFrame, "GPU note")
+        assertInside320(resolvedGPUFrame, "GPU label")
 
         let requiredLabels: [(title: String, id: String)] = [
             ("CPU", "monitor-label-cpu"),

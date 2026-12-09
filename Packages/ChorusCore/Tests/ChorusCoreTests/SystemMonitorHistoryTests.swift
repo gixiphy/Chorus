@@ -104,6 +104,27 @@ struct SystemMonitorHistoryTests {
         #expect(history.short[.processCount]?.nonNilCount == 1)
     }
 
+    @Test("unsupportedGPUDoesNotWriteFakeZeroHistory")
+    func unsupportedGPUDoesNotWriteFakeZeroHistory() {
+        var history = SystemMonitorHistory()
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(
+            SystemMonitorSnapshot(cpu: 10, gpu: .unsupported),
+            sources: [.fast],
+            at: at
+        )
+        #expect(history.short[.cpu]?.nonNilCount == 1)
+        #expect(history.short[.gpu]?.nonNilCount ?? 0 == 0)
+
+        history.append(
+            SystemMonitorSnapshot(cpu: 12, gpu: .percent(7)),
+            sources: [.fast],
+            at: at.addingTimeInterval(5)
+        )
+        #expect(history.short[.gpu]?.nonNilCount == 1)
+        #expect(history.sparklineValues(for: .gpu, minimumLongPoints: 1).compactMap { $0 } == [7])
+    }
+
     @Test("snapshotAppendFillsSeries")
     func snapshotAppendFillsSeries() {
         var history = SystemMonitorHistory()
