@@ -851,17 +851,37 @@ extension SystemMonitorDetailView {
         case .cpu:
             usageBar(fraction: (snapshot?.cpu ?? 0) / 100)
             detailRow("使用率", SystemMonitorFormatting.percent(snapshot?.cpu ?? .nan))
-            if metrics.contains(.cpuCores) {
-                SystemMonitorExtendedRows(metrics: [.cpuCores], snapshot: snapshot)
-                    .font(SystemMonitorPanelDesign.Text.label)
-                    .accessibilityIdentifier("monitor-nested-cpuCores")
-                    .chorusRenderProbe("monitor-nested-cpuCores")
-            }
+            // Expand-to-sample: cores render whenever this disclosure is open (cadence
+            // only requests `.cpuCores` while expanded; legacy prefs toggle is ignored).
+            SystemMonitorExtendedRows(metrics: [.cpuCores], snapshot: snapshot)
+                .font(SystemMonitorPanelDesign.Text.label)
+                .accessibilityIdentifier("monitor-nested-cpuCores")
+                .chorusRenderProbe("monitor-nested-cpuCores")
+            detailRow(
+                SystemMonitorDetailStrings.loadAverage,
+                SystemMonitorDetailStrings.loadAverageText(snapshot?.cpuLoadAverage),
+                verbatim: true
+            )
             if let threads = snapshot?.taskCounts?.threads {
-                detailRow("執行緒數", Self.integerString(threads))
+                detailRow(
+                    SystemMonitorDetailStrings.threads,
+                    Self.integerString(threads),
+                    verbatim: true
+                )
             } else {
-                detailRow("執行緒數", SystemMonitorPlainText.threadCountUnavailable())
+                detailRow(
+                    SystemMonitorDetailStrings.threads,
+                    SystemMonitorDetailStrings.unavailable,
+                    verbatim: true
+                )
             }
+            SystemMonitorDetailHistory(
+                series: .cpu,
+                history: history,
+                range: 0...100,
+                accessibilityIdentifier: "monitor-cpu-history"
+            )
+            .padding(.top, SystemMonitorPanelDesign.Space.xxs)
         case .gpu:
             if case .percent(let value) = snapshot?.gpu {
                 usageBar(fraction: value / 100)
@@ -1101,16 +1121,23 @@ extension SystemMonitorDetailView {
     private func detailRow(
         _ title: String,
         _ value: String,
-        wrappingNote: String? = nil
+        wrappingNote: String? = nil,
+        verbatim: Bool = false
     ) -> some View {
         VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xxs) {
             HStack {
-                Text(title)
-                    .font(SystemMonitorPanelDesign.Text.label)
-                    .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(2)
+                Group {
+                    if verbatim {
+                        Text(verbatim: title)
+                    } else {
+                        Text(title)
+                    }
+                }
+                .font(SystemMonitorPanelDesign.Text.label)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(2)
                 Spacer(minLength: SystemMonitorPanelDesign.Space.rowGap)
                 if !value.isEmpty {
                     MonitorDetailValueTextField(
@@ -1133,7 +1160,8 @@ extension SystemMonitorDetailView {
 
     private static func detailIdentifierSlug(_ title: String) -> String {
         switch title {
-        case "執行緒數": return "threads"
+        case "執行緒數", "Threads", "執行緒": return "threads"
+        case "平均負載", "Load average": return "load-average"
         case "行程數": return "tasks"
         case "Cached": return "cached"
         case "App": return "app"

@@ -171,7 +171,8 @@ final class SystemMonitorStore {
             smcBlocked: smcUnavailable,
             statusItemDetailOpen: statusItemDetailOpen,
             desktopWidgetVisible: desktopWidgetVisible,
-            desktopWidgetMetrics: Set(preferences.desktopWidget.metrics)
+            desktopWidgetMetrics: Set(preferences.desktopWidget.metrics),
+            detailExpanded: preferences.panelExpanded
         )
     }
 
@@ -375,6 +376,8 @@ final class SystemMonitorStore {
         switch plan {
         case .idle:
             var metrics = preferences.configuration.enabledMetrics
+            // Legacy cpuCores prefs must not retain per-core samples while idle.
+            metrics.remove(.cpuCores)
             if preferences.smcEnabled, !smcUnavailable {
                 metrics.insert(.temperatures)
                 metrics.insert(.fans)

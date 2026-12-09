@@ -640,6 +640,108 @@ struct SystemMonitorSamplerTests {
         #expect(partial.network == .notSampled)
         #expect(partial.states[.network] == .warmingUp)
     }
+
+    @Test func coreLoadsAttachTopologyKindsAndLoadAverage() async {
+        let clock = SteadyClock(values: [0, 1, 2])
+        let ticks = [
+            (0..<4).map { _ in CPUTicks(user: 10, system: 0, nice: 0, idle: 90) },
+            (0..<4).map { _ in CPUTicks(user: 20, system: 0, nice: 0, idle: 180) },
+            (0..<4).map { _ in CPUTicks(user: 30, system: 0, nice: 0, idle: 270) },
+        ]
+        let index = Counter()
+        let topologyCalls = Counter()
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            coreLoadReadHook: {
+                let i = min(index.value, ticks.count - 1)
+                index.increment()
+                return ticks[i]
+            },
+            topologyReadHook: { count in
+                topologyCalls.increment()
+                #expect(count == 4)
+                return [
+                    .efficiency, .efficiency,
+                    .performance, .performance,
+                ]
+            },
+            loadAverageReadHook: {
+                CPULoadAverage(one: 1.5, five: 2.5, fifteen: 3.5)
+            }
+        )
+        _ = await sampler.sample(request(metrics: [.cpuCores], periods: [.fast: 1]))
+        let second = await sampler.sample(request(metrics: [.cpuCores], periods: [.fast: 1]))
+        #expect(topologyCalls.value == 1)
+        if case .sampled(let loads?) = second.cpuCores {
+            #expect(loads.kinds == [
+                .efficiency, .efficiency,
+                .performance, .performance,
+            ])
+            #expect(loads.average(for: .efficiency) != nil)
+        } else {
+            Issue.record("expected sampled core loads with kinds")
+        }
+        if case .sampled(let average?) = second.cpuLoadAverage {
+            #expect(average.one == 1.5)
+            #expect(average.fifteen == 3.5)
+        } else {
+            Issue.record("expected load average")
+        }
+
+        await sampler.reset()
+        _ = await sampler.sample(request(metrics: [.cpuCores], periods: [.fast: 1]))
+        #expect(topologyCalls.value == 2)
+    }
+
+    @Test func topologyResolveKindsEPAndAmbiguousSP() {
+        let ep = SystemCPUCoreTopologyReader.resolveKinds(
+            expectedCount: 10,
+            machSlots: Array(0..<10),
+            registry: (0..<6).map {
+                .init(logicalCPUId: $0, clusterType: "E")
+            } + (6..<10).map {
+                .init(logicalCPUId: $0, clusterType: "P")
+            },
+            levels: [
+                .init(index: 0, logicalCPU: 4, name: "Super", kind: .super),
+                .init(index: 1, logicalCPU: 6, name: "Efficiency", kind: .efficiency),
+            ],
+            logicalCPUTotal: 10
+        )
+        // Sole non-E named level is Super → non-E slots become Super.
+        #expect(ep.filter { $0 == .efficiency }.count == 6)
+        #expect(ep.filter { $0 == .super }.count == 4)
+
+        let ambiguous = SystemCPUCoreTopologyReader.resolveKinds(
+            expectedCount: 10,
+            machSlots: Array(0..<10),
+            registry: (0..<6).map {
+                .init(logicalCPUId: $0, clusterType: "E")
+            } + (6..<10).map {
+                .init(logicalCPUId: $0, clusterType: "P")
+            },
+            levels: [
+                .init(index: 0, logicalCPU: 2, name: "Super", kind: .super),
+                .init(index: 1, logicalCPU: 2, name: "Performance", kind: .performance),
+                .init(index: 2, logicalCPU: 6, name: "Efficiency", kind: .efficiency),
+            ],
+            logicalCPUTotal: 10
+        )
+        #expect(ambiguous.filter { $0 == .efficiency }.count == 6)
+        #expect(ambiguous.filter { $0 == .unknown }.count == 4)
+
+        let mismatch = SystemCPUCoreTopologyReader.resolveKinds(
+            expectedCount: 8,
+            machSlots: Array(0..<8),
+            registry: (0..<8).map { .init(logicalCPUId: $0, clusterType: "E") },
+            levels: [
+                .init(index: 0, logicalCPU: 4, name: "Performance", kind: .performance),
+                .init(index: 1, logicalCPU: 4, name: "Efficiency", kind: .efficiency),
+            ],
+            logicalCPUTotal: 8
+        )
+        #expect(mismatch.allSatisfy { $0 == .unknown })
+    }
 }
 
 private final class Counter: @unchecked Sendable {

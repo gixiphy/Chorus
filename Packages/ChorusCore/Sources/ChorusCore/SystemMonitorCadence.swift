@@ -19,6 +19,9 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     /// Desktop widget consumer (b144).
     public var desktopWidgetVisible: Bool
     public var desktopWidgetMetrics: Set<SystemMonitorMetric>
+    /// Detail-panel disclosure set (from `SystemMonitorPreferences.panelExpanded`).
+    /// When CPU is enabled and expanded under a detail consumer, cadence adds `.cpuCores`.
+    public var detailExpanded: Set<SystemMonitorMetric>
 
     public init(
         enabled: Bool,
@@ -33,7 +36,8 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         smcBlocked: Bool = false,
         statusItemDetailOpen: Bool = false,
         desktopWidgetVisible: Bool = false,
-        desktopWidgetMetrics: Set<SystemMonitorMetric> = [.cpu, .memory, .network]
+        desktopWidgetMetrics: Set<SystemMonitorMetric> = [.cpu, .memory, .network],
+        detailExpanded: Set<SystemMonitorMetric> = []
     ) {
         self.enabled = enabled
         self.menuOpen = menuOpen
@@ -48,6 +52,7 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         self.statusItemDetailOpen = statusItemDetailOpen
         self.desktopWidgetVisible = desktopWidgetVisible
         self.desktopWidgetMetrics = desktopWidgetMetrics
+        self.detailExpanded = detailExpanded
     }
 }
 
@@ -170,25 +175,34 @@ public enum SystemMonitorCadence {
         var fastPeriod: Double?
 
         if menuConsumer {
-            metrics.formUnion(allMetrics)
-            if allMetrics.contains(where: {
+            // Strip legacy `.cpuCores` prefs demand, then re-add only when CPU
+            // is enabled and expanded (plan: expand-to-sample, no settings toggle).
+            var panelMetrics = allMetrics
+            panelMetrics.remove(.cpuCores)
+            let wantsCPUCores =
+                panelMetrics.contains(.cpu) && inputs.detailExpanded.contains(.cpu)
+            if wantsCPUCores {
+                panelMetrics.insert(.cpuCores)
+            }
+            metrics.formUnion(panelMetrics)
+            if panelMetrics.contains(where: {
                 [.cpu, .gpu, .memory, .network, .cpuCores, .diskIO].contains($0)
             }) {
                 sources.insert(.fast)
             }
-            if allMetrics.contains(.battery) || allMetrics.contains(.thermal) {
+            if panelMetrics.contains(.battery) || panelMetrics.contains(.thermal) {
                 sources.insert(.power)
             }
-            if allMetrics.contains(.disk) {
+            if panelMetrics.contains(.disk) {
                 sources.insert(.disk)
             }
-            if allMetrics.contains(.batteryHealth) {
+            if panelMetrics.contains(.batteryHealth) {
                 sources.insert(.batteryHealth)
             }
-            if allMetrics.contains(.processes) {
+            if panelMetrics.contains(.processes) {
                 sources.insert(.processes)
             }
-            if allMetrics.contains(.wifiSignal) {
+            if panelMetrics.contains(.wifiSignal) {
                 sources.insert(.wifi)
             }
             if inputs.smcEnabled, !inputs.smcBlocked {

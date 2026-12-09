@@ -8,6 +8,37 @@ import Testing
 @Suite("SystemMonitorPopoverHeight", .serialized)
 @MainActor
 struct SystemMonitorPopoverHeightTests {
+
+    @Test("panelWidthStays320")
+    func panelWidthStays320() async throws {
+        let harness = try await openFormalPopover(
+            expanded: [.cpu],
+            metrics: [.cpu, .memory]
+        )
+        defer { harness.cleanup() }
+        let w0 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
+        #expect(abs(w0 - 320) < 0.5)
+        let pressed = AccessibilityRenderProbe.pressControl(
+            identifier: "monitor-module-memory",
+            in: harness.content
+        )
+        if !pressed {
+            // AX press can miss after status-item scene thrash; Binding path still expands.
+            var next = harness.preferences.panelExpanded
+            next.insert(.memory)
+            harness.preferences.panelExpanded = next
+        }
+        for _ in 0..<40 {
+            harness.content.layoutSubtreeIfNeeded()
+            harness.content.window?.layoutIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.statusItem.popoverIsShownForTesting())
+        let w1 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
+        #expect(abs(w1 - 320) < 0.5)
+    }
+
     @Test("heightGrowsOnExpandShrinksOnCollapse")
     func heightGrowsOnExpandShrinksOnCollapse() async throws {
         let harness = try await openFormalPopover(
@@ -172,36 +203,6 @@ struct SystemMonitorPopoverHeightTests {
             ),
             "network detail text must paint visible unclipped pixels"
         )
-    }
-
-    @Test("panelWidthStays320")
-    func panelWidthStays320() async throws {
-        let harness = try await openFormalPopover(
-            expanded: [.cpu],
-            metrics: [.cpu, .memory]
-        )
-        defer { harness.cleanup() }
-        let w0 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
-        #expect(abs(w0 - 320) < 0.5)
-        let pressed = AccessibilityRenderProbe.pressControl(
-            identifier: "monitor-module-memory",
-            in: harness.content
-        )
-        if !pressed {
-            // AX press can miss after status-item scene thrash; Binding path still expands.
-            var next = harness.preferences.panelExpanded
-            next.insert(.memory)
-            harness.preferences.panelExpanded = next
-        }
-        for _ in 0..<40 {
-            harness.content.layoutSubtreeIfNeeded()
-            harness.content.window?.layoutIfNeeded()
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(harness.statusItem.popoverIsShownForTesting())
-        let w1 = try #require(harness.statusItem.popoverContentSizeForTesting()?.width)
-        #expect(abs(w1 - 320) < 0.5)
     }
 
     @MainActor

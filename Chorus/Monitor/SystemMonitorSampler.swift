@@ -23,6 +23,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let diskReader: SystemDiskReader
     private let batteryReader: BatteryDetailReader
     private let coreLoadReader: SystemCoreLoadReader
+    private let topologyReader: SystemCPUCoreTopologyReader
     private let diskIOReader: SystemDiskIOReader
     private let batteryHealthReader: BatteryHealthReader
     private let processReader: SystemProcessReader
@@ -44,6 +45,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private let batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))?
     private let thermalHook: (@Sendable () -> SystemMonitorThermal)?
     private let coreLoadReadHook: (@Sendable () -> [CPUTicks]?)?
+    private let topologyReadHook: (@Sendable (_ expectedCount: Int) -> [CoreKind])?
+    private let loadAverageReadHook: (@Sendable () -> CPULoadAverage?)?
     private let diskIOReadHook: (@Sendable () -> (read: UInt64, write: UInt64)?)?
     private let batteryHealthReadHook: (@Sendable () -> BatteryHealth?)?
     private let processReadHook: (@Sendable () -> [Int32: ProcessSample]?)?
@@ -55,6 +58,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     private var cpuBaseline: (ticks: CPUTicks, at: Double)?
     private var networkBaseline: (counters: [NetworkInterfaceCounters], at: Double)?
     private var coreBaseline: (ticks: [CPUTicks], at: Double)?
+    private var cachedCoreKinds: (count: Int, kinds: [CoreKind])?
     private var diskIOBaseline: (read: UInt64, write: UInt64, at: Double)?
     private var processBaseline: (values: [Int32: UInt64], at: Double)?
     private var gpuUnsupported = false
@@ -73,6 +77,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.diskReader = SystemDiskReader()
         self.batteryReader = BatteryDetailReader()
         self.coreLoadReader = SystemCoreLoadReader()
+        self.topologyReader = SystemCPUCoreTopologyReader()
         self.diskIOReader = SystemDiskIOReader()
         self.batteryHealthReader = BatteryHealthReader()
         self.processReader = SystemProcessReader()
@@ -88,6 +93,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.batteryReadHook = nil
         self.thermalHook = nil
         self.coreLoadReadHook = nil
+        self.topologyReadHook = nil
+        self.loadAverageReadHook = nil
         self.diskIOReadHook = nil
         self.batteryHealthReadHook = nil
         self.processReadHook = nil
@@ -112,6 +119,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))? = nil,
         thermalHook: (@Sendable () -> SystemMonitorThermal)? = nil,
         coreLoadReadHook: (@Sendable () -> [CPUTicks]?)? = nil,
+        topologyReadHook: (@Sendable (_ expectedCount: Int) -> [CoreKind])? = nil,
+        loadAverageReadHook: (@Sendable () -> CPULoadAverage?)? = nil,
         diskIOReadHook: (@Sendable () -> (read: UInt64, write: UInt64)?)? = nil,
         batteryHealthReadHook: (@Sendable () -> BatteryHealth?)? = nil,
         processReadHook: (@Sendable () -> [Int32: ProcessSample]?)? = nil,
@@ -132,6 +141,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.diskReader = SystemDiskReader()
         self.batteryReader = BatteryDetailReader()
         self.coreLoadReader = SystemCoreLoadReader()
+        self.topologyReader = SystemCPUCoreTopologyReader()
         self.diskIOReader = SystemDiskIOReader()
         self.batteryHealthReader = BatteryHealthReader()
         self.processReader = SystemProcessReader()
@@ -147,6 +157,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.batteryReadHook = batteryReadHook
         self.thermalHook = thermalHook
         self.coreLoadReadHook = coreLoadReadHook
+        self.topologyReadHook = topologyReadHook
+        self.loadAverageReadHook = loadAverageReadHook
         self.diskIOReadHook = diskIOReadHook
         self.batteryHealthReadHook = batteryHealthReadHook
         self.processReadHook = processReadHook
@@ -166,6 +178,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         }
         if !request.metrics.contains(.cpuCores) {
             coreBaseline = nil
+            cachedCoreKinds = nil
         }
         if !request.metrics.contains(.diskIO) {
             diskIOBaseline = nil
@@ -243,6 +256,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                 case .value(let value):
                     partial.cpuCores = .sampled(value)
                 }
+                // Load average is independent of tick deltas; failure clears only this field.
+                partial.cpuLoadAverage = .sampled(readLoadAverage())
             }
             if request.metrics.contains(.diskIO) {
                 switch readDiskIO(request: request, sampledAt: sampledAt) {
@@ -334,6 +349,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         cpuBaseline = nil
         networkBaseline = nil
         coreBaseline = nil
+        cachedCoreKinds = nil
         diskIOBaseline = nil
         processBaseline = nil
         gpuUnsupported = false
@@ -439,11 +455,14 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             if let coreLoadReadHook { coreLoadReadHook() } else { coreLoadReader.read() }
         guard let current else {
             coreBaseline = nil
+            cachedCoreKinds = nil
             return .unavailable(.readerFailed)
         }
         if let baseline = coreBaseline, baseline.ticks.count != current.count {
             coreBaseline = nil
+            cachedCoreKinds = nil
         }
+        let kinds = resolveCoreKinds(expectedCount: current.count)
         defer { coreBaseline = (current, sampledAt) }
 
         guard let period = period(for: .fast, request: request) else {
@@ -454,9 +473,43 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             gap: sampledAt - baseline.at,
             period: period
         ) {
+            // Stale baseline: re-warm and re-validate topology on the next sample.
+            cachedCoreKinds = nil
             return .warmingUp
         }
-        return .value(SystemMonitorDelta.coreLoads(previous: baseline.ticks, current: current))
+        guard let delta = SystemMonitorDelta.coreLoads(previous: baseline.ticks, current: current)
+        else {
+            return .value(nil)
+        }
+        return .value(CoreLoads(values: delta.values, kinds: kinds))
+    }
+
+    private func resolveCoreKinds(expectedCount: Int) -> [CoreKind] {
+        if let cached = cachedCoreKinds, cached.count == expectedCount {
+            return cached.kinds
+        }
+        let kinds: [CoreKind]
+        if let topologyReadHook {
+            kinds = topologyReadHook(expectedCount)
+        } else {
+            kinds = topologyReader.read(expectedCount: expectedCount)
+        }
+        let normalized: [CoreKind]
+        if kinds.count == expectedCount {
+            normalized = kinds
+        } else {
+            normalized = Array(repeating: .unknown, count: expectedCount)
+        }
+        cachedCoreKinds = (expectedCount, normalized)
+        return normalized
+    }
+
+    private func readLoadAverage() -> CPULoadAverage? {
+        if let loadAverageReadHook { return loadAverageReadHook() }
+        var samples = [Double](repeating: 0, count: 3)
+        let count = getloadavg(&samples, 3)
+        guard count == 3 else { return nil }
+        return CPULoadAverage(one: samples[0], five: samples[1], fifteen: samples[2])
     }
 
     private func readDiskIO(

@@ -18,6 +18,7 @@ struct SystemMonitorPanelModuleOrderUITests {
         #expect(active.contains("panelModuleOrder"))
         // Titles come from ChorusCore so settings and the panel share one naming table.
         #expect(active.contains("SystemMonitorPanelLayout.settingsTitle(for: metric)"))
+        #expect(active.contains("settingsVisiblePanelModules") || active.contains("settingsVisibleModules"))
         let titles = SystemMonitorConfiguration.defaultPanelModuleOrder
             .map(SystemMonitorPanelLayout.settingsTitle(for:))
         #expect(titles.contains("網路速率"))
@@ -26,6 +27,11 @@ struct SystemMonitorPanelModuleOrderUITests {
         #expect(titles.contains { $0.hasPrefix("電池健康度與循環次數") })
         #expect(titles.contains { $0.contains("本使用者行程 Top") })
         #expect(titles.contains { $0.hasPrefix("Wi-Fi 訊號與頻道") })
+        // Settings UI hides the cpuCores row; catalog title remains for A02 / prefs.
+        let visible = SystemMonitorPanelLayout.settingsVisibleModules(
+            SystemMonitorConfiguration.defaultPanelModuleOrder
+        )
+        #expect(!visible.contains(.cpuCores))
         #expect(!active.contains("metricToggle("))
         #expect(!active.contains("Section(\"進階指標\")"))
         #expect(!active.contains("不讀取網路名稱，不需要定位權限"))

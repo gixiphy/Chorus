@@ -118,6 +118,11 @@ struct SystemMonitorPanelLayoutTests {
         )
         #expect(rows == [.module(.gpu)])
         #expect(SystemMonitorPanelLayout.placement(of: .cpuCores) == .nested(in: .cpu))
+        let visible = SystemMonitorPanelLayout.settingsVisibleModules(
+            SystemMonitorConfiguration.defaultPanelModuleOrder
+        )
+        #expect(!visible.contains(.cpuCores))
+        #expect(visible.count == SystemMonitorConfiguration.defaultPanelModuleOrder.count - 1)
         #expect(SystemMonitorPanelLayout.placement(of: .diskIO) == .nested(in: .disk))
         #expect(SystemMonitorPanelLayout.placement(of: .batteryHealth) == .nested(in: .battery))
         #expect(SystemMonitorPanelLayout.placement(of: .wifiSignal) == .nested(in: .network))

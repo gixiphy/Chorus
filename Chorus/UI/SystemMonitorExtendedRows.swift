@@ -39,35 +39,19 @@ struct SystemMonitorExtendedRows: View {
 
     @ViewBuilder
     private func coreLoadsRow(_ snapshot: SystemMonitorSnapshot?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("分核心 CPU")
-                Spacer()
-                if let values = snapshot?.cpuCores?.values, !values.isEmpty {
-                    // Drawn count on the formal row — store-only assertions must not suffice.
+        VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xs) {
+            if let loads = snapshot?.cpuCores, !loads.values.isEmpty {
+                HStack {
+                    Spacer(minLength: 0)
                     MonitorDetailValueTextField(
-                        value: "\(values.count)",
+                        value: "\(loads.values.count)",
                         identifier: "monitor-cpuCores-count"
                     )
                 }
-            }
-            if let values = snapshot?.cpuCores?.values, !values.isEmpty {
-                HStack(spacing: 2) {
-                    ForEach(Array(values.enumerated()), id: \.offset) { _, value in
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(ChorusPanelChrome.barFill)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: max(2, CGFloat(value ?? 0) / 100.0 * 14))
-                            .frame(height: 14, alignment: .bottom)
-                            .background(ChorusPanelChrome.barTrack)
-                    }
+                .accessibilityHidden(true)
+                ForEach(coreGroups(from: loads), id: \.kind) { group in
+                    coreGroupRow(group)
                 }
-                .frame(
-                    width: SystemMonitorPanelDesign.panelWidth
-                        - 2 * SystemMonitorPanelDesign.Space.panelInset
-                )
-                .frame(height: 14)
-                .accessibilityIdentifier("monitor-cpuCores-bars")
             } else if case .unavailable(let reason) = snapshot?.states[.cpuCores] {
                 let text = SystemMonitorPlainText.text(
                     for: .unavailable(reason),
@@ -79,12 +63,67 @@ struct SystemMonitorExtendedRows: View {
                 )
             } else {
                 MonitorDetailValueTextField(
-                    value: SystemMonitorPlainText.text(for: .warmingUp, metric: .cpuCores),
+                    value: SystemMonitorDetailStrings.warmingUp,
                     identifier: "monitor-cpuCores-state"
                 )
             }
         }
         .accessibilityIdentifier("monitor-nested-cpuCores-row")
+    }
+
+    private struct CoreGroup: Sendable {
+        var kind: CoreKind
+        var indices: [Int]
+        var values: [Double?]
+        var average: Double?
+    }
+
+    private func coreGroups(from loads: CoreLoads) -> [CoreGroup] {
+        let order: [CoreKind] = [.efficiency, .performance, .super, .unknown]
+        return order.compactMap { kind in
+            let indices = loads.indices(for: kind)
+            guard !indices.isEmpty else { return nil }
+            return CoreGroup(
+                kind: kind,
+                indices: indices,
+                values: indices.map { loads.values[$0] },
+                average: loads.average(for: kind)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func coreGroupRow(_ group: CoreGroup) -> some View {
+        HStack(alignment: .center, spacing: SystemMonitorPanelDesign.Space.s) {
+            Text(verbatim: SystemMonitorDetailStrings.coreKindLabel(group.kind))
+                .font(SystemMonitorPanelDesign.Text.caption)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                .frame(width: 72, alignment: .leading)
+            HStack(spacing: 2) {
+                ForEach(Array(group.indices.enumerated()), id: \.element) { offset, coreIndex in
+                    let value = group.values[offset]
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(ChorusPanelChrome.barFill)
+                        .frame(width: 6, height: max(2, CGFloat(value ?? 0) / 100.0 * 16), alignment: .bottom)
+                        .frame(height: 16, alignment: .bottom)
+                        .background(ChorusPanelChrome.barTrack)
+                        .accessibilityLabel(SystemMonitorDetailStrings.coreAccessibility(
+                            kind: group.kind,
+                            number: coreIndex,
+                            usage: SystemMonitorDetailStrings.percentOrDash(value)
+                        ))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .accessibilityIdentifier("monitor-cpuCores-bars-\(group.kind.rawValue)")
+            Text(verbatim: SystemMonitorDetailStrings.percentOrDash(group.average))
+                .font(SystemMonitorPanelDesign.Text.value)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
+                .monospacedDigit()
+                .frame(minWidth: 40, alignment: .trailing)
+        }
+        .accessibilityIdentifier("monitor-cpuCores-group-\(group.kind.rawValue)")
     }
 
     @ViewBuilder
@@ -171,7 +210,13 @@ struct SystemMonitorExtendedRows: View {
     SystemMonitorExtendedRows(
         metrics: [.cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal],
         snapshot: SystemMonitorSnapshot(
-            cpuCores: CoreLoads([12, 40, 8, 70]),
+            cpuCores: CoreLoads(
+                values: [12, 40, 8, 70, 22, 35],
+                kinds: [
+                    .efficiency, .efficiency, .efficiency, .efficiency,
+                    .performance, .performance,
+                ]
+            ),
             diskIO: DiskIORate(readBytesPerSecond: 1_500_000, writeBytesPerSecond: 200_000),
             batteryHealth: BatteryHealth(
                 cycleCount: 120,

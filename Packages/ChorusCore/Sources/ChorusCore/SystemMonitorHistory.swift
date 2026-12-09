@@ -11,8 +11,16 @@ public struct SystemMonitorHistory: Sendable, Equatable {
     /// 5-minute buckets → 288 slots = 24 hours.
     public static let longCapacity = 288
     public static let longBucketSeconds: TimeInterval = 5 * 60
-    /// Short buffer: roughly 2 minutes at ~2s sampling.
+    /// Short buffer: roughly 2 minutes at ~2s sampling (header sparklines).
     public static let shortCapacity = 60
+    /// Detail 5-minute window: 300 one-second buckets.
+    public static let recentCapacity = 300
+    public static let recentBucketSeconds: TimeInterval = 1
+
+    public enum DetailWindow: String, Sendable, Equatable, CaseIterable {
+        case recent
+        case day
+    }
 
     public struct Sample: Sendable, Equatable {
         public var sum: Double
@@ -71,20 +79,43 @@ public struct SystemMonitorHistory: Sendable, Equatable {
         public var nonNilCount: Int {
             samples.count
         }
+
+        /// Min / average / max over non-nil bucket averages. Empty → nil.
+        public func statistics() -> (min: Double, average: Double, max: Double)? {
+            let points = orderedValues().compactMap { $0 }
+            guard let first = points.first else { return nil }
+            var minValue = first
+            var maxValue = first
+            var sum = 0.0
+            for point in points {
+                minValue = min(minValue, point)
+                maxValue = max(maxValue, point)
+                sum += point
+            }
+            return (minValue, sum / Double(points.count), maxValue)
+        }
     }
 
     public private(set) var long: [Series: Buffer]
     public private(set) var short: [Series: Buffer]
+    /// Independent 5-minute (1s) buffers for detail history charts.
+    public private(set) var recent: [Series: Buffer]
 
     public init() {
         var longMap: [Series: Buffer] = [:]
         var shortMap: [Series: Buffer] = [:]
+        var recentMap: [Series: Buffer] = [:]
         for series in Series.allCases {
             longMap[series] = Buffer(capacity: Self.longCapacity, bucketSeconds: Self.longBucketSeconds)
             shortMap[series] = Buffer(capacity: Self.shortCapacity, bucketSeconds: 1)
+            recentMap[series] = Buffer(
+                capacity: Self.recentCapacity,
+                bucketSeconds: Self.recentBucketSeconds
+            )
         }
         long = longMap
         short = shortMap
+        recent = recentMap
     }
 
     public mutating func append(_ snapshot: SystemMonitorSnapshot, at date: Date = Date()) {
@@ -172,6 +203,10 @@ public struct SystemMonitorHistory: Sendable, Equatable {
             shortBuffer.append(value, at: date)
             short[series] = shortBuffer
         }
+        if var recentBuffer = recent[series] {
+            recentBuffer.append(value, at: date)
+            recent[series] = recentBuffer
+        }
     }
 
     /// Prefer 24h buffer when it has enough points; otherwise short buffer.
@@ -185,6 +220,28 @@ public struct SystemMonitorHistory: Sendable, Equatable {
             raw = short[series]?.orderedValues() ?? []
         }
         return raw.compactMap { $0 }.map { Optional($0) }
+    }
+
+    /// Detail-panel history series for the selected window (keeps nil gaps).
+    public func detailValues(for series: Series, window: DetailWindow) -> [Double?] {
+        switch window {
+        case .recent:
+            return recent[series]?.orderedValues() ?? []
+        case .day:
+            return long[series]?.orderedValues() ?? []
+        }
+    }
+
+    public func detailStatistics(
+        for series: Series,
+        window: DetailWindow
+    ) -> (min: Double, average: Double, max: Double)? {
+        switch window {
+        case .recent:
+            return recent[series]?.statistics()
+        case .day:
+            return long[series]?.statistics()
+        }
     }
 }
 

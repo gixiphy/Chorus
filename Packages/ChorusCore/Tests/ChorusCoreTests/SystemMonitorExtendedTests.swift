@@ -40,6 +40,7 @@ struct SystemMonitorExtendedTests {
         #expect(loads?.values.count == 2)
         #expect(loads?.values[0] == 50)
         #expect(loads?.values[1] == 50)
+        #expect(loads?.kinds == [.unknown, .unknown])
 
         #expect(SystemMonitorDelta.coreLoads(
             previous: previous,
@@ -53,6 +54,58 @@ struct SystemMonitorExtendedTests {
         let withNil = SystemMonitorDelta.coreLoads(previous: previous, current: regressed)
         #expect(withNil?.values[0] == nil)
         #expect(withNil?.values[1] == 50)
+    }
+
+    @Test func coreLoadsKindsAverageAndLengthGuard() {
+        let matched = CoreLoads(
+            values: [10, 20, nil, 40, 50],
+            kinds: [.efficiency, .efficiency, .efficiency, .performance, .performance]
+        )
+        #expect(matched.average(for: .efficiency) == 15)
+        #expect(matched.average(for: .performance) == 45)
+        #expect(matched.average(for: .super) == nil)
+        #expect(matched.indices(for: .efficiency) == [0, 1, 2])
+
+        let mismatched = CoreLoads(values: [1, 2, 3], kinds: [.efficiency])
+        #expect(mismatched.kinds == [.unknown, .unknown, .unknown])
+
+        let legacy = CoreLoads([7, 8])
+        #expect(legacy.kinds == [.unknown, .unknown])
+    }
+
+    @Test func cadenceAddsCPUCoresOnlyWhenCPUExpanded() {
+        func plan(
+            metrics: Set<SystemMonitorMetric>,
+            expanded: Set<SystemMonitorMetric>
+        ) -> SystemMonitorSchedule? {
+            let inputs = SystemMonitorCadenceInputs(
+                enabled: true,
+                menuOpen: false,
+                sectionExpanded: false,
+                configuration: SystemMonitorConfiguration(enabledMetrics: metrics),
+                statusItemDetailOpen: true,
+                detailExpanded: expanded
+            )
+            guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
+                return nil
+            }
+            return schedule
+        }
+
+        // Legacy cpuCores prefs alone must not schedule cores.
+        let legacyOn = plan(metrics: [.cpu, .cpuCores], expanded: [])
+        #expect(legacyOn?.metrics.contains(.cpuCores) != true)
+        #expect(legacyOn?.metrics.contains(.cpu) == true)
+
+        let collapsed = plan(metrics: [.cpu], expanded: [.memory])
+        #expect(collapsed?.metrics.contains(.cpuCores) != true)
+
+        let expanded = plan(metrics: [.cpu], expanded: [.cpu])
+        #expect(expanded?.metrics.contains(.cpuCores) == true)
+        #expect(expanded?.sources.contains(.fast) == true)
+
+        let noCPU = plan(metrics: [.memory, .cpuCores], expanded: [.cpu])
+        #expect(noCPU?.metrics.contains(.cpuCores) != true)
     }
 
     @Test func processTopSortsLimitsAndSkipsMissingOrNew() {

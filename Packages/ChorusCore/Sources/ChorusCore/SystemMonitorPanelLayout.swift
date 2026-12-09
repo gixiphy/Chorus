@@ -28,6 +28,11 @@ public enum SystemMonitorPanelRow: Sendable, Hashable {
 /// Single source of truth for the panel row order and for the names shown in
 /// settings > 系統狀態 > 面板模組 and in the panel itself.
 public enum SystemMonitorPanelLayout {
+    /// Settings list hides `.cpuCores` (expand-to-sample); prefs still encode it.
+    public static func settingsVisibleModules(_ order: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
+        SystemMonitorConfiguration.sanitizePanelModuleOrder(order).filter { $0 != .cpuCores }
+    }
+
     public static func placement(of metric: SystemMonitorMetric) -> SystemMonitorPanelPlacement {
         switch metric {
         case .cpu, .gpu, .memory, .disk, .network, .battery, .thermal, .processes:

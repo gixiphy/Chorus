@@ -364,6 +364,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var power: SystemMonitorField<PowerReading> = .notSampled
     public var disk: SystemMonitorField<DiskCapacity> = .notSampled
     public var cpuCores: SystemMonitorField<CoreLoads> = .notSampled
+    public var cpuLoadAverage: SystemMonitorField<CPULoadAverage> = .notSampled
     public var diskIO: SystemMonitorField<DiskIORate> = .notSampled
     public var batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled
     public var processes: SystemMonitorField<[ProcessUsage]> = .notSampled
@@ -383,6 +384,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         power: SystemMonitorField<PowerReading> = .notSampled,
         disk: SystemMonitorField<DiskCapacity> = .notSampled,
         cpuCores: SystemMonitorField<CoreLoads> = .notSampled,
+        cpuLoadAverage: SystemMonitorField<CPULoadAverage> = .notSampled,
         diskIO: SystemMonitorField<DiskIORate> = .notSampled,
         batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled,
         processes: SystemMonitorField<[ProcessUsage]> = .notSampled,
@@ -401,6 +403,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.power = power
         self.disk = disk
         self.cpuCores = cpuCores
+        self.cpuLoadAverage = cpuLoadAverage
         self.diskIO = diskIO
         self.batteryHealth = batteryHealth
         self.processes = processes
@@ -422,6 +425,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var power: PowerReading?
     public var disk: DiskCapacity?
     public var cpuCores: CoreLoads?
+    public var cpuLoadAverage: CPULoadAverage?
     public var diskIO: DiskIORate?
     public var batteryHealth: BatteryHealth?
     public var processes: [ProcessUsage]?
@@ -445,6 +449,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         power: PowerReading? = nil,
         disk: DiskCapacity? = nil,
         cpuCores: CoreLoads? = nil,
+        cpuLoadAverage: CPULoadAverage? = nil,
         diskIO: DiskIORate? = nil,
         batteryHealth: BatteryHealth? = nil,
         processes: [ProcessUsage]? = nil,
@@ -464,6 +469,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.power = power
         self.disk = disk
         self.cpuCores = cpuCores
+        self.cpuLoadAverage = cpuLoadAverage
         self.diskIO = diskIO
         self.batteryHealth = batteryHealth
         self.processes = processes
@@ -486,6 +492,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.power { next.power = value }
         if case .sampled(let value) = partial.disk { next.disk = value }
         if case .sampled(let value) = partial.cpuCores { next.cpuCores = value }
+        if case .sampled(let value) = partial.cpuLoadAverage { next.cpuLoadAverage = value }
         if case .sampled(let value) = partial.diskIO { next.diskIO = value }
         if case .sampled(let value) = partial.batteryHealth { next.batteryHealth = value }
         if case .sampled(let value) = partial.processes { next.processes = value }
@@ -563,6 +570,8 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             power: (metrics.contains(.battery) || metrics.contains(.thermal)) ? power : nil,
             disk: metrics.contains(.disk) ? disk : nil,
             cpuCores: metrics.contains(.cpuCores) ? cpuCores : nil,
+            // Load average rides with cpuCores demand (CPU expanded in detail).
+            cpuLoadAverage: metrics.contains(.cpuCores) ? cpuLoadAverage : nil,
             diskIO: metrics.contains(.diskIO) ? diskIO : nil,
             batteryHealth: metrics.contains(.batteryHealth) ? batteryHealth : nil,
             processes: metrics.contains(.processes) ? processes : nil,

@@ -537,6 +537,8 @@ struct SystemMonitorStoreTests {
             AccessibilityRenderProbe.containsIdentifier("monitor-nested-cpuCores", in: content)
                 || AccessibilityRenderProbe.containsIdentifier("monitor-cpuCores-count", in: content)
                 || AccessibilityRenderProbe.containsIdentifier("monitor-cpuCores-bars", in: content)
+                || AccessibilityRenderProbe.containsIdentifier("monitor-cpuCores-group-unknown", in: content)
+                || AccessibilityRenderProbe.containsIdentifier("monitor-cpuCores-bars-unknown", in: content)
         )
     }
 

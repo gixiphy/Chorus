@@ -121,8 +121,7 @@ struct SystemMonitorSettingsEffectTests {
     }
 
     @Test("advancedToggleShowsSubsection", arguments: [
-        SystemMonitorMetric.cpuCores,
-        .diskIO,
+        SystemMonitorMetric.diskIO,
         .batteryHealth,
         .processes,
         .wifiSignal,
@@ -160,6 +159,26 @@ struct SystemMonitorSettingsEffectTests {
         setPanelMetric(advanced, enabled: false, preferences: preferences, store: store)
         let removed = await collectPopoverTokens(store: store, preferences: preferences)
         #expect(!removed.contains(nestedID))
+    }
+
+    @Test("cpuExpandShowsCoreSubsectionWithoutCpuCoresPref")
+    func cpuExpandShowsCoreSubsectionWithoutCpuCoresPref() async {
+        let (preferences, suite) = makePreferences(metrics: [.cpu, .memory])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let store = SystemMonitorStore(
+            preferences: preferences,
+            sampler: FakeSystemMonitorSampler()
+        )
+        preferences.panelExpanded = [.memory]
+        store.statusItemDetailChanged(open: true)
+        let before = await collectPopoverTokens(store: store, preferences: preferences)
+        #expect(!before.contains("monitor-nested-cpuCores"))
+
+        preferences.panelExpanded = [.cpu, .memory]
+        store.preferencesChanged()
+        let after = await collectPopoverTokens(store: store, preferences: preferences)
+        #expect(after.contains("monitor-nested-cpuCores"))
+        #expect(!preferences.configuration.enabledMetrics.contains(.cpuCores))
     }
 
     @Test("intervalShownInFooter")

@@ -1,10 +1,59 @@
 import Foundation
 
+/// Apple Silicon core class for a Mach processor slot.
+/// `super` is a reserved keyword; use ``CoreKind/super`` via backticks in switches.
+public enum CoreKind: String, Sendable, Equatable, CaseIterable, Codable {
+    case efficiency
+    case performance
+    case `super`
+    case unknown
+}
+
 public struct CoreLoads: Sendable, Equatable {
     public var values: [Double?]
+    /// Same length as `values`. Length mismatch or omitted kinds → all `.unknown`.
+    public var kinds: [CoreKind]
 
     public init(_ values: [Double?]) {
         self.values = values
+        self.kinds = Array(repeating: .unknown, count: values.count)
+    }
+
+    public init(values: [Double?], kinds: [CoreKind]) {
+        self.values = values
+        if kinds.count == values.count {
+            self.kinds = kinds
+        } else {
+            self.kinds = Array(repeating: .unknown, count: values.count)
+        }
+    }
+
+    /// Arithmetic mean of finite samples for `kind`. No valid samples → nil.
+    public func average(for kind: CoreKind) -> Double? {
+        let samples = zip(values, kinds).compactMap { value, sampleKind -> Double? in
+            guard sampleKind == kind, let value, value.isFinite else { return nil }
+            return value
+        }
+        guard !samples.isEmpty else { return nil }
+        return samples.reduce(0, +) / Double(samples.count)
+    }
+
+    /// Indices of cores matching `kind`, in Mach slot order.
+    public func indices(for kind: CoreKind) -> [Int] {
+        kinds.indices.filter { kinds[$0] == kind }
+    }
+}
+
+/// 1 / 5 / 15 minute load averages from `getloadavg`.
+public struct CPULoadAverage: Sendable, Equatable {
+    public var one: Double
+    public var five: Double
+    public var fifteen: Double
+
+    public init(one: Double, five: Double, fifteen: Double) {
+        self.one = one
+        self.five = five
+        self.fifteen = fifteen
     }
 }
 
@@ -151,7 +200,7 @@ extension SystemMonitorDelta {
         let values = zip(previous, current).map { prior, next in
             SystemLoadDelta.cpu(previous: prior, current: next)
         }
-        return CoreLoads(values)
+        return CoreLoads(values) // kinds attached by sampler after topology resolve
     }
 
     /// Top processes by CPU% over `elapsed` seconds. Missing prior / new pid skipped.

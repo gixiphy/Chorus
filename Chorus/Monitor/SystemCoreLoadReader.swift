@@ -28,13 +28,15 @@ struct SystemCoreLoadReader: Sendable {
         cores.reserveCapacity(Int(processorCount))
         for index in 0..<Int(processorCount) {
             let base = index * stride
-            guard base + 3 < Int(infoCount) else { break }
+            // Shortened Mach buffer → reader failure (do not return a shorter valid array).
+            guard base + 3 < Int(infoCount) else { return nil }
             let user = UInt64(UInt32(bitPattern: infoArray[base + Int(CPU_STATE_USER)]))
             let system = UInt64(UInt32(bitPattern: infoArray[base + Int(CPU_STATE_SYSTEM)]))
             let idle = UInt64(UInt32(bitPattern: infoArray[base + Int(CPU_STATE_IDLE)]))
             let nice = UInt64(UInt32(bitPattern: infoArray[base + Int(CPU_STATE_NICE)]))
             cores.append(CPUTicks(user: user, system: system, nice: nice, idle: idle))
         }
-        return cores.isEmpty ? nil : cores
+        guard cores.count == Int(processorCount) else { return nil }
+        return cores
     }
 }

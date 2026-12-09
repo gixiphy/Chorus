@@ -28,10 +28,7 @@ struct SystemMonitorSettingsTab: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 List {
-                    ForEach(
-                        appState.systemMonitorPreferences.configuration.panelModuleOrder,
-                        id: \.self
-                    ) { metric in
+                    ForEach(settingsVisiblePanelModules, id: \.self) { metric in
                         panelModuleOrderRow(metric)
                     }
                     .onMove(perform: formalPanelModuleMove)
@@ -43,9 +40,9 @@ struct SystemMonitorSettingsTab: View {
                         .frame(width: 4, height: 4)
                     }
                 }
-                // Pin row height so the fixed frame fits all twelve rows without a trailing gap.
+                // Pin row height to visible modules (`.cpuCores` is hidden; expand-to-sample).
                 .environment(\.defaultMinListRowHeight, statusItemRowHeight)
-                .frame(height: CGFloat(SystemMonitorConfiguration.defaultPanelModuleOrder.count) * statusItemRowHeight)
+                .frame(height: CGFloat(settingsVisiblePanelModules.count) * statusItemRowHeight)
                 Button("恢復預設排序") {
                     var configuration = appState.systemMonitorPreferences.configuration
                     configuration.restoreDefaultPanelModuleOrder()
@@ -313,9 +310,31 @@ struct SystemMonitorSettingsTab: View {
         applyStatusItemMove(fromOffsets: fromOffsets, toOffset: toOffset)
     }
 
+    /// Settings list omits `.cpuCores`; prefs still encode/decode the raw key.
+    private var settingsVisiblePanelModules: [SystemMonitorMetric] {
+        SystemMonitorPanelLayout.settingsVisibleModules(
+            appState.systemMonitorPreferences.configuration.panelModuleOrder
+        )
+    }
+
     private func formalPanelModuleMove(fromOffsets: IndexSet, toOffset: Int) {
         var configuration = appState.systemMonitorPreferences.configuration
-        configuration.movePanelModule(fromOffsets: fromOffsets, toOffset: toOffset)
+        var visible = SystemMonitorPanelLayout.settingsVisibleModules(configuration.panelModuleOrder)
+        let moving = fromOffsets.sorted().map { visible[$0] }
+        for index in fromOffsets.sorted(by: >) {
+            visible.remove(at: index)
+        }
+        var insertion = toOffset
+        for index in fromOffsets where index < toOffset {
+            insertion -= 1
+        }
+        insertion = max(0, min(insertion, visible.count))
+        visible.insert(contentsOf: moving, at: insertion)
+        // Re-insert hidden `.cpuCores` after `.cpu` when present; else keep sanitize fill-in.
+        if let cpuIndex = visible.firstIndex(of: .cpu) {
+            visible.insert(.cpuCores, at: cpuIndex + 1)
+        }
+        configuration.panelModuleOrder = SystemMonitorConfiguration.sanitizePanelModuleOrder(visible)
         appState.systemMonitorPreferences.configuration = configuration
         appState.systemMonitor.preferencesChanged()
         appState.systemMonitorStatusItem.preferencesChanged()

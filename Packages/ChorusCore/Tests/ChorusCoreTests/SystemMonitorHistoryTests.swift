@@ -133,5 +133,26 @@ struct SystemMonitorHistoryTests {
         #expect(history.short[.cpu]?.nonNilCount == 1)
         #expect(history.short[.memoryPressure]?.nonNilCount == 1)
         #expect(history.short[.processCount]?.orderedValues().last == 1)
+        #expect(history.recent[.cpu]?.nonNilCount == 1)
+    }
+
+    @Test("recentBufferBoundedAndDetailStatsSkipNils")
+    func recentBufferBoundedAndDetailStatsSkipNils() {
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        for i in 0..<(SystemMonitorHistory.recentCapacity + 5) {
+            history.append(.cpu, Double(i), at: start.addingTimeInterval(Double(i)))
+        }
+        let recent = history.detailValues(for: .cpu, window: .recent)
+        #expect(recent.count <= SystemMonitorHistory.recentCapacity)
+        #expect(recent.compactMap { $0 }.last == Double(SystemMonitorHistory.recentCapacity + 4))
+
+        var gappy = SystemMonitorHistory()
+        gappy.append(.cpu, 10, at: start)
+        gappy.append(.cpu, 30, at: start.addingTimeInterval(2))
+        let stats = gappy.detailStatistics(for: .cpu, window: .recent)
+        #expect(stats?.min == 10)
+        #expect(stats?.max == 30)
+        #expect(stats?.average == 20)
     }
 }
