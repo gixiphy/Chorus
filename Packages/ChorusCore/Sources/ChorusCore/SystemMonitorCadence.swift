@@ -175,15 +175,24 @@ public enum SystemMonitorCadence {
         var fastPeriod: Double?
 
         if menuConsumer {
-            // Strip legacy `.cpuCores` prefs demand, then re-add only when CPU
-            // is enabled and expanded (plan: expand-to-sample, no settings toggle).
+            // Strip legacy `.cpuCores` / demand-only `.memoryTop` prefs, then
+            // re-add only when the parent disclosure is open (expand-to-sample).
             var panelMetrics = allMetrics
             panelMetrics.remove(.cpuCores)
+            panelMetrics.remove(.memoryTop)
             let wantsCPUCores =
                 panelMetrics.contains(.cpu) && inputs.detailExpanded.contains(.cpu)
             if wantsCPUCores {
                 panelMetrics.insert(.cpuCores)
             }
+            let wantsMemoryTop =
+                panelMetrics.contains(.memory) && inputs.detailExpanded.contains(.memory)
+            if wantsMemoryTop {
+                panelMetrics.insert(.memoryTop)
+            }
+            // Processes metric stays enabled for header／taskCounts; PID scan is expand-gated.
+            let wantsProcessTop =
+                panelMetrics.contains(.processes) && inputs.detailExpanded.contains(.processes)
             metrics.formUnion(panelMetrics)
             if panelMetrics.contains(where: {
                 [.cpu, .gpu, .memory, .network, .cpuCores, .diskIO].contains($0)
@@ -199,7 +208,8 @@ public enum SystemMonitorCadence {
             if panelMetrics.contains(.batteryHealth) {
                 sources.insert(.batteryHealth)
             }
-            if panelMetrics.contains(.processes) {
+            // One shared PID scan for memory footprint Top-5 and/or CPU Top-5.
+            if wantsMemoryTop || wantsProcessTop {
                 sources.insert(.processes)
             }
             if panelMetrics.contains(.wifiSignal) {

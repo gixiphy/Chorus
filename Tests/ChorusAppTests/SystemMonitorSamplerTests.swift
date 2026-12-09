@@ -530,6 +530,61 @@ struct SystemMonitorSamplerTests {
         }
     }
 
+    @Test func memoryTopSharesOneProcessScanAndRanksFootprint() async {
+        let samples: [[Int32: ProcessSample]] = [
+            [
+                1: ProcessSample(cpuNanos: 0, name: "small", memoryBytes: 100),
+                2: ProcessSample(cpuNanos: 0, name: "big", memoryBytes: 9_000),
+                3: ProcessSample(cpuNanos: 5_000_000_000, name: "busy", memoryBytes: 500),
+            ],
+            [
+                1: ProcessSample(cpuNanos: 0, name: "small", memoryBytes: 100),
+                2: ProcessSample(cpuNanos: 0, name: "big", memoryBytes: 9_000),
+                3: ProcessSample(cpuNanos: 6_000_000_000, name: "busy", memoryBytes: 500),
+            ],
+        ]
+        let index = Counter()
+        let clock = SteadyClock(values: [0, 3.01])
+        let sampler = SystemMonitorSampler(
+            now: clock.next,
+            processReadHook: {
+                let i = min(index.value, samples.count - 1)
+                index.increment()
+                return samples[i]
+            }
+        )
+
+        let first = await sampler.sample(request(
+            sources: [.processes],
+            metrics: [.memoryTop],
+            periods: [.processes: 3]
+        ))
+        #expect(index.value == 1)
+        if case .sampled(let top) = first.memoryTopProcesses {
+            #expect(top?.map(\.pid) == [2, 3, 1])
+        } else {
+            Issue.record("expected memory top on first scan")
+        }
+        #expect(first.processes == .notSampled)
+
+        let both = await sampler.sample(request(
+            sources: [.processes],
+            metrics: [.processes, .memoryTop],
+            periods: [.processes: 3]
+        ))
+        #expect(index.value == 2)
+        if case .sampled(let top) = both.memoryTopProcesses {
+            #expect(top?.map(\.pid) == [2, 3, 1])
+        } else {
+            Issue.record("expected memory top on shared scan")
+        }
+        if case .sampled(let cpuTop) = both.processes {
+            #expect(cpuTop != nil)
+        } else {
+            Issue.record("expected cpu top after baseline")
+        }
+    }
+
     @Test func productionSamplerReadsThreadsAndCached() async {
         let sampler = SystemMonitorSampler()
         let partial = await sampler.sample(request(

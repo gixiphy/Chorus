@@ -46,6 +46,56 @@ enum SystemMonitorDetailStrings {
     static var unavailable: String { usesEnglish ? "Unavailable" : "無法讀取" }
     static var unknown: String { usesEnglish ? "Unknown" : "未知" }
 
+    static var memoryApp: String { usesEnglish ? "App" : "App" }
+    static var memoryWired: String { usesEnglish ? "Wired" : "固定" }
+    static var memoryCompressed: String { usesEnglish ? "Compressed" : "已壓縮" }
+    static var memoryCached: String { usesEnglish ? "Cached" : "快取" }
+    static var memoryCachedReclaimable: String {
+        usesEnglish ? "Cached (reclaimable)" : "快取（可回收）"
+    }
+    static var memorySwap: String { usesEnglish ? "Swap" : "交換空間" }
+    static var memoryPressure: String { usesEnglish ? "Memory pressure" : "記憶體壓力" }
+    static var memoryTotal: String { usesEnglish ? "Total" : "總容量" }
+    static var memoryTop: String {
+        usesEnglish ? "Top memory processes" : "記憶體佔用前五名"
+    }
+
+    static var gpuMemory: String { usesEnglish ? "Shared memory" : "共享記憶體" }
+    static var gpuRenderer: String { usesEnglish ? "Renderer" : "渲染器" }
+    static var gpuTiler: String { usesEnglish ? "Tiler" : "圖塊處理" }
+
+    static func memoryPressureValue(level: MemoryPressureLevel, availablePercent: Int?) -> String {
+        let levelText: String = {
+            switch level {
+            case .normal: return usesEnglish ? "Normal" : "正常"
+            case .warning: return usesEnglish ? "Warning" : "警告"
+            case .critical: return usesEnglish ? "Critical" : "嚴重"
+            }
+        }()
+        if let availablePercent {
+            let approx = usesEnglish
+                ? " (about \(availablePercent)% available)"
+                : "（可用約 \(availablePercent)%）"
+            return "\(levelText)\(approx)"
+        }
+        return levelText
+    }
+
+    static func gpuMemoryValue(inUse: UInt64?, allocated: UInt64?) -> String? {
+        switch (inUse, allocated) {
+        case let (inUse?, allocated?) where allocated > 0:
+            return "\(SystemMonitorFormatting.bytes(inUse)) / \(SystemMonitorFormatting.bytes(allocated))"
+        case let (inUse?, nil):
+            return SystemMonitorFormatting.bytes(inUse)
+        case let (nil, allocated?) where allocated > 0:
+            return usesEnglish
+                ? "— / \(SystemMonitorFormatting.bytes(allocated))"
+                : "—／\(SystemMonitorFormatting.bytes(allocated))"
+        default:
+            return nil
+        }
+    }
+
     static func percentOrDash(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "—" }
         return SystemMonitorFormatting.percent(value)

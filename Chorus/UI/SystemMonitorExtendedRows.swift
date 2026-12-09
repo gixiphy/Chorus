@@ -21,6 +21,9 @@ struct SystemMonitorExtendedRows: View {
             if metrics.contains(.processes) {
                 processesBlock(snapshot?.processes)
             }
+            if metrics.contains(.memoryTop) {
+                memoryTopBlock(snapshot)
+            }
             if metrics.contains(.wifiSignal) {
                 row("Wi-Fi", wifiText(snapshot?.wifi))
             }
@@ -159,6 +162,54 @@ struct SystemMonitorExtendedRows: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    @ViewBuilder
+    private func memoryTopBlock(_ snapshot: SystemMonitorSnapshot?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: SystemMonitorDetailStrings.memoryTop)
+                .font(SystemMonitorPanelDesign.Text.caption)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
+                .accessibilityIdentifier("monitor-memoryTop-caption")
+            if case .warmingUp = snapshot?.states[.memoryTop] {
+                Text(verbatim: SystemMonitorDetailStrings.warmingUp)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("monitor-memoryTop-state")
+            } else if case .unavailable = snapshot?.states[.memoryTop] {
+                Text(verbatim: SystemMonitorDetailStrings.unavailable)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("monitor-memoryTop-state")
+            } else if let processes = snapshot?.memoryTopProcesses, !processes.isEmpty {
+                ForEach(processes, id: \.pid) { process in
+                    memoryTopRow(process)
+                }
+            } else {
+                Text(verbatim: SystemMonitorDetailStrings.warmingUp)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("monitor-memoryTop-state")
+            }
+        }
+        .accessibilityIdentifier("monitor-nested-memoryTop-row")
+    }
+
+    @ViewBuilder
+    private func memoryTopRow(_ process: ProcessUsage) -> some View {
+        let model = TopProcessRowModel(process, appLookup: appLookup)
+        HStack(spacing: SystemMonitorPanelDesign.Space.s) {
+            Text(model.label.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            Text(model.memoryText)
+                .font(SystemMonitorPanelDesign.Text.value)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
+                .monospacedDigit()
+                .frame(width: TopProcessRowModel.memoryColumnWidth, alignment: .trailing)
+        }
+        .frame(minHeight: 18)
+        .accessibilityIdentifier("monitor-memoryTop-row-\(process.pid)")
     }
 
     private func diskIOText(_ rate: DiskIORate?) -> String {

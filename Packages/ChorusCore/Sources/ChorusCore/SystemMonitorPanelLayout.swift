@@ -28,9 +28,10 @@ public enum SystemMonitorPanelRow: Sendable, Hashable {
 /// Single source of truth for the panel row order and for the names shown in
 /// settings > 系統狀態 > 面板模組 and in the panel itself.
 public enum SystemMonitorPanelLayout {
-    /// Settings list hides `.cpuCores` (expand-to-sample); prefs still encode it.
+    /// Settings list hides expand-to-sample demand metrics; prefs may still encode them.
     public static func settingsVisibleModules(_ order: [SystemMonitorMetric]) -> [SystemMonitorMetric] {
-        SystemMonitorConfiguration.sanitizePanelModuleOrder(order).filter { $0 != .cpuCores }
+        SystemMonitorConfiguration.sanitizePanelModuleOrder(order)
+            .filter { $0 != .cpuCores && $0 != .memoryTop }
     }
 
     public static func placement(of metric: SystemMonitorMetric) -> SystemMonitorPanelPlacement {
@@ -38,6 +39,7 @@ public enum SystemMonitorPanelLayout {
         case .cpu, .gpu, .memory, .disk, .network, .battery, .thermal, .processes:
             return .row
         case .cpuCores: return .nested(in: .cpu)
+        case .memoryTop: return .nested(in: .memory)
         case .diskIO: return .nested(in: .disk)
         case .batteryHealth: return .nested(in: .battery)
         case .wifiSignal: return .nested(in: .network)
@@ -86,6 +88,7 @@ public enum SystemMonitorPanelLayout {
         case .wifiSignal: return "Wi-Fi"
         case .temperatures: return "溫度"
         case .fans: return "風扇"
+        case .memoryTop: return "記憶體佔用前五名"
         }
     }
 
@@ -107,6 +110,7 @@ public enum SystemMonitorPanelLayout {
         case .wifiSignal: return "Wi-Fi 訊號與頻道（在網路內）"
         case .temperatures: return "溫度"
         case .fans: return "風扇"
+        case .memoryTop: return "記憶體佔用前五名（在記憶體內）"
         }
     }
 }

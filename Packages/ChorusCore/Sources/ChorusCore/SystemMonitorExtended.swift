@@ -232,6 +232,34 @@ extension SystemMonitorDelta {
         return Array(rows.prefix(limit))
     }
 
+    /// Top processes by physical footprint. Includes CPU-idle rows; skips unreadable memory.
+    /// Tie-break: lower pid first. Ranking is complete before the limit is applied.
+    public static func processMemoryTop(
+        current: [Int32: ProcessSample],
+        limit: Int
+    ) -> [ProcessUsage] {
+        guard limit > 0 else { return [] }
+        var rows: [ProcessUsage] = []
+        for (pid, info) in current {
+            guard let memoryBytes = info.memoryBytes else { continue }
+            rows.append(ProcessUsage(
+                pid: pid,
+                name: info.name,
+                cpuPercent: 0,
+                memoryBytes: memoryBytes
+            ))
+        }
+        rows.sort { lhs, rhs in
+            let left = lhs.memoryBytes ?? 0
+            let right = rhs.memoryBytes ?? 0
+            if left == right {
+                return lhs.pid < rhs.pid
+            }
+            return left > right
+        }
+        return Array(rows.prefix(limit))
+    }
+
     public static func batteryHealthPercent(max: Int, design: Int) -> Int? {
         guard design > 0 else { return nil }
         return Int((Double(max) / Double(design) * 100.0).rounded())

@@ -4,6 +4,8 @@ public enum SystemMonitorMetric: String, CaseIterable, Codable, Sendable, Hashab
     case cpu, gpu, memory, disk, network, battery, thermal
     case cpuCores, diskIO, batteryHealth, processes, wifiSignal
     case temperatures, fans
+    /// Panel-demand only: Memory disclosure open → footprint Top-5 scan.
+    case memoryTop
 }
 
 /// SMC sample payload for Partial merge (reading or permanent disable for this run).
@@ -183,6 +185,12 @@ public struct MemoryUsage: Sendable, Equatable {
         pressure?.percentEstimate
     }
 
+    /// Used percent of physical total; nil when total is 0.
+    public var usedPercent: Double? {
+        guard totalBytes > 0 else { return nil }
+        return Double(usedBytes) / Double(totalBytes) * 100
+    }
+
     public init(
         totalBytes: UInt64,
         usedBytes: UInt64,
@@ -203,6 +211,56 @@ public struct MemoryUsage: Sendable, Equatable {
         self.cachedBytes = cachedBytes
         self.pressure = pressure
         self.availablePercent = availablePercent
+    }
+
+    /// App／Wired／Compressed against physical total; remainder is neutral.
+    /// Cached is reported separately (reclaimable) and is not part of the used stack.
+    public func compositionFractions() -> MemoryCompositionFractions {
+        guard totalBytes > 0 else {
+            return MemoryCompositionFractions(
+                app: 0, wired: 0, compressed: 0, remainder: 0, cached: 0
+            )
+        }
+        let total = Double(totalBytes)
+        func clampFraction(_ bytes: UInt64) -> Double {
+            min(1, max(0, Double(bytes) / total))
+        }
+        let app = clampFraction(appBytes ?? 0)
+        let wired = clampFraction(wiredBytes ?? 0)
+        let compressed = clampFraction(compressedBytes)
+        let usedStack = min(1, app + wired + compressed)
+        let remainder = max(0, 1 - usedStack)
+        return MemoryCompositionFractions(
+            app: app,
+            wired: wired,
+            compressed: compressed,
+            remainder: remainder,
+            cached: clampFraction(cachedBytes ?? 0)
+        )
+    }
+}
+
+public struct MemoryCompositionFractions: Sendable, Equatable {
+    public var app: Double
+    public var wired: Double
+    public var compressed: Double
+    /// Neutral fill to 100% of physical total after App／Wired／Compressed.
+    public var remainder: Double
+    /// Cached／purgeable share of total; not part of the used composition stack.
+    public var cached: Double
+
+    public init(
+        app: Double,
+        wired: Double,
+        compressed: Double,
+        remainder: Double,
+        cached: Double
+    ) {
+        self.app = app
+        self.wired = wired
+        self.compressed = compressed
+        self.remainder = remainder
+        self.cached = cached
     }
 }
 
@@ -368,6 +426,8 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var diskIO: SystemMonitorField<DiskIORate> = .notSampled
     public var batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled
     public var processes: SystemMonitorField<[ProcessUsage]> = .notSampled
+    /// Footprint Top-5 for the Memory disclosure (independent of CPU Top-5).
+    public var memoryTopProcesses: SystemMonitorField<[ProcessUsage]> = .notSampled
     public var wifi: SystemMonitorField<WiFiSignal> = .notSampled
     public var smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled
     public var taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled
@@ -388,6 +448,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         diskIO: SystemMonitorField<DiskIORate> = .notSampled,
         batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled,
         processes: SystemMonitorField<[ProcessUsage]> = .notSampled,
+        memoryTopProcesses: SystemMonitorField<[ProcessUsage]> = .notSampled,
         wifi: SystemMonitorField<WiFiSignal> = .notSampled,
         smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled,
         taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled,
@@ -407,6 +468,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.diskIO = diskIO
         self.batteryHealth = batteryHealth
         self.processes = processes
+        self.memoryTopProcesses = memoryTopProcesses
         self.wifi = wifi
         self.smc = smc
         self.taskCounts = taskCounts
@@ -429,6 +491,8 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var diskIO: DiskIORate?
     public var batteryHealth: BatteryHealth?
     public var processes: [ProcessUsage]?
+    /// Footprint Top-5 under Memory (separate from CPU-ranked `processes`).
+    public var memoryTopProcesses: [ProcessUsage]?
     public var wifi: WiFiSignal?
     public var smc: SMCReading?
     public var smcUnavailable: SMCUnavailableReason?
@@ -453,6 +517,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         diskIO: DiskIORate? = nil,
         batteryHealth: BatteryHealth? = nil,
         processes: [ProcessUsage]? = nil,
+        memoryTopProcesses: [ProcessUsage]? = nil,
         wifi: WiFiSignal? = nil,
         smc: SMCReading? = nil,
         smcUnavailable: SMCUnavailableReason? = nil,
@@ -473,6 +538,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.diskIO = diskIO
         self.batteryHealth = batteryHealth
         self.processes = processes
+        self.memoryTopProcesses = memoryTopProcesses
         self.wifi = wifi
         self.smc = smc
         self.smcUnavailable = smcUnavailable
@@ -500,6 +566,9 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.diskIO { next.diskIO = value }
         if case .sampled(let value) = partial.batteryHealth { next.batteryHealth = value }
         if case .sampled(let value) = partial.processes { next.processes = value }
+        if case .sampled(let value) = partial.memoryTopProcesses {
+            next.memoryTopProcesses = value
+        }
         if case .sampled(let value) = partial.wifi { next.wifi = value }
         if case .sampled(let value) = partial.taskCounts { next.taskCounts = value }
         if case .sampled(let value) = partial.gpuDetail { next.gpuDetail = value }
@@ -536,6 +605,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         Self.clearResolvedState(&states, for: .diskIO, field: partial.diskIO)
         Self.clearResolvedState(&states, for: .batteryHealth, field: partial.batteryHealth)
         Self.clearResolvedState(&states, for: .processes, field: partial.processes)
+        Self.clearResolvedState(&states, for: .memoryTop, field: partial.memoryTopProcesses)
         Self.clearResolvedState(&states, for: .wifiSignal, field: partial.wifi)
         // Sticky unavailables coexist with sentinel samples (.unsupported / no battery).
         for (metric, state) in partial.states {
@@ -561,7 +631,8 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
 
     public func retaining(_ metrics: Set<SystemMonitorMetric>) -> SystemMonitorSnapshot {
         let keepSMC = metrics.contains(.temperatures) || metrics.contains(.fans)
-        let keepTasks = metrics.contains(.cpu) || metrics.contains(.processes)
+        let keepTasks =
+            metrics.contains(.cpu) || metrics.contains(.processes) || metrics.contains(.memoryTop)
         var keptStates: [SystemMonitorMetric: SystemMonitorReadState] = [:]
         for (metric, state) in states where metrics.contains(metric) {
             keptStates[metric] = state
@@ -579,6 +650,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             diskIO: metrics.contains(.diskIO) ? diskIO : nil,
             batteryHealth: metrics.contains(.batteryHealth) ? batteryHealth : nil,
             processes: metrics.contains(.processes) ? processes : nil,
+            memoryTopProcesses: metrics.contains(.memoryTop) ? memoryTopProcesses : nil,
             wifi: metrics.contains(.wifiSignal) ? wifi : nil,
             smc: keepSMC ? smc : nil,
             smcUnavailable: keepSMC ? smcUnavailable : nil,

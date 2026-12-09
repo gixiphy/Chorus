@@ -125,6 +125,42 @@ struct SystemMonitorHistoryTests {
         #expect(history.sparklineValues(for: .gpu, minimumLongPoints: 1).compactMap { $0 } == [7])
     }
 
+    @Test("memoryUsedPercentSeriesKeepsBytesAndSkipsZeroTotal")
+    func memoryUsedPercentSeriesKeepsBytesAndSkipsZeroTotal() {
+        var history = SystemMonitorHistory()
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(
+            SystemMonitorSnapshot(
+                memory: MemoryUsage(
+                    totalBytes: 10_000,
+                    usedBytes: 2_500,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0
+                )
+            ),
+            sources: [.fast],
+            at: at
+        )
+        #expect(history.short[.memoryUsed]?.orderedValues().last == 2_500)
+        #expect(history.short[.memoryUsedPercent]?.orderedValues().last == 25)
+        #expect(history.recent[.memoryUsedPercent]?.orderedValues().last == 25)
+
+        history.append(
+            SystemMonitorSnapshot(
+                memory: MemoryUsage(
+                    totalBytes: 0,
+                    usedBytes: 100,
+                    compressedBytes: 0,
+                    swapUsedBytes: 0
+                )
+            ),
+            sources: [.fast],
+            at: at.addingTimeInterval(2)
+        )
+        #expect(history.short[.memoryUsedPercent]?.nonNilCount == 1)
+        #expect(history.short[.memoryUsed]?.nonNilCount == 1)
+    }
+
     @Test("snapshotAppendFillsSeries")
     func snapshotAppendFillsSeries() {
         var history = SystemMonitorHistory()

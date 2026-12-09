@@ -183,7 +183,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         if !request.metrics.contains(.diskIO) {
             diskIOBaseline = nil
         }
-        if !request.metrics.contains(.processes) {
+        if !request.metrics.contains(.processes), !request.metrics.contains(.memoryTop) {
             processBaseline = nil
         }
 
@@ -277,7 +277,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         // Task counts come from PROCESSOR_SET_LOAD_INFO. Read on .fast (cpu/processes)
         // or when only the processes source is due (no other fast consumer).
         let wantsTaskCounts =
-            request.metrics.contains(.cpu) || request.metrics.contains(.processes)
+            request.metrics.contains(.cpu)
+            || request.metrics.contains(.processes)
+            || request.metrics.contains(.memoryTop)
         let canReadTaskCounts =
             request.sources.contains(.fast) || request.sources.contains(.processes)
         if wantsTaskCounts, canReadTaskCounts {
@@ -321,15 +323,40 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             partial.batteryHealth = .sampled(health)
         }
 
-        if request.sources.contains(.processes), request.metrics.contains(.processes) {
-            switch readProcesses(request: request, sampledAt: sampledAt) {
-            case .warmingUp:
-                partial.states[.processes] = .warmingUp
+        let wantsCPUProcessTop = request.metrics.contains(.processes)
+        let wantsMemoryProcessTop = request.metrics.contains(.memoryTop)
+        if request.sources.contains(.processes), wantsCPUProcessTop || wantsMemoryProcessTop {
+            switch readProcessScan(
+                request: request,
+                sampledAt: sampledAt,
+                wantsCPUTop: wantsCPUProcessTop,
+                wantsMemoryTop: wantsMemoryProcessTop
+            ) {
             case .unavailable(let reason):
-                partial.processes = .sampled(nil)
-                partial.states[.processes] = .unavailable(reason)
-            case .value(let value):
-                partial.processes = .sampled(value)
+                if wantsCPUProcessTop {
+                    partial.processes = .sampled(nil)
+                    partial.states[.processes] = .unavailable(reason)
+                }
+                if wantsMemoryProcessTop {
+                    // Process failure must not poison memory bars; only clear the Top-5 column.
+                    partial.memoryTopProcesses = .sampled(nil)
+                    partial.states[.memoryTop] = .unavailable(reason)
+                }
+            case .scanned(let scan):
+                if wantsCPUProcessTop {
+                    switch scan.cpu {
+                    case .warmingUp:
+                        partial.states[.processes] = .warmingUp
+                    case .unavailable(let reason):
+                        partial.processes = .sampled(nil)
+                        partial.states[.processes] = .unavailable(reason)
+                    case .value(let value):
+                        partial.processes = .sampled(value)
+                    }
+                }
+                if wantsMemoryProcessTop {
+                    partial.memoryTopProcesses = .sampled(scan.memoryTop)
+                }
             }
         }
 
@@ -545,16 +572,34 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         ))
     }
 
-    private func readProcesses(
+    private struct ProcessScan {
+        var cpu: RateOutcome<[ProcessUsage]>
+        var memoryTop: [ProcessUsage]
+    }
+
+    private enum ProcessScanOutcome {
+        case unavailable(SystemMonitorUnavailable)
+        case scanned(ProcessScan)
+    }
+
+    /// One PID list walk shared by CPU Top-5 and memory footprint Top-5.
+    private func readProcessScan(
         request: SystemMonitorRequest,
-        sampledAt: Double
-    ) -> RateOutcome<[ProcessUsage]> {
+        sampledAt: Double,
+        wantsCPUTop: Bool,
+        wantsMemoryTop: Bool
+    ) -> ProcessScanOutcome {
         let current: [Int32: ProcessSample]? =
             if let processReadHook { processReadHook() } else { processReader.read() }
         guard let current else {
             processBaseline = nil
             return .unavailable(.readerFailed)
         }
+        let memoryTop = wantsMemoryTop
+            ? SystemMonitorDelta.processMemoryTop(current: current, limit: 5)
+            : []
+
+        let previousBaseline = processBaseline
         defer {
             processBaseline = (
                 Dictionary(uniqueKeysWithValues: current.map { ($0.key, $0.value.cpuNanos) }),
@@ -562,22 +607,33 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             )
         }
 
-        guard let period = period(for: .processes, request: request) else {
-            return .warmingUp
+        let cpuOutcome: RateOutcome<[ProcessUsage]>
+        if wantsCPUTop {
+            guard let period = period(for: .processes, request: request) else {
+                cpuOutcome = .warmingUp
+                return .scanned(ProcessScan(cpu: cpuOutcome, memoryTop: memoryTop))
+            }
+            guard let baseline = previousBaseline else {
+                cpuOutcome = .warmingUp
+                return .scanned(ProcessScan(cpu: cpuOutcome, memoryTop: memoryTop))
+            }
+            if SystemMonitorCadence.shouldRebuildBaseline(
+                gap: sampledAt - baseline.at,
+                period: period
+            ) {
+                cpuOutcome = .warmingUp
+            } else {
+                cpuOutcome = .value(SystemMonitorDelta.processTop(
+                    previous: baseline.values,
+                    current: current,
+                    elapsed: sampledAt - baseline.at,
+                    limit: 5
+                ))
+            }
+        } else {
+            cpuOutcome = .warmingUp
         }
-        guard let baseline = processBaseline else { return .warmingUp }
-        if SystemMonitorCadence.shouldRebuildBaseline(
-            gap: sampledAt - baseline.at,
-            period: period
-        ) {
-            return .warmingUp
-        }
-        return .value(SystemMonitorDelta.processTop(
-            previous: baseline.values,
-            current: current,
-            elapsed: sampledAt - baseline.at,
-            limit: 5
-        ))
+        return .scanned(ProcessScan(cpu: cpuOutcome, memoryTop: memoryTop))
     }
 
     private func readGPU() -> (

@@ -3,7 +3,7 @@ import Foundation
 /// In-memory 24h ring buffers for system-monitor sparklines (not persisted across relaunch).
 public struct SystemMonitorHistory: Sendable, Equatable {
     public enum Series: String, Sendable, CaseIterable, Hashable {
-        case cpu, gpu, memoryUsed, memoryPressure
+        case cpu, gpu, memoryUsed, memoryUsedPercent, memoryPressure
         case netDown, netUp, diskFree, battery
         case thermal, tempC, processCount
     }
@@ -157,6 +157,9 @@ public struct SystemMonitorHistory: Sendable, Equatable {
         }
         if let memory = snapshot.memory, memory.totalBytes > 0 {
             append(.memoryUsed, Double(memory.usedBytes), at: date)
+            if let percent = memory.usedPercent {
+                append(.memoryUsedPercent, percent, at: date)
+            }
             if let pressure = memory.pressurePercent {
                 append(.memoryPressure, pressure, at: date)
             }

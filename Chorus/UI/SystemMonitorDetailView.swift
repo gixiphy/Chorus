@@ -896,41 +896,87 @@ extension SystemMonitorDetailView {
             }
             if let detail = snapshot?.gpuDetail {
                 if let renderer = detail.rendererPercent {
-                    detailRow("Renderer", SystemMonitorFormatting.percent(renderer))
+                    detailRow(
+                        SystemMonitorDetailStrings.gpuRenderer,
+                        SystemMonitorFormatting.percent(renderer),
+                        verbatim: true
+                    )
                 }
                 if let tiler = detail.tilerPercent {
-                    detailRow("Tiler", SystemMonitorFormatting.percent(tiler))
+                    detailRow(
+                        SystemMonitorDetailStrings.gpuTiler,
+                        SystemMonitorFormatting.percent(tiler),
+                        verbatim: true
+                    )
                 }
-                if let inUse = detail.inUseSystemMemoryBytes {
-                    detailRow("使用中記憶體", SystemMonitorFormatting.bytes(inUse))
+                if let memoryText = SystemMonitorDetailStrings.gpuMemoryValue(
+                    inUse: detail.inUseSystemMemoryBytes,
+                    allocated: detail.allocSystemMemoryBytes
+                ) {
+                    if let inUse = detail.inUseSystemMemoryBytes,
+                       let allocated = detail.allocSystemMemoryBytes,
+                       allocated > 0 {
+                        usageBar(fraction: Double(inUse) / Double(allocated))
+                    }
+                    detailRow(
+                        SystemMonitorDetailStrings.gpuMemory,
+                        memoryText,
+                        verbatim: true
+                    )
+                } else if let inUse = detail.inUseSystemMemoryBytes {
+                    // Denominator missing: show the valued reading only.
+                    detailRow(
+                        SystemMonitorDetailStrings.gpuMemory,
+                        SystemMonitorFormatting.bytes(inUse),
+                        verbatim: true
+                    )
                 }
             }
+            SystemMonitorDetailHistory(
+                series: .gpu,
+                history: history,
+                range: 0...100,
+                accessibilityIdentifier: "monitor-gpu-history"
+            )
+            .padding(.top, SystemMonitorPanelDesign.Space.xxs)
         case .memory:
             if let memory = snapshot?.memory, memory.totalBytes > 0 {
-                usageBar(fraction: Double(memory.usedBytes) / Double(memory.totalBytes))
-                if let app = memory.appBytes {
-                    detailRow("App", SystemMonitorFormatting.bytes(app))
-                }
-                if let wired = memory.wiredBytes {
-                    detailRow("Wired", SystemMonitorFormatting.bytes(wired))
-                }
-                detailRow("Compressed", SystemMonitorFormatting.bytes(memory.compressedBytes))
-                if let cached = memory.cachedBytes {
-                    detailRow("Cached", SystemMonitorFormatting.bytes(cached))
-                } else {
-                    detailRow("Cached", SystemMonitorPlainText.cachedUnavailable())
-                }
+                memoryCompositionBar(memory.compositionFractions())
+                memoryCompositionLegend(memory)
                 if let pressure = memory.pressure {
-                    let available = memory.availablePercent.map { "（可用約 \($0)%）" } ?? ""
-                    detailRow("記憶體壓力", "\(pressureLabel(pressure))\(available)")
+                    detailRow(
+                        SystemMonitorDetailStrings.memoryPressure,
+                        SystemMonitorDetailStrings.memoryPressureValue(
+                            level: pressure,
+                            availablePercent: memory.availablePercent
+                        ),
+                        verbatim: true
+                    )
                     let barFraction = (memory.availablePercent.map { Double(100 - $0) }
                         ?? pressure.percentEstimate) / 100
                     usageBar(fraction: barFraction)
-                } else {
-                    detailRow("記憶體壓力", SystemMonitorPlainText.pressureUnavailable())
                 }
-                detailRow("Swap", SystemMonitorFormatting.bytes(memory.swapUsedBytes))
-                detailRow("Total", SystemMonitorFormatting.bytes(memory.totalBytes))
+                detailRow(
+                    SystemMonitorDetailStrings.memorySwap,
+                    SystemMonitorFormatting.bytes(memory.swapUsedBytes),
+                    verbatim: true
+                )
+                detailRow(
+                    SystemMonitorDetailStrings.memoryTotal,
+                    SystemMonitorFormatting.bytes(memory.totalBytes),
+                    verbatim: true
+                )
+                SystemMonitorExtendedRows(metrics: [.memoryTop], snapshot: snapshot)
+                    .font(SystemMonitorPanelDesign.Text.label)
+                    .accessibilityIdentifier("monitor-nested-memoryTop")
+                    .chorusRenderProbe("monitor-nested-memoryTop")
+                SystemMonitorDetailHistory(
+                    series: .memoryUsedPercent,
+                    history: history,
+                    range: 0...100,
+                    accessibilityIdentifier: "monitor-memory-history"
+                )
+                .padding(.top, SystemMonitorPanelDesign.Space.xxs)
             } else {
                 detailRow("記憶體", SystemMonitorPlainText.memoryUnavailable())
             }
@@ -1024,11 +1070,75 @@ extension SystemMonitorDetailView {
         }
     }
 
-    private func pressureLabel(_ level: MemoryPressureLevel) -> String {
-        switch level {
-        case .normal: return "正常"
-        case .warning: return "警告"
-        case .critical: return "嚴重"
+    private func memoryCompositionBar(_ fractions: MemoryCompositionFractions) -> some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            HStack(spacing: 1) {
+                compositionSegment(width: width * fractions.app, opacity: 0.95)
+                compositionSegment(width: width * fractions.wired, opacity: 0.75)
+                compositionSegment(width: width * fractions.compressed, opacity: 0.55)
+                compositionSegment(width: width * fractions.remainder, opacity: 0.22)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(
+                    cornerRadius: SystemMonitorPanelDesign.Radius.bar,
+                    style: .continuous
+                )
+                .fill(SystemMonitorPanelDesign.Palette.track)
+            )
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius: SystemMonitorPanelDesign.Radius.bar,
+                    style: .continuous
+                )
+            )
+        }
+        .frame(height: 8)
+        .accessibilityHidden(true)
+    }
+
+    private func compositionSegment(width: CGFloat, opacity: Double) -> some View {
+        RoundedRectangle(cornerRadius: 1, style: .continuous)
+            .fill(ChorusPanelChrome.barFill.opacity(opacity))
+            .frame(width: max(0, width))
+    }
+
+    @ViewBuilder
+    private func memoryCompositionLegend(_ memory: MemoryUsage) -> some View {
+        VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xxs) {
+            if let app = memory.appBytes {
+                detailRow(
+                    SystemMonitorDetailStrings.memoryApp,
+                    SystemMonitorFormatting.bytes(app),
+                    verbatim: true
+                )
+            }
+            if let wired = memory.wiredBytes {
+                detailRow(
+                    SystemMonitorDetailStrings.memoryWired,
+                    SystemMonitorFormatting.bytes(wired),
+                    verbatim: true
+                )
+            }
+            detailRow(
+                SystemMonitorDetailStrings.memoryCompressed,
+                SystemMonitorFormatting.bytes(memory.compressedBytes),
+                verbatim: true
+            )
+            if let cached = memory.cachedBytes {
+                detailRow(
+                    SystemMonitorDetailStrings.memoryCachedReclaimable,
+                    SystemMonitorFormatting.bytes(cached),
+                    verbatim: true
+                )
+            } else {
+                detailRow(
+                    SystemMonitorDetailStrings.memoryCached,
+                    SystemMonitorPlainText.cachedUnavailable(),
+                    verbatim: true
+                )
+            }
         }
     }
 
@@ -1150,9 +1260,17 @@ extension SystemMonitorDetailView {
         case "執行緒數", "Threads", "執行緒": return "threads"
         case "平均負載", "Load average": return "load-average"
         case "行程數": return "tasks"
-        case "Cached": return "cached"
+        case "Cached", "Cached (reclaimable)", "快取", "快取（可回收）":
+            return "cached"
         case "App": return "app"
-        case "壓力": return "pressure"
+        case "Wired", "固定": return "wired"
+        case "Compressed", "已壓縮": return "compressed"
+        case "壓力", "Memory pressure", "記憶體壓力": return "pressure"
+        case "Swap", "交換空間": return "swap"
+        case "Total", "總容量": return "total"
+        case "Shared memory", "共享記憶體": return "gpu-memory"
+        case "Renderer", "渲染器": return "renderer"
+        case "Tiler", "圖塊處理": return "tiler"
         default:
             return title
                 .replacingOccurrences(of: " ", with: "-")

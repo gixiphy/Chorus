@@ -13,6 +13,7 @@ struct SystemMonitorExtendedTests {
         #expect(!defaults.contains(.wifiSignal))
         #expect(!defaults.contains(.temperatures))
         #expect(!defaults.contains(.fans))
+        #expect(!defaults.contains(.memoryTop))
 
         let legacy = """
         {"enabledMetrics":["cpu","gpu","memory","disk","network","battery","thermal"],"interval":2}
@@ -25,6 +26,7 @@ struct SystemMonitorExtendedTests {
         #expect(!decoded.enabledMetrics.contains(.wifiSignal))
         #expect(!decoded.enabledMetrics.contains(.temperatures))
         #expect(!decoded.enabledMetrics.contains(.fans))
+        #expect(!decoded.enabledMetrics.contains(.memoryTop))
     }
 
     @Test func coreLoadsPerCoreAndHandlesMismatchOrRegression() {
@@ -108,6 +110,107 @@ struct SystemMonitorExtendedTests {
         #expect(noCPU?.metrics.contains(.cpuCores) != true)
     }
 
+    @Test func cadenceScansProcessesWhenMemoryOrProcessesExpanded() {
+        func plan(
+            metrics: Set<SystemMonitorMetric>,
+            expanded: Set<SystemMonitorMetric>
+        ) -> SystemMonitorSchedule? {
+            let inputs = SystemMonitorCadenceInputs(
+                enabled: true,
+                menuOpen: false,
+                sectionExpanded: false,
+                configuration: SystemMonitorConfiguration(enabledMetrics: metrics),
+                statusItemDetailOpen: true,
+                detailExpanded: expanded
+            )
+            guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
+                return nil
+            }
+            return schedule
+        }
+
+        let memoryOnlyCollapsed = plan(metrics: [.memory], expanded: [])
+        #expect(memoryOnlyCollapsed?.sources.contains(.processes) != true)
+        #expect(memoryOnlyCollapsed?.metrics.contains(.memoryTop) != true)
+
+        let memoryOnlyExpanded = plan(metrics: [.memory], expanded: [.memory])
+        #expect(memoryOnlyExpanded?.sources.contains(.processes) == true)
+        #expect(memoryOnlyExpanded?.metrics.contains(.memoryTop) == true)
+        #expect(memoryOnlyExpanded?.metrics.contains(.processes) != true)
+
+        // Processes alone + collapsed → no sources → idle (nil schedule).
+        #expect(plan(metrics: [.processes], expanded: []) == nil)
+
+        let processesExpanded = plan(metrics: [.processes], expanded: [.processes])
+        #expect(processesExpanded?.sources.contains(.processes) == true)
+        #expect(processesExpanded?.metrics.contains(.processes) == true)
+
+        // With another fast metric, collapsed processes keeps the metric but not the PID source.
+        let processesCollapsedWithMemory = plan(metrics: [.memory, .processes], expanded: [])
+        #expect(processesCollapsedWithMemory?.sources.contains(.processes) != true)
+        #expect(processesCollapsedWithMemory?.metrics.contains(.processes) == true)
+        #expect(processesCollapsedWithMemory?.sources.contains(.fast) == true)
+
+        let both = plan(
+            metrics: [.memory, .processes],
+            expanded: [.memory, .processes]
+        )
+        #expect(both?.sources.contains(.processes) == true)
+        #expect(both?.metrics.contains(.memoryTop) == true)
+        #expect(both?.metrics.contains(.processes) == true)
+    }
+
+    @Test func processMemoryTopRanksFootprintIncludingIdleCPU() {
+        let current: [Int32: ProcessSample] = [
+            10: ProcessSample(cpuNanos: 0, name: "idle-big", memoryBytes: 5_000),
+            11: ProcessSample(cpuNanos: 9_000_000_000, name: "busy-small", memoryBytes: 100),
+            12: ProcessSample(cpuNanos: 0, name: "idle-mid", memoryBytes: 2_000),
+            13: ProcessSample(cpuNanos: 1, name: "no-mem"),
+            14: ProcessSample(cpuNanos: 0, name: "tie-a", memoryBytes: 1_000),
+            15: ProcessSample(cpuNanos: 0, name: "tie-b", memoryBytes: 1_000),
+        ]
+        let top = SystemMonitorDelta.processMemoryTop(current: current, limit: 5)
+        #expect(top.map(\.pid) == [10, 12, 14, 15, 11])
+        #expect(top.map(\.memoryBytes) == [5_000, 2_000, 1_000, 1_000, 100])
+        #expect(top.contains(where: { $0.memoryBytes == nil }) == false)
+        #expect(SystemMonitorDelta.processMemoryTop(current: current, limit: 0).isEmpty)
+    }
+
+    @Test func memoryCompositionFractionsExcludeCachedFromUsed() {
+        let usage = MemoryUsage(
+            totalBytes: 100,
+            usedBytes: 60,
+            compressedBytes: 20,
+            swapUsedBytes: 5,
+            appBytes: 30,
+            wiredBytes: 10,
+            cachedBytes: 40
+        )
+        let composition = usage.compositionFractions()
+        #expect(abs(composition.app - 0.30) < 1e-9)
+        #expect(abs(composition.wired - 0.10) < 1e-9)
+        #expect(abs(composition.compressed - 0.20) < 1e-9)
+        #expect(abs(composition.remainder - 0.40) < 1e-9)
+        #expect(abs(composition.cached - 0.40) < 1e-9)
+        #expect(abs((composition.app + composition.wired + composition.compressed + composition.remainder) - 1) < 1e-9)
+
+        let zero = MemoryUsage(
+            totalBytes: 0,
+            usedBytes: 0,
+            compressedBytes: 1,
+            swapUsedBytes: 0,
+            appBytes: 1,
+            wiredBytes: 1,
+            cachedBytes: 1
+        )
+        let empty = zero.compositionFractions()
+        #expect(empty.app == 0)
+        #expect(empty.wired == 0)
+        #expect(empty.compressed == 0)
+        #expect(empty.remainder == 0)
+        #expect(empty.cached == 0)
+    }
+
     @Test func processTopSortsLimitsAndSkipsMissingOrNew() {
         let previous: [Int32: UInt64] = [
             1: 0,
@@ -164,7 +267,10 @@ struct SystemMonitorExtendedTests {
     }
 
     @Test func cadenceSchedulesExtendedSources() {
-        func plan(metrics: Set<SystemMonitorMetric>) -> SystemMonitorSchedule? {
+        func plan(
+            metrics: Set<SystemMonitorMetric>,
+            expanded: Set<SystemMonitorMetric> = []
+        ) -> SystemMonitorSchedule? {
             let inputs = SystemMonitorCadenceInputs(
                 enabled: true,
                 menuOpen: false,
@@ -172,7 +278,8 @@ struct SystemMonitorExtendedTests {
                 configuration: SystemMonitorConfiguration(
                     enabledMetrics: metrics
                 ),
-                statusItemDetailOpen: true
+                statusItemDetailOpen: true,
+                detailExpanded: expanded
             )
             guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
                 return nil
@@ -180,7 +287,9 @@ struct SystemMonitorExtendedTests {
             return schedule
         }
 
-        let processes = plan(metrics: [.processes])
+        // PID scan is expand-gated (slice 2); collapsed processes alone is idle.
+        #expect(plan(metrics: [.processes]) == nil)
+        let processes = plan(metrics: [.processes], expanded: [.processes])
         #expect(processes?.sources == [.processes])
         #expect(processes?.period(of: .processes) == 3)
 
