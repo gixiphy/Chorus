@@ -161,3 +161,12 @@ Fi 於 **2026-10-12 19:22（台北）** 核准 A1–A8，採納 Opus 與 Codex �
 | **考慮過的替代方案** | 以 `com.apple.universalcontrol`、`com.apple.ScreenSharing`、Continuity Capture 等行程存在判定遠端連線；或保留沒有實測證據的遠端例外。 |
 | **理由** | 行程存在不等於連線中；Universal Control 可長期常駐，檢視端 Screen Sharing／Continuity Capture 也不代表本機正被連入，會讓閒置熄屏永久失效。 |
 | **接受的風險** | 遠端或螢幕共享輸入若沒有更新 CG／HID idle，可能仍被判定為閒置而熄屏；本輪接受此漏判。 |
+
+## D-2026-12-09 · REQ-20261209-2 切片 1 App 測試 exit 65 豁免
+
+- 日期：2026-12-09
+- 候選：`b3672b5f4d2b7455947c88e4dc0da12b7458ce9a`
+- 事實：獨立驗收 Core 1182 PASS；App 全套／focused 皆 exit 65（Crash: Chorus）；基線 `6e547f2` 同樣 exit 65 → 非本切片引入。xcsift 對 crash-restart 假綠。
+- 拍板：Fi 選 **A** — 這一次視為通過（PASS WITH FOLLOW-UP）；驗證程式／test-host SIGSEGV 另修，併既有待辦 REQ-20261208-3。
+- 仍追蹤：驗收 medium F1（5m 歷史在 2s 採樣畫不出線）、F2（warmup 保留舊核值）；真機深淺色／en smoke。
+
