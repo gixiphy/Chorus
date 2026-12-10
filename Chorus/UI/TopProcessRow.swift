@@ -91,7 +91,7 @@ struct TopProcessRow: View {
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
                 .layoutPriority(1)
             if case .process = model.label {
-                Text(verbatim: SystemMonitorDetailStrings.processTag)
+                Text(SystemMonitorDetailStrings.processTag)
                     .font(SystemMonitorPanelDesign.Text.caption)
                     .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
                     .fixedSize()

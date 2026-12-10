@@ -81,7 +81,7 @@ struct SystemMonitorDetailView: View {
     }
 
     static func footerIntervalText(seconds: Int) -> String {
-        "每 \(seconds) 秒更新"
+        String(localized: "每 \(seconds) 秒更新")
     }
 
     var body: some View {
@@ -254,7 +254,7 @@ struct SystemMonitorDetailView: View {
                 .background {
                     MonitorSparklineFrameAnchor(
                         identifier: "monitor-sparkline-\(module.rawValue)",
-                        label: "\(label(for: module)) 趨勢"
+                        label: String(localized: "\(label(for: module)) 趨勢")
                     )
                 }
         }
@@ -434,7 +434,9 @@ struct SystemMonitorDetailView: View {
         formatter.allowedUnits = [.day, .hour, .minute]
         formatter.maximumUnitCount = 2
         formatter.unitsStyle = .abbreviated
-        let language = SystemMonitorDetailStrings.usesEnglish ? "en" : "zh-Hant"
+        let language = Bundle.main.preferredLocalizations.first
+            ?? Locale.preferredLanguages.first
+            ?? "zh-Hant"
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = Locale(identifier: language)
         formatter.calendar = calendar
@@ -446,7 +448,7 @@ struct SystemMonitorDetailView: View {
         // Fixed open: no disclosure chevron / collapse (b153 peers).
         rowHeader(
             identifier: "peers",
-            label: "其他裝置",
+            label: String(localized: "其他裝置"),
             symbol: "laptopcomputer.and.iphone",
             expanded: nil,
             value: peers.isEmpty ? "—" : "\(peers.count)",
@@ -557,8 +559,9 @@ private struct MonitorOpenSettingsButton: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }
 
     func makeNSView(context: Context) -> NSButton {
+        let title = String(localized: "設定…")
         let button = NSButton(
-            title: "設定…",
+            title: title,
             target: context.coordinator,
             action: #selector(Coordinator.clicked)
         )
@@ -569,7 +572,7 @@ private struct MonitorOpenSettingsButton: NSViewRepresentable {
         button.font = NSFont.systemFont(ofSize: 11)
         button.contentTintColor = .secondaryLabelColor
         button.setAccessibilityIdentifier("monitor-open-settings")
-        button.setAccessibilityLabel("設定…")
+        button.setAccessibilityLabel(title)
         return button
     }
 
@@ -720,7 +723,9 @@ private struct MonitorHeadlineTextField: NSViewRepresentable {
         guard lines.count == 2, lines[0].hasPrefix("↓"), lines[1].hasPrefix("↑") else {
             return nil
         }
-        return "下行 \(lines[0].dropFirst())，上行 \(lines[1].dropFirst())"
+        let down = String(lines[0].dropFirst())
+        let up = String(lines[1].dropFirst())
+        return String(localized: "下行 \(down)，上行 \(up)")
     }
 
     /// Stays inside the value column; long values truncate (full text in the tooltip).
@@ -801,10 +806,10 @@ extension SystemMonitorDetailView {
 
     private var thermalStateText: String {
         switch snapshot?.power?.thermal {
-        case .nominal: return "正常"
-        case .fair: return "偏高"
-        case .serious: return "高"
-        case .critical: return "過熱"
+        case .nominal: return String(localized: "正常")
+        case .fair: return String(localized: "偏高")
+        case .serious: return String(localized: "高")
+        case .critical: return String(localized: "過熱")
         case .unknown, nil:
             return SystemMonitorPlainText.text(for: .warmingUp, metric: .thermal)
         }
@@ -906,9 +911,9 @@ extension SystemMonitorDetailView {
         let hours = minutes / 60
         let mins = minutes % 60
         if hours > 0 {
-            return "約 \(hours) 小時 \(mins) 分"
+            return String(localized: "約 \(hours) 小時 \(mins) 分")
         }
-        return "約 \(mins) 分"
+        return String(localized: "約 \(mins) 分")
     }
 
     @ViewBuilder
@@ -1355,10 +1360,10 @@ extension SystemMonitorDetailView {
 
     private func upsPowerSourceText(_ battery: BatteryDetail) -> String {
         if battery.onAC == true {
-            return "電源轉接器"
+            return String(localized: "電源轉接器")
         }
         if battery.onAC == false {
-            return "UPS 電池"
+            return String(localized: "UPS 電池")
         }
         return "—"
     }
@@ -1391,21 +1396,33 @@ extension SystemMonitorDetailView {
 
     @ViewBuilder
     private func detailRow(
-        _ title: String,
+        _ title: LocalizedStringResource,
+        _ value: String,
+        wrappingNote: String? = nil,
+        field: String? = nil
+    ) -> some View {
+        detailRow(
+            String(localized: title),
+            value,
+            wrappingNote: wrappingNote,
+            verbatim: true,
+            field: field
+        )
+    }
+
+    @_disfavoredOverload
+    @ViewBuilder
+    private func detailRow<S: StringProtocol>(
+        _ title: S,
         _ value: String,
         wrappingNote: String? = nil,
         verbatim: Bool = false,
         field: String? = nil
     ) -> some View {
+        let titleString = String(title)
         VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xxs) {
             HStack {
-                Group {
-                    if verbatim {
-                        Text(verbatim: title)
-                    } else {
-                        Text(title)
-                    }
-                }
+                Text(verbatim: titleString)
                 .font(SystemMonitorPanelDesign.Text.label)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                 .lineLimit(1)
@@ -1415,7 +1432,7 @@ extension SystemMonitorDetailView {
                 if !value.isEmpty {
                     MonitorDetailValueTextField(
                         value: value,
-                        identifier: "monitor-detail-\(field ?? Self.detailIdentifierSlug(title))"
+                        identifier: "monitor-detail-\(field ?? Self.detailIdentifierSlug(titleString))"
                     )
                     .frame(maxWidth: SystemMonitorPanelDesign.detailValueMaxWidth, alignment: .trailing)
                 }
@@ -1433,20 +1450,20 @@ extension SystemMonitorDetailView {
 
     private static func detailIdentifierSlug(_ title: String) -> String {
         switch title {
-        case "執行緒數", "Threads", "執行緒": return "threads"
-        case "平均負載", "Load average": return "load-average"
+        case "執行緒數", "Threads", "執行緒", "线程": return "threads"
+        case "平均負載", "Load average", "平均负载": return "load-average"
         case "行程數": return "tasks"
-        case "Cached", "Cached (reclaimable)", "快取", "快取（可回收）":
+        case "Cached", "Cached (reclaimable)", "快取", "快取（可回收）", "缓存", "缓存（可回收）":
             return "cached"
         case "App": return "app"
-        case "Wired", "固定": return "wired"
-        case "Compressed", "已壓縮": return "compressed"
-        case "壓力", "Memory pressure", "記憶體壓力": return "pressure"
-        case "Swap", "交換空間": return "swap"
-        case "Total", "總容量": return "total"
-        case "Shared memory", "共享記憶體": return "gpu-memory"
+        case "Wired", "固定", "联动": return "wired"
+        case "Compressed", "已壓縮", "已压缩": return "compressed"
+        case "壓力", "Memory pressure", "Memory Pressure", "記憶體壓力", "内存压力": return "pressure"
+        case "Swap", "交換空間", "交换空间": return "swap"
+        case "Total", "總容量", "总容量": return "total"
+        case "Shared memory", "共享記憶體", "共享内存": return "gpu-memory"
         case "Renderer", "渲染器": return "renderer"
-        case "Tiler", "圖塊處理": return "tiler"
+        case "Tiler", "圖塊處理", "图块处理": return "tiler"
         default:
             return title
                 .replacingOccurrences(of: " ", with: "-")

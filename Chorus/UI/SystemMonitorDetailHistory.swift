@@ -28,9 +28,9 @@ struct SystemMonitorDetailHistory: View {
 
             HStack(alignment: .center, spacing: SystemMonitorPanelDesign.Space.s) {
                 Picker(selection: $window) {
-                    Text(verbatim: SystemMonitorDetailStrings.historyRecent)
+                    Text(SystemMonitorDetailStrings.historyRecent)
                         .tag(SystemMonitorHistory.DetailWindow.recent)
-                    Text(verbatim: SystemMonitorDetailStrings.historyDay)
+                    Text(SystemMonitorDetailStrings.historyDay)
                         .tag(SystemMonitorHistory.DetailWindow.day)
                 } label: {
                     EmptyView()
@@ -109,7 +109,7 @@ struct SystemMonitorDetailHistory: View {
                         )
                 }
             } else {
-                Text(verbatim: SystemMonitorDetailStrings.warmingUp)
+                Text(SystemMonitorDetailStrings.warmingUp)
                     .font(SystemMonitorPanelDesign.Text.caption)
                     .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -120,7 +120,7 @@ struct SystemMonitorDetailHistory: View {
     @ViewBuilder
     private var statsLabel: some View {
         if let stats = history.detailStatistics(for: series, window: window) {
-            Text(verbatim: SystemMonitorDetailStrings.historyStats(
+            Text(SystemMonitorDetailStrings.historyStats(
                 min: formatStat(stats.min),
                 avg: formatStat(stats.average),
                 max: formatStat(stats.max)
@@ -132,7 +132,7 @@ struct SystemMonitorDetailHistory: View {
             .minimumScaleFactor(0.8)
             .accessibilityIdentifier("\(accessibilityIdentifier)-stats")
         } else {
-            Text(verbatim: SystemMonitorDetailStrings.warmingUp)
+            Text(SystemMonitorDetailStrings.warmingUp)
                 .font(SystemMonitorPanelDesign.Text.micro)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
                 .lineLimit(1)

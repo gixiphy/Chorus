@@ -6,7 +6,7 @@ public enum SystemMonitorThermalPanel {
     public static let maxSensorRows = 3
     /// U+0020 U+00B7 U+0020, same bytes as the approved preview.
     public static let separator = " \u{00B7} "
-    public static let unavailableNote = "此 Mac 無法讀取，已停用"
+    public static var unavailableNote: String { String(localized: "此 Mac 無法讀取，已停用") }
 
     public enum Line: Sendable, Equatable {
         case pressure(String)
@@ -47,7 +47,8 @@ public enum SystemMonitorThermalPanel {
         guard smcEnabled, !smcUnavailable, let hottest = hottestCelsius(reading) else {
             return thermalText
         }
-        return thermalText + separator + "最高 " + temperatureText(hottest)
+        let temp = temperatureText(hottest)
+        return thermalText + separator + String(localized: "最高 \(temp)")
     }
 
     /// Expanded detail, in this order: 熱狀態, sensors, 最高, fans.
@@ -65,13 +66,13 @@ public enum SystemMonitorThermalPanel {
         }
         let temps = reading?.temperatures.filter { $0.celsius.isFinite } ?? []
         if temps.isEmpty {
-            lines.append(.row(title: "溫度", value: "—"))
+            lines.append(.row(title: String(localized: "溫度"), value: "—"))
         } else {
             for temp in temps.prefix(maxSensorRows) {
                 lines.append(.row(title: temp.key, value: temperatureText(temp.celsius)))
             }
             if let hottest = hottestCelsius(reading) {
-                lines.append(.row(title: "最高", value: temperatureText(hottest)))
+                lines.append(.row(title: String(localized: "最高"), value: temperatureText(hottest)))
             }
         }
         for fan in reading?.fans ?? [] {

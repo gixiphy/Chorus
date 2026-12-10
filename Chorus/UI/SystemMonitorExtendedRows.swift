@@ -19,7 +19,7 @@ struct SystemMonitorExtendedRows: View {
             }
             if metrics.contains(.batteryHealth) {
                 HStack {
-                    Text(verbatim: SystemMonitorDetailStrings.batteryHealth)
+                    Text(SystemMonitorDetailStrings.batteryHealth)
                     Spacer()
                     Text(verbatim: batteryHealthText(snapshot?.batteryHealth))
                         .foregroundStyle(.secondary)
@@ -109,7 +109,7 @@ struct SystemMonitorExtendedRows: View {
     @ViewBuilder
     private func coreGroupRow(_ group: CoreGroup) -> some View {
         HStack(alignment: .center, spacing: SystemMonitorPanelDesign.Space.s) {
-            Text(verbatim: SystemMonitorDetailStrings.coreKindLabel(group.kind))
+            Text(SystemMonitorDetailStrings.coreKindLabel(group.kind))
                 .font(SystemMonitorPanelDesign.Text.caption)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                 .frame(width: 72, alignment: .leading)
@@ -167,7 +167,7 @@ struct SystemMonitorExtendedRows: View {
     }
 
     private func processState(_ title: String) -> some View {
-        Text(verbatim: title)
+        Text(title)
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("monitor-processes-state")
     }
@@ -186,7 +186,7 @@ struct SystemMonitorExtendedRows: View {
                 )
             }
         } else {
-            row("磁碟 I/O", SystemMonitorPlainText.text(for: .warmingUp, metric: .diskIO))
+            row(String(localized: "磁碟 I/O"), SystemMonitorPlainText.text(for: .warmingUp, metric: .diskIO))
         }
     }
 
@@ -255,11 +255,11 @@ struct SystemMonitorExtendedRows: View {
 
 struct ProcessTableHeader: View {
     var selection: Binding<SystemMonitorPreferences.ProcessSortMode>?
-    var english = SystemMonitorDetailStrings.usesEnglish
+    var english: Bool? = nil
 
     var body: some View {
         HStack(spacing: SystemMonitorPanelDesign.Space.s) {
-            Text(verbatim: SystemMonitorDetailStrings.processAppHeader(english: english))
+            Text(SystemMonitorDetailStrings.processAppHeader(english: english))
                 .font(SystemMonitorPanelDesign.Text.caption)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
                 .fixedSize()
@@ -275,7 +275,7 @@ struct ProcessTableHeader: View {
 
 private struct ProcessSortControl: NSViewRepresentable {
     @Binding var selection: SystemMonitorPreferences.ProcessSortMode
-    var english: Bool
+    var english: Bool?
 
     private static let modes = SystemMonitorPreferences.ProcessSortMode.allCases
 
