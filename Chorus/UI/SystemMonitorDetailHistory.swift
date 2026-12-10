@@ -3,10 +3,16 @@ import SwiftUI
 
 /// Shared detail-panel history chart with 5-minute / 24-hour window toggle.
 struct SystemMonitorDetailHistory: View {
+    enum ValueFormat: Sendable {
+        case percent
+        case rate
+    }
+
     let series: SystemMonitorHistory.Series
     let history: SystemMonitorHistory
     var secondarySeries: SystemMonitorHistory.Series? = nil
     var range: ClosedRange<Double> = 0...100
+    var valueFormat: ValueFormat = .percent
     var accessibilityIdentifier: String = "monitor-detail-history"
 
     @State private var window: SystemMonitorHistory.DetailWindow = .recent
@@ -41,6 +47,19 @@ struct SystemMonitorDetailHistory: View {
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
+    private var chartRange: ClosedRange<Double> {
+        switch valueFormat {
+        case .percent:
+            return range
+        case .rate:
+            return history.detailRateRange(
+                primary: series,
+                secondary: secondarySeries,
+                window: window
+            )
+        }
+    }
+
     @ViewBuilder
     private var chart: some View {
         let primary = history.detailValues(for: series, window: window)
@@ -48,6 +67,7 @@ struct SystemMonitorDetailHistory: View {
         let bridge = window == .recent
             ? SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
             : 0
+        let plotRange = chartRange
         let ready = SystemMonitorHistory.drawableAdjacentPairCount(
             primary,
             maxBridgeableEmptyBuckets: bridge
@@ -56,7 +76,7 @@ struct SystemMonitorDetailHistory: View {
             if ready {
                 DetailHistoryShape(
                     values: primary,
-                    range: range,
+                    range: plotRange,
                     maxBridgeableEmptyBuckets: bridge
                 )
                     .stroke(
@@ -69,7 +89,7 @@ struct SystemMonitorDetailHistory: View {
                 ) >= 1 {
                     DetailHistoryShape(
                         values: secondary,
-                        range: range,
+                        range: plotRange,
                         maxBridgeableEmptyBuckets: bridge
                     )
                         .stroke(
@@ -95,9 +115,9 @@ struct SystemMonitorDetailHistory: View {
     private var statsLabel: some View {
         if let stats = history.detailStatistics(for: series, window: window) {
             Text(verbatim: SystemMonitorDetailStrings.historyStats(
-                min: SystemMonitorFormatting.percent(stats.min),
-                avg: SystemMonitorFormatting.percent(stats.average),
-                max: SystemMonitorFormatting.percent(stats.max)
+                min: formatStat(stats.min),
+                avg: formatStat(stats.average),
+                max: formatStat(stats.max)
             ))
             .font(SystemMonitorPanelDesign.Text.micro)
             .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
@@ -112,6 +132,15 @@ struct SystemMonitorDetailHistory: View {
                 .lineLimit(1)
         }
     }
+
+    private func formatStat(_ value: Double) -> String {
+        switch valueFormat {
+        case .percent:
+            return SystemMonitorFormatting.percent(value)
+        case .rate:
+            return SystemMonitorFormatting.rate(value)
+        }
+    }
 }
 
 /// Detail chart shape: time-based X; short empty runs (normal sampling) are
@@ -123,7 +152,6 @@ private struct DetailHistoryShape: Shape {
 
     func path(in rect: CGRect) -> Path {
         guard values.count >= 2 else { return Path() }
-        let span = max(range.upperBound - range.lowerBound, 0.0001)
         let inset: CGFloat = 1
         let drawWidth = max(rect.width - inset * 2, 1)
         let drawHeight = max(rect.height - inset * 2, 1)
@@ -141,8 +169,8 @@ private struct DetailHistoryShape: Shape {
             }
             emptyRun = 0
             let x = rect.minX + inset + drawWidth * CGFloat(index) / last
-            let normalized = (value - range.lowerBound) / span
-            let y = rect.minY + inset + drawHeight * (1 - CGFloat(min(1, max(0, normalized))))
+            let unit = SystemMonitorHistory.detailNormalizedUnit(value: value, range: range)
+            let y = rect.minY + inset + drawHeight * (1 - CGFloat(unit))
             let point = CGPoint(x: x, y: y)
             if drawing {
                 path.addLine(to: point)

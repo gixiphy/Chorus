@@ -279,6 +279,13 @@ public struct DiskCapacity: Sendable, Equatable {
         return availableBytes - rawAvailableBytes
     }
 
+    /// Occupied bytes from important-usage available, clamped to total.
+    public var occupiedBytes: UInt64 {
+        guard totalBytes > 0 else { return 0 }
+        let available = min(availableBytes, totalBytes)
+        return totalBytes - available
+    }
+
     public init(
         availableBytes: UInt64,
         totalBytes: UInt64,
@@ -289,6 +296,29 @@ public struct DiskCapacity: Sendable, Equatable {
         self.totalBytes = totalBytes
         self.volumeName = volumeName
         self.rawAvailableBytes = rawAvailableBytes
+    }
+}
+
+/// One mounted local volume for the disk detail list (root first; includes externals).
+public struct DiskVolumeInfo: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var path: String
+    public var capacity: DiskCapacity
+    public var isRoot: Bool
+    public var isExternal: Bool
+
+    public init(
+        id: String,
+        path: String,
+        capacity: DiskCapacity,
+        isRoot: Bool,
+        isExternal: Bool
+    ) {
+        self.id = id
+        self.path = path
+        self.capacity = capacity
+        self.isRoot = isRoot
+        self.isExternal = isExternal
     }
 }
 
@@ -375,10 +405,17 @@ public struct PowerReading: Sendable, Equatable {
 public struct NetworkRate: Sendable, Equatable {
     public var downBytesPerSecond: Double
     public var upBytesPerSecond: Double
+    /// Active non-loopback address on the primary interface (IPv4 preferred).
+    public var localAddress: String?
 
-    public init(downBytesPerSecond: Double, upBytesPerSecond: Double) {
+    public init(
+        downBytesPerSecond: Double,
+        upBytesPerSecond: Double,
+        localAddress: String? = nil
+    ) {
         self.downBytesPerSecond = downBytesPerSecond
         self.upBytesPerSecond = upBytesPerSecond
+        self.localAddress = localAddress
     }
 }
 
@@ -421,6 +458,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var network: SystemMonitorField<NetworkRate> = .notSampled
     public var power: SystemMonitorField<PowerReading> = .notSampled
     public var disk: SystemMonitorField<DiskCapacity> = .notSampled
+    public var diskVolumes: SystemMonitorField<[DiskVolumeInfo]> = .notSampled
     public var cpuCores: SystemMonitorField<CoreLoads> = .notSampled
     public var cpuLoadAverage: SystemMonitorField<CPULoadAverage> = .notSampled
     public var diskIO: SystemMonitorField<DiskIORate> = .notSampled
@@ -443,6 +481,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         network: SystemMonitorField<NetworkRate> = .notSampled,
         power: SystemMonitorField<PowerReading> = .notSampled,
         disk: SystemMonitorField<DiskCapacity> = .notSampled,
+        diskVolumes: SystemMonitorField<[DiskVolumeInfo]> = .notSampled,
         cpuCores: SystemMonitorField<CoreLoads> = .notSampled,
         cpuLoadAverage: SystemMonitorField<CPULoadAverage> = .notSampled,
         diskIO: SystemMonitorField<DiskIORate> = .notSampled,
@@ -463,6 +502,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.network = network
         self.power = power
         self.disk = disk
+        self.diskVolumes = diskVolumes
         self.cpuCores = cpuCores
         self.cpuLoadAverage = cpuLoadAverage
         self.diskIO = diskIO
@@ -486,6 +526,8 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var network: NetworkRate?
     public var power: PowerReading?
     public var disk: DiskCapacity?
+    /// Local mounted volumes (root first); includes external physical volumes.
+    public var diskVolumes: [DiskVolumeInfo]?
     public var cpuCores: CoreLoads?
     public var cpuLoadAverage: CPULoadAverage?
     public var diskIO: DiskIORate?
@@ -512,6 +554,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         network: NetworkRate? = nil,
         power: PowerReading? = nil,
         disk: DiskCapacity? = nil,
+        diskVolumes: [DiskVolumeInfo]? = nil,
         cpuCores: CoreLoads? = nil,
         cpuLoadAverage: CPULoadAverage? = nil,
         diskIO: DiskIORate? = nil,
@@ -533,6 +576,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.network = network
         self.power = power
         self.disk = disk
+        self.diskVolumes = diskVolumes
         self.cpuCores = cpuCores
         self.cpuLoadAverage = cpuLoadAverage
         self.diskIO = diskIO
@@ -557,6 +601,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.network { next.network = value }
         if case .sampled(let value) = partial.power { next.power = value }
         if case .sampled(let value) = partial.disk { next.disk = value }
+        if case .sampled(let value) = partial.diskVolumes { next.diskVolumes = value }
         if case .sampled(let value) = partial.cpuCores { next.cpuCores = value }
         // ready→warmingUp must not keep stale per-core loads (detail must not lie).
         if case .warmingUp = partial.states[.cpuCores] {
@@ -644,13 +689,16 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             network: metrics.contains(.network) ? network : nil,
             power: (metrics.contains(.battery) || metrics.contains(.thermal)) ? power : nil,
             disk: metrics.contains(.disk) ? disk : nil,
+            diskVolumes: metrics.contains(.disk) ? diskVolumes : nil,
             cpuCores: metrics.contains(.cpuCores) ? cpuCores : nil,
             // Load average rides with cpuCores demand (CPU expanded in detail).
             cpuLoadAverage: metrics.contains(.cpuCores) ? cpuLoadAverage : nil,
             diskIO: metrics.contains(.diskIO) ? diskIO : nil,
             batteryHealth: metrics.contains(.batteryHealth) ? batteryHealth : nil,
             processes: metrics.contains(.processes) ? processes : nil,
-            memoryTopProcesses: metrics.contains(.memoryTop) ? memoryTopProcesses : nil,
+            // Keep footprint Top-5 when processes disclosure needs memory sort (F7).
+            memoryTopProcesses: (metrics.contains(.memoryTop) || metrics.contains(.processes))
+                ? memoryTopProcesses : nil,
             wifi: metrics.contains(.wifiSignal) ? wifi : nil,
             smc: keepSMC ? smc : nil,
             smcUnavailable: keepSMC ? smcUnavailable : nil,

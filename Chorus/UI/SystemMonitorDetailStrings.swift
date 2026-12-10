@@ -64,6 +64,23 @@ enum SystemMonitorDetailStrings {
     static var gpuRenderer: String { usesEnglish ? "Renderer" : "渲染器" }
     static var gpuTiler: String { usesEnglish ? "Tiler" : "圖塊處理" }
 
+    static var networkDownload: String { usesEnglish ? "Download" : "下行" }
+    static var networkUpload: String { usesEnglish ? "Upload" : "上行" }
+    static var networkLocalIP: String { usesEnglish ? "Local IP" : "區域網路 IP" }
+    static var networkSignal: String { usesEnglish ? "Wi-Fi signal" : "Wi-Fi 訊號" }
+
+    static var diskRead: String { usesEnglish ? "Read" : "讀取" }
+    static var diskWrite: String { usesEnglish ? "Write" : "寫入" }
+    static func diskCapacity(used: String, total: String) -> String {
+        usesEnglish ? "\(used) of \(total)" : "\(used)／\(total)"
+    }
+    static func diskFree(_ capacity: String) -> String {
+        usesEnglish ? "\(capacity) free" : "\(capacity) 可用"
+    }
+
+    static var processCPU: String { usesEnglish ? "CPU" : "CPU" }
+    static var processMemory: String { usesEnglish ? "Memory" : "記憶體" }
+
     static func memoryPressureValue(level: MemoryPressureLevel, availablePercent: Int?) -> String {
         let levelText: String = {
             switch level {

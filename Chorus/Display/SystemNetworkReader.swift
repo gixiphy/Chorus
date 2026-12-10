@@ -39,6 +39,80 @@ struct SystemNetworkReader: Sendable {
         return name
     }
 
+    /// Active non-loopback address on `interfaceName` (IPv4 preferred, else IPv6).
+    static func localAddress(on interfaceName: String?) -> String? {
+        selectLocalAddress(entries: localAddresses(), primaryInterface: interfaceName)
+    }
+
+    /// Pure selection seam: prefer IPv4 on the named interface, then IPv6, then any.
+    static func selectLocalAddress(
+        entries: [(interface: String, address: String, isIPv4: Bool)],
+        primaryInterface: String?
+    ) -> String? {
+        let active = entries.filter { entry in
+            !isExcludedVirtualName(entry.interface) && entry.interface != "lo0"
+        }
+        if let primaryInterface {
+            let onPrimary = active.filter { $0.interface == primaryInterface }
+            if let v4 = onPrimary.first(where: \.isIPv4) { return v4.address }
+            if let v6 = onPrimary.first(where: { !$0.isIPv4 }) { return v6.address }
+        }
+        if let v4 = active.first(where: \.isIPv4) { return v4.address }
+        return active.first?.address
+    }
+
+    private static func localAddresses() -> [(interface: String, address: String, isIPv4: Bool)] {
+        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else { return [] }
+        defer { freeifaddrs(ifaddrPtr) }
+
+        var result: [(interface: String, address: String, isIPv4: Bool)] = []
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let iface = cursor {
+            defer { cursor = iface.pointee.ifa_next }
+            let flags = Int32(iface.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0, (flags & IFF_RUNNING) != 0 else { continue }
+            guard let addr = iface.pointee.ifa_addr else { continue }
+            let name = String(cString: iface.pointee.ifa_name)
+            guard !isExcludedVirtualName(name) else { continue }
+
+            let family = Int32(addr.pointee.sa_family)
+            if family == AF_INET {
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                let ok = getnameinfo(
+                    addr,
+                    socklen_t(addr.pointee.sa_len),
+                    &hostname,
+                    socklen_t(hostname.count),
+                    nil,
+                    0,
+                    NI_NUMERICHOST
+                )
+                if ok == 0 {
+                    let text = String(cString: hostname)
+                    if !text.isEmpty { result.append((name, text, true)) }
+                }
+            } else if family == AF_INET6 {
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                let ok = getnameinfo(
+                    addr,
+                    socklen_t(MemoryLayout<sockaddr_in6>.size),
+                    &hostname,
+                    socklen_t(hostname.count),
+                    nil,
+                    0,
+                    NI_NUMERICHOST
+                )
+                if ok == 0 {
+                    // Keep scope id suffix when present (plan: IPv6 may keep scope).
+                    let text = String(cString: hostname)
+                    if !text.isEmpty { result.append((name, text, false)) }
+                }
+            }
+        }
+        return result
+    }
+
     /// Whether the BSD interface is Ethernet (default-route wired).
     /// Personal hotspot is out of scope — never treated as Ethernet here.
     static func isEthernetInterface(_ bsdName: String) -> Bool {

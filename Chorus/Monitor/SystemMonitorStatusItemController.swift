@@ -726,6 +726,10 @@ struct SystemMonitorPopoverRoot: View {
                     store.preferencesChanged()
                 }
             ),
+            processSortMode: Binding(
+                get: { preferences.processSortMode },
+                set: { preferences.processSortMode = $0 }
+            ),
             updateIntervalSeconds: Int(SystemMonitorCadence.detailFastPeriod),
             smcEnabled: preferences.smcEnabled,
             smcUnavailable: store.smcUnavailable,

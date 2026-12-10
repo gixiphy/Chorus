@@ -4,7 +4,7 @@ import Foundation
 public struct SystemMonitorHistory: Sendable, Equatable {
     public enum Series: String, Sendable, CaseIterable, Hashable {
         case cpu, gpu, memoryUsed, memoryUsedPercent, memoryPressure
-        case netDown, netUp, diskFree, battery
+        case netDown, netUp, diskFree, diskRead, diskWrite, battery
         case thermal, tempC, processCount
     }
 
@@ -168,6 +168,10 @@ public struct SystemMonitorHistory: Sendable, Equatable {
             append(.netDown, network.downBytesPerSecond, at: date)
             append(.netUp, network.upBytesPerSecond, at: date)
         }
+        if let diskIO = snapshot.diskIO {
+            append(.diskRead, diskIO.readBytesPerSecond, at: date)
+            append(.diskWrite, diskIO.writeBytesPerSecond, at: date)
+        }
     }
 
     private mutating func appendPower(_ snapshot: SystemMonitorSnapshot, at date: Date) {
@@ -225,10 +229,25 @@ public struct SystemMonitorHistory: Sendable, Equatable {
         return raw.compactMap { $0 }.map { Optional($0) }
     }
 
-    /// Empty 1s buckets bridged when detail samples every `detailFastPeriod` (2s).
-    /// Longer empty runs stay stroke breaks (missed samples / true gaps).
+    /// Empty 1s buckets bridged for normal visible sampling into fine recent buckets.
+    /// Uses status-item visible fast period (5s): detail opens after the menu bar has
+    /// already been writing 5s samples, and bridging only `detailFastPeriod` (2s) left
+    /// dense broken stubs on the 5-minute chart (F6). Longer runs (occluded 20s, missed
+    /// samples) stay stroke breaks.
     public static var recentMaxBridgeableEmptyBuckets: Int {
-        max(0, Int(SystemMonitorCadence.detailFastPeriod / recentBucketSeconds) - 1)
+        max(
+            0,
+            Int(SystemMonitorCadence.statusItemVisibleFastPeriod / recentBucketSeconds) - 1
+        )
+    }
+
+    /// 0…1 unit along the chart axis (0 = range.lowerBound, 1 = range.upperBound).
+    public static func detailNormalizedUnit(
+        value: Double,
+        range: ClosedRange<Double>
+    ) -> Double {
+        let span = max(range.upperBound - range.lowerBound, 0.0001)
+        return min(1, max(0, (value - range.lowerBound) / span))
     }
 
     /// Detail-panel history series for the selected window (keeps nil gaps).
@@ -277,6 +296,21 @@ public struct SystemMonitorHistory: Sendable, Equatable {
         case .day:
             return long[series]?.statistics()
         }
+    }
+
+    /// Shared Y range for dual-line rate charts (network / disk I/O).
+    public func detailRateRange(
+        primary: Series,
+        secondary: Series?,
+        window: DetailWindow
+    ) -> ClosedRange<Double> {
+        var points = detailValues(for: primary, window: window).compactMap { $0 }
+        if let secondary {
+            points.append(contentsOf: detailValues(for: secondary, window: window).compactMap { $0 })
+        }
+        let lo = 0.0
+        let hi = max(points.max() ?? 1, 1)
+        return lo...hi
     }
 }
 

@@ -187,6 +187,39 @@ public struct WiFiSignal: Sendable, Equatable {
         self.band = band
         self.txRateMbps = txRateMbps
     }
+
+    /// Relative signal bar 0…1 from RSSI, linear clamp −90…−30 dBm (plan slice 3).
+    public var signalBarFraction: Double? {
+        Self.signalBarFraction(rssi: rssi)
+    }
+
+    public static func signalBarFraction(rssi: Int?) -> Double? {
+        guard let rssi else { return nil }
+        let clamped = min(-30, max(-90, Double(rssi)))
+        return (clamped - (-90)) / (-30 - (-90))
+    }
+}
+
+extension SystemMonitorDelta {
+    /// Dedupe mounted volumes by identifier; root (`/`) first; keep externals.
+    public static func orderedDiskVolumes(_ volumes: [DiskVolumeInfo]) -> [DiskVolumeInfo] {
+        var byKey: [String: DiskVolumeInfo] = [:]
+        for volume in volumes {
+            let key = volume.id.isEmpty ? volume.path : volume.id
+            if let existing = byKey[key] {
+                // Prefer the root filesystem entry when APFS aliases share an id.
+                if (volume.isRoot || volume.path == "/") && !(existing.isRoot || existing.path == "/") {
+                    byKey[key] = volume
+                }
+                continue
+            }
+            byKey[key] = volume
+        }
+        let unique = Array(byKey.values)
+        let root = unique.filter { $0.isRoot || $0.path == "/" }
+        let others = unique.filter { !($0.isRoot || $0.path == "/") }
+        return root + others
+    }
 }
 
 extension SystemMonitorDelta {

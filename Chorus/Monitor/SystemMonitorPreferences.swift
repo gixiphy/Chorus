@@ -17,6 +17,12 @@ final class SystemMonitorPreferences {
         static let desktopWidget = "chorus.monitor.desktopWidget"
         static let panelExpanded = "chorus.monitor.panelExpanded"
         static let widgetFrame = "chorus.monitor.widgetFrame"
+        static let processSortMode = "chorus.monitor.processSortMode"
+    }
+
+    enum ProcessSortMode: String, Sendable, CaseIterable {
+        case cpu
+        case memory
     }
 
     private let defaults: UserDefaults
@@ -56,6 +62,11 @@ final class SystemMonitorPreferences {
     /// Metrics whose panel rows start expanded (CPU + memory by default).
     var panelExpanded: Set<SystemMonitorMetric> {
         didSet { savePanelExpanded() }
+    }
+
+    /// High-usage process list sort: CPU% or footprint (F7).
+    var processSortMode: ProcessSortMode {
+        didSet { defaults.set(processSortMode.rawValue, forKey: Keys.processSortMode) }
     }
 
     var widgetFrame: String? {
@@ -124,6 +135,12 @@ final class SystemMonitorPreferences {
             panelExpanded = Set(raw.compactMap(SystemMonitorMetric.init(rawValue:)))
         } else {
             panelExpanded = [.cpu, .memory]
+        }
+        if let raw = defaults.string(forKey: Keys.processSortMode),
+           let mode = ProcessSortMode(rawValue: raw) {
+            processSortMode = mode
+        } else {
+            processSortMode = .cpu
         }
         widgetFrame = defaults.string(forKey: Keys.widgetFrame)
 

@@ -6,6 +6,7 @@ struct SystemMonitorExtendedRows: View {
     let snapshot: SystemMonitorSnapshot?
     /// Resolves a Top-processes pid to its app name and icon; injectable for tests.
     var appLookup: @MainActor (Int32) -> TopProcessApp? = TopProcessApp.running
+    var processSortMode: Binding<SystemMonitorPreferences.ProcessSortMode>? = nil
 
     var body: some View {
         Group {
@@ -13,19 +14,19 @@ struct SystemMonitorExtendedRows: View {
                 coreLoadsRow(snapshot)
             }
             if metrics.contains(.diskIO) {
-                row("磁碟 I/O", diskIOText(snapshot?.diskIO))
+                diskIOBlock(snapshot?.diskIO)
             }
             if metrics.contains(.batteryHealth) {
                 row("電池健康", batteryHealthText(snapshot?.batteryHealth))
             }
             if metrics.contains(.processes) {
-                processesBlock(snapshot?.processes)
+                processesBlock(snapshot)
             }
             if metrics.contains(.memoryTop) {
                 memoryTopBlock(snapshot)
             }
             if metrics.contains(.wifiSignal) {
-                row("Wi-Fi", wifiText(snapshot?.wifi))
+                wifiBlock(snapshot?.wifi)
             }
         }
     }
@@ -136,17 +137,36 @@ struct SystemMonitorExtendedRows: View {
     }
 
     @ViewBuilder
-    private func processesBlock(_ processes: [ProcessUsage]?) -> some View {
+    private func processesBlock(_ snapshot: SystemMonitorSnapshot?) -> some View {
+        let mode = processSortMode?.wrappedValue ?? .cpu
         VStack(alignment: .leading, spacing: 4) {
-            Text(TopProcessRowModel.scopeCaption)
-                .font(SystemMonitorPanelDesign.Text.caption)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                .accessibilityIdentifier("monitor-processes-caption")
+            if let processSortMode {
+                Picker(selection: processSortMode) {
+                    Text(verbatim: SystemMonitorDetailStrings.processCPU)
+                        .tag(SystemMonitorPreferences.ProcessSortMode.cpu)
+                    Text(verbatim: SystemMonitorDetailStrings.processMemory)
+                        .tag(SystemMonitorPreferences.ProcessSortMode.memory)
+                } label: {
+                    EmptyView()
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 160)
+                .accessibilityIdentifier("monitor-processes-sort")
+            }
+            let processes: [ProcessUsage]? = {
+                switch mode {
+                case .cpu:
+                    return snapshot?.processes
+                case .memory:
+                    return snapshot?.memoryTopProcesses
+                }
+            }()
             if let processes, !processes.isEmpty {
                 HStack(spacing: SystemMonitorPanelDesign.Space.s) {
                     Text("App／行程")
                     Spacer(minLength: 0)
-                    Text("記憶體")
+                    Text(verbatim: SystemMonitorDetailStrings.processMemory)
                         .frame(width: TopProcessRowModel.memoryColumnWidth, alignment: .trailing)
                     Text("% CPU")
                         .frame(width: TopProcessRowModel.cpuColumnWidth, alignment: .trailing)
@@ -212,11 +232,22 @@ struct SystemMonitorExtendedRows: View {
         .accessibilityIdentifier("monitor-memoryTop-row-\(process.pid)")
     }
 
-    private func diskIOText(_ rate: DiskIORate?) -> String {
-        guard let rate else {
-            return SystemMonitorPlainText.text(for: .warmingUp, metric: .diskIO)
+    @ViewBuilder
+    private func diskIOBlock(_ rate: DiskIORate?) -> some View {
+        if let rate {
+            VStack(alignment: .leading, spacing: 2) {
+                row(
+                    SystemMonitorDetailStrings.diskRead,
+                    SystemMonitorFormatting.rate(rate.readBytesPerSecond)
+                )
+                row(
+                    SystemMonitorDetailStrings.diskWrite,
+                    SystemMonitorFormatting.rate(rate.writeBytesPerSecond)
+                )
+            }
+        } else {
+            row("磁碟 I/O", SystemMonitorPlainText.text(for: .warmingUp, metric: .diskIO))
         }
-        return "↓ \(SystemMonitorFormatting.rate(rate.readBytesPerSecond)) ↑ \(SystemMonitorFormatting.rate(rate.writeBytesPerSecond))"
     }
 
     private func batteryHealthText(_ health: BatteryHealth?) -> String {
@@ -236,6 +267,26 @@ struct SystemMonitorExtendedRows: View {
         return parts.isEmpty
             ? SystemMonitorPlainText.text(for: .warmingUp, metric: .batteryHealth)
             : parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func wifiBlock(_ signal: WiFiSignal?) -> some View {
+        VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xs) {
+            if let fraction = signal?.signalBarFraction {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(SystemMonitorPanelDesign.Palette.track)
+                        Capsule()
+                            .fill(ChorusPanelChrome.barFill)
+                            .frame(width: max(2, geo.size.width * fraction))
+                    }
+                }
+                .frame(height: 6)
+                .accessibilityHidden(true)
+            }
+            row(SystemMonitorDetailStrings.networkSignal, wifiText(signal))
+        }
     }
 
     private func wifiText(_ signal: WiFiSignal?) -> String {

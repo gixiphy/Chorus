@@ -164,4 +164,18 @@ struct SystemMonitorPreferencesTests {
         let object = try! JSONSerialization.jsonObject(with: data) as? [String: Any]
         #expect(object?["interval"] == nil)
     }
+
+    @Test("process sort mode defaults to CPU and persists memory")
+    func processSortModePersists() {
+        let suite = "test-monitor-prefs-sort-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs = SystemMonitorPreferences(defaults: defaults)
+        #expect(prefs.processSortMode == .cpu)
+        prefs.processSortMode = .memory
+        let again = SystemMonitorPreferences(defaults: defaults)
+        #expect(again.processSortMode == .memory)
+        #expect(defaults.string(forKey: "chorus.monitor.processSortMode") == "memory")
+    }
 }

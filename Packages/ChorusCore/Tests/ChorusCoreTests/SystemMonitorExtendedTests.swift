@@ -413,4 +413,40 @@ struct SystemMonitorExtendedTests {
         #expect(SystemMonitorFormatting.memory(1023 * 1024 * 1024 + 900 * 1024) == "1.00 GB")
         #expect(SystemMonitorFormatting.memory(12 << 30) == "12.0 GB")
     }
+
+    @Test func wifiSignalBarClampsMinus90ToMinus30() {
+        #expect(WiFiSignal.signalBarFraction(rssi: -90) == 0)
+        #expect(WiFiSignal.signalBarFraction(rssi: -30) == 1)
+        #expect(abs((WiFiSignal.signalBarFraction(rssi: -60) ?? -1) - 0.5) < 0.0001)
+        #expect(WiFiSignal.signalBarFraction(rssi: -100) == 0)
+        #expect(WiFiSignal.signalBarFraction(rssi: -10) == 1)
+        #expect(WiFiSignal.signalBarFraction(rssi: nil) == nil)
+    }
+
+    @Test func orderedDiskVolumesRootFirstAndDedupes() {
+        let root = DiskVolumeInfo(
+            id: "root-id",
+            path: "/",
+            capacity: DiskCapacity(availableBytes: 50, totalBytes: 100, volumeName: "Macintosh HD"),
+            isRoot: true,
+            isExternal: false
+        )
+        let alias = DiskVolumeInfo(
+            id: "root-id",
+            path: "/System/Volumes/Data",
+            capacity: DiskCapacity(availableBytes: 50, totalBytes: 100, volumeName: "Data"),
+            isRoot: false,
+            isExternal: false
+        )
+        let external = DiskVolumeInfo(
+            id: "ext-1",
+            path: "/Volumes/Backup",
+            capacity: DiskCapacity(availableBytes: 10, totalBytes: 200, volumeName: "Backup"),
+            isRoot: false,
+            isExternal: true
+        )
+        let ordered = SystemMonitorDelta.orderedDiskVolumes([external, alias, root])
+        #expect(ordered.map(\.id) == ["root-id", "ext-1"])
+        #expect(ordered.contains(where: { $0.isExternal }))
+    }
 }

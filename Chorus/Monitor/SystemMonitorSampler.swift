@@ -210,8 +210,19 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                     partial.network = .sampled(nil)
                     partial.states[.network] = .unavailable(reason)
                 case .value(let value):
-                    partial.network = .sampled(value)
                     let primary = SystemNetworkReader.primaryInterfaceName()
+                    let address = SystemNetworkReader.localAddress(on: primary)
+                    if let value {
+                        partial.network = .sampled(
+                            NetworkRate(
+                                downBytesPerSecond: value.downBytesPerSecond,
+                                upBytesPerSecond: value.upBytesPerSecond,
+                                localAddress: address
+                            )
+                        )
+                    } else {
+                        partial.network = .sampled(nil)
+                    }
                     partial.primaryInterface = .sampled(primary)
                     let isEthernet = primary.map(SystemNetworkReader.isEthernetInterface) ?? false
                     partial.primaryInterfaceIsEthernet = .sampled(isEthernet)
@@ -314,6 +325,8 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             let disk: DiskCapacity? =
                 if let diskReadHook { diskReadHook() } else { diskReader.read() }
             partial.disk = .sampled(disk)
+            let volumes = diskReader.readVolumes()
+            partial.diskVolumes = .sampled(volumes.isEmpty ? nil : volumes)
         }
 
         if request.sources.contains(.batteryHealth), request.metrics.contains(.batteryHealth) {
@@ -337,10 +350,12 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                     partial.processes = .sampled(nil)
                     partial.states[.processes] = .unavailable(reason)
                 }
-                if wantsMemoryProcessTop {
+                if wantsMemoryProcessTop || wantsCPUProcessTop {
                     // Process failure must not poison memory bars; only clear the Top-5 column.
                     partial.memoryTopProcesses = .sampled(nil)
-                    partial.states[.memoryTop] = .unavailable(reason)
+                    if wantsMemoryProcessTop {
+                        partial.states[.memoryTop] = .unavailable(reason)
+                    }
                 }
             case .scanned(let scan):
                 if wantsCPUProcessTop {
@@ -354,7 +369,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                         partial.processes = .sampled(value)
                     }
                 }
-                if wantsMemoryProcessTop {
+                if wantsMemoryProcessTop || wantsCPUProcessTop {
                     partial.memoryTopProcesses = .sampled(scan.memoryTop)
                 }
             }
@@ -595,9 +610,10 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             processBaseline = nil
             return .unavailable(.readerFailed)
         }
-        let memoryTop = wantsMemoryTop
-            ? SystemMonitorDelta.processMemoryTop(current: current, limit: 5)
-            : []
+        // Always compute footprint Top-5 on a process scan so the processes
+        // disclosure can switch CPU｜記憶體 without a second PID walk (F7).
+        _ = wantsMemoryTop
+        let memoryTop = SystemMonitorDelta.processMemoryTop(current: current, limit: 5)
 
         let previousBaseline = processBaseline
         defer {

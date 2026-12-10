@@ -237,18 +237,83 @@ struct SystemMonitorHistoryTests {
             maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
         )
         #expect(bridged == 9)
-        #expect(SystemMonitorHistory.recentMaxBridgeableEmptyBuckets == 1)
+        #expect(
+            SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+                == Int(SystemMonitorCadence.statusItemVisibleFastPeriod
+                    / SystemMonitorHistory.recentBucketSeconds) - 1
+        )
+    }
+
+    @Test("statusItemFiveSecondSamplingDrawsRecentLine")
+    func statusItemFiveSecondSamplingDrawsRecentLine() {
+        // Status-item visible fast period is 5s into 1s recent buckets; bridge must
+        // cover those empty runs or the 5-minute chart breaks into stubs (F6).
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let period = SystemMonitorCadence.statusItemVisibleFastPeriod
+        for i in 0..<10 {
+            history.append(
+                .cpu,
+                Double(10 + i),
+                at: start.addingTimeInterval(Double(i) * period)
+            )
+        }
+        let values = history.detailValues(for: .cpu, window: .recent)
+        #expect(values.compactMap { $0 }.count == 10)
+        let bridged = SystemMonitorHistory.drawableAdjacentPairCount(
+            values,
+            maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+        )
+        #expect(bridged == 9)
     }
 
     @Test("longerRecentGapsStillBreakStroke")
     func longerRecentGapsStillBreakStroke() {
-        // Two samples with three empty 1s buckets between → beyond bridge budget.
-        let values: [Double?] = [10, nil, nil, nil, 20]
+        // Beyond status-item visible fast period: six empty 1s buckets stay breaks.
+        let values: [Double?] = [10, nil, nil, nil, nil, nil, nil, 20]
         #expect(
             SystemMonitorHistory.drawableAdjacentPairCount(
                 values,
                 maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
             ) == 0
         )
+    }
+
+    @Test("memoryUsedPercentChartUnitMatchesZeroToHundredAxis")
+    func memoryUsedPercentChartUnitMatchesZeroToHundredAxis() {
+        // Stats Min77/Avg80/Max83 must plot near the top of a 0...100 axis (F6).
+        let unit = SystemMonitorHistory.detailNormalizedUnit(value: 80, range: 0...100)
+        #expect(abs(unit - 0.8) < 0.0001)
+        #expect(SystemMonitorHistory.detailNormalizedUnit(value: 0.8, range: 0...100) < 0.01)
+        let memory = MemoryUsage(
+            totalBytes: 26_000_000_000,
+            usedBytes: 20_800_000_000,
+            compressedBytes: 0,
+            swapUsedBytes: 0
+        )
+        #expect(abs((memory.usedPercent ?? 0) - 80) < 0.1)
+    }
+
+    @Test("fastAppendRecordsDiskIOAndNetworkRateRange")
+    func fastAppendRecordsDiskIOAndNetworkRateRange() {
+        var history = SystemMonitorHistory()
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        history.append(
+            SystemMonitorSnapshot(
+                network: NetworkRate(downBytesPerSecond: 1_000, upBytesPerSecond: 250),
+                diskIO: DiskIORate(readBytesPerSecond: 4_000, writeBytesPerSecond: 500)
+            ),
+            sources: [.fast],
+            at: at
+        )
+        #expect(history.recent[.diskRead]?.orderedValues().last == 4_000)
+        #expect(history.recent[.diskWrite]?.orderedValues().last == 500)
+        let range = history.detailRateRange(
+            primary: .netDown,
+            secondary: .netUp,
+            window: .recent
+        )
+        #expect(range.lowerBound == 0)
+        #expect(range.upperBound == 1_000)
     }
 }

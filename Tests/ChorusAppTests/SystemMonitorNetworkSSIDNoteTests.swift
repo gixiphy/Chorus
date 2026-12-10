@@ -32,10 +32,10 @@ struct SystemMonitorNetworkSSIDNoteTests {
         #expect(!activeDetail.contains(omittedSSIDNote))
 
         // Keep download / upload / interface / Wi-Fi signal copy intact.
-        #expect(activeDetail.contains("detailRow(\"下行\""))
-        #expect(activeDetail.contains("detailRow(\"上行\""))
+        #expect(activeDetail.contains("SystemMonitorDetailStrings.networkDownload"))
+        #expect(activeDetail.contains("SystemMonitorDetailStrings.networkUpload"))
         #expect(activeDetail.contains("detailRow(\"主要介面\""))
-        #expect(activeExtended.contains("row(\"Wi-Fi\""))
+        #expect(activeExtended.contains("SystemMonitorDetailStrings.networkSignal"))
         #expect(activeExtended.contains("dBm"))
         #expect(activeExtended.contains("ch "))
         #expect(activeExtended.contains("Mbps"))

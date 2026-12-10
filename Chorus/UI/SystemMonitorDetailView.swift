@@ -14,6 +14,7 @@ struct SystemMonitorDetailView: View {
     var statusLevels: SystemMonitorStatusLevels = .init()
     var history: SystemMonitorHistory = SystemMonitorHistory()
     var panelExpanded: Binding<Set<SystemMonitorMetric>>?
+    var processSortMode: Binding<SystemMonitorPreferences.ProcessSortMode>? = nil
     var updateIntervalSeconds: Int = 2
     var smcEnabled: Bool
     var smcUnavailable: Bool
@@ -981,18 +982,21 @@ extension SystemMonitorDetailView {
                 detailRow("記憶體", SystemMonitorPlainText.memoryUnavailable())
             }
         case .disk:
-            if let disk = snapshot?.disk, disk.totalBytes > 0 {
-                let used = disk.totalBytes - disk.availableBytes
-                usageBar(fraction: Double(used) / Double(disk.totalBytes))
-                if let name = disk.volumeName, !name.isEmpty {
-                    detailRow("卷宗", name)
+            let volumes = snapshot?.diskVolumes
+            if let volumes, !volumes.isEmpty {
+                ForEach(volumes) { volume in
+                    diskVolumeBlock(volume)
                 }
-                detailRow("已使用", SystemMonitorFormatting.bytes(used))
-                detailRow("可用", SystemMonitorFormatting.bytes(disk.availableBytes))
-                if let clearable = disk.clearableBytes, clearable > 0 {
-                    detailRow("可清除", SystemMonitorFormatting.bytes(clearable))
-                }
-                detailRow("總容量", SystemMonitorFormatting.bytes(disk.totalBytes))
+            } else if let disk = snapshot?.disk, disk.totalBytes > 0 {
+                diskVolumeBlock(
+                    DiskVolumeInfo(
+                        id: "root",
+                        path: "/",
+                        capacity: disk,
+                        isRoot: true,
+                        isExternal: false
+                    )
+                )
             } else {
                 detailRow("磁碟", SystemMonitorPlainText.text(for: .warmingUp, metric: .disk))
             }
@@ -1001,6 +1005,14 @@ extension SystemMonitorDetailView {
                     .font(SystemMonitorPanelDesign.Text.label)
                     .accessibilityIdentifier("monitor-nested-diskIO")
                     .chorusRenderProbe("monitor-nested-diskIO")
+                SystemMonitorDetailHistory(
+                    series: .diskRead,
+                    history: history,
+                    secondarySeries: .diskWrite,
+                    valueFormat: .rate,
+                    accessibilityIdentifier: "monitor-diskIO-history"
+                )
+                .padding(.top, SystemMonitorPanelDesign.Space.xxs)
             } else {
                 Text(SystemMonitorPlainText.text(for: .unavailable(.metricOff), metric: .diskIO))
                     .font(SystemMonitorPanelDesign.Text.label)
@@ -1008,8 +1020,23 @@ extension SystemMonitorDetailView {
             }
         case .network:
             if let network = snapshot?.network {
-                detailRow("下行", SystemMonitorFormatting.rate(network.downBytesPerSecond))
-                detailRow("上行", SystemMonitorFormatting.rate(network.upBytesPerSecond))
+                detailRow(
+                    SystemMonitorDetailStrings.networkDownload,
+                    SystemMonitorFormatting.rate(network.downBytesPerSecond),
+                    verbatim: true
+                )
+                detailRow(
+                    SystemMonitorDetailStrings.networkUpload,
+                    SystemMonitorFormatting.rate(network.upBytesPerSecond),
+                    verbatim: true
+                )
+                if let address = network.localAddress, !address.isEmpty {
+                    detailRow(
+                        SystemMonitorDetailStrings.networkLocalIP,
+                        address,
+                        verbatim: true
+                    )
+                }
             } else if let state = snapshot?.states[.network] {
                 detailRow(
                     "網路",
@@ -1032,6 +1059,14 @@ extension SystemMonitorDetailView {
                     .accessibilityIdentifier("monitor-nested-wifiSignal")
                     .chorusRenderProbe("monitor-nested-wifiSignal")
             }
+            SystemMonitorDetailHistory(
+                series: .netDown,
+                history: history,
+                secondarySeries: .netUp,
+                valueFormat: .rate,
+                accessibilityIdentifier: "monitor-network-history"
+            )
+            .padding(.top, SystemMonitorPanelDesign.Space.xxs)
         case .battery:
             batteryDetail
             // Battery health needs AppleSmartBattery — skip on UPS-only / desktop Macs.
@@ -1061,12 +1096,43 @@ extension SystemMonitorDetailView {
             }
         case .processes:
             // Task total lives in the header (「行程總數」); detail is the Top-5 table.
-            SystemMonitorExtendedRows(metrics: [.processes], snapshot: snapshot)
+            SystemMonitorExtendedRows(
+                metrics: [.processes],
+                snapshot: snapshot,
+                processSortMode: processSortMode
+            )
                 .font(SystemMonitorPanelDesign.Text.label)
                 .accessibilityIdentifier("monitor-nested-processes")
                 .chorusRenderProbe("monitor-nested-processes")
         default:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func diskVolumeBlock(_ volume: DiskVolumeInfo) -> some View {
+        let capacity = volume.capacity
+        let used = capacity.occupiedBytes
+        if capacity.totalBytes > 0 {
+            usageBar(fraction: Double(used) / Double(capacity.totalBytes))
+        }
+        let title: String = {
+            if let name = capacity.volumeName, !name.isEmpty {
+                return name
+            }
+            return volume.path
+        }()
+        detailRow("卷宗", title)
+        detailRow(
+            SystemMonitorDetailStrings.diskCapacity(
+                used: SystemMonitorFormatting.bytes(used),
+                total: SystemMonitorFormatting.bytes(capacity.totalBytes)
+            ),
+            SystemMonitorDetailStrings.diskFree(SystemMonitorFormatting.bytes(capacity.availableBytes)),
+            verbatim: true
+        )
+        if let clearable = capacity.clearableBytes, clearable > 0 {
+            detailRow("可清除", SystemMonitorFormatting.bytes(clearable))
         }
     }
 

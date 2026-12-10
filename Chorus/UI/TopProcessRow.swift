@@ -18,7 +18,6 @@ struct TopProcessApp {
 
 /// Display values for one「高佔用程序」row: label (app → process → pid), memory, CPU, tiers.
 struct TopProcessRowModel {
-    static let scopeCaption = "依 %CPU 由高到低 · 前 5 名 · 只列你的帳號"
     static let processTag = "行程"
     static let memoryColumnWidth: CGFloat = 64
     static let cpuColumnWidth: CGFloat = 44
