@@ -89,8 +89,8 @@ struct SystemMonitorStyleRenderTests {
         #expect(fitting.width <= 300 + 0.5)
     }
 
-    @Test("afterStatusItemAndPanelAndWidgetRender")
-    func afterStatusItemAndPanelAndWidgetRender() throws {
+    @Test("afterStatusItemPanelAndMainMenuRender")
+    func afterStatusItemPanelAndMainMenuRender() throws {
         let dir = SystemMonitorStyleFixtures.evidenceDirectory()
         let snapshot = SystemMonitorStyleFixtures.snapshot()
         var history = SystemMonitorHistory()
@@ -147,18 +147,6 @@ struct SystemMonitorStyleRenderTests {
             #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(image))
             try SystemMonitorStyleFixtures.writePNG(image, to: dir.appendingPathComponent(name))
         }
-
-        let widget = SystemMonitorDesktopWidgetView(
-            snapshot: snapshot,
-            metrics: [.cpu, .memory, .network],
-            history: history
-        )
-        let widgetImage = SystemMonitorStyleFixtures.renderView(widget, appearance: .darkAqua)
-        #expect(SystemMonitorStyleFixtures.hasNonEmptyPixels(widgetImage))
-        try SystemMonitorStyleFixtures.writePNG(
-            widgetImage,
-            to: dir.appendingPathComponent("after-widget.png")
-        )
 
         let state = AppState()
         let menuImage = SystemMonitorStyleFixtures.renderView(

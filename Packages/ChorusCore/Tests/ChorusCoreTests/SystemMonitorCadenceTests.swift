@@ -143,7 +143,6 @@ struct SystemMonitorCadenceTests {
         func statusPlan(
             occluded: Bool = false,
             detailOpen: Bool = false,
-            widget: Bool = false,
             metrics: Set<SystemMonitorMetric> = [.cpu]
         ) -> SystemMonitorPlan {
             SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
@@ -157,9 +156,7 @@ struct SystemMonitorCadenceTests {
                 statusItemVisible: true,
                 statusItemOccluded: occluded,
                 statusItemMetrics: metrics,
-                statusItemDetailOpen: detailOpen,
-                desktopWidgetVisible: widget,
-                desktopWidgetMetrics: [.cpu]
+                statusItemDetailOpen: detailOpen
             ))
         }
 
@@ -180,19 +177,6 @@ struct SystemMonitorCadenceTests {
             Issue.record("expected active"); return
         }
         #expect(detail.period(of: .fast) == 2)
-
-        // Widget keeps its own rhythm independent of the status-item floor.
-        guard case .active(let widgetOnly) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
-            enabled: true,
-            menuOpen: false,
-            sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk]),
-            desktopWidgetVisible: true,
-            desktopWidgetMetrics: [.cpu]
-        )) else {
-            Issue.record("expected active"); return
-        }
-        #expect(widgetOnly.period(of: .fast) == 2)
     }
 
     @Test func statusItemWithoutFastMetricsOmitsFastSource() {
@@ -224,26 +208,8 @@ struct SystemMonitorCadenceTests {
         #expect(batteryOnly.sources == [.power])
     }
 
-    @Test func desktopWidgetVisibleConsumesWidgetMetrics() {
-        let inputs = SystemMonitorCadenceInputs(
-            enabled: true,
-            menuOpen: false,
-            sectionExpanded: false,
-            configuration: SystemMonitorConfiguration(enabledMetrics: [.disk]),
-            desktopWidgetVisible: true,
-            desktopWidgetMetrics: [.cpu, .memory]
-        )
-        guard case .active(let schedule) = SystemMonitorCadence.plan(inputs) else {
-            Issue.record("expected active"); return
-        }
-        #expect(schedule.sources.contains(.fast))
-        #expect(schedule.period(of: .fast) == 2)
-        #expect(schedule.metrics.contains(.cpu))
-        #expect(schedule.metrics.contains(.memory))
-        #expect(!schedule.metrics.contains(.disk))
-
-        // Widget + visible item: shared fast takes the fastest demand (widget 2 s).
-        guard case .active(let both) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
+    @Test func closingDetailRestoresVisibleStatusItemCadence() {
+        guard case .active(let detailOpen) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(
             enabled: true,
             menuOpen: false,
             sectionExpanded: false,
@@ -251,12 +217,11 @@ struct SystemMonitorCadenceTests {
             statusItemEnabled: true,
             statusItemVisible: true,
             statusItemMetrics: [.cpu],
-            desktopWidgetVisible: true,
-            desktopWidgetMetrics: [.cpu]
+            statusItemDetailOpen: true
         )) else {
             Issue.record("expected active"); return
         }
-        #expect(both.period(of: .fast) == 2)
+        #expect(detailOpen.period(of: .fast) == 2)
 
         // Closing detail while item remains restores the 5 s item cadence.
         guard case .active(let afterDetail) = SystemMonitorCadence.plan(SystemMonitorCadenceInputs(

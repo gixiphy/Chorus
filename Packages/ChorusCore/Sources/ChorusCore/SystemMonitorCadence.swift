@@ -16,9 +16,6 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
     public var smcBlocked: Bool
     /// Status-item detail popover open: schedule like menu + section expanded.
     public var statusItemDetailOpen: Bool
-    /// Desktop widget consumer (b144).
-    public var desktopWidgetVisible: Bool
-    public var desktopWidgetMetrics: Set<SystemMonitorMetric>
     /// Detail-panel disclosure set (from `SystemMonitorPreferences.panelExpanded`).
     /// When CPU is enabled and expanded under a detail consumer, cadence adds `.cpuCores`.
     public var detailExpanded: Set<SystemMonitorMetric>
@@ -35,8 +32,6 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         smcEnabled: Bool = false,
         smcBlocked: Bool = false,
         statusItemDetailOpen: Bool = false,
-        desktopWidgetVisible: Bool = false,
-        desktopWidgetMetrics: Set<SystemMonitorMetric> = [.cpu, .memory, .network],
         detailExpanded: Set<SystemMonitorMetric> = []
     ) {
         self.enabled = enabled
@@ -50,8 +45,6 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
         self.smcEnabled = smcEnabled
         self.smcBlocked = smcBlocked
         self.statusItemDetailOpen = statusItemDetailOpen
-        self.desktopWidgetVisible = desktopWidgetVisible
-        self.desktopWidgetMetrics = desktopWidgetMetrics
         self.detailExpanded = detailExpanded
     }
 }
@@ -59,7 +52,7 @@ public struct SystemMonitorCadenceInputs: Sendable, Equatable {
 public struct SystemMonitorSchedule: Sendable, Equatable {
     public var sources: Set<SystemMonitorSource>
     public var metrics: Set<SystemMonitorMetric>
-    /// Override for `.fast` period (status item / detail / widget demand).
+    /// Override for `.fast` period (status item / detail demand).
     public var fastPeriodOverride: Double?
     /// After the first tick that introduces a rate metric, schedule the next
     /// fast sample this many seconds later so differential values warm quickly.
@@ -138,8 +131,6 @@ public enum SystemMonitorCadence {
     public static let statusItemOccludedFastPeriod: Double = 20
     /// Detail popover / panel fast period.
     public static let detailFastPeriod: Double = 2
-    /// Desktop widget fast period.
-    public static let widgetFastPeriod: Double = 2
     public static let processPeriod: Double = 3
     public static let smcPeriod: Double = 5
     public static let powerPeriod: Double = 10
@@ -155,8 +146,7 @@ public enum SystemMonitorCadence {
         // remain on the inputs struct for API compatibility but are ignored here.
         let menuConsumer = inputs.statusItemDetailOpen
         let statusConsumer = inputs.statusItemEnabled && inputs.statusItemVisible
-        let widgetConsumer = inputs.desktopWidgetVisible
-        guard menuConsumer || statusConsumer || widgetConsumer else { return .idle }
+        guard menuConsumer || statusConsumer else { return .idle }
 
         let allMetrics = inputs.configuration.enabledMetrics
         let allowedStatus = SystemMonitorStatusItemConfiguration.allowedMetrics
@@ -171,7 +161,7 @@ public enum SystemMonitorCadence {
             && inputs.smcEnabled
             && !inputs.smcBlocked
         let smcConsumer = (menuConsumer || statusItemWantsSMC) && inputs.smcEnabled && !inputs.smcBlocked
-        guard !allMetrics.isEmpty || statusConsumer || smcConsumer || widgetConsumer else { return .idle }
+        guard !allMetrics.isEmpty || statusConsumer || smcConsumer else { return .idle }
 
         var sources = Set<SystemMonitorSource>()
         var metrics = Set<SystemMonitorMetric>()
@@ -254,17 +244,6 @@ public enum SystemMonitorCadence {
                 } else {
                     fastPeriod = statusFast
                 }
-            }
-        }
-
-        if widgetConsumer {
-            let widgetMetrics = inputs.desktopWidgetMetrics.intersection([.cpu, .memory, .network])
-            metrics.formUnion(widgetMetrics.isEmpty ? [.cpu, .memory, .network] : widgetMetrics)
-            sources.insert(.fast)
-            if let existing = fastPeriod {
-                fastPeriod = min(existing, widgetFastPeriod)
-            } else {
-                fastPeriod = widgetFastPeriod
             }
         }
 

@@ -26,7 +26,6 @@ struct SystemMonitorPreferencesTests {
         #expect(prefs.smcEnabled == false)
         #expect(prefs.sharePeerSummary == false)
         #expect(prefs.showPeerSummaries == false)
-        #expect(prefs.desktopWidget.enabled == false)
         #expect(defaults.bool(forKey: "chorus.monitor.directMenuBarApplied") == true)
 
         // Second launch keeps combined (not re-treated as legacy).

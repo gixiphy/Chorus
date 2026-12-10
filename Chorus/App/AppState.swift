@@ -54,7 +54,6 @@ final class AppState {
     let systemMonitor: SystemMonitorStore
     let systemMonitorOneShot: SystemMonitorOneShot
     let systemMonitorStatusItem: SystemMonitorStatusItemController
-    let systemMonitorDesktopWidget: SystemMonitorDesktopWidgetController
     let menuBarClockPreferences: MenuBarClockPreferences
     let menuBarClockStatusItem: MenuBarClockStatusItemController
     let windowArrangementStatusItem: WindowArrangementStatusItemController
@@ -112,7 +111,7 @@ final class AppState {
         presentSettingsWindow()
     }
 
-    /// Open Settings and select 系統狀態 (monitor panel / status item / desktop widget).
+    /// Open Settings and select 系統狀態 (monitor panel / status item).
     func openSystemMonitorSettings() {
         settingsSelectedTab = .systemMonitor
         openSystemMonitorSettingsRequested = true
@@ -450,7 +449,6 @@ final class AppState {
             menuBarClockStatusItem.setEventsStoreForTesting(FakeMenuBarCalendarEventsStore())
         }
         #endif
-        systemMonitorDesktopWidget = SystemMonitorDesktopWidgetController()
         timeline.mark("systemMonitor")
         coordinator.tapEngine = tapEngine
         // 與光環境顧問共用同一份引擎 registry（設定頁只有一組引擎選擇）
@@ -638,17 +636,6 @@ final class AppState {
                 self?.openWindowArrangementSettings()
             }
         )
-        // Desktop widget (default off) — view-only NSPanel, no WidgetKit.
-        // Always attach (including the test host) so deep-link tests exercise the
-        // formal callback; the panel stays hidden until desktopWidget.enabled.
-        systemMonitorDesktopWidget.attach(
-            store: systemMonitor,
-            preferences: systemMonitorPreferences,
-            onOpenSettings: { [weak self] in
-                self?.openSystemMonitorSettings()
-            }
-        )
-
         timeline.finish()
         let info = Bundle.main.infoDictionary
         ChorusLog.app.notice(
