@@ -204,6 +204,7 @@ extension SystemMonitorDelta {
     /// Dedupe mounted volumes by identifier; root (`/`) first; keep externals.
     public static func orderedDiskVolumes(_ volumes: [DiskVolumeInfo]) -> [DiskVolumeInfo] {
         var byKey: [String: DiskVolumeInfo] = [:]
+        var keysInOrder: [String] = []
         for volume in volumes {
             let key = volume.id.isEmpty ? volume.path : volume.id
             if let existing = byKey[key] {
@@ -214,8 +215,9 @@ extension SystemMonitorDelta {
                 continue
             }
             byKey[key] = volume
+            keysInOrder.append(key)
         }
-        let unique = Array(byKey.values)
+        let unique = keysInOrder.compactMap { byKey[$0] }
         let root = unique.filter { $0.isRoot || $0.path == "/" }
         let others = unique.filter { !($0.isRoot || $0.path == "/") }
         return root + others

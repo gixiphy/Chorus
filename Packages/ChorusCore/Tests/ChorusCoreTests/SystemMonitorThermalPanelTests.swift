@@ -22,8 +22,8 @@ struct SystemMonitorThermalPanelTests {
             smcUnavailable: false,
             reading: reading(temps: [("TCMb", 49), ("TCHP", 38), ("TB0T", 32)])
         )
-        #expect(headline == "正常 · 最高 49°C")
-        #expect(Array(headline.utf8) == Array("正常 · 最高 49°C".utf8))
+        #expect(headline == "正常 · 最高 \(SystemMonitorThermalPanel.temperatureText(49))")
+        #expect(Array(headline.utf8) == Array("正常 · 最高 \(SystemMonitorThermalPanel.temperatureText(49))".utf8))
         // Separator is exactly U+0020 U+00B7 U+0020.
         #expect(Array(SystemMonitorThermalPanel.separator.utf8) == [0x20, 0xC2, 0xB7, 0x20])
         #expect(headline.contains("正常\u{20}\u{00B7}\u{20}最高"))
@@ -35,11 +35,11 @@ struct SystemMonitorThermalPanelTests {
         let headline = SystemMonitorThermalPanel.headline(
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
         )
-        #expect(headline == "正常 · 最高 62°C")
+        #expect(headline == "正常 · 最高 \(SystemMonitorThermalPanel.temperatureText(61.6))")
         let lines = SystemMonitorThermalPanel.detailLines(
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
         )
-        #expect(lines.contains(.row(title: "最高", value: "62°C")))
+        #expect(lines.contains(.row(title: "最高", value: "\(SystemMonitorThermalPanel.temperatureText(61.6))")))
     }
 
     @Test("SMC off keeps only the thermal state")
@@ -50,7 +50,7 @@ struct SystemMonitorThermalPanelTests {
         ) == "正常")
         #expect(SystemMonitorThermalPanel.detailLines(
             thermalText: "正常", smcEnabled: false, smcUnavailable: false, reading: r
-        ) == [.row(title: "熱狀態", value: "正常")])
+        ) == [.pressure("正常")])
     }
 
     @Test("SMC unavailable shows the note in detail only")
@@ -62,12 +62,12 @@ struct SystemMonitorThermalPanelTests {
         #expect(SystemMonitorThermalPanel.detailLines(
             thermalText: "正常", smcEnabled: true, smcUnavailable: true, reading: r
         ) == [
-            .row(title: "熱狀態", value: "正常"),
+            .pressure("正常"),
             .note("此 Mac 無法讀取，已停用"),
         ])
     }
 
-    @Test("No reading yet shows placeholders")
+    @Test("No reading yet shows the temperature placeholder")
     func noReading() {
         for r in [nil, SMCReading(temperatures: [], fans: [])] as [SMCReading?] {
             #expect(SystemMonitorThermalPanel.headline(
@@ -76,9 +76,8 @@ struct SystemMonitorThermalPanelTests {
             #expect(SystemMonitorThermalPanel.detailLines(
                 thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
             ) == [
-                .row(title: "熱狀態", value: "正常"),
+                .pressure("正常"),
                 .row(title: "溫度", value: "—"),
-                .row(title: "風扇", value: "—"),
             ])
         }
     }
@@ -90,12 +89,11 @@ struct SystemMonitorThermalPanelTests {
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
         )
         #expect(lines == [
-            .row(title: "熱狀態", value: "正常"),
-            .row(title: "k1", value: "50°C"),
-            .row(title: "k2", value: "49°C"),
-            .row(title: "k3", value: "48°C"),
-            .row(title: "最高", value: "50°C"),
-            .row(title: "風扇", value: "—"),
+            .pressure("正常"),
+            .row(title: "k1", value: "\(SystemMonitorThermalPanel.temperatureText(50))"),
+            .row(title: "k2", value: "\(SystemMonitorThermalPanel.temperatureText(49))"),
+            .row(title: "k3", value: "\(SystemMonitorThermalPanel.temperatureText(48))"),
+            .row(title: "最高", value: "\(SystemMonitorThermalPanel.temperatureText(50))"),
         ])
     }
 
@@ -106,10 +104,9 @@ struct SystemMonitorThermalPanelTests {
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
         )
         #expect(lines == [
-            .row(title: "熱狀態", value: "正常"),
-            .row(title: "k1", value: "44°C"),
-            .row(title: "最高", value: "44°C"),
-            .row(title: "風扇", value: "—"),
+            .pressure("正常"),
+            .row(title: "k1", value: "\(SystemMonitorThermalPanel.temperatureText(44.4))"),
+            .row(title: "最高", value: "\(SystemMonitorThermalPanel.temperatureText(44.4))"),
         ])
     }
 
@@ -124,7 +121,9 @@ struct SystemMonitorThermalPanelTests {
         )
         let titles: [String] = lines.map {
             switch $0 {
+            case .pressure: return "熱狀態"
             case .row(let title, _): return title
+            case .fan(let number, _): return "風扇 \(number)"
             case .note(let text): return text
             }
         }
@@ -133,14 +132,15 @@ struct SystemMonitorThermalPanelTests {
 
     @Test("Nil or NaN fan rpm shows a dash")
     func fanRPMDash() {
+        #expect(SystemMonitorThermalPanel.rpmText(0) == "0 rpm")
         #expect(SystemMonitorThermalPanel.rpmText(nil) == "—")
         #expect(SystemMonitorThermalPanel.rpmText(.nan) == "—")
         let r = reading(temps: [("k1", 40)], fans: [SMCFan(index: 0, rpm: nil), SMCFan(index: 1, rpm: .nan)])
         let lines = SystemMonitorThermalPanel.detailLines(
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
         )
-        #expect(lines.contains(.row(title: "風扇 1", value: "—")))
-        #expect(lines.contains(.row(title: "風扇 2", value: "—")))
+        #expect(lines.contains(.fan(number: 1, value: "—")))
+        #expect(lines.contains(.fan(number: 2, value: "—")))
     }
 
     @Test("Fan display titles are 1-based while SMCFan.index stays 0-based")
@@ -149,9 +149,9 @@ struct SystemMonitorThermalPanelTests {
         let lines = SystemMonitorThermalPanel.detailLines(
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: r
         )
-        #expect(lines.contains(.row(title: "風扇 1", value: "900 rpm")))
+        #expect(lines.contains(.fan(number: 1, value: "900 rpm")))
         #expect(!lines.contains(where: {
-            if case .row(let title, _) = $0 { return title == "風扇 0" }
+            if case .fan(let number, _) = $0 { return number == 0 }
             return false
         }))
     }
@@ -162,7 +162,7 @@ struct SystemMonitorThermalPanelTests {
         #expect(SystemMonitorThermalPanel.hottestCelsius(mixed) == 41)
         #expect(SystemMonitorThermalPanel.headline(
             thermalText: "正常", smcEnabled: true, smcUnavailable: false, reading: mixed
-        ) == "正常 · 最高 41°C")
+        ) == "正常 · 最高 \(SystemMonitorThermalPanel.temperatureText(41))")
         let allNaN = reading(temps: [("k1", .nan), ("k2", .infinity)])
         #expect(SystemMonitorThermalPanel.hottestCelsius(allNaN) == nil)
         #expect(SystemMonitorThermalPanel.headline(
@@ -170,14 +170,19 @@ struct SystemMonitorThermalPanelTests {
         ) == "正常")
     }
 
+    @Test func temperatureTextUsesLocaleUnits() {
+        #expect(SystemMonitorThermalPanel.temperatureText(50, locale: Locale(identifier: "en_US")) == "122°F")
+        #expect(SystemMonitorThermalPanel.temperatureText(50, locale: Locale(identifier: "zh_TW")) == "50°C")
+    }
+
     @Test("Elevated thermal text carries through the headline")
     func elevated() {
         let r = reading(temps: [("k1", 80)])
         #expect(SystemMonitorThermalPanel.headline(
             thermalText: "過熱", smcEnabled: true, smcUnavailable: false, reading: r
-        ) == "過熱 · 最高 80°C")
+        ) == "過熱 · 最高 \(SystemMonitorThermalPanel.temperatureText(80))")
         #expect(SystemMonitorThermalPanel.headline(
             thermalText: "偏高", smcEnabled: true, smcUnavailable: false, reading: r
-        ) == "偏高 · 最高 80°C")
+        ) == "偏高 · 最高 \(SystemMonitorThermalPanel.temperatureText(80))")
     }
 }

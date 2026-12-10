@@ -234,11 +234,11 @@ struct SystemMonitorHistoryTests {
         #expect(unbridged == 0)
         let bridged = SystemMonitorHistory.drawableAdjacentPairCount(
             values,
-            maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+            maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets(for: .cpu)
         )
         #expect(bridged == 9)
         #expect(
-            SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+            SystemMonitorHistory.recentMaxBridgeableEmptyBuckets(for: .cpu)
                 == Int(SystemMonitorCadence.statusItemVisibleFastPeriod
                     / SystemMonitorHistory.recentBucketSeconds) - 1
         )
@@ -262,7 +262,7 @@ struct SystemMonitorHistoryTests {
         #expect(values.compactMap { $0 }.count == 10)
         let bridged = SystemMonitorHistory.drawableAdjacentPairCount(
             values,
-            maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+            maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets(for: .cpu)
         )
         #expect(bridged == 9)
     }
@@ -274,9 +274,40 @@ struct SystemMonitorHistoryTests {
         #expect(
             SystemMonitorHistory.drawableAdjacentPairCount(
                 values,
-                maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
+                maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets(for: .cpu)
             ) == 0
         )
+    }
+
+    @Test(arguments: [SystemMonitorHistory.Series.battery, .tempC])
+    func slowSeriesBridgeRegularSamplesButBreakOnMissedTick(_ series: SystemMonitorHistory.Series) {
+        let period = series == .battery ? SystemMonitorCadence.powerPeriod : SystemMonitorCadence.smcPeriod
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var history = SystemMonitorHistory()
+        for tick in [0, 1, 3] {
+            history.append(series, Double(50 + tick), at: start.addingTimeInterval(Double(tick) * period))
+        }
+        #expect(SystemMonitorHistory.drawableAdjacentPairCount(
+            history.detailValues(for: series, window: .recent),
+            maxBridgeableEmptyBuckets: SystemMonitorHistory.recentMaxBridgeableEmptyBuckets(for: series)
+        ) == 1)
+    }
+
+    @Test func smcHistoryUsesHottestFiniteTemperature() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var history = SystemMonitorHistory()
+        var snapshot = SystemMonitorSnapshot(smc: SMCReading(
+            temperatures: [
+                SMCTemperature(key: "TCMb", celsius: 32),
+                SMCTemperature(key: "TG0D", celsius: 65),
+                SMCTemperature(key: "TB0T", celsius: .nan),
+            ],
+            fans: []
+        ))
+        history.append(snapshot, sources: [.smc], at: start)
+        snapshot.smc = SMCReading(temperatures: [], fans: [SMCFan(index: 0, rpm: 0)])
+        history.append(snapshot, sources: [.smc], at: start.addingTimeInterval(5))
+        #expect(history.detailValues(for: .tempC, window: .recent) == [65])
     }
 
     @Test("memoryUsedPercentChartUnitMatchesZeroToHundredAxis")

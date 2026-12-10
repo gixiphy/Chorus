@@ -445,8 +445,17 @@ struct SystemMonitorExtendedTests {
             isRoot: false,
             isExternal: true
         )
-        let ordered = SystemMonitorDelta.orderedDiskVolumes([external, alias, root])
-        #expect(ordered.map(\.id) == ["root-id", "ext-1"])
+        let secondExternal = DiskVolumeInfo(
+            id: "ext-2",
+            path: "/Volumes/Archive",
+            capacity: external.capacity,
+            isRoot: false,
+            isExternal: true
+        )
+        let ordered = SystemMonitorDelta.orderedDiskVolumes([secondExternal, external, alias, root, external])
+        #expect(ordered == [root, secondExternal, external])
+        let reordered = SystemMonitorDelta.orderedDiskVolumes([external, alias, secondExternal, root])
+        #expect(reordered == [root, external, secondExternal])
         #expect(ordered.contains(where: { $0.isExternal }))
     }
 }

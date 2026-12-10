@@ -364,25 +364,38 @@ public struct SystemMonitorGPUDetail: Sendable, Equatable {
     }
 }
 
+public struct PowerAdapterDetail: Sendable, Equatable {
+    public var watts: Int?
+    public var name: String?
+
+    public init(watts: Int?, name: String?) {
+        self.watts = watts
+        self.name = name
+    }
+}
+
 public struct BatteryDetail: Sendable, Equatable {
     public var percent: Int?
     public var isCharging: Bool?
     public var onAC: Bool?
     public var minutesToEmpty: Int?
     public var minutesToFull: Int?
+    public var adapter: PowerAdapterDetail?
 
     public init(
         percent: Int?,
         isCharging: Bool?,
         onAC: Bool?,
         minutesToEmpty: Int?,
-        minutesToFull: Int?
+        minutesToFull: Int?,
+        adapter: PowerAdapterDetail? = nil
     ) {
         self.percent = percent
         self.isCharging = isCharging
         self.onAC = onAC
         self.minutesToEmpty = minutesToEmpty
         self.minutesToFull = minutesToFull
+        self.adapter = adapter
     }
 }
 
@@ -434,15 +447,18 @@ public struct SystemMonitorRequest: Sendable, Equatable {
     public var sources: Set<SystemMonitorSource>
     public var metrics: Set<SystemMonitorMetric>
     public var periods: [SystemMonitorSource: Double]
+    public var readsPowerAdapter: Bool
 
     public init(
         sources: Set<SystemMonitorSource>,
         metrics: Set<SystemMonitorMetric>,
-        periods: [SystemMonitorSource: Double]
+        periods: [SystemMonitorSource: Double],
+        readsPowerAdapter: Bool = false
     ) {
         self.sources = sources
         self.metrics = metrics
         self.periods = periods
+        self.readsPowerAdapter = readsPowerAdapter
     }
 }
 

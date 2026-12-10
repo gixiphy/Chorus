@@ -19,6 +19,22 @@ struct BatteryDetailReader: Sendable {
         return Self.parse(descriptions: descriptions)
     }
 
+    func readAdapter() -> PowerAdapterDetail? {
+        guard let details = IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any] else {
+            return nil
+        }
+        return Self.parseAdapter(details)
+    }
+
+    static func parseAdapter(_ details: [String: Any]) -> PowerAdapterDetail? {
+        let rawWatts = details[kIOPSPowerAdapterWattsKey as String] as? Int
+        let watts = rawWatts.flatMap { $0 > 0 ? $0 : nil }
+        let rawName = (details[kIOPSNameKey as String] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = rawName.flatMap { $0.isEmpty ? nil : $0 }
+        guard watts != nil || name != nil else { return nil }
+        return PowerAdapterDetail(watts: watts, name: name)
+    }
+
     /// Prefer internal battery when present; otherwise surface UPS detail via public IOPowerSources.
     static func parse(descriptions: [[String: Any]]) -> (hasInternalBattery: Bool, detail: BatteryDetail?) {
         var hasInternalBattery = false

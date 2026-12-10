@@ -118,6 +118,15 @@ struct SystemMonitorThermalMergeTests {
             .replacingOccurrences(of: "/", with: "-")
     }
 
+    private static func detailRow(_ line: SystemMonitorThermalPanel.Line) -> (id: String, value: String)? {
+        switch line {
+        case .pressure(let value): return ("monitor-detail-thermal-pressure", value)
+        case .row(let title, let value): return ("monitor-detail-\(slug(title))", value)
+        case .fan(let number, let value): return ("monitor-detail-thermal-fan-\(number)", value)
+        case .note: return nil
+        }
+    }
+
     private static func detailIDsInOrder(_ ids: [String], in root: NSView) -> [String] {
         let frames: [(String, CGRect)] = ids.compactMap { id in
             guard let frame = AccessibilityRenderProbe.frame(forIdentifier: id, in: root) else { return nil }
@@ -153,7 +162,7 @@ struct SystemMonitorThermalMergeTests {
         ))
         #expect(AccessibilityRenderProbe.textFieldStringValue(
             forIdentifier: "monitor-headline-thermal", in: hosting
-        ) == "正常 · 最高 49°C")
+        ) == "正常 · 最高 \(SystemMonitorThermalPanel.temperatureText(49))")
         window.close()
 
         let (hosting2, window2) = await Self.host(Self.view(
@@ -162,7 +171,7 @@ struct SystemMonitorThermalMergeTests {
         defer { window2.close() }
         #expect(AccessibilityRenderProbe.textFieldStringValue(
             forIdentifier: "monitor-headline-thermal", in: hosting2
-        ) == "過熱 · 最高 49°C")
+        ) == "過熱 · 最高 \(SystemMonitorThermalPanel.temperatureText(49))")
     }
 
     @Test("Expanded detail order, values and style match other rows")
@@ -178,12 +187,12 @@ struct SystemMonitorThermalMergeTests {
         ) == nil)
 
         let expected: [(String, String)] = [
-            ("monitor-detail-熱狀態", "正常"),
-            ("monitor-detail-TCMb", "49°C"),
-            ("monitor-detail-TCHP", "38°C"),
-            ("monitor-detail-TB0T", "32°C"),
-            ("monitor-detail-最高", "49°C"),
-            ("monitor-detail-風扇-1", "1200 rpm"),
+            ("monitor-detail-thermal-pressure", "正常"),
+            ("monitor-detail-TCMb", SystemMonitorThermalPanel.temperatureText(49)),
+            ("monitor-detail-TCHP", SystemMonitorThermalPanel.temperatureText(38)),
+            ("monitor-detail-TB0T", SystemMonitorThermalPanel.temperatureText(32)),
+            ("monitor-detail-最高", SystemMonitorThermalPanel.temperatureText(49)),
+            ("monitor-detail-thermal-fan-1", "1200 rpm"),
         ]
         let ids = expected.map(\.0)
         #expect(Self.detailIDsInOrder(ids, in: hosting) == ids)
@@ -200,7 +209,7 @@ struct SystemMonitorThermalMergeTests {
         )
         // Style: every thermal value is the same detail-value field style as
         // the memory Cached row (primary colour, same monospaced-digit font).
-        var thermalMaxXs: [CGFloat] = []
+        let cachedMaxX = Self.alignmentFrame(of: cached, in: hosting).maxX
         for (id, _) in expected {
             let field = try #require(
                 AccessibilityRenderProbe.nsTextField(forIdentifier: id, in: hosting),
@@ -209,25 +218,37 @@ struct SystemMonitorThermalMergeTests {
             #expect(field.textColor == .labelColor, "\(id) textColor must be the primary detail colour")
             #expect(field.font == cached.font, "\(id) font must match the memory detail font")
             #expect(cached.textColor == .labelColor)
-            thermalMaxXs.append(field.convert(field.bounds, to: hosting).maxX)
+            // SwiftUI aligns the NSTextField alignment rect inside its frame.
+            let maxX = Self.alignmentFrame(of: field, in: hosting).maxX
+            #expect(abs(maxX - cachedMaxX) <= 0.75, "\(id) trailing edge \(maxX) vs Cached \(cachedMaxX)")
+            #expect(abs(maxX - SystemMonitorPanelDesign.Row.valueTrailing) <= 0.75)
         }
-        // Trailing-edge note: the plan asked for a 0.75pt maxX match across
-        // modules, but the pre-existing `detailRow` sizes each value field to
-        // its text, so even the untouched memory rows spread by >40pt in this
-        // render (Cached long text vs Swap). Thermal must be no worse than
-        // that existing spread and stay inside the detail column.
-        var memoryMaxXs: [CGFloat] = [cached.convert(cached.bounds, to: hosting).maxX]
-        for id in ["monitor-detail-Compressed", "monitor-detail-Swap", "monitor-detail-Total"] {
-            if let field = AccessibilityRenderProbe.nsTextField(forIdentifier: id, in: hosting) {
-                memoryMaxXs.append(field.convert(field.bounds, to: hosting).maxX)
-            }
-        }
-        let thermalSpread = (thermalMaxXs.max() ?? 0) - (thermalMaxXs.min() ?? 0)
-        let memorySpread = (memoryMaxXs.max() ?? 0) - (memoryMaxXs.min() ?? 0)
-        #expect(thermalSpread <= memorySpread, "thermal maxX spread \(thermalSpread) vs memory \(memorySpread)")
-        for maxX in thermalMaxXs {
-            #expect(maxX > SystemMonitorPanelDesign.Row.trendLeading)
-            #expect(maxX <= SystemMonitorPanelDesign.Row.valueTrailing + 0.75)
+    }
+
+    @Test("Fan-only SMC data can display 0 rpm with no temperature chart")
+    func fanOnlyShowsZeroRPM() async {
+        var snapshot = SystemMonitorStyleFixtures.thermalMergeSnapshot()
+        snapshot.smc = SMCReading(temperatures: [], fans: [SMCFan(index: 0, rpm: 0)])
+        let (hosting, window) = await Self.host(Self.view(expanded: [.thermal], snapshot: snapshot))
+        defer { window.close() }
+        #expect(AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "monitor-detail-thermal-fan-1", in: hosting
+        ) == "0 rpm")
+        #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-thermal-history-chart", in: hosting))
+    }
+
+    @Test("Expanded battery shows known adapter and hides it when disconnected")
+    func batteryAdapterRow() async {
+        for onAC in [true, false] {
+            var snapshot = SystemMonitorStyleFixtures.thermalMergeSnapshot()
+            snapshot.power?.hasInternalBattery = true
+            snapshot.power?.battery?.onAC = onAC
+            snapshot.power?.battery?.adapter = PowerAdapterDetail(watts: 67, name: "USB-C")
+            let (hosting, window) = await Self.host(Self.view(expanded: [.battery], snapshot: snapshot))
+            defer { window.close() }
+            #expect(AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-detail-battery-adapter", in: hosting
+            ) == (onAC ? "USB-C · 67 W" : nil))
         }
     }
 
@@ -287,13 +308,13 @@ struct SystemMonitorThermalMergeTests {
         collapsedWindow.close()
 
         #expect(AccessibilityRenderProbe.textFieldStringValue(
-            forIdentifier: "monitor-detail-熱狀態", in: hosting
+            forIdentifier: "monitor-detail-thermal-pressure", in: hosting
         ) == "正常")
         #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-detail-最高", in: hosting))
         #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-detail-TCMb", in: hosting))
         let detailIDs = AccessibilityRenderProbe.identifiers(in: hosting)
             .filter { $0.hasPrefix("monitor-detail-") }
-        #expect(detailIDs == ["monitor-detail-熱狀態"])
+        #expect(detailIDs == ["monitor-detail-thermal-pressure"])
     }
 
     @Test("Source has no separate SMC row left")
@@ -400,12 +421,7 @@ struct SystemMonitorThermalMergeTests {
             thermalText: thermalText, smcEnabled: true,
             smcUnavailable: smcUnavailable, reading: smcUnavailable ? nil : reading
         )
-        let expectedIDs: [String] = lines.map { line in
-            switch line {
-            case .row(let title, _): return "monitor-detail-\(Self.slug(title))"
-            case .note: return "monitor-detail-thermal-note"
-            }
-        }
+        let expectedIDs = lines.map { Self.detailRow($0)?.id ?? "monitor-detail-thermal-note" }
 
         // Collapsed: headline follows the same reading.
         let (collapsed, collapsedWindow) = await Self.host(Self.view(
@@ -426,17 +442,16 @@ struct SystemMonitorThermalMergeTests {
         defer { window.close() }
         let renderedIDs = Self.detailIDsInOrder(expectedIDs, in: hosting)
         #expect(renderedIDs == expectedIDs, "detail order want \(expectedIDs) got \(renderedIDs)")
-        #expect(expectedIDs.first == "monitor-detail-熱狀態")
+        #expect(expectedIDs.first == "monitor-detail-thermal-pressure")
         #expect(AccessibilityRenderProbe.textFieldStringValue(
-            forIdentifier: "monitor-detail-熱狀態", in: hosting
+            forIdentifier: "monitor-detail-thermal-pressure", in: hosting
         ) == thermalText)
         for line in lines {
-            switch line {
-            case .row(let title, let value):
+            if let row = Self.detailRow(line) {
                 #expect(AccessibilityRenderProbe.textFieldStringValue(
-                    forIdentifier: "monitor-detail-\(Self.slug(title))", in: hosting
-                ) == value, "detail \(title) want \(value)")
-            case .note(let text):
+                    forIdentifier: row.id, in: hosting
+                ) == row.value, "detail \(row.id) want \(row.value)")
+            } else if case .note(let text) = line {
                 #expect(AccessibilityRenderProbe.texts(in: hosting).contains(text)
                     || AccessibilityRenderProbe.value(forIdentifier: "monitor-detail-thermal-note", in: hosting) != nil,
                     "unavailable note must be drawn")
@@ -463,7 +478,7 @@ struct SystemMonitorThermalMergeTests {
             }
             #expect(!allDetailIDs.contains("monitor-detail-最高"))
             #expect(!allDetailIDs.contains("monitor-detail-溫度"))
-            #expect(!allDetailIDs.contains("monitor-detail-風扇"))
+            #expect(!allDetailIDs.contains("monitor-detail-thermal-fan"))
         } else if reading == nil || temps.isEmpty {
             caseName = "no-temperatures"
             caseReason = reading == nil ? "reading=nil state=\(state)" : "reading=empty-temperatures state=\(state)"
@@ -480,13 +495,13 @@ struct SystemMonitorThermalMergeTests {
             for temp in sensorRows {
                 #expect(AccessibilityRenderProbe.textFieldStringValue(
                     forIdentifier: "monitor-detail-\(Self.slug(temp.key))", in: hosting
-                ) == SystemMonitorThermalPanel.celsiusText(temp.celsius))
+                ) == SystemMonitorThermalPanel.temperatureText(temp.celsius))
             }
             let hottest = SystemMonitorThermalPanel.hottestCelsius(reading)
             #expect(AccessibilityRenderProbe.textFieldStringValue(
                 forIdentifier: "monitor-detail-最高", in: hosting
-            ) == hottest.map { SystemMonitorThermalPanel.celsiusText($0) })
-            #expect(renderedHeadline == thermalText + " · 最高 " + (hottest.map { SystemMonitorThermalPanel.celsiusText($0) } ?? ""))
+            ) == hottest.map { SystemMonitorThermalPanel.temperatureText($0) })
+            #expect(renderedHeadline == thermalText + " · 最高 " + (hottest.map { SystemMonitorThermalPanel.temperatureText($0) } ?? ""))
             #expect(!allDetailIDs.contains("monitor-detail-溫度"))
         }
 
@@ -498,23 +513,16 @@ struct SystemMonitorThermalMergeTests {
             for fan in fans {
                 // Accessibility id follows the 1-based display title.
                 #expect(AccessibilityRenderProbe.textFieldStringValue(
-                    forIdentifier: "monitor-detail-風扇-\(fan.index + 1)", in: hosting
+                    forIdentifier: "monitor-detail-thermal-fan-\(fan.index + 1)", in: hosting
                 ) == SystemMonitorThermalPanel.rpmText(fan.rpm))
             }
-            #expect(!allDetailIDs.contains("monitor-detail-風扇"))
+            #expect(!allDetailIDs.contains("monitor-detail-thermal-fan"))
         } else {
             fansName = "none"
             fansReason = smcUnavailable
                 ? "unavailable state=\(state)"
                 : (reading == nil ? "reading=nil" : "no fan keys fans=0")
-            if !smcUnavailable {
-                #expect(AccessibilityRenderProbe.textFieldStringValue(
-                    forIdentifier: "monitor-detail-風扇", in: hosting
-                ) == "—")
-                #expect(fans.filter {
-                    allDetailIDs.contains("monitor-detail-風扇-\($0.index + 1)")
-                }.isEmpty)
-            }
+            #expect(!allDetailIDs.contains { $0.hasPrefix("monitor-detail-thermal-fan") })
         }
 
         // Evidence: full reading + rendered rows, plus dark/light PNGs.
@@ -533,7 +541,7 @@ struct SystemMonitorThermalMergeTests {
         txt.append("renderedHeadline=\(renderedHeadline ?? "nil")")
         txt.append("temperatures.count=\(temps.count)")
         for temp in temps {
-            txt.append("temperature key=\(temp.key) celsius=\(temp.celsius) text=\(SystemMonitorThermalPanel.celsiusText(temp.celsius))")
+            txt.append("temperature key=\(temp.key) celsius=\(temp.celsius) text=\(SystemMonitorThermalPanel.temperatureText(temp.celsius))")
         }
         txt.append("hottest=\(String(describing: SystemMonitorThermalPanel.hottestCelsius(reading)))")
         txt.append("fans.count=\(fans.count)")
@@ -543,11 +551,10 @@ struct SystemMonitorThermalMergeTests {
         txt.append("expectedDetailIDs=\(expectedIDs.joined(separator: ","))")
         txt.append("renderedDetailIDs=\(renderedIDs.joined(separator: ","))")
         for line in lines {
-            switch line {
-            case .row(let title, let value):
-                let id = "monitor-detail-\(Self.slug(title))"
-                txt.append("rendered \(id)=\(AccessibilityRenderProbe.textFieldStringValue(forIdentifier: id, in: hosting) ?? "nil") expected=\(value)")
-            case .note(let text):
+            if let row = Self.detailRow(line) {
+                let rendered = AccessibilityRenderProbe.textFieldStringValue(forIdentifier: row.id, in: hosting)
+                txt.append("rendered \(row.id)=\(rendered ?? "nil") expected=\(row.value)")
+            } else if case .note(let text) = line {
                 txt.append("rendered monitor-detail-thermal-note=\(text)")
             }
         }

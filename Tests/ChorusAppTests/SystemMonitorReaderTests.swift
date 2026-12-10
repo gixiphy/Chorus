@@ -6,6 +6,20 @@ import Testing
 
 @Suite("SystemMonitorReader")
 struct SystemMonitorReaderTests {
+    @Test func adapterReadsOnlyKnownFields() {
+        #expect(BatteryDetailReader.parseAdapter([:]) == nil)
+        #expect(BatteryDetailReader.parseAdapter([
+            kIOPSPowerAdapterWattsKey as String: 0,
+            kIOPSNameKey as String: "  ",
+        ]) == nil)
+        #expect(BatteryDetailReader.parseAdapter([
+            kIOPSPowerAdapterWattsKey as String: 67,
+        ]) == PowerAdapterDetail(watts: 67, name: nil))
+        #expect(BatteryDetailReader.parseAdapter([
+            kIOPSNameKey as String: " USB-C ",
+        ]) == PowerAdapterDetail(watts: nil, name: "USB-C"))
+    }
+
     @Test func batteryParseEmptyHasNoInternalBattery() {
         let result = BatteryDetailReader.parse(descriptions: [])
         #expect(result.hasInternalBattery == false)

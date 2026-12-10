@@ -9,7 +9,9 @@ public enum SystemMonitorThermalPanel {
     public static let unavailableNote = "此 Mac 無法讀取，已停用"
 
     public enum Line: Sendable, Equatable {
+        case pressure(String)
         case row(title: String, value: String)
+        case fan(number: Int, value: String)
         case note(String)
     }
 
@@ -18,9 +20,15 @@ public enum SystemMonitorThermalPanel {
         reading?.temperatures.map(\.celsius).filter(\.isFinite).max()
     }
 
-    public static func celsiusText(_ value: Double) -> String {
-        guard value.isFinite else { return "—" }
-        return "\(Int(value.rounded()))°C"
+    public static func temperatureText(_ celsius: Double, locale: Locale = .current) -> String {
+        guard celsius.isFinite else { return "—" }
+        let style = Measurement<UnitTemperature>.FormatStyle(
+            width: .abbreviated,
+            locale: locale,
+            usage: .weather,
+            numberFormatStyle: .number.precision(.fractionLength(0))
+        )
+        return style.format(Measurement(value: celsius, unit: .celsius))
     }
 
     public static func rpmText(_ value: Double?) -> String {
@@ -39,7 +47,7 @@ public enum SystemMonitorThermalPanel {
         guard smcEnabled, !smcUnavailable, let hottest = hottestCelsius(reading) else {
             return thermalText
         }
-        return thermalText + separator + "最高 " + celsiusText(hottest)
+        return thermalText + separator + "最高 " + temperatureText(hottest)
     }
 
     /// Expanded detail, in this order: 熱狀態, sensors, 最高, fans.
@@ -49,31 +57,26 @@ public enum SystemMonitorThermalPanel {
         smcUnavailable: Bool,
         reading: SMCReading?
     ) -> [Line] {
-        var lines: [Line] = [.row(title: "熱狀態", value: thermalText)]
+        var lines: [Line] = [.pressure(thermalText)]
         guard smcEnabled else { return lines }
         if smcUnavailable {
             lines.append(.note(unavailableNote))
             return lines
         }
-        let temps = reading?.temperatures ?? []
+        let temps = reading?.temperatures.filter { $0.celsius.isFinite } ?? []
         if temps.isEmpty {
             lines.append(.row(title: "溫度", value: "—"))
         } else {
             for temp in temps.prefix(maxSensorRows) {
-                lines.append(.row(title: temp.key, value: celsiusText(temp.celsius)))
+                lines.append(.row(title: temp.key, value: temperatureText(temp.celsius)))
             }
             if let hottest = hottestCelsius(reading) {
-                lines.append(.row(title: "最高", value: celsiusText(hottest)))
+                lines.append(.row(title: "最高", value: temperatureText(hottest)))
             }
         }
-        let fans = reading?.fans ?? []
-        if fans.isEmpty {
-            lines.append(.row(title: "風扇", value: "—"))
-        } else {
-            for fan in fans {
-                // UI is 1-based; SMCFan.index stays 0-based for SMC keys.
-                lines.append(.row(title: "風扇 \(fan.index + 1)", value: rpmText(fan.rpm)))
-            }
+        for fan in reading?.fans ?? [] {
+            // Display numbers are 1-based; SMCFan.index is 0-based.
+            lines.append(.fan(number: fan.index + 1, value: rpmText(fan.rpm)))
         }
         return lines
     }

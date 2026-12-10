@@ -42,7 +42,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
     ) -> SystemGPUReadResult)?
     private let memoryReadHook: (@Sendable () -> MemoryUsage?)?
     private let diskReadHook: (@Sendable () -> DiskCapacity?)?
+    private let diskVolumesReadHook: (@Sendable () -> [DiskVolumeInfo])?
     private let batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))?
+    private let powerAdapterReadHook: (@Sendable () -> PowerAdapterDetail?)?
     private let thermalHook: (@Sendable () -> SystemMonitorThermal)?
     private let coreLoadReadHook: (@Sendable () -> [CPUTicks]?)?
     private let topologyReadHook: (@Sendable (_ expectedCount: Int) -> [CoreKind])?
@@ -90,7 +92,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.gpuResultHook = nil
         self.memoryReadHook = nil
         self.diskReadHook = nil
+        self.diskVolumesReadHook = nil
         self.batteryReadHook = nil
+        self.powerAdapterReadHook = nil
         self.thermalHook = nil
         self.coreLoadReadHook = nil
         self.topologyReadHook = nil
@@ -116,7 +120,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         ) -> SystemGPUReadResult)? = nil,
         memoryReadHook: (@Sendable () -> MemoryUsage?)? = nil,
         diskReadHook: (@Sendable () -> DiskCapacity?)? = nil,
+        diskVolumesReadHook: (@Sendable () -> [DiskVolumeInfo])? = nil,
         batteryReadHook: (@Sendable () -> (hasInternalBattery: Bool, detail: BatteryDetail?))? = nil,
+        powerAdapterReadHook: (@Sendable () -> PowerAdapterDetail?)? = nil,
         thermalHook: (@Sendable () -> SystemMonitorThermal)? = nil,
         coreLoadReadHook: (@Sendable () -> [CPUTicks]?)? = nil,
         topologyReadHook: (@Sendable (_ expectedCount: Int) -> [CoreKind])? = nil,
@@ -154,7 +160,9 @@ actor SystemMonitorSampler: SystemMonitorSampling {
         self.gpuResultHook = gpuResultHook
         self.memoryReadHook = memoryReadHook
         self.diskReadHook = diskReadHook
+        self.diskVolumesReadHook = diskVolumesReadHook
         self.batteryReadHook = batteryReadHook
+        self.powerAdapterReadHook = powerAdapterReadHook
         self.thermalHook = thermalHook
         self.coreLoadReadHook = coreLoadReadHook
         self.topologyReadHook = topologyReadHook
@@ -314,9 +322,17 @@ actor SystemMonitorSampler: SystemMonitorSampling {
                 }
             // No internal and no UPS: leave battery state unset — panel hides the row.
             // UPS-only fills `battery.detail` with hasInternalBattery == false.
+            var detail = request.metrics.contains(.battery) ? battery.detail : nil
+            if request.readsPowerAdapter, detail?.onAC == true {
+                detail?.adapter = if let powerAdapterReadHook {
+                    powerAdapterReadHook()
+                } else {
+                    batteryReader.readAdapter()
+                }
+            }
             partial.power = .sampled(PowerReading(
                 hasInternalBattery: battery.hasInternalBattery,
-                battery: request.metrics.contains(.battery) ? battery.detail : nil,
+                battery: detail,
                 thermal: request.metrics.contains(.thermal) ? thermal : .unknown
             ))
         }
@@ -325,7 +341,7 @@ actor SystemMonitorSampler: SystemMonitorSampling {
             let disk: DiskCapacity? =
                 if let diskReadHook { diskReadHook() } else { diskReader.read() }
             partial.disk = .sampled(disk)
-            let volumes = diskReader.readVolumes()
+            let volumes = diskVolumesReadHook?() ?? diskReader.readVolumes()
             partial.diskVolumes = .sampled(volumes.isEmpty ? nil : volumes)
         }
 

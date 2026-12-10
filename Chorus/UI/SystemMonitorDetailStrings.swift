@@ -78,6 +78,22 @@ enum SystemMonitorDetailStrings {
         usesEnglish ? "\(capacity) free" : "\(capacity) 可用"
     }
 
+    static var batteryAdapter: String { usesEnglish ? "Power adapter" : "電源轉接器" }
+    static var batteryHealth: String { usesEnglish ? "Battery health" : "電池健康度" }
+    static var batteryCycles: String { usesEnglish ? "Cycles" : "循環次數" }
+    static var batteryState: String { usesEnglish ? "State" : "狀態" }
+    static var batteryCharging: String { usesEnglish ? "Charging" : "充電中" }
+    static var batteryPluggedIn: String {
+        usesEnglish ? "Plugged in, not charging" : "已接上電源，未充電"
+    }
+    static var batteryDischarging: String { usesEnglish ? "On battery" : "使用電池" }
+
+    static var thermalPressure: String { usesEnglish ? "Thermal pressure" : "熱壓力" }
+    static func thermalFan(_ number: Int) -> String {
+        let value = number.formatted(.number)
+        return usesEnglish ? "Fan \(value)" : "風扇 \(value)"
+    }
+
     static var processCPU: String { usesEnglish ? "CPU" : "CPU" }
     static var processMemory: String { usesEnglish ? "Memory" : "記憶體" }
 

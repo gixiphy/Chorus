@@ -6,6 +6,7 @@ struct SystemMonitorDetailHistory: View {
     enum ValueFormat: Sendable {
         case percent
         case rate
+        case temperature
     }
 
     let series: SystemMonitorHistory.Series
@@ -51,6 +52,12 @@ struct SystemMonitorDetailHistory: View {
         switch valueFormat {
         case .percent:
             return range
+        case .temperature:
+            guard let stats = history.detailStatistics(for: series, window: window) else {
+                return SMCSensorPolicy.temperatureMinCelsius...SMCSensorPolicy.temperatureMaxCelsius
+            }
+            let padding = max(2, (20 - (stats.max - stats.min)) / 2)
+            return (stats.min - padding)...(stats.max + padding)
         case .rate:
             return history.detailRateRange(
                 primary: series,
@@ -64,9 +71,8 @@ struct SystemMonitorDetailHistory: View {
     private var chart: some View {
         let primary = history.detailValues(for: series, window: window)
         let secondary = secondarySeries.map { history.detailValues(for: $0, window: window) } ?? []
-        let bridge = window == .recent
-            ? SystemMonitorHistory.recentMaxBridgeableEmptyBuckets
-            : 0
+        let bridge = bridgeableEmptyBuckets(for: series)
+        let secondaryBridge = secondarySeries.map { bridgeableEmptyBuckets(for: $0) } ?? 0
         let plotRange = chartRange
         let ready = SystemMonitorHistory.drawableAdjacentPairCount(
             primary,
@@ -85,12 +91,12 @@ struct SystemMonitorDetailHistory: View {
                     )
                 if SystemMonitorHistory.drawableAdjacentPairCount(
                     secondary,
-                    maxBridgeableEmptyBuckets: bridge
+                    maxBridgeableEmptyBuckets: secondaryBridge
                 ) >= 1 {
                     DetailHistoryShape(
                         values: secondary,
                         range: plotRange,
-                        maxBridgeableEmptyBuckets: bridge
+                        maxBridgeableEmptyBuckets: secondaryBridge
                     )
                         .stroke(
                             ChorusPanelChrome.primaryText.opacity(0.4),
@@ -133,12 +139,18 @@ struct SystemMonitorDetailHistory: View {
         }
     }
 
+    private func bridgeableEmptyBuckets(for series: SystemMonitorHistory.Series) -> Int {
+        window == .recent ? SystemMonitorHistory.recentMaxBridgeableEmptyBuckets(for: series) : 0
+    }
+
     private func formatStat(_ value: Double) -> String {
         switch valueFormat {
         case .percent:
             return SystemMonitorFormatting.percent(value)
         case .rate:
             return SystemMonitorFormatting.rate(value)
+        case .temperature:
+            return SystemMonitorThermalPanel.temperatureText(value)
         }
     }
 }

@@ -196,9 +196,7 @@ public struct SystemMonitorHistory: Sendable, Equatable {
     }
 
     private mutating func appendSMC(_ snapshot: SystemMonitorSnapshot, at date: Date) {
-        if let temp = snapshot.smc?.temperatures.first?.celsius {
-            append(.tempC, temp, at: date)
-        }
+        append(.tempC, SystemMonitorThermalPanel.hottestCelsius(snapshot.smc), at: date)
     }
 
     public mutating func append(_ series: Series, _ value: Double?, at date: Date) {
@@ -229,16 +227,20 @@ public struct SystemMonitorHistory: Sendable, Equatable {
         return raw.compactMap { $0 }.map { Optional($0) }
     }
 
-    /// Empty 1s buckets bridged for normal visible sampling into fine recent buckets.
-    /// Uses status-item visible fast period (5s): detail opens after the menu bar has
-    /// already been writing 5s samples, and bridging only `detailFastPeriod` (2s) left
-    /// dense broken stubs on the 5-minute chart (F6). Longer runs (occluded 20s, missed
-    /// samples) stay stroke breaks.
-    public static var recentMaxBridgeableEmptyBuckets: Int {
-        max(
-            0,
-            Int(SystemMonitorCadence.statusItemVisibleFastPeriod / recentBucketSeconds) - 1
-        )
+    /// Bridge normal sampling intervals into the one-second recent buckets.
+    /// Missing ticks and longer gaps still break the line.
+    public static func recentMaxBridgeableEmptyBuckets(for series: Series) -> Int {
+        let period: TimeInterval
+        switch series {
+        case .battery, .thermal: period = SystemMonitorCadence.powerPeriod
+        case .tempC: period = SystemMonitorCadence.smcPeriod
+        case .diskFree: period = SystemMonitorCadence.diskPeriod
+        case .processCount: period = SystemMonitorCadence.processPeriod
+        case .cpu, .gpu, .memoryUsed, .memoryUsedPercent, .memoryPressure, .netDown, .netUp, .diskRead, .diskWrite:
+            // Include visible status-item samples recorded before the popover opened.
+            period = SystemMonitorCadence.statusItemVisibleFastPeriod
+        }
+        return max(0, Int(period / recentBucketSeconds) - 1)
     }
 
     /// 0…1 unit along the chart axis (0 = range.lowerBound, 1 = range.upperBound).

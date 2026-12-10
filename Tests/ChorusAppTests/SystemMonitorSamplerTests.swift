@@ -104,6 +104,60 @@ struct SystemMonitorSamplerTests {
         }
     }
 
+    @Test(arguments: [true, false, nil] as [Bool?])
+    func adapterReadRequiresExpandedBatteryOnAC(_ onAC: Bool?) async {
+        let reads = Counter()
+        let adapter = PowerAdapterDetail(watts: 67, name: "USB-C")
+        let sampler = SystemMonitorSampler(
+            now: { 1 },
+            batteryReadHook: {
+                (true, BatteryDetail(
+                    percent: 50, isCharging: false, onAC: onAC,
+                    minutesToEmpty: nil, minutesToFull: nil
+                ))
+            },
+            powerAdapterReadHook: { reads.increment(); return adapter }
+        )
+        let collapsed = await sampler.sample(SystemMonitorRequest(
+            sources: [.power], metrics: [.battery], periods: [.power: 10]
+        ))
+        if case .sampled(let power) = collapsed.power {
+            #expect(power?.battery?.adapter == nil)
+        } else {
+            Issue.record("Expected a collapsed battery sample")
+        }
+        #expect(reads.value == 0)
+
+        let expanded = await sampler.sample(SystemMonitorRequest(
+            sources: [.power], metrics: [.battery], periods: [.power: 10], readsPowerAdapter: true
+        ))
+        if case .sampled(let power) = expanded.power {
+            #expect(power?.battery?.adapter == (onAC == true ? adapter : nil))
+        } else {
+            Issue.record("Expected an expanded battery sample")
+        }
+        #expect(reads.value == (onAC == true ? 1 : 0))
+    }
+
+    @Test func diskTickUsesInjectedVolumes() async {
+        let reads = Counter()
+        let capacity = DiskCapacity(availableBytes: 25, totalBytes: 100, volumeName: "Fixture")
+        let volume = DiskVolumeInfo(
+            id: "fixture", path: "/Volumes/Fixture", capacity: capacity, isRoot: false, isExternal: true
+        )
+        let sampler = SystemMonitorSampler(
+            now: { 1 },
+            diskReadHook: { capacity },
+            diskVolumesReadHook: { reads.increment(); return [volume] }
+        )
+        let fast = await sampler.sample(request(metrics: [.disk]))
+        #expect(fast.diskVolumes == .notSampled)
+        #expect(reads.value == 0)
+        let disk = await sampler.sample(request(sources: [.disk], metrics: [.disk]))
+        #expect(disk.diskVolumes == .sampled([volume]))
+        #expect(reads.value == 1)
+    }
+
     @Test func firstFastCPUIsNilThenHasValue() async {
         let clock = SteadyClock(values: [1, 2])
         let ticks = [

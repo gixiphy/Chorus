@@ -22,6 +22,27 @@ struct SystemMonitorCadenceTests {
         )
     }
 
+    @Test func adapterDemandFollowsBatteryDisclosureInTheOpenPopover() {
+        var input = SystemMonitorCadenceInputs(
+            enabled: true, menuOpen: false, sectionExpanded: false,
+            configuration: SystemMonitorConfiguration(enabledMetrics: [.battery]),
+            statusItemEnabled: true, statusItemVisible: true, statusItemMetrics: [.battery],
+            detailExpanded: [.battery]
+        )
+        func demand(_ input: SystemMonitorCadenceInputs) -> Bool? {
+            guard case .active(let schedule) = SystemMonitorCadence.plan(input) else { return nil }
+            return schedule.readsPowerAdapter
+        }
+        #expect(demand(input) == false)
+        input.statusItemDetailOpen = true
+        #expect(demand(input) == true)
+        input.detailExpanded = []
+        #expect(demand(input) == false)
+        input.detailExpanded = [.battery]
+        input.configuration.enabledMetrics = [.thermal]
+        #expect(demand(input) == false)
+    }
+
     @Test func lifecycleRequiresAllConditions() {
         #expect(SystemMonitorCadence.plan(inputs(enabled: false)) == .idle)
         #expect(SystemMonitorCadence.plan(inputs(statusItemDetailOpen: false)) == .idle)

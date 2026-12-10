@@ -360,7 +360,7 @@ struct SystemMonitorDetailView: View {
             case .network: return .netDown
             case .disk: return .diskFree
             case .battery: return .battery
-            case .thermal: return smcEnabled ? .tempC : .thermal
+            case .thermal: return hasThermalTemperature ? .tempC : .thermal
             // Top-list length is not a trend; the headline already shows the task total.
             case .processes: return nil
             default: return nil
@@ -751,6 +751,10 @@ extension SystemMonitorDetailView {
         smcUnavailable || snapshot?.smcUnavailable != nil
     }
 
+    private var hasThermalTemperature: Bool {
+        smcEnabled && !smcIsUnavailable && SystemMonitorThermalPanel.hottestCelsius(snapshot?.smc) != nil
+    }
+
     private func headline(for module: SystemMonitorMetric) -> String {
         if let state = snapshot?.states[module] {
             switch module {
@@ -1069,6 +1073,18 @@ extension SystemMonitorDetailView {
             .padding(.top, SystemMonitorPanelDesign.Space.xxs)
         case .battery:
             batteryDetail
+            if snapshot?.power?.battery?.onAC == true {
+                detailRow(
+                    SystemMonitorDetailStrings.batteryAdapter, batteryAdapterText,
+                    verbatim: true, field: "battery-adapter"
+                )
+            }
+            SystemMonitorDetailHistory(
+                series: .battery,
+                history: history,
+                accessibilityIdentifier: "monitor-battery-history"
+            )
+            .padding(.top, SystemMonitorPanelDesign.Space.xxs)
             // Battery health needs AppleSmartBattery — skip on UPS-only / desktop Macs.
             if metrics.contains(.batteryHealth), snapshot?.power?.hasInternalBattery == true {
                 SystemMonitorExtendedRows(metrics: [.batteryHealth], snapshot: snapshot)
@@ -1085,14 +1101,33 @@ extension SystemMonitorDetailView {
             )
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 switch line {
+                case .pressure(let value):
+                    detailRow(
+                        SystemMonitorDetailStrings.thermalPressure, value,
+                        verbatim: true, field: "thermal-pressure"
+                    )
                 case .row(let title, let value):
                     detailRow(title, value)
+                case .fan(let number, let value):
+                    detailRow(
+                        SystemMonitorDetailStrings.thermalFan(number), value,
+                        verbatim: true, field: "thermal-fan-\(number)"
+                    )
                 case .note(let text):
-                    Text(text)
+                    Text(verbatim: text)
                         .font(SystemMonitorPanelDesign.Text.label)
                         .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                         .accessibilityIdentifier("monitor-detail-thermal-note")
                 }
+            }
+            if hasThermalTemperature {
+                SystemMonitorDetailHistory(
+                    series: .tempC,
+                    history: history,
+                    valueFormat: .temperature,
+                    accessibilityIdentifier: "monitor-thermal-history"
+                )
+                .padding(.top, SystemMonitorPanelDesign.Space.xxs)
             }
         case .processes:
             // Task total lives in the header (「行程總數」); detail is the Top-5 table.
@@ -1231,17 +1266,33 @@ extension SystemMonitorDetailView {
             }
             detailRow("電量", battery.percent.map { "\($0)%" } ?? SystemMonitorPlainText.batteryTimeCalculating())
             if battery.isCharging == true {
-                detailRow("狀態", "充電中")
+                detailRow(
+                    SystemMonitorDetailStrings.batteryState, SystemMonitorDetailStrings.batteryCharging,
+                    verbatim: true, field: "battery-state"
+                )
                 detailRow("剩餘時間", Self.batteryTimeText(minutes: battery.minutesToFull))
             } else if battery.onAC == true {
-                detailRow("狀態", "已接上電源，未充電")
+                detailRow(
+                    SystemMonitorDetailStrings.batteryState, SystemMonitorDetailStrings.batteryPluggedIn,
+                    verbatim: true, field: "battery-state"
+                )
             } else {
-                detailRow("狀態", "使用電池")
+                detailRow(
+                    SystemMonitorDetailStrings.batteryState, SystemMonitorDetailStrings.batteryDischarging,
+                    verbatim: true, field: "battery-state"
+                )
                 detailRow("剩餘時間", Self.batteryTimeText(minutes: battery.minutesToEmpty))
             }
         } else {
             detailRow("電池", SystemMonitorPlainText.text(for: .warmingUp, metric: .battery))
         }
+    }
+
+    private var batteryAdapterText: String {
+        let adapter = snapshot?.power?.battery?.adapter
+        let watts = adapter?.watts.map { "\($0.formatted(.number)) W" }
+        let fields = [adapter?.name, watts].compactMap { $0 }
+        return fields.isEmpty ? SystemMonitorDetailStrings.unknown : fields.joined(separator: " · ")
     }
 
     private func upsPowerSourceText(_ battery: BatteryDetail) -> String {
@@ -1285,7 +1336,8 @@ extension SystemMonitorDetailView {
         _ title: String,
         _ value: String,
         wrappingNote: String? = nil,
-        verbatim: Bool = false
+        verbatim: Bool = false,
+        field: String? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xxs) {
             HStack {
@@ -1305,9 +1357,9 @@ extension SystemMonitorDetailView {
                 if !value.isEmpty {
                     MonitorDetailValueTextField(
                         value: value,
-                        identifier: "monitor-detail-\(Self.detailIdentifierSlug(title))"
+                        identifier: "monitor-detail-\(field ?? Self.detailIdentifierSlug(title))"
                     )
-                    .frame(maxWidth: SystemMonitorPanelDesign.detailValueMaxWidth)
+                    .frame(maxWidth: SystemMonitorPanelDesign.detailValueMaxWidth, alignment: .trailing)
                 }
             }
             if let wrappingNote, !wrappingNote.isEmpty {

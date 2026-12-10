@@ -293,7 +293,8 @@ final class SystemMonitorStore {
                             SystemMonitorRequest(
                                 sources: due,
                                 metrics: schedule.metrics,
-                                periods: periods
+                                periods: periods,
+                                readsPowerAdapter: schedule.readsPowerAdapter
                             )
                         )
                         guard !Task.isCancelled, self.generation == token else { return }

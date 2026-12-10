@@ -933,6 +933,28 @@ struct SystemMonitorStoreTests {
         #expect(await sampler.callNames().filter { $0 == "reset" }.count == 1)
     }
 
+    @Test(arguments: [true, false])
+    func powerTickCarriesBatteryDisclosureDemand(_ expanded: Bool) async {
+        let (prefs, suite) = makePreferences(metrics: [.battery])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.panelExpanded = expanded ? [.battery] : []
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs,
+            sampler: sampler,
+            sleep: { try await ticker.sleep($0) },
+            now: { 0 }
+        )
+        defer { store.statusItemDetailChanged(open: false) }
+        store.statusItemDetailChanged(open: true)
+        await waitFor(sampler, callCount: 2)
+        let request = await sampler.recordedRequests().first
+        #expect(request?.sources == [.power])
+        #expect(request?.periods[.power] == SystemMonitorCadence.powerPeriod)
+        #expect(request?.readsPowerAdapter == expanded)
+    }
+
     @Test func smcEnabledSchedulesSMCSource() async {
         let (prefs, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }

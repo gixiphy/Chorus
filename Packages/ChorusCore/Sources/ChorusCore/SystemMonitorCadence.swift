@@ -64,6 +64,7 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
     /// After the first tick that introduces a rate metric, schedule the next
     /// fast sample this many seconds later so differential values warm quickly.
     public var warmupFollowUp: Double
+    public var readsPowerAdapter: Bool
     /// Fixed at plan time so the sampling loop reuses one generation's
     /// periods and tick instead of rebuilding them on every tick.
     public let periods: [SystemMonitorSource: Double]
@@ -73,12 +74,14 @@ public struct SystemMonitorSchedule: Sendable, Equatable {
         sources: Set<SystemMonitorSource>,
         metrics: Set<SystemMonitorMetric>,
         fastPeriodOverride: Double? = nil,
-        warmupFollowUp: Double = 1
+        warmupFollowUp: Double = 1,
+        readsPowerAdapter: Bool = false
     ) {
         self.sources = sources
         self.metrics = metrics
         self.fastPeriodOverride = fastPeriodOverride
         self.warmupFollowUp = warmupFollowUp
+        self.readsPowerAdapter = readsPowerAdapter
         let periods = Dictionary(uniqueKeysWithValues: sources.map {
             ($0, Self.period(of: $0, fastPeriodOverride: fastPeriodOverride))
         })
@@ -277,7 +280,9 @@ public enum SystemMonitorCadence {
         return .active(SystemMonitorSchedule(
             sources: sources,
             metrics: metrics,
-            fastPeriodOverride: sources.contains(.fast) ? fastPeriod : nil
+            fastPeriodOverride: sources.contains(.fast) ? fastPeriod : nil,
+            readsPowerAdapter: menuConsumer && allMetrics.contains(.battery)
+                && inputs.detailExpanded.contains(.battery)
         ))
     }
 

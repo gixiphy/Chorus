@@ -17,7 +17,13 @@ struct SystemMonitorExtendedRows: View {
                 diskIOBlock(snapshot?.diskIO)
             }
             if metrics.contains(.batteryHealth) {
-                row("電池健康", batteryHealthText(snapshot?.batteryHealth))
+                HStack {
+                    Text(verbatim: SystemMonitorDetailStrings.batteryHealth)
+                    Spacer()
+                    Text(verbatim: batteryHealthText(snapshot?.batteryHealth))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
             if metrics.contains(.processes) {
                 processesBlock(snapshot)
@@ -259,7 +265,7 @@ struct SystemMonitorExtendedRows: View {
             parts.append("\(percent)%")
         }
         if let cycles = health.cycleCount {
-            parts.append("循環 \(cycles)")
+            parts.append("\(SystemMonitorDetailStrings.batteryCycles) \(cycles.formatted(.number))")
         }
         if let watts = health.watts {
             parts.append(String(format: "%.0f W", watts))
