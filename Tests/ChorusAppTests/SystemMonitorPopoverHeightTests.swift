@@ -334,6 +334,13 @@ struct SystemMonitorPopoverHeightTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(15))
         }
+        // Pin fixture + freeze live merges. CPU is expanded (expand-to-sample
+        // cpuCores); without this, a mid-test core sample can grow the panel by
+        // ~40pt and make memory collapse look like a height leak.
+        store.replaceHistoryForTesting(SystemMonitorHistory())
+        store.replaceSnapshotForTesting(fixture)
+        content.layoutSubtreeIfNeeded()
+        content.window?.layoutIfNeeded()
         #expect(
             AccessibilityRenderProbe.nsTextField(
                 forIdentifier: "monitor-label-cpu",
