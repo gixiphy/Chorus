@@ -253,7 +253,6 @@ struct SystemMonitorExtendedRows: View {
     }
 }
 
-#if DEBUG
 struct ProcessTableHeader: View {
     var selection: Binding<SystemMonitorPreferences.ProcessSortMode>?
     var english = SystemMonitorDetailStrings.usesEnglish
@@ -321,6 +320,7 @@ private struct ProcessSortControl: NSViewRepresentable {
     }
 }
 
+#if DEBUG
 #Preview("細項列") {
     SystemMonitorExtendedRows(
         metrics: [.cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal],
