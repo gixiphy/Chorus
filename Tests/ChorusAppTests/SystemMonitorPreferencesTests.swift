@@ -165,7 +165,7 @@ struct SystemMonitorPreferencesTests {
         #expect(object?["interval"] == nil)
     }
 
-    @Test("process sort mode defaults to CPU and persists memory")
+    @Test("process sort mode defaults to CPU and persists all four tabs")
     func processSortModePersists() {
         let suite = "test-monitor-prefs-sort-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -173,9 +173,29 @@ struct SystemMonitorPreferencesTests {
 
         let prefs = SystemMonitorPreferences(defaults: defaults)
         #expect(prefs.processSortMode == .cpu)
-        prefs.processSortMode = .memory
-        let again = SystemMonitorPreferences(defaults: defaults)
-        #expect(again.processSortMode == .memory)
-        #expect(defaults.string(forKey: "chorus.monitor.processSortMode") == "memory")
+        #expect(SystemMonitorPreferences.ProcessSortMode.allCases.map(\.rawValue) == ["cpu", "memory", "disk", "energy"])
+        for mode in SystemMonitorPreferences.ProcessSortMode.allCases {
+            prefs.processSortMode = mode
+            #expect(SystemMonitorPreferences(defaults: defaults).processSortMode == mode)
+            #expect(defaults.string(forKey: "chorus.monitor.processSortMode") == mode.rawValue)
+        }
+        defaults.set("obsolete", forKey: "chorus.monitor.processSortMode")
+        #expect(SystemMonitorPreferences(defaults: defaults).processSortMode == .cpu)
+    }
+
+    @Test func systemDisclosurePersistsIndependently() {
+        let suite = "test-monitor-prefs-system-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["memory", "processes"], forKey: "chorus.monitor.panelExpanded")
+        let prefs = SystemMonitorPreferences(defaults: defaults)
+        #expect(!prefs.panelSystemExpanded)
+        prefs.panelSystemExpanded = true
+        let reopened = SystemMonitorPreferences(defaults: defaults)
+        #expect(reopened.panelSystemExpanded)
+        reopened.panelSystemExpanded = false
+        #expect(!SystemMonitorPreferences(defaults: defaults).panelSystemExpanded)
+        #expect(defaults.object(forKey: "chorus.monitor.panelSystemExpanded") as? Bool == false)
+        #expect(defaults.stringArray(forKey: "chorus.monitor.panelExpanded") == ["memory", "processes"])
     }
 }

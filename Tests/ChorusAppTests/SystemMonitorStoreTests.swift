@@ -868,6 +868,37 @@ struct SystemMonitorStoreTests {
         #expect(afterClose.filter { $0 == "reset" }.count == 1)
     }
 
+    @Test func memoryOnlyDisclosureNeverRequestsProcessScanAndCollapseClearsRankings() async {
+        let (prefs, suite) = makePreferences(metrics: [.memory, .processes])
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        prefs.panelExpanded = [.memory]
+        let sampler = FakeSystemMonitorSampler()
+        let ticker = ControllableTicker()
+        let store = SystemMonitorStore(
+            preferences: prefs, sampler: sampler, sleep: { try await ticker.sleep($0) }, now: { 0 }
+        )
+        defer { store.statusItemDetailChanged(open: false) }
+        store.statusItemDetailChanged(open: true)
+        await waitFor(sampler, callCount: 2)
+        #expect(await sampler.recordedRequests().allSatisfy { !$0.sources.contains(.processes) })
+
+        prefs.panelExpanded.insert(.processes)
+        await sampler.setSampleResult(SystemMonitorPartial(
+            processRankings: .sampled(ProcessRankings(disk: .noActivity)),
+            taskCounts: .sampled(SystemTaskCounts(threads: 900, tasks: 350))
+        ))
+        store.preferencesChanged()
+        await waitFor(sampler, callCount: 3)
+        #expect(await sampler.recordedRequests().last?.sources.contains(.processes) == true)
+        #expect(store.snapshot?.processRankings?.disk == .noActivity)
+        #expect(store.history.short[.processCount]?.orderedValues().last == 350)
+
+        prefs.panelExpanded.remove(.processes)
+        store.preferencesChanged()
+        #expect(store.snapshot?.processRankings == nil)
+        #expect(store.snapshot?.taskCounts?.tasks == 350)
+    }
+
     @Test func disablingGPUClearsSnapshotField() async {
         let (prefs, suite) = makePreferences()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }

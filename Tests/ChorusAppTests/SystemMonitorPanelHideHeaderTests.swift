@@ -111,7 +111,7 @@ struct SystemMonitorPanelHideHeaderTests {
             "network": SystemMonitorDetailView.networkHeadline(snap.network ?? NetworkRate(downBytesPerSecond: 0, upBytesPerSecond: 0)),
             "battery": "76%",
             "thermal": "正常 · 最高 52°C",
-            "processes": "612",
+            "processes": SystemMonitorDetailStrings.processRunning(612),
         ]
     }
 
@@ -128,8 +128,7 @@ struct SystemMonitorPanelHideHeaderTests {
                 "\(context): missing sparkline \(id)"
             )
         }
-        // 高佔用程序 trend slot is the 行程總數 caption (SwiftUI Text, no sparkline);
-        // its absence of a sparkline is the stable probe here.
+        // Process counts have no trend column.
         #expect(
             !AccessibilityRenderProbe.containsIdentifier("monitor-sparkline-processes", in: hosting),
             "\(context): processes must not gain a sparkline"
@@ -147,20 +146,23 @@ struct SystemMonitorPanelHideHeaderTests {
 
     // MARK: - Rendered panel
 
-    @Test("All rows hide header summary when expanded; labels, trends and detail remain")
-    func expandedHidesAllHeadlines() async throws {
+    @Test("Expanded modules keep labels, trends and the process task count")
+    func expandedKeepsOnlyProcessHeadline() async throws {
         let expanded = Set(SystemMonitorPanelLayout.rows(
             order: SystemMonitorConfiguration.defaultPanelModuleOrder,
             enabledMetrics: Self.allModules, smcEnabled: true
         ).compactMap(\.metric))
         let (hosting, window) = await Self.host(Self.view(expanded: expanded))
         defer { window.close() }
-        for id in Self.rowIDs {
+        for id in Self.rowIDs where id != "processes" {
             #expect(
                 AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-\(id)", in: hosting) == nil,
                 "expanded headline must be absent: \(id)"
             )
         }
+        #expect(AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "monitor-headline-processes", in: hosting
+        ) == SystemMonitorDetailStrings.processRunning(612))
         Self.assertLeftSidePresent(in: hosting, context: "expanded")
         // Detail still drawn under expanded headers.
         #expect(AccessibilityRenderProbe.textFieldStringValue(

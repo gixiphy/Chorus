@@ -4,7 +4,7 @@ public enum SystemMonitorMetric: String, CaseIterable, Codable, Sendable, Hashab
     case cpu, gpu, memory, disk, network, battery, thermal
     case cpuCores, diskIO, batteryHealth, processes, wifiSignal
     case temperatures, fans
-    /// Panel-demand only: Memory disclosure open → footprint Top-5 scan.
+    /// Legacy raw value retained for decoding saved configurations.
     case memoryTop
 }
 
@@ -479,9 +479,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
     public var cpuLoadAverage: SystemMonitorField<CPULoadAverage> = .notSampled
     public var diskIO: SystemMonitorField<DiskIORate> = .notSampled
     public var batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled
-    public var processes: SystemMonitorField<[ProcessUsage]> = .notSampled
-    /// Footprint Top-5 for the Memory disclosure (independent of CPU Top-5).
-    public var memoryTopProcesses: SystemMonitorField<[ProcessUsage]> = .notSampled
+    public var processRankings: SystemMonitorField<ProcessRankings> = .notSampled
     public var wifi: SystemMonitorField<WiFiSignal> = .notSampled
     public var smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled
     public var taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled
@@ -502,8 +500,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         cpuLoadAverage: SystemMonitorField<CPULoadAverage> = .notSampled,
         diskIO: SystemMonitorField<DiskIORate> = .notSampled,
         batteryHealth: SystemMonitorField<BatteryHealth> = .notSampled,
-        processes: SystemMonitorField<[ProcessUsage]> = .notSampled,
-        memoryTopProcesses: SystemMonitorField<[ProcessUsage]> = .notSampled,
+        processRankings: SystemMonitorField<ProcessRankings> = .notSampled,
         wifi: SystemMonitorField<WiFiSignal> = .notSampled,
         smc: SystemMonitorField<SystemMonitorSMCStatus> = .notSampled,
         taskCounts: SystemMonitorField<SystemTaskCounts> = .notSampled,
@@ -523,8 +520,7 @@ public struct SystemMonitorPartial: Sendable, Equatable {
         self.cpuLoadAverage = cpuLoadAverage
         self.diskIO = diskIO
         self.batteryHealth = batteryHealth
-        self.processes = processes
-        self.memoryTopProcesses = memoryTopProcesses
+        self.processRankings = processRankings
         self.wifi = wifi
         self.smc = smc
         self.taskCounts = taskCounts
@@ -548,9 +544,23 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public var cpuLoadAverage: CPULoadAverage?
     public var diskIO: DiskIORate?
     public var batteryHealth: BatteryHealth?
-    public var processes: [ProcessUsage]?
-    /// Footprint Top-5 under Memory (separate from CPU-ranked `processes`).
-    public var memoryTopProcesses: [ProcessUsage]?
+    public var processRankings: ProcessRankings?
+    /// CPU shortlist for callers that only need the original process column.
+    public var processes: [ProcessUsage]? {
+        get {
+            guard let cpu = processRankings?.cpu else { return nil }
+            switch cpu {
+            case .ranked(let rows): return rows
+            case .noActivity: return []
+            case .unavailable, .warmingUp: return nil
+            }
+        }
+        set {
+            var rankings = processRankings ?? ProcessRankings()
+            rankings.cpu = newValue.map { $0.isEmpty ? .noActivity : .ranked($0) } ?? .warmingUp
+            processRankings = rankings
+        }
+    }
     public var wifi: WiFiSignal?
     public var smc: SMCReading?
     public var smcUnavailable: SMCUnavailableReason?
@@ -576,7 +586,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         diskIO: DiskIORate? = nil,
         batteryHealth: BatteryHealth? = nil,
         processes: [ProcessUsage]? = nil,
-        memoryTopProcesses: [ProcessUsage]? = nil,
+        processRankings: ProcessRankings? = nil,
         wifi: WiFiSignal? = nil,
         smc: SMCReading? = nil,
         smcUnavailable: SMCUnavailableReason? = nil,
@@ -597,8 +607,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.cpuLoadAverage = cpuLoadAverage
         self.diskIO = diskIO
         self.batteryHealth = batteryHealth
-        self.processes = processes
-        self.memoryTopProcesses = memoryTopProcesses
+        self.processRankings = processRankings
         self.wifi = wifi
         self.smc = smc
         self.smcUnavailable = smcUnavailable
@@ -607,6 +616,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         self.primaryInterface = primaryInterface
         self.primaryInterfaceIsEthernet = primaryInterfaceIsEthernet
         self.states = states
+        if let processes { self.processes = processes }
     }
 
     public func merging(_ partial: SystemMonitorPartial) -> SystemMonitorSnapshot {
@@ -626,10 +636,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         if case .sampled(let value) = partial.cpuLoadAverage { next.cpuLoadAverage = value }
         if case .sampled(let value) = partial.diskIO { next.diskIO = value }
         if case .sampled(let value) = partial.batteryHealth { next.batteryHealth = value }
-        if case .sampled(let value) = partial.processes { next.processes = value }
-        if case .sampled(let value) = partial.memoryTopProcesses {
-            next.memoryTopProcesses = value
-        }
+        if case .sampled(let value) = partial.processRankings { next.processRankings = value }
         if case .sampled(let value) = partial.wifi { next.wifi = value }
         if case .sampled(let value) = partial.taskCounts { next.taskCounts = value }
         if case .sampled(let value) = partial.gpuDetail { next.gpuDetail = value }
@@ -665,8 +672,6 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
         Self.clearResolvedState(&states, for: .cpuCores, field: partial.cpuCores)
         Self.clearResolvedState(&states, for: .diskIO, field: partial.diskIO)
         Self.clearResolvedState(&states, for: .batteryHealth, field: partial.batteryHealth)
-        Self.clearResolvedState(&states, for: .processes, field: partial.processes)
-        Self.clearResolvedState(&states, for: .memoryTop, field: partial.memoryTopProcesses)
         Self.clearResolvedState(&states, for: .wifiSignal, field: partial.wifi)
         // Sticky unavailables coexist with sentinel samples (.unsupported / no battery).
         for (metric, state) in partial.states {
@@ -693,7 +698,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
     public func retaining(_ metrics: Set<SystemMonitorMetric>) -> SystemMonitorSnapshot {
         let keepSMC = metrics.contains(.temperatures) || metrics.contains(.fans)
         let keepTasks =
-            metrics.contains(.cpu) || metrics.contains(.processes) || metrics.contains(.memoryTop)
+            metrics.contains(.cpu) || metrics.contains(.processes)
         var keptStates: [SystemMonitorMetric: SystemMonitorReadState] = [:]
         for (metric, state) in states where metrics.contains(metric) {
             keptStates[metric] = state
@@ -711,10 +716,7 @@ public struct SystemMonitorSnapshot: Sendable, Equatable {
             cpuLoadAverage: metrics.contains(.cpuCores) ? cpuLoadAverage : nil,
             diskIO: metrics.contains(.diskIO) ? diskIO : nil,
             batteryHealth: metrics.contains(.batteryHealth) ? batteryHealth : nil,
-            processes: metrics.contains(.processes) ? processes : nil,
-            // Keep footprint Top-5 when processes disclosure needs memory sort (F7).
-            memoryTopProcesses: (metrics.contains(.memoryTop) || metrics.contains(.processes))
-                ? memoryTopProcesses : nil,
+            processRankings: metrics.contains(.processes) ? processRankings : nil,
             wifi: metrics.contains(.wifiSignal) ? wifi : nil,
             smc: keepSMC ? smc : nil,
             smcUnavailable: keepSMC ? smcUnavailable : nil,

@@ -283,7 +283,7 @@ struct SystemMonitorPanelAlignmentTests {
         let processes = try #require(
             AccessibilityRenderProbe.nsTextField(forIdentifier: "monitor-headline-processes", in: hosting)
         )
-        #expect(processes.stringValue == "612")
+        #expect(processes.stringValue == SystemMonitorDetailStrings.processRunning(612))
         #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-sparkline-processes", in: hosting))
         #expect(design.valueWidth >= 120)
         #expect(abs(design.valueTrailing - (SystemMonitorPanelDesign.panelWidth

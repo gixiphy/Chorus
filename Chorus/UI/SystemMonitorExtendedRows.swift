@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import SwiftUI
 
@@ -27,9 +28,6 @@ struct SystemMonitorExtendedRows: View {
             }
             if metrics.contains(.processes) {
                 processesBlock(snapshot)
-            }
-            if metrics.contains(.memoryTop) {
-                memoryTopBlock(snapshot)
             }
             if metrics.contains(.wifiSignal) {
                 wifiBlock(snapshot?.wifi)
@@ -142,100 +140,36 @@ struct SystemMonitorExtendedRows: View {
         .accessibilityIdentifier("monitor-cpuCores-group-\(group.kind.rawValue)")
     }
 
-    @ViewBuilder
     private func processesBlock(_ snapshot: SystemMonitorSnapshot?) -> some View {
         let mode = processSortMode?.wrappedValue ?? .cpu
-        VStack(alignment: .leading, spacing: 4) {
-            if let processSortMode {
-                Picker(selection: processSortMode) {
-                    Text(verbatim: SystemMonitorDetailStrings.processCPU)
-                        .tag(SystemMonitorPreferences.ProcessSortMode.cpu)
-                    Text(verbatim: SystemMonitorDetailStrings.processMemory)
-                        .tag(SystemMonitorPreferences.ProcessSortMode.memory)
-                } label: {
-                    EmptyView()
+        let rankings = snapshot?.processRankings ?? ProcessRankings()
+        let ranking: ProcessRanking = switch mode {
+        case .cpu: rankings.cpu
+        case .memory: rankings.memory
+        case .disk: rankings.disk
+        case .energy: rankings.energy
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            ProcessTableHeader(selection: processSortMode)
+            switch ranking {
+            case .ranked(let rows):
+                ForEach(rows, id: \.pid) { process in
+                    TopProcessRow(model: TopProcessRowModel(process, appLookup: appLookup), mode: mode)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 160)
-                .accessibilityIdentifier("monitor-processes-sort")
-            }
-            let processes: [ProcessUsage]? = {
-                switch mode {
-                case .cpu:
-                    return snapshot?.processes
-                case .memory:
-                    return snapshot?.memoryTopProcesses
-                }
-            }()
-            if let processes, !processes.isEmpty {
-                HStack(spacing: SystemMonitorPanelDesign.Space.s) {
-                    Text("App／行程")
-                    Spacer(minLength: 0)
-                    Text(verbatim: SystemMonitorDetailStrings.processMemory)
-                        .frame(width: TopProcessRowModel.memoryColumnWidth, alignment: .trailing)
-                    Text("% CPU")
-                        .frame(width: TopProcessRowModel.cpuColumnWidth, alignment: .trailing)
-                }
-                .font(SystemMonitorPanelDesign.Text.caption)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
-                .accessibilityElement(children: .combine)
-                ForEach(processes, id: \.pid) { process in
-                    TopProcessRow(model: TopProcessRowModel(process, appLookup: appLookup))
-                }
-            } else {
-                Text(SystemMonitorPlainText.text(for: .warmingUp, metric: .processes))
-                    .foregroundStyle(.secondary)
+            case .warmingUp:
+                processState(SystemMonitorDetailStrings.warmingUp)
+            case .noActivity:
+                processState(SystemMonitorDetailStrings.processNoActivity)
+            case .unavailable:
+                processState(SystemMonitorDetailStrings.unavailable)
             }
         }
     }
 
-    @ViewBuilder
-    private func memoryTopBlock(_ snapshot: SystemMonitorSnapshot?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: SystemMonitorDetailStrings.memoryTop)
-                .font(SystemMonitorPanelDesign.Text.caption)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                .accessibilityIdentifier("monitor-memoryTop-caption")
-            if case .warmingUp = snapshot?.states[.memoryTop] {
-                Text(verbatim: SystemMonitorDetailStrings.warmingUp)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("monitor-memoryTop-state")
-            } else if case .unavailable = snapshot?.states[.memoryTop] {
-                Text(verbatim: SystemMonitorDetailStrings.unavailable)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("monitor-memoryTop-state")
-            } else if let processes = snapshot?.memoryTopProcesses, !processes.isEmpty {
-                ForEach(processes, id: \.pid) { process in
-                    memoryTopRow(process)
-                }
-            } else {
-                Text(verbatim: SystemMonitorDetailStrings.warmingUp)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("monitor-memoryTop-state")
-            }
-        }
-        .accessibilityIdentifier("monitor-nested-memoryTop-row")
-    }
-
-    @ViewBuilder
-    private func memoryTopRow(_ process: ProcessUsage) -> some View {
-        let model = TopProcessRowModel(process, appLookup: appLookup)
-        HStack(spacing: SystemMonitorPanelDesign.Space.s) {
-            Text(model.label.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
-                .layoutPriority(1)
-            Spacer(minLength: 0)
-            Text(model.memoryText)
-                .font(SystemMonitorPanelDesign.Text.value)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
-                .monospacedDigit()
-                .frame(width: TopProcessRowModel.memoryColumnWidth, alignment: .trailing)
-        }
-        .frame(minHeight: 18)
-        .accessibilityIdentifier("monitor-memoryTop-row-\(process.pid)")
+    private func processState(_ title: String) -> some View {
+        Text(verbatim: title)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("monitor-processes-state")
     }
 
     @ViewBuilder
@@ -320,6 +254,73 @@ struct SystemMonitorExtendedRows: View {
 }
 
 #if DEBUG
+struct ProcessTableHeader: View {
+    var selection: Binding<SystemMonitorPreferences.ProcessSortMode>?
+    var english = SystemMonitorDetailStrings.usesEnglish
+
+    var body: some View {
+        HStack(spacing: SystemMonitorPanelDesign.Space.s) {
+            Text(verbatim: SystemMonitorDetailStrings.processAppHeader(english: english))
+                .font(SystemMonitorPanelDesign.Text.caption)
+                .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
+                .fixedSize()
+            Spacer(minLength: 0)
+            if let selection {
+                ProcessSortControl(selection: selection, english: english)
+                    .controlSize(.mini)
+                    .fixedSize()
+            }
+        }
+    }
+}
+
+private struct ProcessSortControl: NSViewRepresentable {
+    @Binding var selection: SystemMonitorPreferences.ProcessSortMode
+    var english: Bool
+
+    private static let modes = SystemMonitorPreferences.ProcessSortMode.allCases
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: Self.modes.map { SystemMonitorDetailStrings.processTab($0, english: english) },
+            trackingMode: .selectOne,
+            target: context.coordinator,
+            action: #selector(Coordinator.select(_:))
+        )
+        control.segmentDistribution = .fit
+        control.setAccessibilityIdentifier("monitor-processes-sort")
+        control.setAccessibilityLabel(SystemMonitorDetailStrings.processSortLabel(english: english))
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        control.selectedSegment = Self.modes.firstIndex(of: selection) ?? 0
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context
+    ) -> CGSize? {
+        nsView.fittingSize
+    }
+
+    @MainActor
+    final class Coordinator {
+        var selection: Binding<SystemMonitorPreferences.ProcessSortMode>
+
+        init(selection: Binding<SystemMonitorPreferences.ProcessSortMode>) {
+            self.selection = selection
+        }
+
+        @objc func select(_ control: NSSegmentedControl) {
+            guard ProcessSortControl.modes.indices.contains(control.selectedSegment) else { return }
+            selection.wrappedValue = ProcessSortControl.modes[control.selectedSegment]
+        }
+    }
+}
+
 #Preview("細項列") {
     SystemMonitorExtendedRows(
         metrics: [.cpuCores, .diskIO, .batteryHealth, .processes, .wifiSignal],

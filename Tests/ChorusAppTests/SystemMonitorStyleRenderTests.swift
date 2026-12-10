@@ -347,18 +347,12 @@ struct SystemMonitorStyleRenderTests {
                 #expect(drawn.contains(expected))
             }
             if let snapshot, let tasks = snapshot.taskCounts?.tasks {
-                let formatter = NumberFormatter()
-                formatter.numberStyle = .decimal
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                let expected = formatter.string(from: NSNumber(value: tasks)) ?? "\(tasks)"
-                // Expanded「高佔用程序」hides its header summary (task total);
-                // the total shows again when collapsed (covered by hide-header tests).
+                let expected = SystemMonitorDetailStrings.processRunning(tasks)
                 let field = AccessibilityRenderProbe.textFieldStringValue(
                     forIdentifier: "monitor-headline-processes",
                     in: hosting
                 )
-                #expect(field == nil, "expanded tasks headline want nil got \(String(describing: field))")
-                #expect(expected != "5")
+                #expect(field == expected, "expanded tasks headline want \(expected) got \(String(describing: field))")
             }
             if let snapshot, !snapshot.states.isEmpty {
                 for (metric, state) in snapshot.states {
@@ -428,13 +422,12 @@ struct SystemMonitorStyleRenderTests {
             size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 400)
         )
         defer { window.close() }
-        // Expanded: header summary hidden (detail is the Top-5 table).
+        // The same system task total shows whether the ranking table is open or closed.
         let headline = AccessibilityRenderProbe.textFieldStringValue(
             forIdentifier: "monitor-headline-processes",
             in: hosting
         )
-        #expect(headline == nil)
-        // Collapsed: header shows the whole-Mac task total, not the Top-5 length.
+        #expect(headline == SystemMonitorDetailStrings.processRunning(321))
         let collapsedView = SystemMonitorDetailView(
             enabled: true,
             sectionExpanded: true,
@@ -459,8 +452,7 @@ struct SystemMonitorStyleRenderTests {
             forIdentifier: "monitor-headline-processes",
             in: collapsedHosting
         )
-        #expect(collapsedHeadline == "321")
-        #expect(collapsedHeadline != "5")
+        #expect(collapsedHeadline == SystemMonitorDetailStrings.processRunning(321))
 
         var missing = snap
         missing.taskCounts = nil
@@ -488,8 +480,7 @@ struct SystemMonitorStyleRenderTests {
             forIdentifier: "monitor-headline-processes",
             in: hosting2
         )
-        #expect(headline2 == SystemMonitorPlainText.text(for: .warmingUp, metric: .processes))
-        #expect(headline2 != "5")
+        #expect(headline2 == SystemMonitorDetailStrings.warmingUp)
     }
 
     @Test func panelStaysFixedWidthWithUnreadableGPUAsZero() async throws {

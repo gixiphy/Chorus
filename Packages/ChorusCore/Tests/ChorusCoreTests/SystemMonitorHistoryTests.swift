@@ -84,7 +84,8 @@ struct SystemMonitorHistoryTests {
                 thermal: .nominal
             ),
             disk: DiskCapacity(availableBytes: 100, totalBytes: 200),
-            processes: [ProcessUsage(pid: 1, name: "a", cpuPercent: 1)]
+            processes: [ProcessUsage(pid: 1, name: "a", cpuPercent: 1)],
+            taskCounts: SystemTaskCounts(threads: 900, tasks: 350)
         )
         let at = Date(timeIntervalSince1970: 1_700_000_000)
         history.append(snap, sources: [.fast], at: at)
@@ -184,13 +185,22 @@ struct SystemMonitorHistoryTests {
                 thermal: .nominal
             ),
             disk: DiskCapacity(availableBytes: 100, totalBytes: 200),
-            processes: [ProcessUsage(pid: 1, name: "a", cpuPercent: 1)]
+            processes: [ProcessUsage(pid: 1, name: "a", cpuPercent: 1)],
+            taskCounts: SystemTaskCounts(threads: 900, tasks: 350)
         )
         history.append(snap, at: Date(timeIntervalSince1970: 1_700_000_000))
         #expect(history.short[.cpu]?.nonNilCount == 1)
         #expect(history.short[.memoryPressure]?.nonNilCount == 1)
-        #expect(history.short[.processCount]?.orderedValues().last == 1)
+        #expect(history.short[.processCount]?.orderedValues().last == 350)
         #expect(history.recent[.cpu]?.nonNilCount == 1)
+        var missingCounts = snap
+        missingCounts.taskCounts = nil
+        var invalidCounts = snap
+        invalidCounts.taskCounts = SystemTaskCounts(threads: 900, tasks: -1)
+        var missingHistory = SystemMonitorHistory()
+        missingHistory.append(missingCounts)
+        missingHistory.append(invalidCounts)
+        #expect(missingHistory.short[.processCount]?.nonNilCount == 0)
     }
 
     @Test("recentBufferBoundedAndDetailStatsSkipNils")

@@ -726,6 +726,10 @@ struct SystemMonitorPopoverRoot: View {
                     store.preferencesChanged()
                 }
             ),
+            panelSystemExpanded: Binding(
+                get: { preferences.panelSystemExpanded },
+                set: { preferences.panelSystemExpanded = $0 }
+            ),
             processSortMode: Binding(
                 get: { preferences.processSortMode },
                 set: { preferences.processSortMode = $0 }

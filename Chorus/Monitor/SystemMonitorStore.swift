@@ -34,6 +34,7 @@ final class SystemMonitorStore {
     @ObservationIgnored private var lastModuleEnabled: Bool
     /// After SMC (or module) stop, the next active loop must `reset()` once baselines are safe again.
     @ObservationIgnored private var pendingFullReset = false
+    @ObservationIgnored private var pendingProcessReset = false
     @ObservationIgnored private var smcStopTask: Task<Void, Never>?
     @ObservationIgnored private var requestPeerSummaries: (() -> Void)?
     @ObservationIgnored private var peerPollTask: Task<Void, Never>?
@@ -185,7 +186,7 @@ final class SystemMonitorStore {
         let retainedMetrics = retainedMetrics(for: newPlan)
 
         if newPlan == currentPlan, loopTask != nil || newPlan == .idle {
-            setSnapshot(snapshot?.retaining(retainedMetrics))
+            retainSnapshot(retainedMetrics, plan: newPlan)
             return
         }
 
@@ -234,6 +235,10 @@ final class SystemMonitorStore {
             if case .active(let schedule) = newPlan { return schedule.sources }
             return []
         }()
+        if nextSources.contains(.processes), !previousSources.contains(.processes) {
+            pendingProcessReset = true
+            lastRead.removeValue(forKey: .processes)
+        }
         if previousSources.contains(.smc), !nextSources.contains(.smc) {
             smcStopTask = Task { await sampler.stopSMC() }
         }
@@ -265,7 +270,7 @@ final class SystemMonitorStore {
             }
         case .active(let schedule):
             isSampling = true
-            setSnapshot(snapshot?.retaining(retainedMetrics))
+            retainSnapshot(retainedMetrics, plan: newPlan)
             // Seed survives the await below if another MainActor turn clears
             // `snapshot` (idle) before the first sample merges.
             let seedSnapshot = snapshot
@@ -281,8 +286,12 @@ final class SystemMonitorStore {
                 _ = await previousLoop?.value
                 await self.smcStopTask?.value
                 if needsFullReset {
+                    self.pendingProcessReset = false
                     await self.sampler.reset()
                     self.pendingFullReset = false
+                } else if self.pendingProcessReset, !Task.isCancelled, self.generation == token {
+                    self.pendingProcessReset = false
+                    await self.sampler.resetProcessBaseline()
                 }
                 var pendingWarmupFollowUp = warmupNeeded
                 while !Task.isCancelled, self.generation == token {
@@ -371,6 +380,14 @@ final class SystemMonitorStore {
                 message: "plan restart gen=\(generation) metrics=\(metrics) fast=\(fast)s"
             )
         }
+    }
+
+    private func retainSnapshot(_ metrics: Set<SystemMonitorMetric>, plan: SystemMonitorPlan) {
+        var retained = snapshot?.retaining(metrics)
+        if case .active(let schedule) = plan, !schedule.sources.contains(.processes) {
+            retained?.processRankings = nil
+        }
+        setSnapshot(retained)
     }
 
     private func retainedMetrics(for plan: SystemMonitorPlan) -> Set<SystemMonitorMetric> {

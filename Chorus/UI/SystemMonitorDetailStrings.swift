@@ -5,7 +5,7 @@ import Foundation
 /// Render with `Text(verbatim:)` so Xcode does not scrape keys into Localizable.xcstrings.
 /// A02 replaces lookups here after the string catalog is filled.
 enum SystemMonitorDetailStrings {
-    private static var usesEnglish: Bool {
+    static var usesEnglish: Bool {
         Locale.preferredLanguages.first?
             .lowercased()
             .hasPrefix("en") == true
@@ -56,9 +56,6 @@ enum SystemMonitorDetailStrings {
     static var memorySwap: String { usesEnglish ? "Swap" : "交換空間" }
     static var memoryPressure: String { usesEnglish ? "Memory pressure" : "記憶體壓力" }
     static var memoryTotal: String { usesEnglish ? "Total" : "總容量" }
-    static var memoryTop: String {
-        usesEnglish ? "Top memory processes" : "記憶體佔用前五名"
-    }
 
     static var gpuMemory: String { usesEnglish ? "Shared memory" : "共享記憶體" }
     static var gpuRenderer: String { usesEnglish ? "Renderer" : "渲染器" }
@@ -94,8 +91,30 @@ enum SystemMonitorDetailStrings {
         return usesEnglish ? "Fan \(value)" : "風扇 \(value)"
     }
 
-    static var processCPU: String { usesEnglish ? "CPU" : "CPU" }
-    static var processMemory: String { usesEnglish ? "Memory" : "記憶體" }
+    static func processTab(
+        _ mode: SystemMonitorPreferences.ProcessSortMode, english: Bool = usesEnglish
+    ) -> String {
+        switch mode {
+        case .cpu: return "CPU"
+        case .memory: return english ? "Memory" : "記憶體"
+        case .disk: return english ? "Disk" : "磁碟"
+        case .energy: return english ? "Energy" : "耗能"
+        }
+    }
+
+    static func processAppHeader(english: Bool) -> String { english ? "App / Process" : "App／行程" }
+    static func processSortLabel(english: Bool) -> String { english ? "Rank by" : "排名依據" }
+    static var processTag: String { usesEnglish ? "Process" : "行程" }
+    static var processNoActivity: String { usesEnglish ? "No activity" : "無活動" }
+    static func processRunning(_ count: Int) -> String {
+        let number = count.formatted(.number)
+        return usesEnglish ? "\(number) running" : "\(number) 執行中"
+    }
+
+    static var systemTitle: String { usesEnglish ? "System" : "系統" }
+    static var systemModel: String { usesEnglish ? "Model" : "機型" }
+    static var systemChip: String { usesEnglish ? "Chip" : "晶片" }
+    static var systemUptime: String { usesEnglish ? "Uptime" : "開機時間" }
 
     static func memoryPressureValue(level: MemoryPressureLevel, availablePercent: Int?) -> String {
         let levelText: String = {

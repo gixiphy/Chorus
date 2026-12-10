@@ -16,12 +16,8 @@ struct TopProcessApp {
     }
 }
 
-/// Display values for one「高佔用程序」row: label (app → process → pid), memory, CPU, tiers.
+/// Display name and formatted values for one high-usage process.
 struct TopProcessRowModel {
-    static let processTag = "行程"
-    static let memoryColumnWidth: CGFloat = 64
-    static let cpuColumnWidth: CGFloat = 44
-
     var pid: Int32
     var label: ProcessDisplayName
     var icon: NSImage?
@@ -29,6 +25,8 @@ struct TopProcessRowModel {
     var memoryLevel: ProcessUsageLevel
     var cpuText: String
     var cpuLevel: ProcessUsageLevel
+    var diskText: String
+    var energyText: String
 
     @MainActor
     init(_ process: ProcessUsage, appLookup: @MainActor (Int32) -> TopProcessApp?) {
@@ -38,16 +36,36 @@ struct TopProcessRowModel {
         icon = label.isApp ? app?.icon : nil
         memoryText = process.memoryBytes.map(SystemMonitorFormatting.memory) ?? "—"
         memoryLevel = ProcessUsageLevel.memory(process.memoryBytes)
-        cpuText = process.cpuPercent.isFinite ? String(format: "%.1f", process.cpuPercent) : "—"
-        cpuLevel = ProcessUsageLevel.cpu(process.cpuPercent)
+        if let percent = process.cpuPercent, percent.isFinite {
+            cpuText = percent.formatted(.number.precision(.fractionLength(1)))
+        } else {
+            cpuText = "—"
+        }
+        cpuLevel = process.cpuPercent.map(ProcessUsageLevel.cpu) ?? .normal
+        diskText = process.diskBytesPerSecond.map(SystemMonitorFormatting.menuBarRate) ?? "—"
+        energyText = process.powerWatts.map {
+            let milliwatts = $0 * 1000
+            let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+            return milliwatts > 0 && milliwatts < 0.01
+                ? "<" + 0.01.formatted(format) + " mW"
+                : milliwatts.formatted(format) + " mW"
+        } ?? "—"
     }
 
-    var accessibilityLabel: String {
+    func value(for mode: SystemMonitorPreferences.ProcessSortMode) -> (String, ProcessUsageLevel) {
+        switch mode {
+        case .cpu: return (cpuText == "—" ? cpuText : "\(cpuText)%", cpuLevel)
+        case .memory: return (memoryText, memoryLevel)
+        case .disk: return (diskText, .normal)
+        case .energy: return (energyText, .normal)
+        }
+    }
+
+    func accessibilityLabel(for mode: SystemMonitorPreferences.ProcessSortMode) -> String {
         var parts = [label.text]
-        if case .process = label { parts.append(Self.processTag) }
-        parts.append("記憶體 \(memoryText)")
-        parts.append("CPU \(cpuText)%")
-        return parts.joined(separator: "，")
+        if case .process = label { parts.append(SystemMonitorDetailStrings.processTag) }
+        parts.append("\(SystemMonitorDetailStrings.processTab(mode)) \(value(for: mode).0)")
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -60,31 +78,31 @@ extension ProcessDisplayName {
 
 struct TopProcessRow: View {
     let model: TopProcessRowModel
+    let mode: SystemMonitorPreferences.ProcessSortMode
 
     var body: some View {
+        let (text, level) = model.value(for: mode)
         HStack(spacing: SystemMonitorPanelDesign.Space.s) {
             icon
                 .frame(width: 16, height: 16)
-            Text(model.label.text)
+            Text(verbatim: model.label.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.primaryText)
                 .layoutPriority(1)
             if case .process = model.label {
-                Text(TopProcessRowModel.processTag)
+                Text(verbatim: SystemMonitorDetailStrings.processTag)
                     .font(SystemMonitorPanelDesign.Text.caption)
                     .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
                     .fixedSize()
             }
             Spacer(minLength: 0)
-            value(model.memoryText, level: model.memoryLevel)
-                .frame(width: TopProcessRowModel.memoryColumnWidth, alignment: .trailing)
-            value(model.cpuText, level: model.cpuLevel)
-                .frame(width: TopProcessRowModel.cpuColumnWidth, alignment: .trailing)
+            value(text, level: level)
+                .fixedSize()
         }
         .frame(minHeight: 18)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(model.accessibilityLabel)
+        .accessibilityLabel(Text(verbatim: model.accessibilityLabel(for: mode)))
         .accessibilityIdentifier("monitor-process-row-\(model.pid)")
     }
 
@@ -111,7 +129,7 @@ struct TopProcessRow: View {
     }
 
     private func value(_ text: String, level: ProcessUsageLevel) -> some View {
-        Text(text)
+        Text(verbatim: text)
             .monospacedDigit()
             .fontWeight(level == .normal ? .regular : .bold)
             .foregroundStyle(color(for: level))

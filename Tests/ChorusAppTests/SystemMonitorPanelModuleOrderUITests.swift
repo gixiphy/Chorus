@@ -1,5 +1,7 @@
+import AppKit
 import ChorusCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import Chorus
 
@@ -71,5 +73,50 @@ struct SystemMonitorPanelModuleOrderUITests {
             order: order
         )
         #expect(modules == [.processes, .network, .cpu, .gpu, .memory, .disk, .battery, .thermal])
+    }
+
+    @Test func systemFollowsReorderableModulesAndPrecedesPeers() async throws {
+        let suite = "test-panel-system-order-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = SystemMonitorPreferences(defaults: defaults)
+        preferences.configuration = SystemMonitorConfiguration(enabledMetrics: [.cpu, .memory])
+        preferences.panelExpanded = []
+        preferences.panelSystemExpanded = true
+        preferences.showPeerSummaries = true
+        let store = SystemMonitorStore(preferences: preferences, sampler: SystemMonitorSampler())
+        store.replaceSnapshotForTesting(SystemMonitorStyleFixtures.snapshot())
+        let root = SystemMonitorPopoverRoot(store: store, preferences: preferences, onOpenSettings: {})
+        let hosting = NSHostingView(rootView: root.background(ChorusPanelChrome.fill))
+        let window = AccessibilityRenderProbe.attachToWindow(
+            hosting, size: CGSize(width: SystemMonitorPanelDesign.panelWidth, height: 260)
+        )
+        defer { window.close() }
+        for _ in 0..<20 {
+            hosting.layoutSubtreeIfNeeded()
+            hosting.displayIfNeeded()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        func center(of identifier: String) throws -> CGFloat {
+            let frame = try #require(AccessibilityRenderProbe.frame(forIdentifier: identifier, in: hosting))
+            return hosting.isFlipped ? frame.midY : -frame.midY
+        }
+        let memory = try center(of: "monitor-label-memory")
+        let system = try center(of: "monitor-label-system")
+        let peers = try center(of: "monitor-label-peers")
+        #expect(memory < system)
+        #expect(system < peers)
+        for field in ["model", "chip", "macos", "uptime"] {
+            #expect(AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-detail-system-\(field)", in: hosting
+            )?.isEmpty == false)
+        }
+
+        let rep = try #require(SystemMonitorStyleFixtures.captureFormal(hosting))
+        let image = NSImage(size: hosting.bounds.size)
+        image.addRepresentation(rep)
+        try SystemMonitorStyleFixtures.writePNG(
+            image, to: SystemMonitorStyleFixtures.evidenceDirectory().appendingPathComponent("slice5-system.png")
+        )
     }
 }

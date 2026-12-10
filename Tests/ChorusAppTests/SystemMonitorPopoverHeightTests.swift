@@ -39,6 +39,48 @@ struct SystemMonitorPopoverHeightTests {
         #expect(abs(w1 - 320) < 0.5)
     }
 
+    @Test func systemDisclosureInFormalPopover() async throws {
+        let harness = try await openFormalPopover(expanded: [], metrics: [.cpu, .memory])
+        defer { harness.cleanup() }
+        let content = harness.content
+        let headline = try #require(AccessibilityRenderProbe.textFieldStringValue(
+            forIdentifier: "monitor-headline-system", in: content
+        ))
+        #expect(headline != SystemMonitorDetailStrings.unknown)
+        #expect(!harness.preferences.panelSystemExpanded)
+        #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-detail-system-chip", in: content))
+        #expect(AccessibilityRenderProbe.pressControl(identifier: "monitor-module-system", in: content))
+
+        for _ in 0..<40 {
+            content.layoutSubtreeIfNeeded()
+            if AccessibilityRenderProbe.containsIdentifier("monitor-detail-system-uptime", in: content) { break }
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(harness.preferences.panelSystemExpanded)
+        #expect(harness.preferences.panelExpanded.isEmpty)
+        for field in ["model", "chip", "macos", "uptime"] {
+            #expect(AccessibilityRenderProbe.textFieldStringValue(
+                forIdentifier: "monitor-detail-system-\(field)", in: content
+            )?.isEmpty == false)
+        }
+        #expect(SystemMonitorDetailView.uptimeText(-1) == SystemMonitorDetailStrings.unknown)
+        #expect(SystemMonitorDetailView.uptimeText(90_000) != SystemMonitorDetailView.uptimeText(60))
+        harness.statusItem.performClickForTesting()
+        #expect(!harness.statusItem.popoverIsShownForTesting())
+        harness.statusItem.performClickForTesting()
+        let reopened = try #require(harness.statusItem.popoverContentViewForTesting())
+        for _ in 0..<40 {
+            reopened.layoutSubtreeIfNeeded()
+            if AccessibilityRenderProbe.containsIdentifier("monitor-detail-system-uptime", in: reopened) { break }
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(harness.statusItem.popoverIsShownForTesting())
+        #expect(AccessibilityRenderProbe.containsIdentifier("monitor-detail-system-uptime", in: reopened))
+        #expect(AccessibilityRenderProbe.pressControl(identifier: "monitor-module-system", in: reopened))
+        #expect(!harness.preferences.panelSystemExpanded)
+        #expect(harness.preferences.panelExpanded.isEmpty)
+    }
+
     @Test("heightGrowsOnExpandShrinksOnCollapse")
     func heightGrowsOnExpandShrinksOnCollapse() async throws {
         let harness = try await openFormalPopover(
@@ -65,6 +107,7 @@ struct SystemMonitorPopoverHeightTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(h1 >= h0 + 20)
+        #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-nested-memoryTop", in: harness.content))
 
         #expect(
             AccessibilityRenderProbe.pressControl(

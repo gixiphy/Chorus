@@ -93,29 +93,83 @@ public struct ProcessUsage: Sendable, Equatable {
     public var pid: Int32
     /// Process (comm) name from libproc; nil when the kernel would not give one.
     public var name: String?
-    public var cpuPercent: Double
+    public var cpuPercent: Double?
     /// Physical footprint (`ri_phys_footprint`), same basis as Activity Monitor's Memory column.
     public var memoryBytes: UInt64?
 
-    public init(pid: Int32, name: String?, cpuPercent: Double, memoryBytes: UInt64? = nil) {
+    public var diskBytesPerSecond: Double?
+    public var powerWatts: Double?
+
+    public init(
+        pid: Int32, name: String?, cpuPercent: Double?, memoryBytes: UInt64? = nil,
+        diskBytesPerSecond: Double? = nil, powerWatts: Double? = nil
+    ) {
         self.pid = pid
         self.name = name
         self.cpuPercent = cpuPercent
         self.memoryBytes = memoryBytes
+        self.diskBytesPerSecond = diskBytesPerSecond
+        self.powerWatts = powerWatts
     }
 }
 
-/// One raw per-process reading taken by the app-side reader.
+/// One raw per-process reading from proc_pid_rusage.
 public struct ProcessSample: Sendable, Equatable {
     public var cpuNanos: UInt64
     public var name: String?
     public var memoryBytes: UInt64?
+    public var startIdentity: UInt64
+    public var diskBytesRead: UInt64?
+    public var diskBytesWritten: UInt64?
+    public var energyNanojoules: UInt64?
 
-    public init(cpuNanos: UInt64, name: String?, memoryBytes: UInt64? = nil) {
+    public init(
+        cpuNanos: UInt64, name: String?, memoryBytes: UInt64? = nil, startIdentity: UInt64,
+        diskBytesRead: UInt64? = nil, diskBytesWritten: UInt64? = nil, energyNanojoules: UInt64? = nil
+    ) {
         self.cpuNanos = cpuNanos
         self.name = name
         self.memoryBytes = memoryBytes
+        self.startIdentity = startIdentity
+        self.diskBytesRead = diskBytesRead
+        self.diskBytesWritten = diskBytesWritten
+        self.energyNanojoules = energyNanojoules
     }
+}
+
+public enum ProcessRanking: Sendable, Equatable {
+    case warmingUp
+    case noActivity
+    case unavailable
+    case ranked([ProcessUsage])
+
+    public var rows: [ProcessUsage] {
+        if case .ranked(let rows) = self { return rows }
+        return []
+    }
+}
+
+public struct ProcessRankings: Sendable, Equatable {
+    public var cpu: ProcessRanking
+    public var memory: ProcessRanking
+    public var disk: ProcessRanking
+    public var energy: ProcessRanking
+
+    public init(
+        cpu: ProcessRanking = .warmingUp,
+        memory: ProcessRanking = .warmingUp,
+        disk: ProcessRanking = .warmingUp,
+        energy: ProcessRanking = .warmingUp
+    ) {
+        self.cpu = cpu
+        self.memory = memory
+        self.disk = disk
+        self.energy = energy
+    }
+
+    public static let unavailable = Self(
+        cpu: .unavailable, memory: .unavailable, disk: .unavailable, energy: .unavailable
+    )
 }
 
 /// How a Top-processes row is labelled: app name (with icon) → process name → pid.
@@ -238,61 +292,64 @@ extension SystemMonitorDelta {
         return CoreLoads(values) // kinds attached by sampler after topology resolve
     }
 
-    /// Top processes by CPU% over `elapsed` seconds. Missing prior / new pid skipped.
-    public static func processTop(
-        previous: [Int32: UInt64],
+    /// Footprint is instantaneous. The other tabs require two readings of the same process.
+    public static func processRankings(
+        previous: [Int32: ProcessSample]? = nil,
         current: [Int32: ProcessSample],
-        elapsed: Double,
-        limit: Int
-    ) -> [ProcessUsage] {
-        guard elapsed.isFinite, elapsed > 0, limit > 0 else { return [] }
-        var rows: [ProcessUsage] = []
-        for (pid, info) in current {
-            guard let prior = previous[pid], info.cpuNanos >= prior else { continue }
-            let deltaNanos = info.cpuNanos - prior
-            let percent = 100.0 * Double(deltaNanos) / (elapsed * 1_000_000_000.0)
-            rows.append(ProcessUsage(
-                pid: pid,
-                name: info.name,
-                cpuPercent: percent,
-                memoryBytes: info.memoryBytes
-            ))
+        elapsed: Double = 0,
+        limit: Int = 5
+    ) -> ProcessRankings {
+        let memoryRows = current.map { pid, sample in
+            ProcessUsage(pid: pid, name: sample.name, cpuPercent: nil, memoryBytes: sample.memoryBytes)
         }
-        rows.sort { lhs, rhs in
-            if lhs.cpuPercent == rhs.cpuPercent {
-                return lhs.pid < rhs.pid
+        let memory = rankProcesses(memoryRows, by: \.memoryBytes, limit: limit)
+        guard let previous, elapsed.isFinite, elapsed > 0 else {
+            return ProcessRankings(memory: memory)
+        }
+
+        var rateRows: [ProcessUsage] = []
+        for (pid, sample) in current {
+            guard let prior = previous[pid], sample.startIdentity == prior.startIdentity else { continue }
+            let cpu = processCounterDelta(prior.cpuNanos, sample.cpuNanos).map {
+                $0 / 1_000_000_000 / elapsed * 100
             }
-            return lhs.cpuPercent > rhs.cpuPercent
+            let read = processCounterDelta(prior.diskBytesRead, sample.diskBytesRead)
+            let written = processCounterDelta(prior.diskBytesWritten, sample.diskBytesWritten)
+            let disk: Double? = if let read, let written { (read + written) / elapsed } else { nil }
+            let power = processCounterDelta(prior.energyNanojoules, sample.energyNanojoules).map {
+                $0 / 1_000_000_000 / elapsed
+            }
+            let row = ProcessUsage(
+                pid: pid, name: sample.name, cpuPercent: cpu, memoryBytes: sample.memoryBytes,
+                diskBytesPerSecond: disk, powerWatts: power
+            )
+            rateRows.append(row)
         }
-        return Array(rows.prefix(limit))
+        return ProcessRankings(
+            cpu: rankProcesses(rateRows, by: \.cpuPercent, limit: limit),
+            memory: memory,
+            disk: rankProcesses(rateRows, by: \.diskBytesPerSecond, limit: limit),
+            energy: rankProcesses(rateRows, by: \.powerWatts, limit: limit)
+        )
     }
 
-    /// Top processes by physical footprint. Includes CPU-idle rows; skips unreadable memory.
-    /// Tie-break: lower pid first. Ranking is complete before the limit is applied.
-    public static func processMemoryTop(
-        current: [Int32: ProcessSample],
+    private static func processCounterDelta(_ previous: UInt64?, _ current: UInt64?) -> Double? {
+        guard let previous, let current, current >= previous else { return nil }
+        return Double(current - previous)
+    }
+
+    private static func rankProcesses<Value: Comparable & AdditiveArithmetic>(
+        _ rows: [ProcessUsage],
+        by value: (ProcessUsage) -> Value?,
         limit: Int
-    ) -> [ProcessUsage] {
-        guard limit > 0 else { return [] }
-        var rows: [ProcessUsage] = []
-        for (pid, info) in current {
-            guard let memoryBytes = info.memoryBytes else { continue }
-            rows.append(ProcessUsage(
-                pid: pid,
-                name: info.name,
-                cpuPercent: 0,
-                memoryBytes: memoryBytes
-            ))
+    ) -> ProcessRanking {
+        let readings = rows.compactMap { row in value(row).map { (row: row, value: $0) } }
+        guard !readings.isEmpty else { return .unavailable }
+        let positive = readings.filter { $0.value > .zero }.sorted {
+            $0.value == $1.value ? $0.row.pid < $1.row.pid : $0.value > $1.value
         }
-        rows.sort { lhs, rhs in
-            let left = lhs.memoryBytes ?? 0
-            let right = rhs.memoryBytes ?? 0
-            if left == right {
-                return lhs.pid < rhs.pid
-            }
-            return left > right
-        }
-        return Array(rows.prefix(limit))
+        guard !positive.isEmpty else { return .noActivity }
+        return .ranked(positive.prefix(max(0, limit)).map { $0.row })
     }
 
     public static func batteryHealthPercent(max: Int, design: Int) -> Int? {

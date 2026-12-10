@@ -491,7 +491,7 @@ struct SystemMonitorSamplerTests {
             now: { 1 },
             processReadHook: {
                 processes.increment()
-                return [1: ProcessSample(cpuNanos: 0, name: "a")]
+                return [1: ProcessSample(cpuNanos: 0, name: "a", startIdentity: 100)]
             }
         )
         _ = await sampler.sample(request(
@@ -521,8 +521,8 @@ struct SystemMonitorSamplerTests {
         do {
             let clock = SteadyClock(values: [0, 3.01])
             let samples: [[Int32: ProcessSample]] = [
-                [1: ProcessSample(cpuNanos: 0, name: "a")],
-                [1: ProcessSample(cpuNanos: 1_000_000_000, name: "a")],
+                [1: ProcessSample(cpuNanos: 0, name: "a", startIdentity: 100)],
+                [1: ProcessSample(cpuNanos: 1_000_000_000, name: "a", startIdentity: 100)],
             ]
             let index = Counter()
             let sampler = SystemMonitorSampler(
@@ -538,27 +538,21 @@ struct SystemMonitorSamplerTests {
                 metrics: [.processes],
                 periods: [.processes: 3]
             ))
-            #expect(first.processes == .notSampled)
-            #expect(first.states[.processes] == .warmingUp)
+            #expect(SystemMonitorSnapshot.empty.merging(first).processRankings?.cpu == .warmingUp)
             let second = await sampler.sample(request(
                 sources: [.processes],
                 metrics: [.processes],
                 periods: [.processes: 3]
             ))
-            if case .sampled(let value) = second.processes {
-                #expect(value != nil)
-                #expect(value?.first?.cpuPercent != nil)
-            } else {
-                Issue.record("expected process list")
-            }
+            #expect(SystemMonitorSnapshot.empty.merging(second).processRankings?.cpu.rows.first?.cpuPercent != nil)
         }
 
         // gap 9.5 > 9 → warming and rebuild
         do {
             let clock = SteadyClock(values: [0, 9.5])
             let samples: [[Int32: ProcessSample]] = [
-                [1: ProcessSample(cpuNanos: 0, name: "a")],
-                [1: ProcessSample(cpuNanos: 1_000_000_000, name: "a")],
+                [1: ProcessSample(cpuNanos: 0, name: "a", startIdentity: 100)],
+                [1: ProcessSample(cpuNanos: 1_000_000_000, name: "a", startIdentity: 100)],
             ]
             let index = Counter()
             let sampler = SystemMonitorSampler(
@@ -579,26 +573,25 @@ struct SystemMonitorSamplerTests {
                 metrics: [.processes],
                 periods: [.processes: 3]
             ))
-            #expect(second.processes == .notSampled)
-            #expect(second.states[.processes] == .warmingUp)
+            #expect(SystemMonitorSnapshot.empty.merging(second).processRankings?.cpu == .warmingUp)
         }
     }
 
-    @Test func memoryTopSharesOneProcessScanAndRanksFootprint() async {
+    @Test func processTabsShareOneScanAndMemoryRanksOnFirstSample() async {
         let samples: [[Int32: ProcessSample]] = [
             [
-                1: ProcessSample(cpuNanos: 0, name: "small", memoryBytes: 100),
-                2: ProcessSample(cpuNanos: 0, name: "big", memoryBytes: 9_000),
-                3: ProcessSample(cpuNanos: 5_000_000_000, name: "busy", memoryBytes: 500),
+                1: ProcessSample(cpuNanos: 0, name: "small", memoryBytes: 100, startIdentity: 100),
+                2: ProcessSample(cpuNanos: 0, name: "big", memoryBytes: 9_000, startIdentity: 100),
+                3: ProcessSample(cpuNanos: 5_000_000_000, name: "busy", memoryBytes: 500, startIdentity: 100, diskBytesRead: 0, diskBytesWritten: 0, energyNanojoules: 0),
             ],
             [
-                1: ProcessSample(cpuNanos: 0, name: "small", memoryBytes: 100),
-                2: ProcessSample(cpuNanos: 0, name: "big", memoryBytes: 9_000),
-                3: ProcessSample(cpuNanos: 6_000_000_000, name: "busy", memoryBytes: 500),
+                1: ProcessSample(cpuNanos: 0, name: "small", memoryBytes: 100, startIdentity: 100),
+                2: ProcessSample(cpuNanos: 0, name: "big", memoryBytes: 9_000, startIdentity: 100),
+                3: ProcessSample(cpuNanos: 6_000_000_000, name: "busy", memoryBytes: 500, startIdentity: 100, diskBytesRead: 301, diskBytesWritten: 0, energyNanojoules: 3_010_000_000),
             ],
         ]
         let index = Counter()
-        let clock = SteadyClock(values: [0, 3.01])
+        let clock = SteadyClock(values: [-1, 0, 3.01])
         let sampler = SystemMonitorSampler(
             now: clock.next,
             processReadHook: {
@@ -608,35 +601,28 @@ struct SystemMonitorSamplerTests {
             }
         )
 
-        let first = await sampler.sample(request(
+        let memoryOnly = await sampler.sample(request(
             sources: [.processes],
-            metrics: [.memoryTop],
+            metrics: [.memory, .memoryTop],
             periods: [.processes: 3]
         ))
-        #expect(index.value == 1)
-        if case .sampled(let top) = first.memoryTopProcesses {
-            #expect(top?.map(\.pid) == [2, 3, 1])
-        } else {
-            Issue.record("expected memory top on first scan")
-        }
-        #expect(first.processes == .notSampled)
+        #expect(index.value == 0)
+        #expect(memoryOnly.processRankings == .notSampled)
 
-        let both = await sampler.sample(request(
-            sources: [.processes],
-            metrics: [.processes, .memoryTop],
-            periods: [.processes: 3]
-        ))
+        let demand = request(sources: [.processes], metrics: [.processes], periods: [.processes: 3])
+        let first = SystemMonitorSnapshot.empty.merging(await sampler.sample(demand))
+        #expect(index.value == 1)
+        #expect(first.processRankings?.memory.rows.map(\.pid) == [2, 3, 1])
+        #expect(first.processRankings?.cpu == .warmingUp)
+        #expect(first.processRankings?.disk == .warmingUp)
+        #expect(first.processRankings?.energy == .warmingUp)
+
+        let second = first.merging(await sampler.sample(demand))
         #expect(index.value == 2)
-        if case .sampled(let top) = both.memoryTopProcesses {
-            #expect(top?.map(\.pid) == [2, 3, 1])
-        } else {
-            Issue.record("expected memory top on shared scan")
-        }
-        if case .sampled(let cpuTop) = both.processes {
-            #expect(cpuTop != nil)
-        } else {
-            Issue.record("expected cpu top after baseline")
-        }
+        #expect(second.processRankings?.memory.rows.map(\.pid) == [2, 3, 1])
+        #expect(second.processRankings?.cpu.rows.map(\.pid) == [3])
+        #expect(second.processRankings?.disk.rows.first?.diskBytesPerSecond == 100)
+        #expect(second.processRankings?.energy.rows.first?.powerWatts == 1)
     }
 
     @Test func productionSamplerReadsThreadsAndCached() async {
@@ -718,8 +704,8 @@ struct SystemMonitorSamplerTests {
             now: { 0 },
             processReadHook: {
                 [
-                    1: ProcessSample(cpuNanos: 1_000, name: "a"),
-                    2: ProcessSample(cpuNanos: 2_000, name: "b"),
+                    1: ProcessSample(cpuNanos: 1_000, name: "a", startIdentity: 100),
+                    2: ProcessSample(cpuNanos: 2_000, name: "b", startIdentity: 100),
                 ]
             },
             threadCountReader: reader

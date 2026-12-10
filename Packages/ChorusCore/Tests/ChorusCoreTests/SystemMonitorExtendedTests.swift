@@ -29,6 +29,22 @@ struct SystemMonitorExtendedTests {
         #expect(!decoded.enabledMetrics.contains(.memoryTop))
     }
 
+    @Test func savedMemoryTopMetricStillDecodes() throws {
+        let data = Data(#"{"enabledMetrics":["memory","memoryTop"]}"#.utf8)
+        let legacy = try JSONDecoder().decode(SystemMonitorConfiguration.self, from: data)
+        #expect(legacy.enabledMetrics == [.memory, .memoryTop])
+        let plan = SystemMonitorCadence.plan(.init(
+            enabled: true, menuOpen: false, sectionExpanded: true, configuration: legacy,
+            statusItemDetailOpen: true, detailExpanded: [.memory, .memoryTop]
+        ))
+        guard case .active(let schedule) = plan else {
+            Issue.record("expected memory sampling")
+            return
+        }
+        #expect(schedule.metrics == [.memory])
+        #expect(schedule.sources == [.fast])
+    }
+
     @Test func coreLoadsPerCoreAndHandlesMismatchOrRegression() {
         let previous = [
             CPUTicks(user: 10, system: 0, nice: 0, idle: 10),
@@ -110,7 +126,7 @@ struct SystemMonitorExtendedTests {
         #expect(noCPU?.metrics.contains(.cpuCores) != true)
     }
 
-    @Test func cadenceScansProcessesWhenMemoryOrProcessesExpanded() {
+    @Test func cadenceScansProcessesOnlyWhenProcessesExpanded() {
         func plan(
             metrics: Set<SystemMonitorMetric>,
             expanded: Set<SystemMonitorMetric>
@@ -134,12 +150,12 @@ struct SystemMonitorExtendedTests {
         #expect(memoryOnlyCollapsed?.metrics.contains(.memoryTop) != true)
 
         let memoryOnlyExpanded = plan(metrics: [.memory], expanded: [.memory])
-        #expect(memoryOnlyExpanded?.sources.contains(.processes) == true)
-        #expect(memoryOnlyExpanded?.metrics.contains(.memoryTop) == true)
+        #expect(memoryOnlyExpanded?.sources.contains(.processes) != true)
+        #expect(memoryOnlyExpanded?.metrics.contains(.memoryTop) != true)
         #expect(memoryOnlyExpanded?.metrics.contains(.processes) != true)
 
-        // Processes alone + collapsed → no sources → idle (nil schedule).
-        #expect(plan(metrics: [.processes], expanded: []) == nil)
+        // Collapsed processes still need the task-count summary.
+        #expect(plan(metrics: [.processes], expanded: [])?.sources == [.fast])
 
         let processesExpanded = plan(metrics: [.processes], expanded: [.processes])
         #expect(processesExpanded?.sources.contains(.processes) == true)
@@ -156,24 +172,23 @@ struct SystemMonitorExtendedTests {
             expanded: [.memory, .processes]
         )
         #expect(both?.sources.contains(.processes) == true)
-        #expect(both?.metrics.contains(.memoryTop) == true)
+        #expect(both?.metrics.contains(.memoryTop) != true)
         #expect(both?.metrics.contains(.processes) == true)
     }
 
     @Test func processMemoryTopRanksFootprintIncludingIdleCPU() {
         let current: [Int32: ProcessSample] = [
-            10: ProcessSample(cpuNanos: 0, name: "idle-big", memoryBytes: 5_000),
-            11: ProcessSample(cpuNanos: 9_000_000_000, name: "busy-small", memoryBytes: 100),
-            12: ProcessSample(cpuNanos: 0, name: "idle-mid", memoryBytes: 2_000),
-            13: ProcessSample(cpuNanos: 1, name: "no-mem"),
-            14: ProcessSample(cpuNanos: 0, name: "tie-a", memoryBytes: 1_000),
-            15: ProcessSample(cpuNanos: 0, name: "tie-b", memoryBytes: 1_000),
+            10: ProcessSample(cpuNanos: 0, name: "idle-big", memoryBytes: 5_000, startIdentity: 100),
+            11: ProcessSample(cpuNanos: 9_000_000_000, name: "busy-small", memoryBytes: 100, startIdentity: 100),
+            12: ProcessSample(cpuNanos: 0, name: "idle-mid", memoryBytes: 2_000, startIdentity: 100),
+            13: ProcessSample(cpuNanos: 1, name: "no-mem", startIdentity: 100),
+            14: ProcessSample(cpuNanos: 0, name: "tie-a", memoryBytes: 1_000, startIdentity: 100),
+            15: ProcessSample(cpuNanos: 0, name: "tie-b", memoryBytes: 1_000, startIdentity: 100),
         ]
-        let top = SystemMonitorDelta.processMemoryTop(current: current, limit: 5)
+        let top = SystemMonitorDelta.processRankings(current: current).memory.rows
         #expect(top.map(\.pid) == [10, 12, 14, 15, 11])
         #expect(top.map(\.memoryBytes) == [5_000, 2_000, 1_000, 1_000, 100])
         #expect(top.contains(where: { $0.memoryBytes == nil }) == false)
-        #expect(SystemMonitorDelta.processMemoryTop(current: current, limit: 0).isEmpty)
     }
 
     @Test func memoryCompositionFractionsExcludeCachedFromUsed() {
@@ -212,24 +227,21 @@ struct SystemMonitorExtendedTests {
     }
 
     @Test func processTopSortsLimitsAndSkipsMissingOrNew() {
-        let previous: [Int32: UInt64] = [
-            1: 0,
-            2: 0,
-            3: 0,
-            99: 0,
-        ]
+        let previous = Dictionary(uniqueKeysWithValues: [Int32(1), 2, 3, 99].map {
+            ($0, ProcessSample(cpuNanos: 0, name: nil, startIdentity: 100))
+        })
         let current: [Int32: ProcessSample] = [
-            1: ProcessSample(cpuNanos: 1_000_000_000, name: "a", memoryBytes: 2048),
-            2: ProcessSample(cpuNanos: 500_000_000, name: "b"),
-            3: ProcessSample(cpuNanos: 0, name: "c"),
-            4: ProcessSample(cpuNanos: 9_000_000_000, name: "new"),
+            1: ProcessSample(cpuNanos: 1_000_000_000, name: "a", memoryBytes: 2048, startIdentity: 100),
+            2: ProcessSample(cpuNanos: 500_000_000, name: "b", startIdentity: 100),
+            3: ProcessSample(cpuNanos: 0, name: "c", startIdentity: 100),
+            4: ProcessSample(cpuNanos: 9_000_000_000, name: "new", startIdentity: 100),
         ]
-        let top = SystemMonitorDelta.processTop(
+        let top = SystemMonitorDelta.processRankings(
             previous: previous,
             current: current,
             elapsed: 2,
             limit: 2
-        )
+        ).cpu.rows
         #expect(top.map(\.pid) == [1, 2])
         #expect(top[0].cpuPercent == 50)
         #expect(top[1].cpuPercent == 25)
@@ -237,12 +249,55 @@ struct SystemMonitorExtendedTests {
         #expect(top[0].memoryBytes == 2048)
         #expect(top[1].memoryBytes == nil)
 
-        #expect(SystemMonitorDelta.processTop(
+        #expect(SystemMonitorDelta.processRankings(
             previous: previous,
             current: current,
             elapsed: 0,
             limit: 5
-        ).isEmpty)
+        ).cpu == .warmingUp)
+    }
+
+    @Test func processRankingsMatchIdentityAndValidateEachCounter() {
+        func sample(
+            _ cpu: UInt64, start: UInt64 = 10, read: UInt64? = 500, write: UInt64? = 100,
+            energy: UInt64? = 1_000_000_000
+        ) -> ProcessSample {
+            ProcessSample(
+                cpuNanos: cpu, name: nil, startIdentity: start,
+                diskBytesRead: read, diskBytesWritten: write, energyNanojoules: energy
+            )
+        }
+
+        let previous: [Int32: ProcessSample] = (1...5).reduce(into: [:]) { $0[$1] = sample(100) }
+        let current: [Int32: ProcessSample] = [
+            1: sample(3_000_000_100, read: 1_100, energy: 2_000_000_000),
+            2: sample(200, read: 1_000, write: 200, energy: 2_000_000_000),
+            3: sample(9_000_000_000, start: 11, read: 9_000, energy: 18_000_000_000),
+            4: sample(99, read: 499, write: 2_000, energy: 999_999_999),
+            5: sample(100, read: nil, energy: nil),
+            6: sample(9_000_000_000, read: 9_000, energy: 18_000_000_000),
+        ]
+        let ranks = SystemMonitorDelta.processRankings(previous: previous, current: current, elapsed: 2)
+        #expect(ranks.cpu.rows.map(\.pid) == [1, 2])
+        #expect(ranks.cpu.rows.first?.cpuPercent == 150)
+        #expect(ranks.disk.rows.map(\.pid) == [1, 2])
+        #expect(ranks.disk.rows.first?.diskBytesPerSecond == 300)
+        #expect(ranks.energy.rows.map(\.pid) == [1, 2])
+        #expect(ranks.energy.rows.first?.powerWatts.map { $0 * 1000 } == 500)
+
+        let idle = SystemMonitorDelta.processRankings(previous: previous, current: [1: sample(100)], elapsed: 2)
+        #expect(idle.cpu == .noActivity)
+        #expect(idle.disk == .noActivity)
+        #expect(idle.energy == .noActivity)
+        #expect(idle.memory == .unavailable)
+
+        let lost = SystemMonitorDelta.processRankings(
+            previous: previous, current: [4: sample(99, read: 499, write: 2_000, energy: 999_999_999)],
+            elapsed: 2
+        )
+        #expect(lost.cpu == .unavailable)
+        #expect(lost.disk == .unavailable)
+        #expect(lost.energy == .unavailable)
     }
 
     @Test func batteryHealthPercentAndDiskIORate() {
@@ -287,8 +342,8 @@ struct SystemMonitorExtendedTests {
             return schedule
         }
 
-        // PID scan is expand-gated (slice 2); collapsed processes alone is idle.
-        #expect(plan(metrics: [.processes]) == nil)
+        // The fast source can read task counts with the PID scan off.
+        #expect(plan(metrics: [.processes])?.sources == [.fast])
         let processes = plan(metrics: [.processes], expanded: [.processes])
         #expect(processes?.sources == [.processes])
         #expect(processes?.period(of: .processes) == 3)

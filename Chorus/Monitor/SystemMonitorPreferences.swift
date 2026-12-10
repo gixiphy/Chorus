@@ -16,6 +16,7 @@ final class SystemMonitorPreferences {
         static let directMenuBarApplied = "chorus.monitor.directMenuBarApplied"
         static let desktopWidget = "chorus.monitor.desktopWidget"
         static let panelExpanded = "chorus.monitor.panelExpanded"
+        static let panelSystemExpanded = "chorus.monitor.panelSystemExpanded"
         static let widgetFrame = "chorus.monitor.widgetFrame"
         static let processSortMode = "chorus.monitor.processSortMode"
     }
@@ -23,6 +24,8 @@ final class SystemMonitorPreferences {
     enum ProcessSortMode: String, Sendable, CaseIterable {
         case cpu
         case memory
+        case disk
+        case energy
     }
 
     private let defaults: UserDefaults
@@ -64,7 +67,11 @@ final class SystemMonitorPreferences {
         didSet { savePanelExpanded() }
     }
 
-    /// High-usage process list sort: CPU% or footprint (F7).
+    var panelSystemExpanded: Bool {
+        didSet { defaults.set(panelSystemExpanded, forKey: Keys.panelSystemExpanded) }
+    }
+
+    /// Selected ranking tab in the high-usage process module.
     var processSortMode: ProcessSortMode {
         didSet { defaults.set(processSortMode.rawValue, forKey: Keys.processSortMode) }
     }
@@ -136,6 +143,7 @@ final class SystemMonitorPreferences {
         } else {
             panelExpanded = [.cpu, .memory]
         }
+        panelSystemExpanded = defaults.bool(forKey: Keys.panelSystemExpanded)
         if let raw = defaults.string(forKey: Keys.processSortMode),
            let mode = ProcessSortMode(rawValue: raw) {
             processSortMode = mode

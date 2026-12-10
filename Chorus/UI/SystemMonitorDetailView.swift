@@ -14,6 +14,7 @@ struct SystemMonitorDetailView: View {
     var statusLevels: SystemMonitorStatusLevels = .init()
     var history: SystemMonitorHistory = SystemMonitorHistory()
     var panelExpanded: Binding<Set<SystemMonitorMetric>>?
+    var panelSystemExpanded: Binding<Bool>? = nil
     var processSortMode: Binding<SystemMonitorPreferences.ProcessSortMode>? = nil
     var updateIntervalSeconds: Int = 2
     var smcEnabled: Bool
@@ -127,6 +128,10 @@ struct SystemMonitorDetailView: View {
                             moduleRow(module)
                         }
                     }
+                    if let panelSystemExpanded {
+                        if !rows.isEmpty { panelSeparator(visible: true) }
+                        systemModule(expanded: panelSystemExpanded)
+                    }
                     if showPeerSummaries {
                         panelSeparator(visible: true)
                         peersModule
@@ -206,6 +211,7 @@ struct SystemMonitorDetailView: View {
                 expanded: expanded,
                 value: headline(for: module),
                 statusTint: statusTint(for: module),
+                showsSummaryWhenExpanded: module == .processes,
                 action: {
                     withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
                         SystemMonitorPanelDesign.Motion.disclosure
@@ -237,19 +243,10 @@ struct SystemMonitorDetailView: View {
         .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
     }
 
-    /// Trend column content: sparkline, or the 行程總數 caption for 高佔用程序 so the
-    /// caption never pushes the task total out of the value column.
     @ViewBuilder
     private func trendColumn(for module: SystemMonitorMetric) -> some View {
         if module == .processes {
-            // Whole-Mac task count (all accounts), not the Top-5 list length.
-            Text("行程總數")
-                .font(SystemMonitorPanelDesign.Text.caption)
-                .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
-                .lineLimit(1)
-                .fixedSize()
-                .accessibilityIdentifier("monitor-headline-caption-processes")
-                .frame(width: SystemMonitorPanelDesign.Row.trendWidth, alignment: .trailing)
+            Color.clear.frame(height: 1).accessibilityHidden(true)
         } else {
             sparkline(for: module)
                 .frame(width: SystemMonitorPanelDesign.Row.trendWidth)
@@ -290,6 +287,8 @@ struct SystemMonitorDetailView: View {
         expanded: Bool?,
         value: String,
         statusTint: SystemMonitorStatusItemTint? = nil,
+        showsSummaryWhenExpanded: Bool = false,
+        wideSummary: Bool = false,
         action: (() -> Void)?,
         @ViewBuilder trend: () -> Trend
     ) -> some View {
@@ -327,10 +326,12 @@ struct SystemMonitorDetailView: View {
                     identifier: "monitor-label-\(identifier)"
                 )
                 .frame(width: SystemMonitorPanelDesign.Row.labelWidth, alignment: .leading)
-                trend()
-                    .frame(width: SystemMonitorPanelDesign.Row.trendWidth, alignment: .trailing)
+                if !wideSummary {
+                    trend()
+                        .frame(width: SystemMonitorPanelDesign.Row.trendWidth, alignment: .trailing)
+                }
                 Group {
-                    if Self.showsHeadline(expanded: expanded) {
+                    if showsSummaryWhenExpanded || Self.showsHeadline(expanded: expanded) {
                         MonitorHeadlineTextField(
                             value: value,
                             identifier: "monitor-headline-\(identifier)",
@@ -342,7 +343,11 @@ struct SystemMonitorDetailView: View {
                         Color.clear
                     }
                 }
-                .frame(width: SystemMonitorPanelDesign.Row.valueWidth, alignment: .trailing)
+                .frame(
+                    width: SystemMonitorPanelDesign.Row.valueWidth + (wideSummary
+                        ? SystemMonitorPanelDesign.Row.trendWidth + SystemMonitorPanelDesign.Row.columnGap : 0),
+                    alignment: .trailing
+                )
             }
             .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
             .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
@@ -376,6 +381,64 @@ struct SystemMonitorDetailView: View {
                 secondaryValues: module == .network ? history.sparklineValues(for: .netUp) : []
             )
         }
+    }
+
+    private func systemModule(expanded: Binding<Bool>) -> some View {
+        TimelineView(.everyMinute) { _ in
+            let uptime = Self.uptimeText(ProcessInfo.processInfo.systemUptime)
+            VStack(alignment: .leading, spacing: 0) {
+                rowHeader(
+                    identifier: "system",
+                    label: SystemMonitorDetailStrings.systemTitle,
+                    symbol: "desktopcomputer",
+                    expanded: expanded.wrappedValue,
+                    value: uptime,
+                    showsSummaryWhenExpanded: true,
+                    wideSummary: true,
+                    action: {
+                        withAnimation(SystemMonitorPanelDesign.Motion.respectingAccessibility(
+                            SystemMonitorPanelDesign.Motion.disclosure
+                        )) {
+                            expanded.wrappedValue.toggle()
+                        }
+                    }
+                ) {
+                    EmptyView()
+                }
+                .chorusRenderProbe("monitor-module-system")
+                if expanded.wrappedValue {
+                    let machine = SystemMonitorMachineInfoReader.local
+                    let unknown = SystemMonitorDetailStrings.unknown
+                    VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xs) {
+                        detailRow(SystemMonitorDetailStrings.systemModel, machine.model ?? unknown,
+                                  verbatim: true, field: "system-model")
+                        detailRow(SystemMonitorDetailStrings.systemChip, machine.chip ?? unknown,
+                                  verbatim: true, field: "system-chip")
+                        detailRow("macOS", machine.macOSVersion ?? unknown,
+                                  verbatim: true, field: "system-macos")
+                        detailRow(SystemMonitorDetailStrings.systemUptime, uptime,
+                                  verbatim: true, field: "system-uptime")
+                    }
+                    .padding(.horizontal, SystemMonitorPanelDesign.Space.panelInset)
+                    .padding(.top, SystemMonitorPanelDesign.Space.xxs)
+                    .padding(.bottom, SystemMonitorPanelDesign.Space.xs)
+                }
+            }
+            .padding(.vertical, SystemMonitorPanelDesign.Space.xxs)
+        }
+    }
+
+    static func uptimeText(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return SystemMonitorDetailStrings.unknown }
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.day, .hour, .minute]
+        formatter.maximumUnitCount = 2
+        formatter.unitsStyle = .abbreviated
+        let language = SystemMonitorDetailStrings.usesEnglish ? "en" : "zh-Hant"
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: language)
+        formatter.calendar = calendar
+        return formatter.string(from: seconds) ?? SystemMonitorDetailStrings.unknown
     }
 
     @ViewBuilder
@@ -820,11 +883,10 @@ extension SystemMonitorDetailView {
                 reading: snapshot?.smc
             )
         case .processes:
-            if let tasks = snapshot?.taskCounts?.tasks {
-                return Self.integerString(tasks)
+            if let tasks = snapshot?.taskCounts?.tasks, tasks >= 0 {
+                return SystemMonitorDetailStrings.processRunning(tasks)
             }
-            // Never fall back to Top-list length when taskCounts is missing.
-            return SystemMonitorPlainText.text(for: .warmingUp, metric: .processes)
+            return SystemMonitorDetailStrings.warmingUp
         default:
             return SystemMonitorPlainText.text(for: .warmingUp, metric: module)
         }
@@ -971,10 +1033,6 @@ extension SystemMonitorDetailView {
                     SystemMonitorFormatting.bytes(memory.totalBytes),
                     verbatim: true
                 )
-                SystemMonitorExtendedRows(metrics: [.memoryTop], snapshot: snapshot)
-                    .font(SystemMonitorPanelDesign.Text.label)
-                    .accessibilityIdentifier("monitor-nested-memoryTop")
-                    .chorusRenderProbe("monitor-nested-memoryTop")
                 SystemMonitorDetailHistory(
                     series: .memoryUsedPercent,
                     history: history,

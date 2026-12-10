@@ -56,7 +56,7 @@ struct TopProcessesPanelTests {
         #expect(process.cpuLevel == .warn)
         #expect(process.memoryLevel == .warn)
         #expect(process.memoryText == "1.00 GB")
-        #expect(process.accessibilityLabel.contains("行程"))
+        #expect(process.accessibilityLabel(for: .cpu).contains(SystemMonitorDetailStrings.processTag))
 
         let bare = TopProcessRowModel(
             ProcessUsage(pid: 14978, name: nil, cpuPercent: 3.1, memoryBytes: nil),
@@ -70,7 +70,7 @@ struct TopProcessesPanelTests {
 
     // MARK: - Panel
 
-    @Test("Panel header reads 高佔用程序 with 行程總數 and no trend line")
+    @Test("Panel header reads 高佔用程序 with the system task count and no trend line")
     func panelHeaderAndRows() async throws {
         var snap = SystemMonitorStyleFixtures.snapshot()
         snap.taskCounts = SystemTaskCounts(threads: 2000, tasks: 580)
@@ -108,17 +108,79 @@ struct TopProcessesPanelTests {
             forIdentifier: "monitor-label-processes",
             in: hosting
         ) == "高佔用程序")
-        // Expanded「高佔用程序」hides the header task total; it shows when collapsed
-        // (covered by SystemMonitorPanelHideHeaderTests / processes panel tests).
         #expect(AccessibilityRenderProbe.textFieldStringValue(
             forIdentifier: "monitor-headline-processes",
             in: hosting
-        ) == nil)
+        ) == SystemMonitorDetailStrings.processRunning(580))
         #expect(!AccessibilityRenderProbe.containsIdentifier("monitor-sparkline-processes", in: hosting))
         let drawn = AccessibilityRenderProbe.textFieldStrings(in: hosting)
         #expect(!drawn.contains { $0.contains("Top processes") || $0.contains("pid-") }, "\(drawn)")
         // SwiftUI row text is not exposed to this AppKit probe; row content is covered by
         // `rowModelFallbacks` and the off-screen evidence renders below.
+    }
+
+    @Test(arguments: [false, true])
+    func processTabsFitNextToAppHeading(english: Bool) async throws {
+        let width = SystemMonitorPanelDesign.panelWidth
+        let inset = SystemMonitorPanelDesign.Space.panelInset
+        let mode = BindingBox<SystemMonitorPreferences.ProcessSortMode>(.disk)
+        let header = ProcessTableHeader(
+            selection: Binding(get: { mode.value }, set: { mode.value = $0 }), english: english
+        )
+        let intrinsic = NSHostingView(rootView: header.fixedSize())
+        intrinsic.layoutSubtreeIfNeeded()
+        #expect(intrinsic.fittingSize.width > 100)
+        #expect(intrinsic.fittingSize.width <= width - 2 * inset)
+
+        let view = header
+            .padding(.horizontal, inset)
+            .frame(width: width)
+            .background(ChorusPanelChrome.fill)
+        let hosting = NSHostingView(rootView: view)
+        let window = AccessibilityRenderProbe.attachToWindow(hosting, size: CGSize(width: width, height: 36))
+        defer { window.close() }
+        for _ in 0..<15 {
+            hosting.layoutSubtreeIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(abs(hosting.bounds.width - width) < 1)
+        let tabs = try #require(AccessibilityRenderProbe.firstView(
+            withIdentifier: "monitor-processes-sort", in: hosting
+        ) as? NSSegmentedControl)
+        let frame = tabs.convert(tabs.bounds, to: hosting)
+        #expect(abs(frame.maxX - (width - inset)) < 1)
+        #expect(frame.width >= tabs.fittingSize.width)
+        #expect((0..<tabs.segmentCount).compactMap { tabs.label(forSegment: $0) }
+            == (english ? ["CPU", "Memory", "Disk", "Energy"] : ["CPU", "記憶體", "磁碟", "耗能"]))
+        #expect(tabs.selectedSegment == 2)
+        let rep = try #require(SystemMonitorStyleFixtures.captureFormal(hosting))
+        let image = NSImage(size: hosting.bounds.size)
+        image.addRepresentation(rep)
+        let filename = english ? "slice5-tabs-en.png" : "slice5-tabs-zh-Hant.png"
+        try SystemMonitorStyleFixtures.writePNG(
+            image, to: SystemMonitorStyleFixtures.evidenceDirectory().appendingPathComponent(filename)
+        )
+        tabs.selectedSegment = 3
+        #expect(tabs.sendAction(tabs.action, to: tabs.target))
+        #expect(mode.value == .energy)
+    }
+
+    private final class BindingBox<Value> {
+        var value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    @Test func selectedTabFormatsOnlyItsMetric() {
+        let model = TopProcessRowModel(
+            ProcessUsage(pid: 1, name: "test", cpuPercent: 123.4, memoryBytes: 1 << 30,
+                         diskBytesPerSecond: 512, powerWatts: 0.5),
+            appLookup: { _ in nil }
+        )
+        #expect(model.value(for: .cpu).0 == model.cpuText + "%")
+        #expect(model.value(for: .memory).0 == "1.00 GB")
+        #expect(model.value(for: .disk).0 == "512 B/s")
+        #expect(model.value(for: .energy).0 == "500 mW")
     }
 
     // MARK: - Evidence (live data, off-screen)
@@ -133,18 +195,17 @@ struct TopProcessesPanelTests {
         try await Task.sleep(for: .seconds(1))
         let second = try #require(reader.read())
         let elapsed = Date().timeIntervalSince(start)
-        let top = SystemMonitorDelta.processTop(
-            previous: first.mapValues(\.cpuNanos),
+        let top = SystemMonitorDelta.processRankings(
+            previous: first,
             current: second,
             elapsed: elapsed,
             limit: 5
-        )
-        #expect(top.count == 5)
+        ).cpu.rows
+        #expect((1...5).contains(top.count))
 
         var snap = SystemMonitorStyleFixtures.snapshot()
         snap.taskCounts = SystemThreadCountReader().read()
         snap.processes = top
-        snap.states[.processes] = nil
 
         let models = top.map { TopProcessRowModel($0, appLookup: TopProcessApp.running) }
         #expect(models.allSatisfy { !$0.label.text.hasPrefix("pid") }, "\(models.map(\.label))")

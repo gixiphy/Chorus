@@ -190,8 +190,8 @@ public struct SystemMonitorHistory: Sendable, Equatable {
     }
 
     private mutating func appendProcesses(_ snapshot: SystemMonitorSnapshot, at date: Date) {
-        if let processes = snapshot.processes {
-            append(.processCount, Double(processes.count), at: date)
+        if let tasks = snapshot.taskCounts?.tasks, tasks >= 0 {
+            append(.processCount, Double(tasks), at: date)
         }
     }
 
