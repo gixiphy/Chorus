@@ -12,13 +12,11 @@ struct SystemMonitorDetailStringsTests {
         "%@（可用約 %lld%%）",
         "%@，核心 %lld，%@",
         "%@／%@",
-        "24 小時",
         "App",
         "App／行程",
         "CPU",
         "UPS 電池",
         "Wi-Fi 訊號",
-        "systemMonitor.detail.history.recent",
         "—／%@",
         "上行",
         "下行",
@@ -149,20 +147,16 @@ struct SystemMonitorDetailStringsTests {
                 #expect(unit.state == "translated", "\(key) [\(lang)] state must be translated")
                 let value = try #require(unit.value)
                 #expect(!value.isEmpty, "\(key) [\(lang)] value must not be empty")
-                if key != "systemMonitor.detail.history.recent" {
-                    let translatedSpecifiers = Self.formatSpecifiers(in: value)
-                    #expect(
-                        translatedSpecifiers == sourceSpecifiers,
-                        "Format specifier mismatch for \(key) [\(lang)]: \(translatedSpecifiers) vs \(sourceSpecifiers)"
-                    )
-                }
+                let translatedSpecifiers = Self.formatSpecifiers(in: value)
+                #expect(
+                    translatedSpecifiers == sourceSpecifiers,
+                    "Format specifier mismatch for \(key) [\(lang)]: \(translatedSpecifiers) vs \(sourceSpecifiers)"
+                )
             }
         }
 
-        let recentZhHant = catalog.strings["systemMonitor.detail.history.recent"]?
-            .localizations?["zh-Hant"]?.stringUnit
-        #expect(recentZhHant?.state == "translated")
-        #expect(recentZhHant?.value == "5 分鐘")
+        #expect(catalog.strings["systemMonitor.detail.history.recent"] == nil)
+        #expect(catalog.strings["24 小時"] == nil)
     }
 
     @Test("SystemMonitorDetailStrings entry points produce expected formatted outputs")
@@ -176,8 +170,6 @@ struct SystemMonitorDetailStringsTests {
 
         #expect(!SystemMonitorDetailStrings.loadAverage.isEmpty)
         #expect(!SystemMonitorDetailStrings.threads.isEmpty)
-        #expect(!SystemMonitorDetailStrings.historyRecent.isEmpty)
-        #expect(!SystemMonitorDetailStrings.historyDay.isEmpty)
         #expect(!SystemMonitorDetailStrings.historyNow.isEmpty)
 
         let stats = SystemMonitorDetailStrings.historyStats(min: "10%", avg: "25%", max: "80%")

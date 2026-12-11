@@ -357,4 +357,48 @@ struct SystemMonitorHistoryTests {
         #expect(range.lowerBound == 0)
         #expect(range.upperBound == 1_000)
     }
+
+    @Test("dayWindowReturnsLongBufferValuesAndStatistics")
+    func dayWindowReturnsLongBufferValuesAndStatistics() {
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let bucket = SystemMonitorHistory.longBucketSeconds
+        history.append(.cpu, 10, at: start)
+        // Skip one 5-minute bucket so the day window keeps a nil gap.
+        history.append(.cpu, 30, at: start.addingTimeInterval(bucket * 2))
+        history.append(.cpu, 20, at: start.addingTimeInterval(bucket * 3))
+
+        let values = history.detailValues(for: .cpu, window: .day)
+        #expect(values == [10, nil, 30, 20])
+        let stats = history.detailStatistics(for: .cpu, window: .day)
+        #expect(stats?.min == 10)
+        #expect(stats?.average == 20)
+        #expect(stats?.max == 30)
+    }
+
+    @Test("dayWindowRateRangeUsesLongBufferPrimaryAndSecondary")
+    func dayWindowRateRangeUsesLongBufferPrimaryAndSecondary() {
+        var history = SystemMonitorHistory()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let bucket = SystemMonitorHistory.longBucketSeconds
+        history.append(.netDown, 1_000, at: start)
+        history.append(.netUp, 200, at: start)
+        // Two long buckets later is outside the 5-minute recent window.
+        history.append(.netDown, 100, at: start.addingTimeInterval(bucket * 2))
+        history.append(.netUp, 40, at: start.addingTimeInterval(bucket * 2))
+
+        let day = history.detailRateRange(
+            primary: .netDown,
+            secondary: .netUp,
+            window: .day
+        )
+        let recent = history.detailRateRange(
+            primary: .netDown,
+            secondary: .netUp,
+            window: .recent
+        )
+        #expect(day == 0...1_000)
+        #expect(recent == 0...100)
+        #expect(day != recent)
+    }
 }

@@ -1,7 +1,7 @@
 import ChorusCore
 import SwiftUI
 
-/// Shared detail-panel history chart with 5-minute / 24-hour window toggle.
+/// Shared detail-panel 24-hour history chart.
 struct SystemMonitorDetailHistory: View {
     enum ValueFormat: Sendable {
         case percent
@@ -16,7 +16,7 @@ struct SystemMonitorDetailHistory: View {
     var valueFormat: ValueFormat = .percent
     var accessibilityIdentifier: String = "monitor-detail-history"
 
-    @State private var window: SystemMonitorHistory.DetailWindow = .recent
+    static let window: SystemMonitorHistory.DetailWindow = .day
 
     var body: some View {
         VStack(alignment: .leading, spacing: SystemMonitorPanelDesign.Space.xs) {
@@ -25,21 +25,11 @@ struct SystemMonitorDetailHistory: View {
                 .frame(height: 56)
                 .clipped()
                 .accessibilityIdentifier("\(accessibilityIdentifier)-chart")
+                .background {
+                    DetailHistoryIdentifierAnchor(identifier: "\(accessibilityIdentifier)-chart")
+                }
 
             HStack(alignment: .center, spacing: SystemMonitorPanelDesign.Space.s) {
-                Picker(selection: $window) {
-                    Text(SystemMonitorDetailStrings.historyRecent)
-                        .tag(SystemMonitorHistory.DetailWindow.recent)
-                    Text(SystemMonitorDetailStrings.historyDay)
-                        .tag(SystemMonitorHistory.DetailWindow.day)
-                } label: {
-                    EmptyView()
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 140)
-                .accessibilityIdentifier("\(accessibilityIdentifier)-window")
-
                 Spacer(minLength: 0)
                 statsLabel
             }
@@ -53,7 +43,7 @@ struct SystemMonitorDetailHistory: View {
         case .percent:
             return range
         case .temperature:
-            guard let stats = history.detailStatistics(for: series, window: window) else {
+            guard let stats = history.detailStatistics(for: series, window: Self.window) else {
                 return SMCSensorPolicy.temperatureMinCelsius...SMCSensorPolicy.temperatureMaxCelsius
             }
             let padding = max(2, (20 - (stats.max - stats.min)) / 2)
@@ -62,28 +52,26 @@ struct SystemMonitorDetailHistory: View {
             return history.detailRateRange(
                 primary: series,
                 secondary: secondarySeries,
-                window: window
+                window: Self.window
             )
         }
     }
 
     @ViewBuilder
     private var chart: some View {
-        let primary = history.detailValues(for: series, window: window)
-        let secondary = secondarySeries.map { history.detailValues(for: $0, window: window) } ?? []
-        let bridge = bridgeableEmptyBuckets(for: series)
-        let secondaryBridge = secondarySeries.map { bridgeableEmptyBuckets(for: $0) } ?? 0
+        let primary = history.detailValues(for: series, window: Self.window)
+        let secondary = secondarySeries.map { history.detailValues(for: $0, window: Self.window) } ?? []
         let plotRange = chartRange
         let ready = SystemMonitorHistory.drawableAdjacentPairCount(
             primary,
-            maxBridgeableEmptyBuckets: bridge
+            maxBridgeableEmptyBuckets: 0
         ) >= 1
         ZStack {
             if ready {
                 DetailHistoryShape(
                     values: primary,
                     range: plotRange,
-                    maxBridgeableEmptyBuckets: bridge
+                    maxBridgeableEmptyBuckets: 0
                 )
                     .stroke(
                         ChorusPanelChrome.primaryText.opacity(0.9),
@@ -91,12 +79,12 @@ struct SystemMonitorDetailHistory: View {
                     )
                 if SystemMonitorHistory.drawableAdjacentPairCount(
                     secondary,
-                    maxBridgeableEmptyBuckets: secondaryBridge
+                    maxBridgeableEmptyBuckets: 0
                 ) >= 1 {
                     DetailHistoryShape(
                         values: secondary,
                         range: plotRange,
-                        maxBridgeableEmptyBuckets: secondaryBridge
+                        maxBridgeableEmptyBuckets: 0
                     )
                         .stroke(
                             ChorusPanelChrome.primaryText.opacity(0.4),
@@ -119,28 +107,31 @@ struct SystemMonitorDetailHistory: View {
 
     @ViewBuilder
     private var statsLabel: some View {
-        if let stats = history.detailStatistics(for: series, window: window) {
-            Text(SystemMonitorDetailStrings.historyStats(
+        if let stats = history.detailStatistics(for: series, window: Self.window) {
+            let statsText = SystemMonitorDetailStrings.historyStats(
                 min: formatStat(stats.min),
                 avg: formatStat(stats.average),
                 max: formatStat(stats.max)
-            ))
+            )
+            Text(statsText)
             .font(SystemMonitorPanelDesign.Text.micro)
             .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .accessibilityIdentifier("\(accessibilityIdentifier)-stats")
+            .background {
+                DetailHistoryIdentifierAnchor(
+                    identifier: "\(accessibilityIdentifier)-stats",
+                    value: statsText
+                )
+            }
         } else {
             Text(SystemMonitorDetailStrings.warmingUp)
                 .font(SystemMonitorPanelDesign.Text.micro)
                 .foregroundStyle(SystemMonitorPanelDesign.Palette.tertiaryText)
                 .lineLimit(1)
         }
-    }
-
-    private func bridgeableEmptyBuckets(for series: SystemMonitorHistory.Series) -> Int {
-        window == .recent ? SystemMonitorHistory.recentMaxBridgeableEmptyBuckets(for: series) : 0
     }
 
     private func formatStat(_ value: Double) -> String {
@@ -152,6 +143,44 @@ struct SystemMonitorDetailHistory: View {
         case .temperature:
             return SystemMonitorThermalPanel.temperatureText(value)
         }
+    }
+}
+
+/// Non-drawing probe anchor. SwiftUI `.accessibilityIdentifier` on Shape/Text
+/// is not visible to `AccessibilityRenderProbe` in this app; sparkline frames
+/// use the same NSViewRepresentable pattern.
+private struct DetailHistoryIdentifierAnchor: NSViewRepresentable {
+    var identifier: String
+    var value: String?
+
+    func makeNSView(context: Context) -> DetailHistoryIdentifierAnchorView {
+        let view = DetailHistoryIdentifierAnchorView()
+        view.apply(identifier: identifier, value: value)
+        return view
+    }
+
+    func updateNSView(_ nsView: DetailHistoryIdentifierAnchorView, context: Context) {
+        nsView.apply(identifier: identifier, value: value)
+    }
+}
+
+private final class DetailHistoryIdentifierAnchorView: NSView {
+    override init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect)
+        wantsLayer = false
+        setAccessibilityElement(true)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {}
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func apply(identifier: String, value: String?) {
+        setAccessibilityIdentifier(identifier)
+        setAccessibilityValue(value)
     }
 }
 

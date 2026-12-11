@@ -1140,22 +1140,6 @@
         }
       }
     },
-    "24 小時" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "24 hr"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "24 小时"
-          }
-        }
-      }
-    },
     "24 小時制" : {},
     "3 分鐘" : {
       "localizations" : {
@@ -2496,28 +2480,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "suggestOffsets 尚未接入顾问管线（B4-4）"
-          }
-        }
-      }
-    },
-    "systemMonitor.detail.history.recent" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "5 min"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "5 分钟"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "5 分鐘"
           }
         }
       }

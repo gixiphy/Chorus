@@ -20,10 +20,6 @@ enum SystemMonitorDetailStrings {
     static var loadAverage: String { String(localized: "平均負載") }
     static var threads: String { String(localized: "執行緒") }
 
-    static var historyRecent: String {
-        String(localized: "systemMonitor.detail.history.recent", defaultValue: "5 分鐘")
-    }
-    static var historyDay: String { String(localized: "24 小時") }
     static var historyNow: String { String(localized: "現在") }
 
     static func historyStats(min: String, avg: String, max: String) -> String {
