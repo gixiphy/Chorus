@@ -30,7 +30,12 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
     private var clock: any MenuBarClockClock
     private var tickerTask: Task<Void, Never>?
     private var popover: NSPopover?
+    private var popoverBridgeWindow: NSWindow?
     private var detailOpen = false
+    /// Bumped on each open so stale ideal-height reports cannot resize a newer popover.
+    private var popoverOpenGeneration: UInt64 = 0
+    /// Test seam: when set, used as `maxHeight` directly (bypasses production minimum).
+    var maxHeightOverrideForTesting: CGFloat?
     private var isObserving = false
     private var notificationObservers: [NSObjectProtocol] = []
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -101,6 +106,16 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
 
     func popoverContentViewForTesting() -> NSView? {
         popover?.contentViewController?.view
+    }
+
+    /// Test seam: formal `NSPopover.contentSize`.
+    func popoverContentSizeForTesting() -> NSSize? {
+        popover?.contentSize
+    }
+
+    /// Test seam: formal `NSPopover.isShown` after `popover.show`.
+    func popoverIsShownForTesting() -> Bool {
+        popover?.isShown ?? false
     }
 
     /// Test seam: pin the `.system` week-rule calendar (firstWeekday etc.).
@@ -181,10 +196,26 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             closePopover()
             return
         }
+        openPopover(from: handle)
+    }
+
+    private func openPopover(from handle: StatusItemHandle) {
         let settings = preferences?.settings ?? .default
         let now = clock.now()
         calendarModel.resetToToday(settings: settings, now: now)
         refreshUpcoming(now: now, settings: settings)
+
+        let button = (handle as? NSStatusItemHandle)?.item.button
+        let maxHeight = resolvedMaxHeight(button: button)
+        let seed = min(
+            maxHeight,
+            settings.calendarEventsEnabled
+                ? MenuBarCalendarView.seedHeightEventsOn
+                : MenuBarCalendarView.seedHeightEventsOff
+        )
+
+        popoverOpenGeneration &+= 1
+        let generation = popoverOpenGeneration
         let root = MenuBarCalendarView(
             model: calendarModel,
             settings: settings,
@@ -193,26 +224,154 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
             onOpenSettings: { [weak self] in
                 self?.closePopover()
                 self?.onOpenGeneralSettings()
+            },
+            maxHeight: maxHeight,
+            onIdealHeightChange: { [weak self] height in
+                self?.applyPopoverHeight(height, generation: generation)
             }
         )
-        let hostingView = NSHostingView(rootView: root)
-        let controller = NSViewController()
-        controller.view = hostingView
+        let controller = NSHostingController(rootView: root)
+        controller.sizingOptions = [.preferredContentSize]
         let popover = NSPopover()
         popover.behavior = .transient
-        let eventsHeight = settings.calendarEventsEnabled ? 160.0 : 0.0
-        popover.contentSize = NSSize(width: 280, height: 320 + eventsHeight)
-        popover.contentViewController = controller
+        popover.animates = false
         popover.delegate = self
+        popover.contentViewController = controller
+        // HostingController can collapse preferredContentSize before layout;
+        // seed a positive size so show() / sync tests do not see ~1pt.
+        _ = controller.view
+        controller.view.layoutSubtreeIfNeeded()
+        let preferred = controller.preferredContentSize.height
+        let seededHeight = max(seed, preferred > 1 ? preferred : 0)
+        let clampedSeed = min(seededHeight, maxHeight)
+        popover.contentSize = NSSize(width: MenuBarCalendarView.panelWidth, height: clampedSeed)
         self.popover = popover
         detailOpen = true
-        if let button = (handle as? NSStatusItemHandle)?.item.button {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+
+        if let button {
+            if let real = handle as? NSStatusItemHandle {
+                real.item.isVisible = true
+            }
+            presentPopover(popover, from: button, seedHeight: clampedSeed)
         } else {
             // Tests with FakeMenuStatusHandle: load the view tree without showing.
-            _ = popover.contentViewController?.view
-            hostingView.frame = NSRect(x: 0, y: 0, width: 280, height: 320 + eventsHeight)
-            hostingView.layoutSubtreeIfNeeded()
+            controller.view.frame = NSRect(
+                x: 0,
+                y: 0,
+                width: MenuBarCalendarView.panelWidth,
+                height: clampedSeed
+            )
+            controller.view.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// Prefer the formal status-item button anchor. When that window is occluded
+    /// (common under XCTest), fall back to a clear bridge window at the same
+    /// screen location so `popover.show` can still present.
+    private func presentPopover(_ popover: NSPopover, from button: NSButton, seedHeight: CGFloat) {
+        popoverBridgeWindow?.orderOut(nil)
+        popoverBridgeWindow = nil
+        if popover.contentSize.height <= 1 {
+            popover.contentSize = NSSize(
+                width: MenuBarCalendarView.panelWidth,
+                height: seedHeight
+            )
+        }
+        button.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if popover.isShown { return }
+
+        for window in NSApp.windows where window !== button.window {
+            if window.level >= .floating, window.isVisible {
+                window.orderBack(nil)
+            }
+        }
+        button.window?.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if popover.isShown { return }
+
+        let buttonInWindow = button.convert(button.bounds, to: nil)
+        var screenRect: CGRect
+        if let statusWindow = button.window {
+            screenRect = statusWindow.convertToScreen(buttonInWindow)
+        } else if let screen = NSScreen.main {
+            screenRect = CGRect(
+                x: screen.visibleFrame.midX - 22,
+                y: screen.visibleFrame.maxY - 24,
+                width: 44,
+                height: 22
+            )
+        } else {
+            return
+        }
+        screenRect = CGRect(
+            x: floor(screenRect.origin.x),
+            y: floor(screenRect.origin.y),
+            width: max(ceil(screenRect.width), 24),
+            height: max(ceil(screenRect.height), 22)
+        )
+
+        let bridge = NSWindow(
+            contentRect: screenRect,
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        bridge.isOpaque = false
+        bridge.backgroundColor = .clear
+        bridge.hasShadow = false
+        bridge.level = .popUpMenu
+        bridge.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        bridge.ignoresMouseEvents = true
+        let anchor = NSView(frame: NSRect(origin: .zero, size: screenRect.size))
+        bridge.contentView = anchor
+        bridge.orderFrontRegardless()
+        popoverBridgeWindow = bridge
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    }
+
+    /// Opens at show time only; mid-open screen changes are out of scope for this task.
+    private func resolvedMaxHeight(button: NSButton?) -> CGFloat {
+        if let override = maxHeightOverrideForTesting {
+            return override
+        }
+        let visibleFrame = button?.window?.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+        var anchorScreenRect: CGRect?
+        if let button, let window = button.window {
+            let inWindow = button.convert(button.bounds, to: nil)
+            anchorScreenRect = window.convertToScreen(inWindow)
+        }
+        return MenuBarCalendarView.maxPopoverHeight(
+            visibleFrame: visibleFrame,
+            anchorScreenRect: anchorScreenRect
+        )
+    }
+
+    private func applyPopoverHeight(_ height: CGFloat, generation: UInt64) {
+        guard generation == popoverOpenGeneration, let popover, height > 1 else { return }
+        // Ideal height from the view is already capped by its maxHeight / scrollHeight.
+        let clamped = max(1, ceil(height))
+        let next = NSSize(width: MenuBarCalendarView.panelWidth, height: clamped)
+        guard abs(popover.contentSize.height - next.height) > 2
+            || abs(popover.contentSize.width - next.width) > 0.5
+        else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.popoverOpenGeneration == generation,
+                  let popover = self.popover
+            else { return }
+            guard abs(popover.contentSize.height - next.height) > 2
+                || abs(popover.contentSize.width - next.width) > 0.5
+            else { return }
+            popover.contentSize = next
+            // Keep fake-host test trees sized with the measured ideal.
+            if !(popover.isShown), popover.contentViewController?.view.superview == nil {
+                popover.contentViewController?.view.frame = NSRect(origin: .zero, size: next)
+                popover.contentViewController?.view.layoutSubtreeIfNeeded()
+            }
         }
     }
 
@@ -241,9 +400,25 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func closePopover() {
-        popover?.performClose(nil)
+        guard popover != nil || detailOpen else { return }
+        let closing = popover
         popover = nil
         detailOpen = false
+        closing?.performClose(nil)
+        releasePopoverRenderingResources(closing)
+    }
+
+    private func releasePopoverRenderingResources(_ closing: NSPopover?) {
+        if let closing {
+            closing.delegate = nil
+            closing.contentViewController = nil
+        }
+        if let bridge = popoverBridgeWindow {
+            bridge.contentView = nil
+            bridge.orderOut(nil)
+            bridge.close()
+        }
+        popoverBridgeWindow = nil
     }
 
     private func refreshTitleImmediately() {
@@ -426,7 +601,16 @@ final class MenuBarClockStatusItemController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
-        popover = nil
+        let closing = notification.object as? NSPopover
+        guard closing == nil || closing === popover || popover == nil else {
+            // Stale close from a previous popover after a fast reopen.
+            releasePopoverRenderingResources(closing)
+            return
+        }
         detailOpen = false
+        if popover == nil || popover === closing {
+            popover = nil
+        }
+        releasePopoverRenderingResources(closing ?? popover)
     }
 }

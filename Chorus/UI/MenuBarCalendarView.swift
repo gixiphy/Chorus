@@ -106,34 +106,99 @@ final class MenuBarCalendarModel {
 }
 
 struct MenuBarCalendarView: View {
+    static let panelWidth: CGFloat = 280
+    /// Positive seed until the first geometry pass; large enough for sync event-list tests.
+    static let seedHeightEventsOff: CGFloat = 300
+    static let seedHeightEventsOn: CGFloat = 460
+    /// Production floor for screen-derived max height (test overrides bypass this).
+    static let productionMinMaxHeight: CGFloat = 200
+    static let screenEdgeMargin: CGFloat = 48
+    static let fallbackScreenHeight: CGFloat = 900
+
     @Bindable var model: MenuBarCalendarModel
     var settings: MenuBarClockSettings
     var upcomingSections: [MenuBarUpcomingDaySection] = []
     var calendarAccess: MenuBarCalendarAccess = .notDetermined
     var onOpenSettings: () -> Void
+    /// Cap for the scroll viewport; also caps reported ideal popover height.
+    var maxHeight: CGFloat = 900
+    /// Host syncs `NSPopover.contentSize` from the measured ideal height.
+    var onIdealHeightChange: ((CGFloat) -> Void)? = nil
+
+    @State private var contentHeight: CGFloat = 0
+
+    /// Scroll viewport tracks content, capped by `maxHeight`.
+    private var scrollHeight: CGFloat {
+        let seed = settings.calendarEventsEnabled
+            ? Self.seedHeightEventsOn
+            : Self.seedHeightEventsOff
+        let measured = contentHeight > 0 ? contentHeight : seed
+        return min(measured, maxHeight)
+    }
+
+    /// Screen-derived max popover height. Production applies `productionMinMaxHeight`;
+    /// callers that need a smaller test seam pass the final value directly as `maxHeight`.
+    static func maxPopoverHeight(
+        visibleFrame: CGRect?,
+        anchorScreenRect: CGRect?,
+        fallbackHeight: CGFloat = fallbackScreenHeight,
+        margin: CGFloat = screenEdgeMargin,
+        minimum: CGFloat = productionMinMaxHeight
+    ) -> CGFloat {
+        guard let visibleFrame else {
+            return max(minimum, fallbackHeight - margin)
+        }
+        let available: CGFloat
+        if let anchor = anchorScreenRect,
+           anchor.minY >= visibleFrame.minY,
+           anchor.maxY <= visibleFrame.maxY
+        {
+            // Space below the status-item button within the visible frame (AppKit origin bottom-left).
+            available = anchor.minY - visibleFrame.minY
+        } else {
+            available = visibleFrame.height
+        }
+        return max(minimum, available - margin)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            header
-            weekdayHeader
-            grid
-            if settings.calendarEventsEnabled {
-                upcomingSection
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 8) {
+                header
+                weekdayHeader
+                grid
+                if settings.calendarEventsEnabled {
+                    upcomingSection
+                }
+                footer
             }
-            footer
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
-        .padding(12)
-        .frame(
-            width: 280,
-            height: settings.calendarEventsEnabled ? 460 : 300,
-            alignment: .topLeading
-        )
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.automatic)
+        .frame(width: Self.panelWidth, height: scrollHeight, alignment: .topLeading)
+        .fixedSize(horizontal: true, vertical: true)
         .chorusPanelSurface()
         .background {
             MenuBarCalendarKeyCatcher(
                 onLeft: { model.goPrev() },
                 onRight: { model.goNext() }
             )
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(key: MenuBarCalendarIdealHeightKey.self, value: proxy.size.height)
+            }
+        }
+        .onPreferenceChange(MenuBarCalendarIdealHeightKey.self) { height in
+            guard height > 1 else { return }
+            onIdealHeightChange?(height)
+        }
+        .onDisappear {
+            contentHeight = 0
         }
     }
 
@@ -385,7 +450,7 @@ private struct MenuBarCalendarMessageField: NSViewRepresentable {
             field.widthAnchor.constraint(equalToConstant: preferredWidth).isActive = true
         } else {
             field.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            field.preferredMaxLayoutWidth = 250
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         return field
     }
@@ -394,6 +459,35 @@ private struct MenuBarCalendarMessageField: NSViewRepresentable {
         nsView.stringValue = text
         apply(emphasis, to: nsView)
         nsView.setAccessibilityIdentifier(identifier)
+        if let preferredWidth {
+            nsView.preferredMaxLayoutWidth = preferredWidth
+        }
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: NSTextField,
+        context: Context
+    ) -> CGSize? {
+        if let preferredWidth {
+            nsView.preferredMaxLayoutWidth = preferredWidth
+            let fitted = nsView.sizeThatFits(
+                NSSize(width: preferredWidth, height: .greatestFiniteMagnitude)
+            )
+            return CGSize(width: preferredWidth, height: ceil(fitted.height))
+        }
+        let width: CGFloat
+        if let proposed = proposal.width, proposed.isFinite, proposed > 0 {
+            width = proposed
+        } else {
+            // Content width inside 280 panel with 12pt padding each side.
+            width = MenuBarCalendarView.panelWidth - 24
+        }
+        nsView.preferredMaxLayoutWidth = width
+        let fitted = nsView.sizeThatFits(
+            NSSize(width: width, height: .greatestFiniteMagnitude)
+        )
+        return CGSize(width: width, height: ceil(fitted.height))
     }
 
     private func apply(_ emphasis: Emphasis, to field: NSTextField) {
@@ -405,6 +499,13 @@ private struct MenuBarCalendarMessageField: NSViewRepresentable {
         case .warning:
             field.textColor = .systemOrange
         }
+    }
+}
+
+private struct MenuBarCalendarIdealHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 

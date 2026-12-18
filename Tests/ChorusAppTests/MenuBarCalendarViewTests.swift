@@ -39,8 +39,10 @@ struct MenuBarCalendarViewTests {
         let handle = try #require(hosting.handles.first)
         handle.performClick()
         let content = try #require(controller.popoverContentViewForTesting())
+        let size = controller.popoverContentSizeForTesting()
+            ?? NSSize(width: 280, height: 320)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: max(300, size.width + 20), height: max(360, size.height + 40)),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -49,7 +51,7 @@ struct MenuBarCalendarViewTests {
         window.alphaValue = 0
         window.contentView = content
         window.orderFrontRegardless()
-        content.frame = NSRect(x: 0, y: 0, width: 280, height: 320)
+        content.frame = NSRect(origin: .zero, size: size)
         content.layoutSubtreeIfNeeded()
         return (controller, hosting, content, window, preferences)
     }
