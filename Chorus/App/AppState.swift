@@ -401,6 +401,10 @@ final class AppState {
         headsetBattery.attach(audioManager: audioManager, settings: settings)
         timeline.mark("headsetBattery")
         systemMonitorPreferences = SystemMonitorPreferences(defaults: instance.defaults)
+        if systemMonitorPreferences.fanTakeoverEnabled {
+            let preferences = systemMonitorPreferences
+            Task { await preferences.refreshFanTakeoverCapabilityIfNeeded() }
+        }
         systemMonitor = SystemMonitorStore(
             preferences: systemMonitorPreferences,
             sampler: SystemMonitorSampler()

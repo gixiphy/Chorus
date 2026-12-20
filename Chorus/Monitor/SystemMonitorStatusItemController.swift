@@ -738,6 +738,10 @@ struct SystemMonitorPopoverRoot: View {
             smcEnabled: preferences.smcEnabled,
             smcUnavailable: store.smcUnavailable,
             smcUnavailableReason: store.snapshot?.smcUnavailable,
+            fanTakeoverStatus: FanTakeoverStatusText.panelLine(
+                enabled: preferences.fanTakeoverEnabled,
+                capability: preferences.fanTakeoverCapability
+            ),
             showPeerSummaries: preferences.showPeerSummaries,
             peers: peerProvider?() ?? [],
             onToggleExpanded: nil,

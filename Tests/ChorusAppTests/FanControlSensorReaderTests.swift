@@ -201,3 +201,67 @@ private enum Fixture {
         }
     }
 }
+
+@MainActor
+@Suite("Fan takeover settings")
+struct FanTakeoverSettingsUITests {
+    @Test("Fresh install stays off and never claims Chorus is cooling")
+    func defaultsStayOff() {
+        let suite = "fan-takeover-ui-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let prefs = SystemMonitorPreferences(defaults: defaults)
+        #expect(!prefs.fanTakeoverEnabled)
+        #expect(prefs.fanHotCelsius == 85)
+        #expect(prefs.fanHotSeconds == 30)
+        #expect(prefs.fanLoadPercent == 80)
+        #expect(prefs.fanLoadSeconds == 60)
+        #expect(defaults.object(forKey: "chorus.monitor.fanTakeover.enabled") == nil)
+
+        let cases: [(Bool, FanMachineCapability?, Bool)] = [
+            (false, nil, true),
+            (false, nil, false),
+            (true, nil, false),
+            (true, .supported(fanCount: 1), false),
+            (false, .supported(fanCount: 1), false),
+            (false, .noFans, false),
+            (false, .unsupported, false),
+            (false, .readFailed, false),
+            (true, .unsupported, false),
+        ]
+        for item in cases {
+            let text = FanTakeoverStatusText.line(enabled: item.0, capability: item.1, checking: item.2)
+            #expect(!text.contains("正在加強散熱"))
+            #expect(!text.contains("Chorus 正在加強散熱"))
+        }
+        #expect(FanTakeoverStatusText.line(enabled: true, capability: .supported(fanCount: 1), checking: false) == FanTakeoverStatusText.notCooling)
+        #expect(FanTakeoverStatusText.line(enabled: false, capability: .noFans, checking: false) == "這台 Mac 沒有風扇")
+        #expect(FanTakeoverStatusText.line(enabled: false, capability: .readFailed, checking: false) == "暫時讀不到風扇資訊 · 重試")
+        #expect(FanTakeoverStatusText.line(enabled: false, capability: .unsupported, checking: false) == "尚未支援這台 Mac")
+        #expect(FanTakeoverStatusText.line(enabled: false, capability: nil, checking: true) == "正在檢查這台 Mac")
+        #expect(FanTakeoverStatusText.canTurnOn(.supported(fanCount: 1)))
+        #expect(!FanTakeoverStatusText.canTurnOn(.unsupported))
+        #expect(!FanTakeoverStatusText.canTurnOn(.noFans))
+        #expect(!FanTakeoverStatusText.canTurnOn(.readFailed))
+        #expect(!FanTakeoverStatusText.canTurnOn(nil))
+        #expect(FanTakeoverStatusText.panelLine(enabled: false, capability: nil) == "風扇由 macOS 管理")
+        #expect(FanTakeoverStatusText.showsFields(.supported(fanCount: 1)))
+        #expect(!FanTakeoverStatusText.showsFields(.unsupported))
+        #expect(!FanTakeoverStatusText.showsFields(.noFans))
+        #expect(!FanTakeoverStatusText.showsFields(.readFailed))
+        #expect(!FanTakeoverStatusText.showsFields(nil))
+    }
+
+    @Test("Stored 69°C falls back to the standard set")
+    func invalidHotFallsBack() {
+        let suite = "fan-takeover-ui-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(69, forKey: "chorus.monitor.fanTakeover.hotCelsius")
+        let prefs = SystemMonitorPreferences(defaults: defaults)
+        #expect(prefs.fanHotCelsius == 85)
+        #expect(prefs.fanHotSeconds == 30)
+        #expect(prefs.fanLoadPercent == 80)
+        #expect(prefs.fanLoadSeconds == 60)
+    }
+}

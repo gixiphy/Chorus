@@ -17,6 +17,11 @@ final class SystemMonitorPreferences {
         static let panelExpanded = "chorus.monitor.panelExpanded"
         static let panelSystemExpanded = "chorus.monitor.panelSystemExpanded"
         static let processSortMode = "chorus.monitor.processSortMode"
+        static let fanTakeoverEnabled = "chorus.monitor.fanTakeover.enabled"
+        static let fanHotCelsius = "chorus.monitor.fanTakeover.hotCelsius"
+        static let fanHotSeconds = "chorus.monitor.fanTakeover.hotSeconds"
+        static let fanLoadPercent = "chorus.monitor.fanTakeover.loadPercent"
+        static let fanLoadSeconds = "chorus.monitor.fanTakeover.loadSeconds"
     }
 
     enum ProcessSortMode: String, Sendable, CaseIterable {
@@ -69,6 +74,40 @@ final class SystemMonitorPreferences {
     var processSortMode: ProcessSortMode {
         didSet { defaults.set(processSortMode.rawValue, forKey: Keys.processSortMode) }
     }
+
+    /// Auto cooling. Off until the user turns it on. Not part of iCloud backup or peer sync.
+    var fanTakeoverEnabled: Bool {
+        didSet { defaults.set(fanTakeoverEnabled, forKey: Keys.fanTakeoverEnabled) }
+    }
+
+    var fanHotCelsius: Int {
+        didSet { persistFanThresholds() }
+    }
+
+    var fanHotSeconds: Int {
+        didSet { persistFanThresholds() }
+    }
+
+    var fanLoadPercent: Int {
+        didSet { persistFanThresholds() }
+    }
+
+    var fanLoadSeconds: Int {
+        didSet { persistFanThresholds() }
+    }
+
+    /// Last capability read this launch. Not persisted: a failure must be read again.
+    var fanTakeoverCapability: FanMachineCapability?
+
+    var fanTakeoverSettings: FanTakeoverSettings {
+        FanTakeoverSettings(
+            hotCelsius: Double(fanHotCelsius),
+            hotSeconds: Double(fanHotSeconds),
+            loadPercent: Double(fanLoadPercent),
+            loadSeconds: Double(fanLoadSeconds)
+        ).resolved
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults.object(forKey: Keys.enabled) == nil {
@@ -127,6 +166,20 @@ final class SystemMonitorPreferences {
         } else {
             processSortMode = .cpu
         }
+        fanTakeoverEnabled = defaults.object(forKey: Keys.fanTakeoverEnabled) == nil
+            ? false
+            : defaults.bool(forKey: Keys.fanTakeoverEnabled)
+        let stored = FanTakeoverSettings(
+            hotCelsius: Self.storedFan(defaults, Keys.fanHotCelsius, fallback: 85),
+            hotSeconds: Self.storedFan(defaults, Keys.fanHotSeconds, fallback: 30),
+            loadPercent: Self.storedFan(defaults, Keys.fanLoadPercent, fallback: 80),
+            loadSeconds: Self.storedFan(defaults, Keys.fanLoadSeconds, fallback: 60)
+        ).resolved
+        fanHotCelsius = Int(stored.hotCelsius)
+        fanHotSeconds = Int(stored.hotSeconds)
+        fanLoadPercent = Int(stored.loadPercent)
+        fanLoadSeconds = Int(stored.loadSeconds)
+        fanTakeoverCapability = nil
 
         // One-shot migration: first launch after b143 forces module + status item on,
         // preserving stored metrics / experimental toggles. Subsequent launches respect saves.
@@ -158,5 +211,87 @@ final class SystemMonitorPreferences {
 
     private func savePanelExpanded() {
         defaults.set(panelExpanded.map(\.rawValue).sorted(), forKey: Keys.panelExpanded)
+    }
+
+    /// One-shot read. A successful answer stays until quit; a failure is not kept.
+    func refreshFanTakeoverCapabilityIfNeeded() async {
+        switch fanTakeoverCapability {
+        case .supported, .noFans, .unsupported:
+            return
+        case nil, .readFailed:
+            break
+        }
+        let (model, observation) = await Task.detached(priority: .utility) {
+            FanControlSensorReader().readCapability()
+        }.value
+        fanTakeoverCapability = FanMachineCapability.interpret(
+            modelIdentifier: model,
+            supportedModels: FanTakeoverSupport.models,
+            observation: observation
+        )
+    }
+
+    func retryFanTakeoverCapability() async {
+        fanTakeoverCapability = nil
+        await refreshFanTakeoverCapabilityIfNeeded()
+    }
+
+    private func persistFanThresholds() {
+        let resolved = fanTakeoverSettings
+        let hot = Int(resolved.hotCelsius)
+        let hotSeconds = Int(resolved.hotSeconds)
+        let load = Int(resolved.loadPercent)
+        let loadSeconds = Int(resolved.loadSeconds)
+        if fanHotCelsius != hot || fanHotSeconds != hotSeconds || fanLoadPercent != load || fanLoadSeconds != loadSeconds {
+            fanHotCelsius = hot
+            self.fanHotSeconds = hotSeconds
+            fanLoadPercent = load
+            self.fanLoadSeconds = loadSeconds
+            return
+        }
+        defaults.set(hot, forKey: Keys.fanHotCelsius)
+        defaults.set(hotSeconds, forKey: Keys.fanHotSeconds)
+        defaults.set(load, forKey: Keys.fanLoadPercent)
+        defaults.set(loadSeconds, forKey: Keys.fanLoadSeconds)
+    }
+
+    private static func storedFan(_ defaults: UserDefaults, _ key: String, fallback: Double) -> Double {
+        defaults.object(forKey: key) == nil ? fallback : defaults.double(forKey: key)
+    }
+}
+
+/// Settings and panel copy. This round has no write backend, so it never says Chorus is cooling.
+enum FanTakeoverStatusText {
+    static let notCooling = "加強散熱尚未提供，風扇仍由 macOS 管理"
+
+    static func line(enabled: Bool, capability: FanMachineCapability?, checking: Bool) -> String {
+        if checking { return "正在檢查這台 Mac" }
+        switch capability {
+        case .noFans:
+            return "這台 Mac 沒有風扇"
+        case .unsupported:
+            return "尚未支援這台 Mac"
+        case .readFailed:
+            return "暫時讀不到風扇資訊 · 重試"
+        case .supported where enabled:
+            return notCooling
+        case .supported, nil:
+            return enabled ? notCooling : "風扇由 macOS 管理"
+        }
+    }
+
+    static func canTurnOn(_ capability: FanMachineCapability?) -> Bool {
+        if case .supported = capability { return true }
+        return false
+    }
+
+    /// Only a supported Mac shows the four fields. Checking, no-fan, unsupported, and failed do not.
+    static func showsFields(_ capability: FanMachineCapability?) -> Bool {
+        if case .supported = capability { return true }
+        return false
+    }
+
+    static func panelLine(enabled: Bool, capability: FanMachineCapability?) -> String {
+        line(enabled: enabled, capability: capability, checking: enabled && capability == nil)
     }
 }
