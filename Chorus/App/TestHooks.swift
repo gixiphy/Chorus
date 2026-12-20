@@ -28,6 +28,8 @@ final class TestHooks {
     private var pendingDeviceMuted = false
     private var pendingDeviceEQ: EQSettings?
     private var pendingDeviceEffects: [AUEffectEntry] = []
+    /// 只讀風扇試跑。只有 `fanTakeoverDryRun` 動作會啟動，本階段不呼叫。
+    private var fanDryRun: Task<Void, Never>?
 
     private func pushDeviceProcessing(_ appState: AppState) {
         appState.tapEngine.updateDeviceProcessing(
@@ -551,6 +553,11 @@ final class TestHooks {
         case "restoreAdviceDisplay":
             // value = 節點鍵（display:<UUID>／remote:<storageKey>）
             if let id = info["value"] { appState.advisor.restoreDisplay(id) }
+        case "fanTakeoverDryRun":
+            // Debug 入口。沒有 value 就不啟動，避免測試通知誤跑只讀試跑。本階段不送出這個動作。
+            guard let path = info["value"], !path.isEmpty else { return }
+            fanDryRun?.cancel()
+            fanDryRun = FanTakeoverDryRun.start(logURL: URL(fileURLWithPath: path))
         default:
             break
         }
