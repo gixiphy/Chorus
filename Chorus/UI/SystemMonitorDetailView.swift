@@ -22,6 +22,8 @@ struct SystemMonitorDetailView: View {
     var smcUnavailableReason: SMCUnavailableReason?
     /// One takeover-status line in the temperature module. Nil keeps existing panels unchanged.
     var fanTakeoverStatus: String? = nil
+    var fanTakeoverShowsHandBack = false
+    var onFanTakeoverHandBack: (() -> Void)? = nil
     var showPeerSummaries: Bool
     var peers: [(peerID: String, deviceName: String, summary: SystemSummary, ageSeconds: Double)]
     var onToggleExpanded: (() -> Void)?
@@ -1190,6 +1192,11 @@ extension SystemMonitorDetailView {
                     .font(SystemMonitorPanelDesign.Text.label)
                     .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                     .accessibilityIdentifier("monitor-detail-fan-takeover")
+                if fanTakeoverShowsHandBack, let onFanTakeoverHandBack {
+                    Button("立即交還系統", action: onFanTakeoverHandBack)
+                        .font(SystemMonitorPanelDesign.Text.label)
+                        .accessibilityIdentifier("monitor-detail-fan-takeover-hand-back")
+                }
             }
             if hasThermalTemperature {
                 SystemMonitorDetailHistory(

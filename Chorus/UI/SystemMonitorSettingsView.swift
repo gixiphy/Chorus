@@ -637,7 +637,7 @@ struct StatusItemMetricToggle: NSViewRepresentable {
     }
 }
 
-/// 「自動加強散熱」。開關獨立於系統狀態總開關。本輪沒有寫入後端，不能顯示正在接管。
+/// 「自動加強散熱」。開關獨立於系統狀態總開關。只有輔助程序確認接管時才顯示正在加強散熱。
 struct FanTakeoverSettingsSection: View {
     @Environment(AppState.self) private var appState
 
@@ -659,14 +659,28 @@ struct FanTakeoverSettingsSection: View {
             )
             .disabled(!canTurnOn && !preferences.fanTakeoverEnabled)
             .accessibilityIdentifier("fan-takeover-toggle")
-            Text(FanTakeoverStatusText.line(
-                enabled: preferences.fanTakeoverEnabled,
-                capability: capability,
-                checking: capability == nil
-            ))
+            Text(verbatim: appState.fanTakeover.statusLine)
             .font(.caption)
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("fan-takeover-status")
+            if appState.fanTakeover.showsAllowButton {
+                Button("允許輔助程序…") {
+                    appState.fanTakeover.allowHelper()
+                }
+                .accessibilityIdentifier("fan-takeover-allow-helper")
+            }
+            if appState.fanTakeover.showsHandBackButton {
+                Button("立即交還系統") {
+                    appState.fanTakeover.userHandBack()
+                }
+                .accessibilityIdentifier("fan-takeover-hand-back")
+            }
+            if appState.fanTakeover.showsRecheckButton {
+                Button("重新檢查") {
+                    appState.fanTakeover.recheck()
+                }
+                .accessibilityIdentifier("fan-takeover-recheck")
+            }
             if FanTakeoverStatusText.showsFields(capability) {
                 thresholdFields
             }
@@ -679,6 +693,7 @@ struct FanTakeoverSettingsSection: View {
         }
         .task {
             await appState.systemMonitorPreferences.refreshFanTakeoverCapabilityIfNeeded()
+            appState.fanTakeover.settingsAppeared()
         }
     }
 

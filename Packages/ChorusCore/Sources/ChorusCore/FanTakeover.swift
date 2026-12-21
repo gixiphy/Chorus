@@ -9,6 +9,14 @@ public struct FanTakeoverPlanner: Sendable {
     private var phase = Phase.idle
     private var lastNow: TimeInterval?
     private var lastFreshTemperatureAt: TimeInterval?
+    /// When true, stage and elapsed time follow the helper's report.
+    private var followsHelper = false
+    private var awaitingHelper = false
+    private var helperStage1Elapsed: TimeInterval = 0
+    private var userHandbackLatch = false
+    private var pendingStage2 = false
+    private var currentRequestTargets: [Double] = []
+    public private(set) var lastDecision: FanTakeoverDecision = .idle
 
     public init(settings: FanTakeoverSettings = .standard) {
         self.settings = settings
@@ -36,7 +44,84 @@ public struct FanTakeoverPlanner: Sendable {
         }
     }
 
+    /// Use the helper's reported stage instead of assuming a request succeeded.
+    public mutating func useHelperReports() {
+        followsHelper = true
+    }
+
+    /// Apply the status returned by the fan helper before judging the next sample.
+    /// A rejected or released helper returns the planner to not controlling, so it cannot time a step-up by itself.
+    public mutating func applyHelperStatus(
+        level: Int,
+        isHolder: Bool,
+        stage1Elapsed: TimeInterval,
+        phase helperPhase: FanHelperPhase,
+        recovery: FanHelperRecoveryState
+    ) {
+        followsHelper = true
+        helperStage1Elapsed = stage1Elapsed
+        if recovery == .unconfirmed || recovery == .restoring || helperPhase == .handingBack || helperPhase == .blocked || helperPhase == .sleeping {
+            awaitingHelper = false
+            pendingStage2 = false
+            phase = .idle
+            return
+        }
+        if isHolder, level == 2, helperPhase == .stage2 {
+            awaitingHelper = false
+            pendingStage2 = false
+            let targets = currentTargets.isEmpty ? currentRequestTargets : currentTargets
+            self.phase = .stage2(targets: targets)
+            return
+        }
+        if isHolder, level == 1, helperPhase == .stage1 {
+            awaitingHelper = false
+            if case .stage2 = self.phase, pendingStage2 {
+                // Step-up was requested but the helper stayed at stage 1.
+                pendingStage2 = false
+            }
+            if self.phase.level == 0 || self.phase.level == 2 {
+                let targets = currentTargets.isEmpty ? currentRequestTargets : currentTargets
+                self.phase = .stage1(since: 0, targets: targets)
+            }
+            return
+        }
+        if helperPhase == .takingOver || helperPhase == .steppingUp {
+            awaitingHelper = true
+            return
+        }
+        // Released, rejected, or held by someone else.
+        if self.phase != .idle || awaitingHelper {
+            self.phase = .idle
+        }
+        awaitingHelper = false
+        pendingStage2 = false
+    }
+
+    /// User pressed hand back. Do not take over again until heat and load have both cleared once.
+    public mutating func noteUserHandBack() {
+        userHandbackLatch = true
+        phase = .idle
+        awaitingHelper = false
+        pendingStage2 = false
+    }
+
+    public var waitingForConditionsToClear: Bool { userHandbackLatch }
+
+    private var currentTargets: [Double] {
+        switch phase {
+        case .idle: []
+        case .stage1(_, let targets): targets
+        case .stage2(let targets): targets
+        }
+    }
+
     public mutating func ingest(_ sample: FanTakeoverSample) -> FanTakeoverDecision {
+        let decision = judge(sample)
+        lastDecision = decision
+        return decision
+    }
+
+    private mutating func judge(_ sample: FanTakeoverSample) -> FanTakeoverDecision {
         let resolved = settings.resolved
         let rewound = lastNow.map { sample.now < $0 } ?? false
         if rewound || sample.woke {
@@ -93,6 +178,21 @@ public struct FanTakeoverPlanner: Sendable {
         let triggered = hot.established || loadEstablished
         let thermalOK = sample.thermal == .nominal || sample.thermal == .fair
 
+        if userHandbackLatch {
+            if !hot.established && !cpu.established && !gpu.established && !sample.sleeping {
+                userHandbackLatch = false
+            } else if phase == .idle {
+                return triggered ? .blocked(.userHandBack) : timingDecision(resolved)
+            }
+        }
+
+        if followsHelper && awaitingHelper && phase == .idle {
+            if !triggered {
+                return timingDecision(resolved)
+            }
+            return .preparing
+        }
+
         if phase != .idle {
             if !thermalOK {
                 phase = .idle
@@ -124,7 +224,12 @@ public struct FanTakeoverPlanner: Sendable {
         guard let targets = Self.targets(sample.fans, fraction: Self.stage1Fraction, keepFaster: true) else {
             return .blocked(.limitsUnreadable)
         }
-        // shortcut: stage-1 minute starts at this request, not after the helper's 3s read-back; move it when the helper exists.
+        if followsHelper {
+            // The stage starts only when the helper reports stage 1 after its read-back.
+            awaitingHelper = true
+            currentRequestTargets = targets
+            return .request(level: 1, targets: targets)
+        }
         phase = .stage1(since: sample.now, targets: targets)
         return .request(level: 1, targets: targets)
     }
@@ -190,10 +295,15 @@ public struct FanTakeoverPlanner: Sendable {
             return .idle
         case .stage1(let since, let targets):
             let stillHot = freshTemp.map { $0 >= resolved.hotCelsius } ?? false
-            guard sample.now - since >= Self.stageStepSeconds, stillHot else {
+            let elapsed = followsHelper ? helperStage1Elapsed : sample.now - since
+            guard elapsed >= Self.stageStepSeconds, stillHot else {
                 return .hold(level: 1, targets: targets)
             }
             let next = Self.targets(sample.fans, fraction: Self.stage2Fraction, keepFaster: false) ?? targets
+            if followsHelper {
+                pendingStage2 = true
+                return .request(level: 2, targets: next)
+            }
             phase = .stage2(targets: next)
             return .request(level: 2, targets: next)
         case .stage2(let targets):
@@ -404,6 +514,8 @@ public enum FanTakeoverBlock: Sendable, Equatable {
     case fansNotSystemControlled
     case unconfirmedRecovery
     case limitsUnreadable
+    /// The user handed control back, and heat and load have not both cleared yet.
+    case userHandBack
 }
 
 public enum FanTakeoverHandBack: Sendable, Equatable {
@@ -417,6 +529,8 @@ public enum FanTakeoverDecision: Sendable, Equatable {
     case idle
     case timing(FanTakeoverSignal, elapsed: TimeInterval, required: TimeInterval)
     case blocked(FanTakeoverBlock)
+    /// A takeover was requested and the helper has not confirmed it.
+    case preparing
     case request(level: Int, targets: [Double])
     case hold(level: Int, targets: [Double])
     case handBack(FanTakeoverHandBack)

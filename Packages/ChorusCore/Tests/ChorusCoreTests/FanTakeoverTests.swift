@@ -390,3 +390,102 @@ struct FanTakeoverTests {
         return planner
     }
 }
+
+@Suite("FanTakeover helper reports")
+struct FanTakeoverHelperReportTests {
+    private let fan = FanTakeoverFan(minRPM: 2_317, maxRPM: 6_550, actualRPM: 2_500)
+
+    private func sample(at now: TimeInterval, temp: Double, cpu: Double = 0, gpu: Double = 0) -> FanTakeoverSample {
+        FanTakeoverSample(
+            now: now,
+            hottestCelsius: temp,
+            cpuPercent: cpu,
+            gpuPercent: gpu,
+            modelSupported: true,
+            fansSystemControlled: true,
+            fans: [fan]
+        )
+    }
+
+    @Test("D.3 a rejected takeover returns to not controlling and does not time a step-up")
+    func rejectedTakeover() {
+        var planner = FanTakeoverPlanner()
+        planner.useHelperReports()
+        _ = planner.ingest(sample(at: 0, temp: 90))
+        let request = planner.ingest(sample(at: 30, temp: 90))
+        #expect(request == .request(level: 1, targets: [4_857]))
+        #expect(planner.level == 0)
+
+        planner.applyHelperStatus(level: 0, isHolder: false, stage1Elapsed: 0, phase: .released, recovery: .none)
+        for time in stride(from: 35.0, through: 120.0, by: 5) {
+            planner.applyHelperStatus(level: 0, isHolder: false, stage1Elapsed: 0, phase: .released, recovery: .none)
+            let decision = planner.ingest(sample(at: time, temp: 90))
+            #expect(planner.level == 0)
+            if case .request(let level, _) = decision {
+                #expect(level != 2)
+            }
+            if case .hold(let level, _) = decision {
+                #expect(level != 2)
+            }
+        }
+    }
+
+    @Test("D.3 stage 2 waits for the helper's stage-1 elapsed time")
+    func stageUsesHelperElapsed() {
+        var planner = FanTakeoverPlanner()
+        planner.useHelperReports()
+        _ = planner.ingest(sample(at: 0, temp: 90))
+        _ = planner.ingest(sample(at: 30, temp: 90))
+        planner.applyHelperStatus(level: 1, isHolder: true, stage1Elapsed: 10, phase: .stage1, recovery: .none)
+        let early = planner.ingest(sample(at: 100, temp: 90))
+        if case .request(let level, _) = early { #expect(level == 1) }
+        #expect(planner.level == 1)
+
+        planner.applyHelperStatus(level: 1, isHolder: true, stage1Elapsed: 60, phase: .stage1, recovery: .none)
+        let step = planner.ingest(sample(at: 105, temp: 90))
+        #expect(step == .request(level: 2, targets: [5_915]))
+        #expect(planner.level == 1)
+        planner.applyHelperStatus(level: 2, isHolder: true, stage1Elapsed: 65, phase: .stage2, recovery: .none)
+        #expect(planner.level == 2)
+    }
+
+    @Test("D.4 after the user hands back, takeover waits until heat and load have both cleared once")
+    func userHandBack() {
+        var planner = FanTakeoverPlanner()
+        planner.useHelperReports()
+        _ = planner.ingest(sample(at: 0, temp: 90, cpu: 90))
+        _ = planner.ingest(sample(at: 60, temp: 90, cpu: 90))
+        planner.applyHelperStatus(level: 1, isHolder: true, stage1Elapsed: 5, phase: .stage1, recovery: .none)
+        planner.noteUserHandBack()
+        planner.applyHelperStatus(level: 0, isHolder: false, stage1Elapsed: 0, phase: .released, recovery: .none)
+
+        for time in stride(from: 65.0, through: 150.0, by: 5) {
+            let decision = planner.ingest(sample(at: time, temp: 90, cpu: 90))
+            if case .request = decision {
+                Issue.record("requested takeover again at \(time) while conditions still held")
+            }
+        }
+        #expect(planner.waitingForConditionsToClear)
+
+        // Heat clears, load stays high: not both cleared.
+        for time in stride(from: 155.0, through: 230.0, by: 5) {
+            _ = planner.ingest(sample(at: time, temp: 60, cpu: 90))
+        }
+        #expect(planner.waitingForConditionsToClear)
+
+        for time in stride(from: 235.0, through: 310.0, by: 5) {
+            let decision = planner.ingest(sample(at: time, temp: 60, cpu: 10))
+            if case .request = decision { Issue.record("requested while cool") }
+        }
+        #expect(!planner.waitingForConditionsToClear)
+
+        _ = planner.ingest(sample(at: 315, temp: 90, cpu: 10))
+        var requested = false
+        for time in stride(from: 320.0, through: 350.0, by: 5) {
+            if case .request(let level, _) = planner.ingest(sample(at: time, temp: 90, cpu: 10)), level == 1 {
+                requested = true
+            }
+        }
+        #expect(requested)
+    }
+}

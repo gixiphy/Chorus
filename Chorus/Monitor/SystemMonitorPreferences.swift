@@ -99,6 +99,14 @@ final class SystemMonitorPreferences {
     /// Last capability read this launch. Not persisted: a failure must be read again.
     var fanTakeoverCapability: FanMachineCapability?
 
+    /// Status line published by the fan takeover controller for the settings page and panel.
+    var fanTakeoverStatusLine: String?
+
+    /// True only while the helper reports that this app holds stage 1 or 2.
+    var fanTakeoverShowsHandBack = false
+
+    @ObservationIgnored var fanTakeoverHandBackAction: (() -> Void)?
+
     var fanTakeoverSettings: FanTakeoverSettings {
         FanTakeoverSettings(
             hotCelsius: Double(fanHotCelsius),
@@ -260,9 +268,55 @@ final class SystemMonitorPreferences {
     }
 }
 
-/// Settings and panel copy. This round has no write backend, so it never says Chorus is cooling.
+/// Settings and panel copy. Only a helper report of stage 1 or 2 held by this app says Chorus is cooling.
 enum FanTakeoverStatusText {
     static let notCooling = "加強散熱尚未提供，風扇仍由 macOS 管理"
+    static let coolingPrefix = "Chorus 正在加強散熱"
+
+    static func line(for display: FanTakeoverDisplay) -> String {
+        switch display {
+        case .checking:
+            return "正在檢查這台 Mac"
+        case .noFans:
+            return "這台 Mac 沒有風扇"
+        case .unsupported:
+            return "尚未支援這台 Mac"
+        case .readFailed:
+            return "暫時讀不到風扇資訊 · 重試"
+        case .off:
+            return "風扇由 macOS 管理"
+        case .needsPermission:
+            return "風扇由 macOS 管理 · 需要允許輔助程序才能加強散熱"
+        case .monitoring:
+            return "風扇由 macOS 管理 · 監測中"
+        case .timing(let signal, let elapsed, let required):
+            let subject = signal == .hot ? "溫度偏高" : "負載偏高"
+            return "\(subject)，已持續 \(elapsed)／\(required) 秒"
+        case .preparing:
+            return "正在準備加強散熱"
+        case .cooling(_, let reason, let rpm):
+            if let rpm {
+                return "\(coolingPrefix) · \(reason) · \(rpm.formatted()) rpm"
+            }
+            return "\(coolingPrefix) · \(reason)"
+        case .otherProgram:
+            return "其他程式正在控制風扇，暫不接管"
+        case .systemAlreadyCooling:
+            return "系統已在加強散熱"
+        case .stopped(let reason):
+            return "已停止控制風扇 · \(reason) · 重試"
+        case .handingBack:
+            return "正在交還 macOS"
+        case .handbackUnconfirmed:
+            return "尚未確認風扇已交還 macOS · 正在重試"
+        case .unconfirmed:
+            return "上次的風扇設定尚未確認還原，暫停自動接管 · 重新檢查"
+        case .thermalReturned:
+            return "系統過熱，風扇已交還 macOS"
+        case .userReturned:
+            return "已交還 macOS，高溫與負載都解除後才會再接管"
+        }
+    }
 
     static func line(enabled: Bool, capability: FanMachineCapability?, checking: Bool) -> String {
         if checking { return "正在檢查這台 Mac" }

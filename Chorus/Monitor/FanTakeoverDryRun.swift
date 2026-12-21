@@ -137,6 +137,7 @@ enum FanTakeoverDryRun {
         case .timing(let signal, let elapsed, let required):
             return "計時 \(signal) \(Int(elapsed))/\(Int(required))"
         case .blocked(let reason): return "不接管 \(reason)"
+        case .preparing: return "正在準備加強散熱"
         case .request(let level, let targets): return "會請求 \(level) \(targets)"
         case .hold(let level, let targets): return "會續租 \(level) \(targets)"
         case .handBack(let reason): return "會交還 \(reason)"
