@@ -83,6 +83,36 @@ targets:
       - sdk: Foundation.framework
       - sdk: IOKit.framework
 
+  # 自動加強散熱的獨立輔助程序。只在 Debug 嵌入 App，不使用既有 ChorusPowerHelper。
+  ChorusFanHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - path: FanHelper
+        excludes:
+          - "*.plist"
+          - "*.entitlements"
+      - path: Chorus/Monitor/FanControlSensorReader.swift
+      - path: Chorus/Monitor/SMCReadOnlyClient.swift
+      - path: PowerHelper/MonotonicTime.swift
+    settings:
+      base:
+        PRODUCT_NAME: ChorusFanHelper
+        PRODUCT_MODULE_NAME: ChorusFanHelper
+        PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.debug.FanHelper
+        INFOPLIST_KEY_CFBundleIdentifier: com.hermes.Chorus.debug.FanHelper
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        CURRENT_PROJECT_VERSION: "173"
+        MARKETING_VERSION: "1.17.1"
+        CODE_SIGN_ENTITLEMENTS: FanHelper/ChorusFanHelper.entitlements
+        SWIFT_VERSION: "6.0"
+    dependencies:
+      - package: ChorusCore
+      - sdk: Foundation.framework
+      - sdk: IOKit.framework
+
   # B4-3 的 chorus CLI。隨 App 建置、內嵌在 Contents/SharedSupport；
   # 設定頁提供「安裝到 /usr/local/bin」（symlink，不需要 admin）。
   #
@@ -145,6 +175,8 @@ targets:
         embed: true
         copy:
           destination: executables
+      - target: ChorusFanHelper
+        embed: false
     # LaunchDaemon plist → Contents/Library/LaunchDaemons（SMAppService.daemon）。
     # 依組態只放一份：Release 是 com.hermes.Chorus.PowerHelper.plist，
     # Debug 是 com.hermes.Chorus.debug.PowerHelper.plist。XcodeGen 的 copyFiles
@@ -163,6 +195,25 @@ targets:
           dest="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchDaemons"
           mkdir -p "$dest"
           cp "${SRCROOT}/PowerHelper/${CHORUS_POWER_HELPER_LABEL}.plist" "$dest/${CHORUS_POWER_HELPER_LABEL}.plist"
+      - name: Embed fan helper in Debug only
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          contents="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}"
+          helper="$contents/MacOS/ChorusFanHelper"
+          daemons="$contents/Library/LaunchDaemons"
+          plist="com.hermes.Chorus.debug.FanHelper.plist"
+          if [ "${CONFIGURATION}" = "Debug" ]; then
+            mkdir -p "$contents/MacOS" "$daemons"
+            cp "${BUILT_PRODUCTS_DIR}/ChorusFanHelper" "$helper"
+            cp "${SRCROOT}/FanHelper/${plist}" "$daemons/${plist}"
+            if [ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ]; then
+              identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+              codesign --force --sign "$identity" --options runtime --identifier com.hermes.Chorus.debug.FanHelper --entitlements "${SRCROOT}/FanHelper/ChorusFanHelper.entitlements" "$helper"
+            fi
+          else
+            rm -f "$helper" "$daemons/${plist}"
+          fi
     resources:
       - path: ThirdPartyNotices.md
     info:
@@ -212,6 +263,29 @@ targets:
       - target: Chorus
       - package: MenuBarTidyKit
 
+  ChorusFanHelperTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/ChorusFanHelperTests
+      - path: FanHelper
+        excludes:
+          - main.swift
+          - "*.plist"
+          - "*.entitlements"
+      - path: Chorus/Monitor/FanControlSensorReader.swift
+      - path: Chorus/Monitor/SMCReadOnlyClient.swift
+      - path: PowerHelper/MonotonicTime.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_TESTABILITY: YES
+        SWIFT_VERSION: "6.0"
+    dependencies:
+      - package: ChorusCore
+      - sdk: Foundation.framework
+      - sdk: IOKit.framework
+
   # Helper 單元測試：注入 fake pmset／store／clock，不跑 root、不碰真實 pmset。
   # tool target 無法被 @testable link，因此直接編進同一份 helper 源碼（排除 main）。
   ChorusPowerHelperTests:
@@ -240,12 +314,14 @@ schemes:
       targets:
         Chorus: all
         ChorusPowerHelper: all
+        ChorusFanHelper: all
     run:
       config: Debug
     test:
       targets:
         - ChorusAppTests
         - ChorusPowerHelperTests
+        - ChorusFanHelperTests
       # 測試宿主就是 Chorus.app 本尊，會讀到使用者自己的 com.hermes.Chorus 偏好。
       # 選了自翻語言時那裡的 AppleLanguages 是 en，於是所有 String(localized:)
       # 都變英文，比對中文原文的測試就整片紅（2026-09-04 真的踩到）。
