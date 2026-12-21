@@ -21,14 +21,17 @@ enum FanTakeoverDryRun {
     }
 
     private static func run(logURL: URL, duration: Duration) async {
-        let reader = FanControlSensorReader()
+        let commandLog = CommandLog()
+        let reader = FanControlSensorReader(makeTransport: {
+            RecordingReadOnlyTransport(base: try SMCReadOnlyClient(), log: commandLog)
+        })
         let sampler = SystemLoadSampler()
         var loadConfig = SystemLoadConfiguration.default
         loadConfig.networkEnabled = false
         var planner = FanTakeoverPlanner()
         var lines: [String] = []
         lines.append("風扇自動接管只讀試跑。沒有寫入 SMC，沒有安裝輔助程序。")
-        lines.append("產品支援清單是空的。下面的判斷假設這台在清單內，只為記下原本會在何時接管、升段、交還。")
+        lines.append("支援清單=\(FanTakeoverSupport.models.sorted().joined(separator: ","))。判斷使用這份清單與機型表指定的模式鍵。")
 
         let (model, observation) = reader.readCapability()
         let capability = FanMachineCapability.interpret(
@@ -50,17 +53,24 @@ enum FanTakeoverDryRun {
 
         let discovery = reader.discover(maxKeys: 4_096)
         lines.append(
-            "掃描=\(discovery.scanned)/\(discovery.keyCount.map(String.init) ?? "?") Ftst=\(discovery.ftstPresent) 模式鍵=\(discovery.modeKeyNames.joined(separator: ","))"
+            "掃描=\(discovery.scanned)/\(discovery.keyCount.map(String.init) ?? "?") Ftst=\(discovery.ftstPresent) 模式鍵=\(discovery.modeKeyNames.joined(separator: ",")) 目標鍵=\(discovery.targetKeyNames.joined(separator: ","))"
         )
+        if let profile = FanTakeoverSupport.profile(for: model) {
+            lines.append("機型表 溫度鍵=\(profile.temperatureKey) 模式鍵結尾=\(profile.modeSuffix)")
+        } else {
+            lines.append("機型表沒有這台的溫度鍵與模式鍵。")
+        }
         for temp in discovery.temperatures {
             lines.append("溫度鍵 \(temp.key)=\(temp.celsius)")
         }
-        let chipKeys = discovery.temperatures
-            .filter { $0.key.hasPrefix("TC") || $0.key.hasPrefix("TG") }
-            .map { SMCKey($0.key) }
-        if chipKeys.isEmpty {
-            lines.append("沒有 TC／TG 溫度鍵。不把其他感測器當成晶片溫度。")
+        let chipKeys: [SMCKey]
+        if let profile = FanTakeoverSupport.profile(for: model) {
+            chipKeys = [SMCKey(profile.temperatureKey)]
+        } else {
+            chipKeys = []
+            lines.append("機型表沒有指定溫度鍵，不把其他感測器當成溫度。")
         }
+        let modelSupported = model.map { FanTakeoverSupport.models.contains($0) } ?? false
         write(lines, to: logURL)
 
         let sleep = SleepFlag()
@@ -75,15 +85,21 @@ enum FanTakeoverDryRun {
             let thermal = FanThermalLevel(ProcessInfo.processInfo.thermalState)
             let fans = snapshot?.fans ?? []
             let systemControlled = !fans.isEmpty && fans.allSatisfy {
-                FanTakeoverPlanner.isSystemControlled(mode: $0.mode)
+                $0.modeRead == .value && FanTakeoverPlanner.isSystemControlled(mode: $0.mode)
             }
+            let temperature = FanTakeoverPlanner.modelTemperature(
+                snapshot?.temperatures ?? [],
+                modelIdentifier: model
+            )
+            let cpu = percent(load.cpu)
+            let gpu = percent(load.gpu)
             let decision = planner.ingest(FanTakeoverSample(
                 now: ProcessInfo.processInfo.systemUptime,
-                hottestCelsius: FanTakeoverPlanner.chipHottest(snapshot?.temperatures ?? []),
-                cpuPercent: percent(load.cpu),
-                gpuPercent: percent(load.gpu),
+                hottestCelsius: temperature,
+                cpuPercent: cpu,
+                gpuPercent: gpu,
                 thermal: thermal,
-                modelSupported: true,
+                modelSupported: modelSupported,
                 fansSystemControlled: systemControlled,
                 fans: fans.map {
                     FanTakeoverFan(minRPM: $0.minRPM, maxRPM: $0.maxRPM, actualRPM: $0.actualRPM)
@@ -91,11 +107,23 @@ enum FanTakeoverDryRun {
                 woke: flags.woke,
                 sleeping: flags.sleeping
             ))
-            append("\(stamp()) \(describe(decision)) hot=\(planner.hotEstablished) cpu=\(planner.cpuEstablished) gpu=\(planner.gpuEstablished)", to: logURL)
+            let fanText = fans.map { fan in
+                let modeValue = fan.mode.map { String(Int($0.rounded())) } ?? "none"
+                return "modeKey=\(fan.modeKey ?? "none") mode=\(modeValue) modeRead=\(fan.modeRead) target=\(format(fan.targetRPM)) actual=\(format(fan.actualRPM)) min=\(format(fan.minRPM)) max=\(format(fan.maxRPM))"
+            }.joined(separator: "; ")
+            append(
+                "\(stamp()) \(describe(decision)) hot=\(planner.hotEstablished) cpu=\(planner.cpuEstablished) gpu=\(planner.gpuEstablished) temp=\(format(temperature)) cpuLoad=\(format(cpu)) gpuLoad=\(format(gpu)) thermal=\(thermal) level=\(planner.level) \(fanText) commands=\(commandLog.summary())",
+                to: logURL
+            )
             if flags.sleeping { continue }
             try? await Task.sleep(for: .seconds(5))
         }
         append("\(stamp()) 試跑結束。沒有寫入。", to: logURL)
+    }
+
+    private static func format(_ value: Double?) -> String {
+        guard let value else { return "none" }
+        return String(format: "%.2f", value)
     }
 
     private static func percent(_ reading: SystemLoadReading) -> Double? {
@@ -134,6 +162,48 @@ enum FanTakeoverDryRun {
         } else {
             write([line], to: url)
         }
+    }
+}
+
+final class CommandLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [UInt8: Int] = [:]
+    private var rejected = 0
+
+    func record(_ command: UInt8, accepted: Bool) {
+        lock.lock()
+        counts[command, default: 0] += 1
+        if !accepted { rejected += 1 }
+        lock.unlock()
+    }
+
+    func summary() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let used = counts.keys.sorted().map { "\($0):\(counts[$0] ?? 0)" }.joined(separator: ",")
+        return "\(used)|rejected:\(rejected)"
+    }
+}
+
+final class RecordingReadOnlyTransport: SMCTransport, @unchecked Sendable {
+    private let base: SMCReadOnlyClient
+    private let log: CommandLog
+
+    init(base: SMCReadOnlyClient, log: CommandLog) {
+        self.base = base
+        self.log = log
+    }
+
+    func call(_ input: [UInt8]) -> [UInt8]? {
+        let command = input.count > 42 ? input[42] : 255
+        let allowed = command == 5 || command == 8 || command == 9
+        log.record(command, accepted: allowed)
+        guard allowed else { return nil }
+        return base.call(input)
+    }
+
+    func close() {
+        base.close()
     }
 }
 

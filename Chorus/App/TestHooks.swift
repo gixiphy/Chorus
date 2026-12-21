@@ -555,9 +555,16 @@ final class TestHooks {
             if let id = info["value"] { appState.advisor.restoreDisplay(id) }
         case "fanTakeoverDryRun":
             // Debug 入口。沒有 value 就不啟動，避免測試通知誤跑只讀試跑。本階段不送出這個動作。
-            guard let path = info["value"], !path.isEmpty else { return }
+            guard let value = info["value"], !value.isEmpty else { return }
+            let parts = value.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+            let path = String(parts[0])
+            guard !path.isEmpty else { return }
+            var duration = Duration.seconds(600)
+            if parts.count == 2, let seconds = Int(parts[1]), seconds > 0 {
+                duration = .seconds(seconds)
+            }
             fanDryRun?.cancel()
-            fanDryRun = FanTakeoverDryRun.start(logURL: URL(fileURLWithPath: path))
+            fanDryRun = FanTakeoverDryRun.start(logURL: URL(fileURLWithPath: path), duration: duration)
         default:
             break
         }

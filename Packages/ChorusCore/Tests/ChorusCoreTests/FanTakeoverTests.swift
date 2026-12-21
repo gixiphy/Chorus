@@ -338,7 +338,14 @@ struct FanTakeoverTests {
 
     @Test("Capability: only fan count 0 and a missing key mean no fans")
     func capability() {
+        #if DEBUG
+        #expect(FanTakeoverSupport.models == ["Mac17,2"])
+        #else
         #expect(FanTakeoverSupport.models.isEmpty)
+        #endif
+        #expect(FanTakeoverSupport.profile(for: "Mac17,2")?.temperatureKey == "TCMb")
+        #expect(FanTakeoverSupport.profile(for: "Mac17,2")?.modeKey(fan: 0) == "F0md")
+        #expect(FanTakeoverSupport.profile(for: "Mac99,9") == nil)
         #expect(
             FanMachineCapability.interpret(modelIdentifier: "Mac17,2", supportedModels: [], observation: .fanCount(2))
                 == .unsupported
@@ -351,11 +358,16 @@ struct FanTakeoverTests {
         #expect(FanMachineCapability.interpret(modelIdentifier: nil, supportedModels: ["Mac17,2"], observation: .keyMissing) == .noFans)
         #expect(FanMachineCapability.interpret(modelIdentifier: "Mac17,2", supportedModels: ["Mac17,2"], observation: .readFailed) == .readFailed)
         #expect(FanMachineCapability.interpret(modelIdentifier: nil, supportedModels: ["Mac17,2"], observation: .fanCount(1)) == .readFailed)
-        #expect(FanTakeoverPlanner.chipHottest([
-            SMCTemperature(key: "TB0T", celsius: 90),
-            SMCTemperature(key: "TC0P", celsius: 62),
-            SMCTemperature(key: "TG0P", celsius: 70),
-        ]) == 70)
+        #expect(FanTakeoverPlanner.modelTemperature([
+            SMCTemperature(key: "TCMb", celsius: 101),
+            SMCTemperature(key: "TCHP", celsius: 45),
+        ], modelIdentifier: "Mac17,2") == 101)
+        #expect(FanTakeoverPlanner.modelTemperature([
+            SMCTemperature(key: "TCHP", celsius: 45),
+        ], modelIdentifier: "Mac17,2") == nil)
+        #expect(FanTakeoverPlanner.modelTemperature([
+            SMCTemperature(key: "TCMb", celsius: 90),
+        ], modelIdentifier: "Mac99,9") == nil)
         #expect(FanTakeoverPlanner.isSystemControlled(mode: 0))
         #expect(FanTakeoverPlanner.isSystemControlled(mode: 3))
         #expect(!FanTakeoverPlanner.isSystemControlled(mode: 1))

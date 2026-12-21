@@ -51,6 +51,11 @@ final class SMCReadOnlyClient: SMCTransport, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !closed, input.count == SMCCodec.structSize else { return nil }
+        let command = input[42]
+        guard command == SMCCommand.readBytes.rawValue
+            || command == SMCCommand.readIndex.rawValue
+            || command == SMCCommand.readKeyInfo.rawValue
+        else { return nil }
         var inputStruct = input
         var output = [UInt8](repeating: 0, count: SMCCodec.structSize)
         var outputSize = SMCCodec.structSize

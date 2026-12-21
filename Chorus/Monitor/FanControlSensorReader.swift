@@ -30,10 +30,21 @@ final class FanControlSensorReader: @unchecked Sendable {
             return (model, .readFailed)
         }
         if info.result != 0 {
-            return (model, .keyMissing)
+            if info.result == FanTakeoverSupport.missingKeyResult {
+                return (model, .keyMissing)
+            }
+            return (model, .readFailed)
         }
-        guard let bytes = call(transport, SMCCodec.encodeReadBytes(SMCKey("FNum"), info: info.keyInfo)),
-              bytes.result == 0,
+        guard let bytes = call(transport, SMCCodec.encodeReadBytes(SMCKey("FNum"), info: info.keyInfo)) else {
+            return (model, .readFailed)
+        }
+        if bytes.result != 0 {
+            if bytes.result == FanTakeoverSupport.missingKeyResult {
+                return (model, .keyMissing)
+            }
+            return (model, .readFailed)
+        }
+        guard bytes.result == 0,
               let value = SMCCodec.decodeValue(
                 type: info.keyInfo.dataType,
                 bytes: Array(bytes.bytes.prefix(Int(info.keyInfo.dataSize))),
@@ -53,19 +64,28 @@ final class FanControlSensorReader: @unchecked Sendable {
             guard let value = readNumber(transport, key), SMCSensorPolicy.isTemperatureInRange(value) else { return nil }
             return SMCTemperature(key: key.string, celsius: value)
         }
+        let profile = FanTakeoverSupport.profile(for: modelIdentifier())
         var fans: [FanControlFanSample] = []
         for index in 0..<max(0, fanCount) {
-            let mode = readMode(transport, index: index)
+            let mode = readMode(transport, index: index, profile: profile)
             fans.append(FanControlFanSample(
                 index: index,
                 actualRPM: readFan(transport, index: index, suffix: "Ac"),
                 minRPM: readFan(transport, index: index, suffix: "Mn"),
                 maxRPM: readFan(transport, index: index, suffix: "Mx"),
                 mode: mode.value,
-                modeKey: mode.key
+                modeKey: mode.key,
+                modeRead: mode.status,
+                targetRPM: readFan(transport, index: index, suffix: "Tg"),
+                targetKey: "F\(index)Tg"
             ))
         }
-        return FanControlSnapshot(temperatures: temperatures, fans: fans, observedAt: ProcessInfo.processInfo.systemUptime)
+        return FanControlSnapshot(
+            temperatures: temperatures,
+            fans: fans,
+            observedAt: ProcessInfo.processInfo.systemUptime,
+            modelIdentifier: modelIdentifier()
+        )
     }
 
     /// Read-only index scan. Used by the debug dry-run to learn key names. Does not write.
@@ -81,6 +101,7 @@ final class FanControlSensorReader: @unchecked Sendable {
         var temperatures: [SMCTemperature] = []
         var fanKeyNames: [String] = []
         var modeKeyNames: [String] = []
+        var targetKeyNames: [String] = []
         var ftstPresent = false
         let limit = min(max(0, maxKeys), Int(count))
         for index in 0..<limit {
@@ -97,7 +118,9 @@ final class FanControlSensorReader: @unchecked Sendable {
             case .fanActual, .fanMin, .fanMax:
                 fanKeyNames.append(key.string)
             case .fanCount, .ignored:
-                if Self.isModeOrTarget(key) {
+                if Self.fanSuffix(key) == "Tg" {
+                    targetKeyNames.append(key.string)
+                } else if let suffix = Self.fanSuffix(key), ["Md", "Mo", "md"].contains(suffix) {
                     modeKeyNames.append(key.string)
                 }
             }
@@ -108,21 +131,47 @@ final class FanControlSensorReader: @unchecked Sendable {
             temperatures: temperatures,
             fanKeyNames: fanKeyNames,
             modeKeyNames: modeKeyNames,
+            targetKeyNames: targetKeyNames,
             ftstPresent: ftstPresent,
             failed: false
         )
     }
 
-    private func readMode(_ transport: any SMCTransport, index: Int) -> (key: String?, value: Double?) {
-        for suffix in ["Md", "Mo"] {
-            let name = fanKey(index, suffix)
-            guard let key = SMCKey(optional: name) else { continue }
-            if let info = call(transport, SMCCodec.encodeReadKeyInfo(key)), info.result == 0,
-               let value = readNumber(transport, key, info: info) {
-                return (name, value)
-            }
+    /// Reads only the mode key named by the model table. Aliases are never used as a fallback.
+    private func readMode(
+        _ transport: any SMCTransport,
+        index: Int,
+        profile: FanTakeoverModelProfile?
+    ) -> (key: String?, value: Double?, status: FanModeReadStatus) {
+        guard let profile else { return (nil, nil, .unspecified) }
+        let name = profile.modeKey(fan: index)
+        guard let key = SMCKey(optional: name) else { return (name, nil, .failed) }
+        switch readKey(transport, key) {
+        case .value(let value):
+            return (name, value, .value)
+        case .missing:
+            return (name, nil, .missing)
+        case .failed:
+            return (name, nil, .failed)
         }
-        return (nil, nil)
+    }
+
+    private func readKey(_ transport: any SMCTransport, _ key: SMCKey) -> FanKeyRead {
+        guard let info = call(transport, SMCCodec.encodeReadKeyInfo(key)) else { return .failed }
+        if info.result != 0 {
+            return info.result == FanTakeoverSupport.missingKeyResult ? .missing : .failed
+        }
+        guard let bytes = call(transport, SMCCodec.encodeReadBytes(key, info: info.keyInfo)) else { return .failed }
+        if bytes.result != 0 {
+            return bytes.result == FanTakeoverSupport.missingKeyResult ? .missing : .failed
+        }
+        let size = Int(info.keyInfo.dataSize)
+        guard let value = SMCCodec.decodeValue(
+            type: info.keyInfo.dataType,
+            bytes: Array(bytes.bytes.prefix(size)),
+            size: size
+        ) else { return .failed }
+        return .value(value)
     }
 
     private func readFan(_ transport: any SMCTransport, index: Int, suffix: String) -> Double? {
@@ -164,17 +213,32 @@ final class FanControlSensorReader: @unchecked Sendable {
         return SMCCodec.decode(raw)
     }
 
-    private static func isModeOrTarget(_ key: SMCKey) -> Bool {
+    private static func fanSuffix(_ key: SMCKey) -> String? {
         let name = key.string
-        guard name.count == 4, name.first == "F", let digit = name.dropFirst().first, digit.isNumber else { return false }
-        return ["Md", "Mo", "Tg"].contains(String(name.dropFirst(2)))
+        guard name.count == 4, name.first == "F", let digit = name.dropFirst().first, digit.isNumber else { return nil }
+        return String(name.dropFirst(2))
     }
+}
+
+enum FanKeyRead: Sendable, Equatable {
+    case value(Double)
+    case missing
+    case failed
+}
+
+enum FanModeReadStatus: Sendable, Equatable {
+    case value
+    case missing
+    case failed
+    /// The model table does not name a mode key for this Mac.
+    case unspecified
 }
 
 struct FanControlSnapshot: Sendable, Equatable {
     var temperatures: [SMCTemperature]
     var fans: [FanControlFanSample]
     var observedAt: TimeInterval
+    var modelIdentifier: String? = nil
 }
 
 struct FanControlFanSample: Sendable, Equatable {
@@ -184,6 +248,9 @@ struct FanControlFanSample: Sendable, Equatable {
     var maxRPM: Double?
     var mode: Double?
     var modeKey: String?
+    var modeRead: FanModeReadStatus = .unspecified
+    var targetRPM: Double? = nil
+    var targetKey: String? = nil
 }
 
 struct FanControlDiscovery: Sendable, Equatable {
@@ -192,6 +259,7 @@ struct FanControlDiscovery: Sendable, Equatable {
     var temperatures: [SMCTemperature]
     var fanKeyNames: [String]
     var modeKeyNames: [String]
+    var targetKeyNames: [String] = []
     var ftstPresent: Bool
     var failed: Bool
 }

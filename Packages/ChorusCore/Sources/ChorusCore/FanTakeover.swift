@@ -142,13 +142,14 @@ public struct FanTakeoverPlanner: Sendable {
         return Swift.min(actual.rounded(), hardCap)
     }
 
-    /// Provisional chip temperature: `TC*` / `TG*` only. The dry-run log is what confirms the real keys.
-    public static func chipHottest(_ temperatures: [SMCTemperature]) -> Double? {
-        temperatures
-            .filter { $0.key.hasPrefix("TC") || $0.key.hasPrefix("TG") }
-            .map(\.celsius)
-            .filter(\.isFinite)
-            .max()
+    /// Temperature from the key named by the model table. A missing or failed read stays missing.
+    /// Other keys, including cooler ones such as `TCHP`, are never substituted.
+    public static func modelTemperature(
+        _ temperatures: [SMCTemperature],
+        modelIdentifier: String?
+    ) -> Double? {
+        guard let key = FanTakeoverSupport.profile(for: modelIdentifier)?.temperatureKey else { return nil }
+        return temperatures.first { $0.key == key && $0.celsius.isFinite }?.celsius
     }
 
     /// System control reads back 0 or 3. Anything else, including a missing mode, is not system control.
@@ -421,9 +422,47 @@ public enum FanTakeoverDecision: Sendable, Equatable {
     case handBack(FanTakeoverHandBack)
 }
 
-/// Product support list stays empty until a model is measured and separately approved.
+/// Keys a supported model uses for temperature and fan mode.
+public struct FanTakeoverModelProfile: Sendable, Equatable {
+    public var model: String
+    public var temperatureKey: String
+    /// Suffix of the fan mode key, for example `md` means `F0md`.
+    public var modeSuffix: String
+
+    public init(model: String, temperatureKey: String, modeSuffix: String) {
+        self.model = model
+        self.temperatureKey = temperatureKey
+        self.modeSuffix = modeSuffix
+    }
+
+    public func modeKey(fan index: Int) -> String {
+        "F\(index)\(modeSuffix)"
+    }
+
+    public func targetKey(fan index: Int) -> String {
+        "F\(index)Tg"
+    }
+}
+
+/// Debug builds list Mac17,2. Release stays empty until formal support is separately approved.
 public enum FanTakeoverSupport {
+    public static let profiles: [FanTakeoverModelProfile] = [
+        FanTakeoverModelProfile(model: "Mac17,2", temperatureKey: "TCMb", modeSuffix: "md"),
+    ]
+
+    #if DEBUG
+    public static let models: Set<String> = ["Mac17,2"]
+    #else
     public static let models: Set<String> = []
+    #endif
+
+    public static func profile(for modelIdentifier: String?) -> FanTakeoverModelProfile? {
+        guard let modelIdentifier else { return nil }
+        return profiles.first { $0.model == modelIdentifier }
+    }
+
+    /// SMC result 132 (0x84) is the only result that means the key does not exist.
+    public static let missingKeyResult: UInt8 = 132
 }
 
 public enum FanCapabilityObservation: Sendable, Equatable {
