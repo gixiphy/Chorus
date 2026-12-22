@@ -4549,6 +4549,16 @@
         }
       }
     },
+    "允許輔助程序…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Helper…"
+          }
+        }
+      }
+    },
     "允許遙控" : {
       "localizations" : {
         "en" : {
@@ -4609,6 +4619,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "先导入桌面照片才能分析"
+          }
+        }
+      }
+    },
+    "先拉到可用範圍 60%，過 60 秒仍高溫再升到 85%。沒有 100%。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fans first run at 60% of the available range, then rise to 85% if it is still hot after 60 seconds. They never run at 100%."
           }
         }
       }
@@ -13888,6 +13908,16 @@
         }
       }
     },
+    "立即交還系統" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return Control to System Now"
+          }
+        }
+      }
+    },
     "立即備份" : {
       "localizations" : {
         "en" : {
@@ -15012,6 +15042,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动备份（每分钟检查一次）"
+          }
+        }
+      }
+    },
+    "自動加強散熱" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Cooling"
           }
         }
       }
@@ -16366,6 +16406,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "负载"
+          }
+        }
+      }
+    },
+    "負載百分比 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load Percentage %lld%%"
+          }
+        }
+      }
+    },
+    "負載秒數 %lld 秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load Duration %lld s"
           }
         }
       }
@@ -18740,6 +18800,16 @@
         }
       }
     },
+    "降到 %lld°C 解除，負載降到 %lld%% 以下解除。這兩項不能調。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Releases when the temperature drops to %lld°C and when the load drops below %lld%%. These two values cannot be adjusted."
+          }
+        }
+      }
+    },
     "降級：%@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19597,6 +19667,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高"
+          }
+        }
+      }
+    },
+    "高溫度數 %lld°C" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "High Temperature %lld°C"
+          }
+        }
+      }
+    },
+    "高溫秒數 %lld 秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "High-Temperature Duration %lld s"
           }
         }
       }
