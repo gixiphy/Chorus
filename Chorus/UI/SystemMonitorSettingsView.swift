@@ -71,6 +71,8 @@ struct SystemMonitorSettingsTab: View {
             }
             .disabled(!appState.systemMonitorPreferences.enabled)
 
+            FanTakeoverSettingsSection()
+
             Section("區網摘要") {
                 Toggle(
                     "分享本機摘要給已配對裝置",
@@ -632,6 +634,103 @@ struct StatusItemMetricToggle: NSViewRepresentable {
         @objc func toggled(_ sender: NSButton) {
             isOn.wrappedValue = sender.state == .on
         }
+    }
+}
+
+/// 「自動加強散熱」。開關獨立於系統狀態總開關。只有輔助程序確認接管時才顯示正在加強散熱。
+struct FanTakeoverSettingsSection: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        let preferences = appState.systemMonitorPreferences
+        let capability = preferences.fanTakeoverCapability
+        let canTurnOn = FanTakeoverStatusText.canTurnOn(capability)
+        Section("自動加強散熱") {
+            Toggle(
+                "自動加強散熱",
+                isOn: Binding(
+                    get: { appState.systemMonitorPreferences.fanTakeoverEnabled },
+                    set: { newValue in
+                        let current = appState.systemMonitorPreferences
+                        guard !newValue || FanTakeoverStatusText.canTurnOn(current.fanTakeoverCapability) else { return }
+                        current.fanTakeoverEnabled = newValue
+                    }
+                )
+            )
+            .disabled(!canTurnOn && !preferences.fanTakeoverEnabled)
+            .accessibilityIdentifier("fan-takeover-toggle")
+            Text(verbatim: appState.fanTakeover.statusLine)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("fan-takeover-status")
+            if appState.fanTakeover.showsAllowButton {
+                Button("允許輔助程序…") {
+                    appState.fanTakeover.allowHelper()
+                }
+                .accessibilityIdentifier("fan-takeover-allow-helper")
+            }
+            if appState.fanTakeover.showsHandBackButton {
+                Button("立即交還系統") {
+                    appState.fanTakeover.userHandBack()
+                }
+                .accessibilityIdentifier("fan-takeover-hand-back")
+            }
+            if appState.fanTakeover.showsRecheckButton {
+                Button("重新檢查") {
+                    appState.fanTakeover.recheck()
+                }
+                .accessibilityIdentifier("fan-takeover-recheck")
+            }
+            if FanTakeoverStatusText.showsFields(capability) {
+                thresholdFields
+            }
+            if case .readFailed = capability {
+                Button("重試") {
+                    Task { await appState.systemMonitorPreferences.retryFanTakeoverCapability() }
+                }
+                .accessibilityIdentifier("fan-takeover-retry")
+            }
+        }
+        .task {
+            await appState.systemMonitorPreferences.refreshFanTakeoverCapabilityIfNeeded()
+            appState.fanTakeover.settingsAppeared()
+        }
+    }
+
+    private var thresholdFields: some View {
+        let preferences = appState.systemMonitorPreferences
+        let release = preferences.fanTakeoverSettings
+        return Group {
+            Stepper(value: intBinding(\.fanHotCelsius), in: 70...95, step: 1) {
+                Text("高溫度數 \(preferences.fanHotCelsius)°C")
+            }
+            .accessibilityIdentifier("fan-takeover-hot-celsius")
+            Stepper(value: intBinding(\.fanHotSeconds), in: 10...120, step: 5) {
+                Text("高溫秒數 \(preferences.fanHotSeconds) 秒")
+            }
+            .accessibilityIdentifier("fan-takeover-hot-seconds")
+            Stepper(value: intBinding(\.fanLoadPercent), in: 50...95, step: 1) {
+                Text("負載百分比 \(preferences.fanLoadPercent)%")
+            }
+            .accessibilityIdentifier("fan-takeover-load-percent")
+            Stepper(value: intBinding(\.fanLoadSeconds), in: 10...120, step: 5) {
+                Text("負載秒數 \(preferences.fanLoadSeconds) 秒")
+            }
+            .accessibilityIdentifier("fan-takeover-load-seconds")
+            Text("降到 \(Int(release.hotReleaseCelsius))°C 解除，負載降到 \(Int(release.loadReleasePercent))% 以下解除。這兩項不能調。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("先拉到可用範圍 60%，過 60 秒仍高溫再升到 85%。沒有 100%。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func intBinding(_ keyPath: ReferenceWritableKeyPath<SystemMonitorPreferences, Int>) -> Binding<Int> {
+        Binding(
+            get: { appState.systemMonitorPreferences[keyPath: keyPath] },
+            set: { appState.systemMonitorPreferences[keyPath: keyPath] = $0 }
+        )
     }
 }
 

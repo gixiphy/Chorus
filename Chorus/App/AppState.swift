@@ -51,6 +51,7 @@ final class AppState {
     let headsetBattery: HeadsetBatteryMonitor
     // MARK: 系統狀態（REQ-20261124-2）
     let systemMonitorPreferences: SystemMonitorPreferences
+    let fanTakeover: FanTakeoverController
     let systemMonitor: SystemMonitorStore
     let systemMonitorOneShot: SystemMonitorOneShot
     let systemMonitorStatusItem: SystemMonitorStatusItemController
@@ -401,6 +402,12 @@ final class AppState {
         headsetBattery.attach(audioManager: audioManager, settings: settings)
         timeline.mark("headsetBattery")
         systemMonitorPreferences = SystemMonitorPreferences(defaults: instance.defaults)
+        fanTakeover = FanTakeoverController(preferences: systemMonitorPreferences)
+        fanTakeover.start()
+        if systemMonitorPreferences.fanTakeoverEnabled {
+            let preferences = systemMonitorPreferences
+            Task { await preferences.refreshFanTakeoverCapabilityIfNeeded() }
+        }
         systemMonitor = SystemMonitorStore(
             preferences: systemMonitorPreferences,
             sampler: SystemMonitorSampler()

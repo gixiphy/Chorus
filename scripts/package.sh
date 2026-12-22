@@ -120,11 +120,24 @@ HELPER_PLIST="$APP/Contents/Library/LaunchDaemons/com.hermes.Chorus.PowerHelper.
 [[ -f "$HELPER_PLIST" ]] || { echo "✗ 缺少 LaunchDaemon plist：$HELPER_PLIST" >&2; exit 1; }
 plutil -lint "$HELPER_PLIST" >/dev/null || { echo "✗ helper plist 無法 lint" >&2; exit 1; }
 
+FAN_BIN="$APP/Contents/MacOS/ChorusFanHelper"
+FAN_PLIST="$APP/Contents/Library/LaunchDaemons/com.hermes.Chorus.FanHelper.plist"
+[[ -f "$FAN_BIN" ]] || { echo "✗ 缺少 fan helper：$FAN_BIN" >&2; exit 1; }
+[[ -f "$FAN_PLIST" ]] || { echo "✗ 缺少 fan helper LaunchDaemon plist：$FAN_PLIST" >&2; exit 1; }
+plutil -lint "$FAN_PLIST" >/dev/null || { echo "✗ fan helper plist 無法 lint" >&2; exit 1; }
+if [[ -e "$APP/Contents/Library/LaunchDaemons/com.hermes.Chorus.debug.FanHelper.plist" ]]; then
+  echo "✗ Release 包內出現 Debug 版風扇 plist：com.hermes.Chorus.debug.FanHelper.plist" >&2
+  exit 1
+fi
+
 if [[ -n "$DEVID" ]]; then
   # 巢狀先簽、app 本體最後。Helper 必須在 App 之前（C05 / PKG-3）。
   codesign --force --options runtime --timestamp \
     --entitlements PowerHelper/ChorusPowerHelper.entitlements --sign "$DEVID" \
     "$HELPER_BIN"
+  codesign --force --options runtime --timestamp \
+    --entitlements FanHelper/ChorusFanHelper.entitlements --sign "$DEVID" \
+    "$FAN_BIN"
   codesign --force --options runtime --timestamp --sign "$DEVID" \
     "$APP/Contents/PlugIns/ChorusAudioDevice.driver"
   codesign --force --options runtime --timestamp --sign "$DEVID" \
@@ -147,6 +160,13 @@ HELPER_REQ=$(codesign -d -r- "$HELPER_BIN" 2>&1 || true)
 if ! grep -q '2ENEDJHX95' <<< "$HELPER_REQ"; then
   echo "✗ helper designated requirement 未含 Team ID 2ENEDJHX95：" >&2
   echo "$HELPER_REQ" >&2
+  exit 1
+fi
+
+FAN_REQ=$(codesign -d -r- "$FAN_BIN" 2>&1 || true)
+if ! grep -q '2ENEDJHX95' <<< "$FAN_REQ"; then
+  echo "✗ fan helper designated requirement 未含 Team ID 2ENEDJHX95：" >&2
+  echo "$FAN_REQ" >&2
   exit 1
 fi
 
@@ -180,6 +200,7 @@ verify_nested_devid() {
 if [[ -n "$DEVID" ]]; then
   verify_nested_devid "$APP" "Chorus.app" || exit 1
   verify_nested_devid "$HELPER_BIN" "ChorusPowerHelper" || exit 1
+  verify_nested_devid "$FAN_BIN" "ChorusFanHelper" || exit 1
   verify_nested_devid "$APP/Contents/SharedSupport/chorus" "chorus CLI" || exit 1
   verify_nested_devid "$APP/Contents/PlugIns/ChorusAudioDevice.driver" "ChorusAudioDevice" || exit 1
   # PKG-8/9/11 / W1-3：實際嵌入的 helper version＋identifier；失敗一律 fail closed（不可用 NEXT_BUILD 頂替）。
@@ -187,7 +208,11 @@ if [[ -n "$DEVID" ]]; then
     "$APP/Contents/Info.plist" \
     "$HELPER_BIN" \
     "com.hermes.Chorus.PowerHelper" || exit 1
-  echo "▸ 簽章驗證通過（Developer ID＋Hardened Runtime＋timestamp；含 helper／driver／CLI）"
+  chorus_verify_helper_metadata \
+    "$APP/Contents/Info.plist" \
+    "$FAN_BIN" \
+    "com.hermes.Chorus.FanHelper" || exit 1
+  echo "▸ 簽章驗證通過（Developer ID＋Hardened Runtime＋timestamp；含 helper／fan helper／driver／CLI）"
 else
   echo "▸ 簽章驗證通過（開發簽章，含巢狀 helper／driver／CLI；未標公證 PASS）"
 fi

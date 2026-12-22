@@ -260,8 +260,26 @@ do not use this path; they ship signed with the app.
 - **Experimental SMC read-only** (off by default): optionally reads AppleSMC
   temperatures and fan RPM (commands 5 / 8 / 9). Uses the undocumented SMC
   user client; if this Mac cannot read it, Chorus disables SMC for the rest
-  of the process. It does **not** write SMC keys or control fans. Impact on
+  of the process. This read-only option itself does **not** write SMC keys.
+  Fan control is handled by the separate Automatic Cooling feature below,
+  through its own fan helper. Impact on
   Developer ID notarization is **unverified**; this stage does not notarize.
+- **Automatic Cooling** (off by default): automatically increases fan cooling
+  after high temperature or high load lasts for a set time.
+  - The only supported model is `Mac17,2`.
+  - You need to allow the LaunchDaemon `com.hermes.Chorus.FanHelper` in
+    System Settings › General › Login Items & Extensions.
+  - The XPC interface between the app and the fan helper has only two methods
+    (`setCooling`, `status`). It accepts no RPM, percentage, or SMC key name.
+  - The app and the helper verify each other's code signatures, Team `2ENEDJHX95`.
+  - It writes only the allowlisted mode keys and target keys, and never writes `Ftst`.
+  - Hand-back rules: when the app disconnects from the helper, when the 15-second
+    lease expires, or when the feature is turned off, the fan mode is set back
+    to 0 and control returns to macOS. A recovery record is deleted only after
+    the hand-back is confirmed.
+  - Known limitations: recovery after a reboot, and hand-back across sleep and
+    wake, have not been verified on a real machine. Whether stage 2 (85%) has
+    been triggered on a real machine is not yet confirmed.
 - **LAN peer system summaries** (off by default): when both peers enable share
   and show, paired devices that advertise `systemSummary.v1` exchange a
   numbers-only summary (CPU / memory / battery / thermal, etc.) with no
