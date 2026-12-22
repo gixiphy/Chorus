@@ -3,6 +3,12 @@ import Foundation
 import IOKit
 import IOKit.pwr_mgt
 
+#if DEBUG
+private let isReleaseBuild = false
+#else
+private let isReleaseBuild = true
+#endif
+
 final class SystemFanClock: FanHelperClock {
     var now: Double { MonotonicTime.seconds() }
 }
@@ -75,7 +81,7 @@ final class FanHelperListenerDelegate: NSObject, NSXPCListenerDelegate {
         }
         newConnection.exportedInterface = NSXPCInterface(with: ChorusFanHelperXPC.self)
         newConnection.exportedObject = FanHelperExportedObject(service: service, connectionID: id, queue: queue)
-        newConnection.setCodeSigningRequirement(FanHelperConstants.clientRequirement)
+        newConnection.setCodeSigningRequirement(FanHelperConstants.clientRequirement(forRelease: isReleaseBuild))
         let closed: () -> Void = { [weak self] in
             guard let self else { return }
             self.queue.async {
@@ -90,7 +96,7 @@ final class FanHelperListenerDelegate: NSObject, NSXPCListenerDelegate {
     }
 }
 
-private let queue = DispatchQueue(label: "com.hermes.Chorus.debug.FanHelper.state")
+private let queue = DispatchQueue(label: FanHelperConstants.machServiceName(forRelease: isReleaseBuild) + ".state")
 private let model = FanControlMachine.modelIdentifier()
 private let profile = FanTakeoverSupport.profile(for: model)
     ?? FanTakeoverModelProfile(model: model ?? "", temperatureKey: "TCMb", modeSuffix: "md")
@@ -101,7 +107,7 @@ guard let hardware = FanSMC(profile: profile) else {
 
 private let service = FanHelperService(
     hardware: hardware,
-    store: FanRecoveryStore(),
+    store: FanRecoveryStore(directoryPath: FanHelperConstants.recoveryDirectory(forRelease: isReleaseBuild)),
     clock: SystemFanClock(),
     thermal: SystemThermalReading(),
     environment: FanHelperEnvironment(
@@ -125,8 +131,8 @@ queue.sync {
 }
 
 private let delegate = FanHelperListenerDelegate(service: service, queue: queue)
-private let listener = NSXPCListener(machServiceName: FanHelperConstants.machServiceName)
-listener.setConnectionCodeSigningRequirement(FanHelperConstants.clientRequirement)
+private let listener = NSXPCListener(machServiceName: FanHelperConstants.machServiceName(forRelease: isReleaseBuild))
+listener.setConnectionCodeSigningRequirement(FanHelperConstants.clientRequirement(forRelease: isReleaseBuild))
 listener.delegate = delegate
 
 let timer = DispatchSource.makeTimerSource(queue: queue)

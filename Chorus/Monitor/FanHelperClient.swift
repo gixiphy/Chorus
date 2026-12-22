@@ -33,12 +33,34 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
     private var registrations = 0
     private let testHost: Bool
     private let plistName: String
+    private let isRelease: Bool
 
     init(
-        plistName: String = FanHelperConstants.daemonPlistName,
-        testHost: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        plistName: String = {
+            #if DEBUG
+            FanHelperConstants.daemonPlistName(forRelease: false)
+            #else
+            FanHelperConstants.daemonPlistName(forRelease: true)
+            #endif
+        }(),
+        isRelease: Bool = {
+            #if DEBUG
+            false
+            #else
+            true
+            #endif
+        }(),
+        testHost: Bool = {
+            // PERF1-R6: no runtime XCTest switches in Release.
+            #if DEBUG
+            ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            #else
+            false
+            #endif
+        }()
     ) {
         self.plistName = plistName
+        self.isRelease = isRelease
         self.testHost = testHost
     }
 
@@ -53,16 +75,11 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
     }
 
     func registrationStatus() async -> FanHelperRegistration {
-        #if DEBUG
         if testHost { return .unavailable }
         return map(SMAppService.daemon(plistName: plistName).status)
-        #else
-        return .unavailable
-        #endif
     }
 
     func register() async -> FanHelperRegistration {
-        #if DEBUG
         countRegistration()
         if testHost { return .unavailable }
         let daemon = SMAppService.daemon(plistName: plistName)
@@ -74,13 +91,9 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
             }
         }
         return map(daemon.status)
-        #else
-        return .unavailable
-        #endif
     }
 
     func status() async -> FanHelperStatus? {
-        #if DEBUG
         guard let proxy = remoteProxy() else { return nil }
         return await withCheckedContinuation { continuation in
             let once = FanHelperReplyGate()
@@ -95,13 +108,9 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
             helper.status { data in finish(data) }
             DispatchQueue.global().asyncAfter(deadline: .now() + 5) { finish(nil) }
         }
-        #else
-        return nil
-        #endif
     }
 
     func setCooling(level: Int, ticket: String, hotCelsius: Int) async -> (FanHelperStatus?, String?) {
-        #if DEBUG
         guard let proxy = remoteProxy() else { return (nil, FanHelperError.unavailable.rawValue) }
         return await withCheckedContinuation { continuation in
             let once = FanHelperReplyGate()
@@ -120,9 +129,6 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
                 finish(nil, FanHelperError.unavailable.rawValue)
             }
         }
-        #else
-        return (nil, FanHelperError.unavailable.rawValue)
-        #endif
     }
 
     private func countRegistration() {
@@ -139,7 +145,6 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
         current?.invalidate()
     }
 
-    #if DEBUG
     private struct ProxyBox: @unchecked Sendable {
         let proxy: Any
     }
@@ -149,9 +154,12 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if connection == nil {
-            let created = NSXPCConnection(machServiceName: FanHelperConstants.machServiceName, options: .privileged)
+            let created = NSXPCConnection(
+                machServiceName: FanHelperConstants.machServiceName(forRelease: isRelease),
+                options: .privileged
+            )
             created.remoteObjectInterface = NSXPCInterface(with: ChorusFanHelperXPC.self)
-            created.setCodeSigningRequirement(FanHelperConstants.helperRequirement)
+            created.setCodeSigningRequirement(FanHelperConstants.helperRequirement(forRelease: isRelease))
             created.invalidationHandler = { [weak self] in
                 guard let self else { return }
                 self.lock.lock()
@@ -166,7 +174,6 @@ final class FanHelperClient: FanHelperConnecting, @unchecked Sendable {
         let proxy = connection.remoteObjectProxyWithErrorHandler { _ in }
         return ProxyBox(proxy: proxy)
     }
-    #endif
 
     private func map(_ status: SMAppService.Status) -> FanHelperRegistration {
         switch status {

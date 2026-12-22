@@ -558,17 +558,13 @@ public struct FanTakeoverModelProfile: Sendable, Equatable {
     }
 }
 
-/// Debug builds list Mac17,2. Release stays empty until formal support is separately approved.
+/// Debug and Release both support Mac17,2.
 public enum FanTakeoverSupport {
     public static let profiles: [FanTakeoverModelProfile] = [
         FanTakeoverModelProfile(model: "Mac17,2", temperatureKey: "TCMb", modeSuffix: "md"),
     ]
 
-    #if DEBUG
     public static let models: Set<String> = ["Mac17,2"]
-    #else
-    public static let models: Set<String> = []
-    #endif
 
     public static func profile(for modelIdentifier: String?) -> FanTakeoverModelProfile? {
         guard let modelIdentifier else { return nil }

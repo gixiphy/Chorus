@@ -42,7 +42,7 @@ final class FanRecoveryStore: FanRecoveryStoring, @unchecked Sendable {
     private let policy: Policy
 
     init(
-        directoryPath: String = FanHelperConstants.recoveryDirectory,
+        directoryPath: String = FanHelperConstants.debugRecoveryDirectory,
         policy: Policy = .production
     ) {
         self.directoryPath = directoryPath

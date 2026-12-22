@@ -287,13 +287,9 @@ struct FanSMCPacketTests {
         #expect(FanSMCPacket.modePayload(value: 2, dataType: "ui8 ", dataSize: 1) == nil)
     }
 
-    @Test("XPC requirements name the fan helper and the team, and the interface has two methods")
+    @Test("The read-only SMC client keeps its read commands")
     func requirements() {
-        #expect(FanHelperConstants.machServiceName == "com.hermes.Chorus.debug.FanHelper")
-        #expect(FanHelperConstants.validateRequirementSyntax(FanHelperConstants.clientRequirement))
-        #expect(FanHelperConstants.validateRequirementSyntax(FanHelperConstants.helperRequirement))
-        #expect(FanHelperConstants.helperRequirement.contains("com.hermes.Chorus.debug.FanHelper"))
-        #expect(FanHelperConstants.clientRequirement.contains("2ENEDJHX95"))
+        // Release/Debug fan helper constants are checked in ChorusCore FanHelperXPCTests.
         #expect(SMCCommand.allCases.map(\.rawValue).sorted() == [5, 8, 9])
     }
 }

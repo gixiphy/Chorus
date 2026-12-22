@@ -23,8 +23,10 @@ final class FanHelperService: @unchecked Sendable {
     private let thermal: any FanThermalReading
     private let environment: FanHelperEnvironment
     private let makeTicket: () -> String
+    #if DEBUG
     /// Reverse-control switch used only by the offline comparison test. Production keeps it false.
     var legacyDeleteAfterTwoReads = false
+    #endif
 
     private(set) var phase: FanHelperPhase = .released
     private(set) var recovery: FanHelperRecoveryState = .none
@@ -700,6 +702,7 @@ final class FanHelperService: @unchecked Sendable {
     }
 
     private func stepReleaseFan(_ index: Int, _ fan: inout ReleaseProgress.Fan, now: Double) {
+        #if DEBUG
         if legacyDeleteAfterTwoReads {
             let mode = readModeCode(index)
             if let mode, mode == 0 || mode == 3 {
@@ -713,6 +716,7 @@ final class FanHelperService: @unchecked Sendable {
             }
             return
         }
+        #endif
         switch fan.kind {
         case .untouched:
             fan.done = true

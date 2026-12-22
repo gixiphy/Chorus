@@ -338,11 +338,7 @@ struct FanTakeoverTests {
 
     @Test("Capability: only fan count 0 and a missing key mean no fans")
     func capability() {
-        #if DEBUG
         #expect(FanTakeoverSupport.models == ["Mac17,2"])
-        #else
-        #expect(FanTakeoverSupport.models.isEmpty)
-        #endif
         #expect(FanTakeoverSupport.profile(for: "Mac17,2")?.temperatureKey == "TCMb")
         #expect(FanTakeoverSupport.profile(for: "Mac17,2")?.modeKey(fan: 0) == "F0md")
         #expect(FanTakeoverSupport.profile(for: "Mac99,9") == nil)

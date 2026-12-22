@@ -1,25 +1,64 @@
 import Foundation
 import Security
 
-/// Independent fan helper. Debug identifier only; Release does not embed this helper.
+/// Independent fan helper. Release and Debug use separate identifiers, following PowerHelper.
 public enum FanHelperConstants {
-    public static let machServiceName = "com.hermes.Chorus.debug.FanHelper"
-    public static let daemonPlistName = "com.hermes.Chorus.debug.FanHelper.plist"
+    public static let machServiceName = "com.hermes.Chorus.FanHelper"
+    public static let daemonPlistName = "com.hermes.Chorus.FanHelper.plist"
     public static let executableName = "ChorusFanHelper"
     public static let teamID = "2ENEDJHX95"
-    public static let recoveryDirectory = "/Library/Application Support/com.hermes.Chorus.debug.FanHelper"
+    public static let recoveryDirectory = "/Library/Application Support/com.hermes.Chorus.FanHelper"
+
+    /// Debug build uses its own identifiers, separate from the Release helper.
+    public static let debugMachServiceName = "com.hermes.Chorus.debug.FanHelper"
+    public static let debugDaemonPlistName = "com.hermes.Chorus.debug.FanHelper.plist"
+    public static let debugRecoveryDirectory = "/Library/Application Support/com.hermes.Chorus.debug.FanHelper"
+
+    public static func machServiceName(forRelease: Bool) -> String {
+        forRelease ? machServiceName : debugMachServiceName
+    }
+
+    public static func daemonPlistName(forRelease: Bool) -> String {
+        forRelease ? daemonPlistName : debugDaemonPlistName
+    }
+
+    public static func recoveryDirectory(forRelease: Bool) -> String {
+        forRelease ? recoveryDirectory : debugRecoveryDirectory
+    }
+
     public static let leaseSeconds: Double = 15
     public static let stageSeconds: Double = 60
     public static let observationSeconds: Double = 5
 
     /// Helper verifies the Debug app.
-    public static let clientRequirement =
+    public static let debugClientRequirement =
         #"identifier "com.hermes.Chorus.debug" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
 
-    /// App verifies the fan helper.
-    public static let helperRequirement =
+    /// Release helper verifies the caller: Developer ID Application only, excluding get-task-allow.
+    /// OID 1.2.840.113635.100.6.1.13 = Developer ID Application.
+    public static let releaseClientRequirement =
+        #"identifier "com.hermes.Chorus" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95" and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and !(entitlement["com.apple.security.get-task-allow"] exists)"#
+
+    /// Compatibility alias: defaults to the Debug requirement, as in PowerHelperConstants.
+    public static let clientRequirement = debugClientRequirement
+
+    /// App verifies the Debug fan helper.
+    public static let debugHelperRequirement =
         #"identifier "com.hermes.Chorus.debug.FanHelper" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95""#
 
+    public static let releaseHelperRequirement =
+        #"identifier "com.hermes.Chorus.FanHelper" and anchor apple generic and certificate leaf[subject.OU] = "2ENEDJHX95" and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and !(entitlement["com.apple.security.get-task-allow"] exists)"#
+
+    /// Compatibility alias: defaults to the Debug requirement, as in PowerHelperConstants.
+    public static let helperRequirement = debugHelperRequirement
+
+    public static func clientRequirement(forRelease: Bool) -> String {
+        forRelease ? releaseClientRequirement : debugClientRequirement
+    }
+
+    public static func helperRequirement(forRelease: Bool) -> String {
+        forRelease ? releaseHelperRequirement : debugHelperRequirement
+    }
     public static func validateRequirementSyntax(_ requirement: String) -> Bool {
         var secReq: SecRequirement?
         let status = SecRequirementCreateWithString(requirement as CFString, [], &secReq)

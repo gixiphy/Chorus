@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.17.0</string>
+	<string>1.17.1</string>
 	<key>CFBundleVersion</key>
-	<string>172</string>
+	<string>173</string>
 	<key>ChorusBuildTag</key>
 	<string>$(CHORUS_BUILD_TAG)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

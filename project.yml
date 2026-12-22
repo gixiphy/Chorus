@@ -83,7 +83,7 @@ targets:
       - sdk: Foundation.framework
       - sdk: IOKit.framework
 
-  # 自動加強散熱的獨立輔助程序。只在 Debug 嵌入 App，不使用既有 ChorusPowerHelper。
+  # 自動加強散熱的獨立輔助程序。Debug 與 Release 都嵌入 App，不使用既有 ChorusPowerHelper。
   ChorusFanHelper:
     type: tool
     platform: macOS
@@ -96,11 +96,17 @@ targets:
       - path: Chorus/Monitor/SMCReadOnlyClient.swift
       - path: PowerHelper/MonotonicTime.swift
     settings:
+      # Debug 的 helper 用自己的 identifier，不和正式版共用 BTM／launchd 紀錄。
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.debug.FanHelper
+          INFOPLIST_KEY_CFBundleIdentifier: com.hermes.Chorus.debug.FanHelper
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.FanHelper
+          INFOPLIST_KEY_CFBundleIdentifier: com.hermes.Chorus.FanHelper
       base:
         PRODUCT_NAME: ChorusFanHelper
         PRODUCT_MODULE_NAME: ChorusFanHelper
-        PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.debug.FanHelper
-        INFOPLIST_KEY_CFBundleIdentifier: com.hermes.Chorus.debug.FanHelper
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: YES
@@ -144,9 +150,11 @@ targets:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus.debug
           CHORUS_POWER_HELPER_LABEL: com.hermes.Chorus.debug.PowerHelper
+          CHORUS_FAN_HELPER_LABEL: com.hermes.Chorus.debug.FanHelper
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: com.hermes.Chorus
           CHORUS_POWER_HELPER_LABEL: com.hermes.Chorus.PowerHelper
+          CHORUS_FAN_HELPER_LABEL: com.hermes.Chorus.FanHelper
       base:
         SWIFT_OBJC_BRIDGING_HEADER: Chorus/Support/Chorus-Bridging-Header.h
         # 建置時把 SwiftUI 字面值與 String(localized:) 抽進 Chorus/Resources/*.xcstrings
@@ -176,11 +184,14 @@ targets:
         copy:
           destination: executables
       - target: ChorusFanHelper
-        embed: false
+        embed: true
+        copy:
+          destination: executables
     # LaunchDaemon plist → Contents/Library/LaunchDaemons（SMAppService.daemon）。
     # 依組態只放一份：Release 是 com.hermes.Chorus.PowerHelper.plist，
     # Debug 是 com.hermes.Chorus.debug.PowerHelper.plist。XcodeGen 的 copyFiles
     # 不能分組態，所以改用 build phase 腳本複製（簽章在所有 build phase 之後）。
+    # 風扇輔助程序的 plist 同樣依 $(CHORUS_FAN_HELPER_LABEL) 只放該組態的一份。
     sources:
       - path: Chorus
     postBuildScripts:
@@ -188,31 +199,21 @@ targets:
         basedOnDependencyAnalysis: true
         inputFiles:
           - $(SRCROOT)/PowerHelper/$(CHORUS_POWER_HELPER_LABEL).plist
+          - $(SRCROOT)/FanHelper/$(CHORUS_FAN_HELPER_LABEL).plist
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchDaemons/$(CHORUS_POWER_HELPER_LABEL).plist
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchDaemons/$(CHORUS_FAN_HELPER_LABEL).plist
         script: |
           set -euo pipefail
           dest="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchDaemons"
           mkdir -p "$dest"
           cp "${SRCROOT}/PowerHelper/${CHORUS_POWER_HELPER_LABEL}.plist" "$dest/${CHORUS_POWER_HELPER_LABEL}.plist"
-      - name: Embed fan helper in Debug only
-        basedOnDependencyAnalysis: false
-        script: |
-          set -euo pipefail
-          contents="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}"
-          helper="$contents/MacOS/ChorusFanHelper"
-          daemons="$contents/Library/LaunchDaemons"
-          plist="com.hermes.Chorus.debug.FanHelper.plist"
-          if [ "${CONFIGURATION}" = "Debug" ]; then
-            mkdir -p "$contents/MacOS" "$daemons"
-            cp "${BUILT_PRODUCTS_DIR}/ChorusFanHelper" "$helper"
-            cp "${SRCROOT}/FanHelper/${plist}" "$daemons/${plist}"
-            if [ "${CODE_SIGNING_ALLOWED:-YES}" != "NO" ]; then
-              identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
-              codesign --force --sign "$identity" --options runtime --identifier com.hermes.Chorus.debug.FanHelper --entitlements "${SRCROOT}/FanHelper/ChorusFanHelper.entitlements" "$helper"
-            fi
+          cp "${SRCROOT}/FanHelper/${CHORUS_FAN_HELPER_LABEL}.plist" "$dest/${CHORUS_FAN_HELPER_LABEL}.plist"
+          # 切換組態時清掉另一個組態留下的風扇 plist。
+          if [ "${CHORUS_FAN_HELPER_LABEL}" = "com.hermes.Chorus.FanHelper" ]; then
+            rm -f "$dest/com.hermes.Chorus.debug.FanHelper.plist"
           else
-            rm -f "$helper" "$daemons/${plist}"
+            rm -f "$dest/com.hermes.Chorus.FanHelper.plist"
           fi
     resources:
       - path: ThirdPartyNotices.md
