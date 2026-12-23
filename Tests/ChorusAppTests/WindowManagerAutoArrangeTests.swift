@@ -79,6 +79,18 @@ struct WindowManagerAutoArrangeTests {
         #expect(fixture.manager.lastReport?.arrangement == .leftRight)
     }
 
+    @Test("自動排列提早失敗不回上一次報告")
+    func autoEarlyFailureHasNoReport() {
+        let fixture = makeFixture(tokens: ["w1", "w2"])
+        let first = fixture.manager.arrangeAuto(source: .shortcut)
+        #expect(first.report != nil)
+
+        fixture.fake.focusedToken = nil
+        let missing = fixture.manager.arrangeAuto(source: .automation)
+        #expect(missing.outcome == .noTarget)
+        #expect(missing.report == nil)
+    }
+
     @Test("自動排列指令有專用呈現")
     func commandPresentation() {
         #expect(WindowCommand.arrangeAuto.title == "自動排列")

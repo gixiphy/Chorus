@@ -58,6 +58,36 @@ struct WindowManagerRestoreTests {
         #expect(manager.statusMessage == "原螢幕已移除，已放到目前螢幕")
     }
 
+    @Test("跨螢幕排列後單窗還原回到原螢幕")
+    func crossDisplayArrangeRestoresToOriginalScreen() {
+        let original = LayoutRect(x: 80, y: 80, width: 640, height: 480)
+        let fake = FakeWindowBackend(
+            windows: [
+                "w1": .init(
+                    ref: WindowRef(token: "w1", pid: 101, bundleID: "com.example.w1", appName: "Safari"),
+                    frame: original
+                ),
+                "w2": .init(
+                    ref: WindowRef(token: "w2", pid: 102, bundleID: "com.example.w2", appName: "Finder"),
+                    frame: LayoutRect(x: 1_700, y: 80, width: 640, height: 480)
+                ),
+            ],
+            focusedToken: "w1",
+            zOrder: ["w1", "w2"]
+        )
+        let manager = makeManager(fake: fake, topology: TopologyBox(Self.dualScreenTopology()))
+
+        let arranged = manager.arrange(.leftRight, source: .automation, display: .uuid("B"))
+        #expect(arranged.outcome == .applied)
+        #expect(fake.windows["w1"]?.frame.x ?? 0 >= 1_600)
+
+        fake.focusedToken = "w1"
+        let restored = manager.restoreLast(source: .automation)
+        #expect(restored.outcome == .restored)
+        #expect(restored.report == nil)
+        #expect(fake.windows["w1"]?.frame == original)
+    }
+
     @Test("整組還原所有成員並產出報告")
     func restoreGroupAll() {
         let (fake, originals) = makeGroupFake()

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import ChorusCore
+import CoreGraphics
 import Observation
 
 struct ArrangementPreview: Equatable {
@@ -30,13 +31,29 @@ final class WindowManager {
         case unsupported
         case disabled
         case targetGone
+        case displayNotFound
+        case appNotFound
         case failed(String)
     }
 
-    /// 指令從哪裡來：選單用開面板前捕捉的視窗；快捷鍵一律抓當下前景視窗。
+    /// 指令從哪裡來：選單用開面板前捕捉的視窗；快捷鍵與自動化一律抓當下前景視窗。
     enum Source {
         case menu
         case shortcut
+        /// 不使用選單捕捉的視窗，也不改選單的目標名稱。
+        case automation
+    }
+
+    /// 單次排列或還原的結果。提早失敗時 `report` 為 nil，不會帶上一次的報告。
+    struct ActionResult: Equatable {
+        var outcome: Outcome
+        var report: ArrangementReport?
+    }
+
+    /// 隱藏 App 的結果。未啟用或找不到前景時 `report` 為 nil。
+    struct HideAppsResult: Equatable {
+        var outcome: Outcome
+        var report: AppHider.Report?
     }
 
     /// 開選單當下的外部前景 App（含已被忽略的，供「忽略／恢復管理」入口使用）。
@@ -64,6 +81,7 @@ final class WindowManager {
     /// 選單目標視窗是否有可還原的記錄。
     private(set) var canRestoreTarget = false
     private(set) var lastReport: ArrangementReport?
+    private(set) var lastHideReport: AppHider.Report?
     private(set) var canRestoreGroup = false
     private(set) var arrangementPreview: ArrangementPreview?
     /// 註冊失敗、目前按了沒反應的快捷鍵。
@@ -73,7 +91,14 @@ final class WindowManager {
     @ObservationIgnored private let worker: any WindowBackend
     @ObservationIgnored private let captureTopology: @Sendable (UInt64) -> ScreenTopology
     @ObservationIgnored private let now: () -> TimeInterval
+    @ObservationIgnored private let pidForBundleID: (String) -> pid_t?
+    @ObservationIgnored private let isBuiltinDisplay: (CGDirectDisplayID) -> Bool
+    @ObservationIgnored private let listRunningApps: () -> [AppHider.App]
+    @ObservationIgnored private let hideRunningApp: (pid_t) -> Bool
+    @ObservationIgnored private let frontmostBundleID: () -> String?
     @ObservationIgnored private let engine = LayoutEngine()
+    /// 本次動作的報告；只有 `publish` 會填入。
+    @ObservationIgnored private var actionReport: ArrangementReport?
     @ObservationIgnored private var restore = RestoreStore()
     @ObservationIgnored private var sizeHints = WindowSizeHints()
     @ObservationIgnored private var captured: AXWindowWorker.WindowRef?
@@ -89,6 +114,7 @@ final class WindowManager {
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var screenParametersObserver: NSObjectProtocol?
     @ObservationIgnored private var lastExternalPID: pid_t?
+    @ObservationIgnored private var lastArrangementGroupID: UUID?
     @ObservationIgnored private var shortcutsSuspended = false
 
     static let batchTimeBudget: TimeInterval = 0.8
@@ -99,12 +125,30 @@ final class WindowManager {
         settings: SettingsStore,
         worker: any WindowBackend = AXWindowWorker(),
         captureTopology: @escaping @Sendable (UInt64) -> ScreenTopology = ScreenTopology.capture,
-        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        pidForBundleID: @escaping (String) -> pid_t? = { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .first(where: { !$0.isTerminated })?
+                .processIdentifier
+        },
+        isBuiltinDisplay: @escaping (CGDirectDisplayID) -> Bool = { CGDisplayIsBuiltin($0) != 0 },
+        listRunningApps: @escaping () -> [AppHider.App] = AppHider.systemApps,
+        hideRunningApp: @escaping (pid_t) -> Bool = { pid in
+            NSRunningApplication(processIdentifier: pid)?.hide() ?? false
+        },
+        frontmostBundleID: @escaping () -> String? = {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
     ) {
         self.settings = settings
         self.worker = worker
         self.captureTopology = captureTopology
         self.now = now
+        self.pidForBundleID = pidForBundleID
+        self.isBuiltinDisplay = isBuiltinDisplay
+        self.listRunningApps = listRunningApps
+        self.hideRunningApp = hideRunningApp
+        self.frontmostBundleID = frontmostBundleID
         startFrontmostTracking()
         screenParametersObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -319,78 +363,100 @@ final class WindowManager {
     }
 
     /// 依同螢幕視窗數與已知最小尺寸挑選版型；單一視窗直接填滿。
-    func arrangeAuto(source: Source = .menu) {
-        runArrangement(source: source) { topology, screen, current, ref in
-            do {
-                let others = try worker.frontToBackWindows(
-                    on: screen,
-                    topology: topology,
-                    excludingBundleIDs: excludedBundleIDs(),
-                    excludingTokens: [ref.token],
-                    limit: 3
+    @discardableResult
+    func arrangeAuto(
+        source: Source = .menu,
+        display: WindowActionCoding.ArrangeDisplay? = nil,
+        primary: WindowActionCoding.ArrangePrimary? = nil
+    ) -> ActionResult {
+        beginAction()
+        arrangeAutoBody(source: source, display: display, primary: primary)
+        return finishAction()
+    }
+
+    private func arrangeAutoBody(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?,
+        primary: WindowActionCoding.ArrangePrimary?
+    ) {
+        guard let context = prepareArrangement(source: source, display: display, primary: primary) else { return }
+        let topology = context.topology
+        let screen = context.screen
+        let current = context.current
+        let ref = context.ref
+        do {
+            let others = try worker.frontToBackWindows(
+                on: screen,
+                topology: topology,
+                excludingBundleIDs: excludedBundleIDs(),
+                excludingTokens: [ref.token],
+                limit: 3
+            )
+            var seen = Set<String>()
+            let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
+
+            guard windows.count > 1 else {
+                let target = engine.frame(
+                    for: .maximize,
+                    visible: screen.visibleFrame,
+                    gap: settings.windowArrangementGap,
+                    current: current
                 )
-                var seen = Set<String>()
-                let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
-
-                guard windows.count > 1 else {
-                    let target = engine.frame(
-                        for: .maximize,
-                        visible: screen.visibleFrame,
-                        gap: settings.windowArrangementGap,
-                        current: current
-                    )
-                    restore.rememberOriginalIfNeeded(
-                        token: ref.token,
-                        original: current,
-                        displayUUID: screen.displayUUID,
-                        topologyGeneration: topology.generation
-                    )
-                    let result = writeFrame(target, ref: ref, topology: topology, before: current)
-                    if let after = result.after {
-                        sizeHints.recordReadBack(token: ref.token, requested: target, actual: after)
-                    }
-                    if case .applied = result.status, let after = result.after {
-                        restore.noteApplied(token: ref.token, after: after)
-                    } else if case .constrained = result.status, let after = result.after {
-                        restore.noteApplied(token: ref.token, after: after)
-                    } else if case .failed(let reason) = result.status, reason == Self.targetGoneReason {
-                        restore.invalidate(token: ref.token)
-                        sizeHints.forget(token: ref.token)
-                        worker.forget(token: ref.token)
-                    }
-                    let report = ArrangementReport(
-                        arrangement: nil,
-                        slotCount: 1,
-                        items: [
-                            ArrangementReport.Item(
-                                token: ref.token,
-                                appName: ref.appName,
-                                target: target,
-                                before: current,
-                                after: result.after,
-                                status: result.status
-                            )
-                        ],
-                        groupID: nil
-                    )
-                    publish(report)
-                    statusMessage = String(localized: "自動排列：填滿。") + report.summaryText
-                    return
+                restore.rememberOriginalIfNeeded(
+                    token: ref.token,
+                    original: current,
+                    displayUUID: originalDisplayUUID(for: current, topology: topology, fallback: screen.displayUUID),
+                    topologyGeneration: topology.generation
+                )
+                let result = writeFrame(target, ref: ref, topology: topology, before: current)
+                if let after = result.after {
+                    sizeHints.recordReadBack(token: ref.token, requested: target, actual: after)
                 }
-
-                guard let arrangement = chooseArrangement(target: ref, others: Array(windows.dropFirst()), screen: screen)
-                else { return }
-                arrange(arrangement, source: source)
-                if let report = lastReport {
-                    let title = WindowCommand.allCases.first { $0.arrangement == arrangement }?.title
-                        ?? arrangement.rawValue
-                    statusMessage = String(localized: "自動排列：\(title)。") + report.summaryText
+                if case .applied = result.status, let after = result.after {
+                    restore.noteApplied(token: ref.token, after: after)
+                } else if case .constrained = result.status, let after = result.after {
+                    restore.noteApplied(token: ref.token, after: after)
+                } else if case .failed(let reason) = result.status, reason == Self.targetGoneReason {
+                    restore.invalidate(token: ref.token)
+                    sizeHints.forget(token: ref.token)
+                    worker.forget(token: ref.token)
                 }
-            } catch let error as WorkerError {
-                mapError(error)
-            } catch {
-                lastOutcome = .failed(error.localizedDescription)
+                let report = ArrangementReport(
+                    arrangement: nil,
+                    slotCount: 1,
+                    items: [
+                        ArrangementReport.Item(
+                            token: ref.token,
+                            appName: ref.appName,
+                            target: target,
+                            before: current,
+                            after: result.after,
+                            status: result.status
+                        )
+                    ],
+                    groupID: nil
+                )
+                publish(report)
+                statusMessage = String(localized: "自動排列：填滿。") + report.summaryText
+                return
             }
+
+            guard let arrangement = chooseArrangement(target: ref, others: Array(windows.dropFirst()), screen: screen)
+            else {
+                lastOutcome = .failed("沒有合適的排列")
+                statusMessage = "沒有合適的排列"
+                return
+            }
+            arrangeBody(arrangement, source: source, display: display, primary: primary)
+            if let report = actionReport {
+                let title = WindowCommand.allCases.first { $0.arrangement == arrangement }?.title
+                    ?? arrangement.rawValue
+                statusMessage = String(localized: "自動排列：\(title)。") + report.summaryText
+            }
+        } catch let error as WorkerError {
+            mapError(error)
+        } catch {
+            lastOutcome = .failed(error.localizedDescription)
         }
     }
 
@@ -420,75 +486,96 @@ final class WindowManager {
 
     /// 一次排多個視窗：目標視窗放第一格，同螢幕其餘視窗依由前到後的順序填入。
     /// 視窗不夠就只排現有的；逐窗結果會彙整成一份批次報告。
-    func arrange(_ arrangement: WindowArrangement, source: Source = .menu) {
-        runArrangement(source: source) { topology, screen, current, ref in
-            do {
-                let others = try worker.frontToBackWindows(
-                    on: screen,
-                    topology: topology,
-                    excludingBundleIDs: excludedBundleIDs(),
-                    excludingTokens: [ref.token],
-                    limit: arrangement.slotCount - 1
-                )
-                var seen = Set<String>()
-                let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
-                let plan = arrangement.plan(
-                    windows: windows,
-                    visible: screen.visibleFrame,
-                    gap: settings.windowArrangementGap
-                )
-                let groupID = UUID()
-                restore.beginGroup(
-                    id: groupID,
-                    tokens: plan.map(\.window.token),
-                    displayUUID: screen.displayUUID,
-                    topologyGeneration: topology.generation
-                )
-                let start = now()
-                var items: [ArrangementReport.Item] = []
+    @discardableResult
+    func arrange(
+        _ arrangement: WindowArrangement,
+        source: Source = .menu,
+        display: WindowActionCoding.ArrangeDisplay? = nil,
+        primary: WindowActionCoding.ArrangePrimary? = nil
+    ) -> ActionResult {
+        beginAction()
+        arrangeBody(arrangement, source: source, display: display, primary: primary)
+        return finishAction()
+    }
 
-                for (index, placement) in plan.enumerated() {
-                    guard topology.generation == topologyGeneration else {
-                        items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.topologyChanged)))
-                        continue
-                    }
-                    if index > 0, now() - start >= Self.batchTimeBudget {
-                        items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.timeBudget)))
-                        continue
-                    }
+    private func arrangeBody(
+        _ arrangement: WindowArrangement,
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?,
+        primary: WindowActionCoding.ArrangePrimary?
+    ) {
+        guard let context = prepareArrangement(source: source, display: display, primary: primary) else { return }
+        let topology = context.topology
+        let screen = context.screen
+        let current = context.current
+        let ref = context.ref
+        do {
+            let others = try worker.frontToBackWindows(
+                on: screen,
+                topology: topology,
+                excludingBundleIDs: excludedBundleIDs(),
+                excludingTokens: [ref.token],
+                limit: arrangement.slotCount - 1
+            )
+            var seen = Set<String>()
+            let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
+            let plan = arrangement.plan(
+                windows: windows,
+                visible: screen.visibleFrame,
+                gap: settings.windowArrangementGap
+            )
+            let groupID = UUID()
+            restore.beginGroup(
+                id: groupID,
+                tokens: plan.map(\.window.token),
+                displayUUID: screen.displayUUID,
+                topologyGeneration: topology.generation
+            )
+            let start = now()
+            var items: [ArrangementReport.Item] = []
 
-                    let before: LayoutRect
-                    do {
-                        before = placement.window.token == ref.token
-                            ? current
-                            : try worker.getFrame(token: placement.window.token, topology: topology)
-                    } catch WorkerError.permissionRequired {
-                        lastTrusted = false
-                        for remaining in plan[index...] {
-                            items.append(reportItem(
-                                for: remaining, before: nil, after: nil,
-                                status: .skipped(.permissionRevoked)
-                            ))
-                        }
-                        break
-                    } catch WorkerError.targetGone {
+            for (index, placement) in plan.enumerated() {
+                guard topology.generation == topologyGeneration else {
+                    items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.topologyChanged)))
+                    continue
+                }
+                if index > 0, now() - start >= Self.batchTimeBudget {
+                    items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.timeBudget)))
+                    continue
+                }
+
+                let before: LayoutRect
+                do {
+                    before = placement.window.token == ref.token
+                        ? current
+                        : try worker.getFrame(token: placement.window.token, topology: topology)
+                } catch WorkerError.permissionRequired {
+                    lastTrusted = false
+                    for remaining in plan[index...] {
                         items.append(reportItem(
-                            for: placement, before: nil, after: nil,
-                            status: .failed(reason: Self.targetGoneReason)
+                            for: remaining, before: nil, after: nil,
+                            status: .skipped(.permissionRevoked)
                         ))
-                        restore.invalidate(token: placement.window.token)
-                        sizeHints.forget(token: placement.window.token)
-                        worker.forget(token: placement.window.token)
-                        continue
                     }
+                    break
+                } catch WorkerError.targetGone {
+                    items.append(reportItem(
+                        for: placement, before: nil, after: nil,
+                        status: .failed(reason: Self.targetGoneReason)
+                    ))
+                    restore.invalidate(token: placement.window.token)
+                    sizeHints.forget(token: placement.window.token)
+                    worker.forget(token: placement.window.token)
+                    continue
+                }
 
-                    restore.rememberOriginalIfNeeded(
-                        token: placement.window.token,
-                        original: before,
-                        displayUUID: screen.displayUUID,
-                        topologyGeneration: topology.generation,
-                        groupID: groupID
-                    )
+                restore.rememberOriginalIfNeeded(
+                    token: placement.window.token,
+                    original: before,
+                    displayUUID: originalDisplayUUID(for: before, topology: topology, fallback: screen.displayUUID),
+                    topologyGeneration: topology.generation,
+                    groupID: groupID
+                )
                     let result = writeFrame(
                         placement.frame,
                         ref: placement.window,
@@ -573,7 +660,6 @@ final class WindowManager {
             } catch {
                 lastOutcome = .failed(error.localizedDescription)
             }
-        }
     }
 
     func apply(_ action: LayoutAction, source: Source = .menu) {
@@ -627,9 +713,17 @@ final class WindowManager {
         }
     }
 
-    func restoreLast(source: Source = .menu) {
+    @discardableResult
+    func restoreLast(source: Source = .menu) -> ActionResult {
+        beginAction()
+        performRestoreLast(source: source)
+        return finishAction()
+    }
+
+    private func performRestoreLast(source: Source) {
         guard settings.windowArrangementEnabled else {
             lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
             return
         }
         guard let ref = resolveTarget(source: source) else { return }
@@ -666,13 +760,23 @@ final class WindowManager {
     }
 
     /// 還原目標視窗所屬排列群組；每個成員確認讀回成功後才清除記錄。
-    func restoreGroup(source: Source = .menu) {
+    @discardableResult
+    func restoreGroup(source: Source = .menu) -> ActionResult {
+        beginAction()
+        performRestoreGroup(source: source)
+        return finishAction()
+    }
+
+    private func performRestoreGroup(source: Source) {
         guard settings.windowArrangementEnabled else {
             lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
             return
         }
         guard let ref = resolveTarget(source: source) else { return }
-        guard let group = restore.group(containing: ref.token) else {
+        let group = restore.group(containing: ref.token)
+            ?? automationFallbackGroup(source: source)
+        guard let group else {
             lastOutcome = .failed("沒有可還原的群組")
             statusMessage = "沒有可還原的群組"
             canRestoreGroup = false
@@ -1196,7 +1300,11 @@ final class WindowManager {
     }
 
     private func publish(_ report: ArrangementReport) {
+        actionReport = report
         lastReport = report
+        if let groupID = report.groupID {
+            lastArrangementGroupID = groupID
+        }
         let primaryToken = report.items.first?.token
         canRestoreTarget = primaryToken.flatMap { restore.entry(for: $0) } != nil
         canRestoreGroup = (primaryToken
@@ -1236,8 +1344,169 @@ final class WindowManager {
         }
     }
 
+    private func beginAction() {
+        actionReport = nil
+        lastOutcome = nil
+    }
+
+    private func finishAction() -> ActionResult {
+        ActionResult(outcome: lastOutcome ?? .failed("排列未完成"), report: actionReport)
+    }
+
+    private struct ArrangementContext {
+        var topology: ScreenTopology
+        var screen: ScreenTopology.ScreenInfo
+        var current: LayoutRect
+        var ref: AXWindowWorker.WindowRef
+    }
+
+    /// 準備排列：可指定主視窗與螢幕。指定螢幕與主視窗不同時，其餘視窗取自指定螢幕。
+    private func prepareArrangement(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?,
+        primary: WindowActionCoding.ArrangePrimary?
+    ) -> ArrangementContext? {
+        guard settings.windowArrangementEnabled else {
+            lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
+            return nil
+        }
+        guard let ref = resolvePrimary(source: source, primary: primary) else { return nil }
+        let topology = bumpTopology()
+        do {
+            let current = try worker.getFrame(token: ref.token, topology: topology)
+            guard let screen = resolveDisplay(display, current: current, topology: topology) else {
+                return nil
+            }
+            return ArrangementContext(topology: topology, screen: screen, current: current, ref: ref)
+        } catch let error as AXWindowWorker.WorkerError {
+            mapError(error)
+            return nil
+        } catch {
+            lastOutcome = .failed(error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func resolvePrimary(
+        source: Source,
+        primary: WindowActionCoding.ArrangePrimary?
+    ) -> AXWindowWorker.WindowRef? {
+        guard let primary else { return resolveTarget(source: source) }
+        switch primary {
+        case .meeting:
+            lastOutcome = .unsupported
+            statusMessage = "會議主視窗尚未接上"
+            return nil
+        case .bundleID(let bundleID):
+            guard let pid = pidForBundleID(bundleID) else {
+                lastOutcome = .appNotFound
+                statusMessage = "找不到 App：\(bundleID)"
+                return nil
+            }
+            do {
+                let ref = try worker.windowForApplication(pid: pid, excludingBundleIDs: excludedBundleIDs())
+                if source == .menu { targetAppName = ref.appName }
+                return ref
+            } catch let error as AXWindowWorker.WorkerError {
+                mapError(error)
+                return nil
+            } catch {
+                lastOutcome = .appNotFound
+                statusMessage = "找不到 App：\(bundleID)"
+                return nil
+            }
+        }
+    }
+
+    private func resolveDisplay(
+        _ display: WindowActionCoding.ArrangeDisplay?,
+        current: LayoutRect,
+        topology: ScreenTopology
+    ) -> ScreenTopology.ScreenInfo? {
+        guard let display else {
+            if let screen = topology.screen(containing: current) ?? topology.screens.first {
+                return screen
+            }
+            lastOutcome = .failed("找不到螢幕")
+            statusMessage = "找不到螢幕"
+            return nil
+        }
+        let match: ScreenTopology.ScreenInfo?
+        switch display {
+        case .uuid(let uuid):
+            match = topology.screen(uuid: uuid)
+        case .builtin:
+            match = topology.screens.first { isBuiltinDisplay($0.displayID) }
+        }
+        if let match { return match }
+        lastOutcome = .displayNotFound
+        let available = topology.screens.map { "\($0.name) (\($0.displayUUID))" }.joined(separator: "、")
+        statusMessage = available.isEmpty ? "找不到螢幕" : "找不到螢幕。可用：\(available)"
+        return nil
+    }
+
+    private func originalDisplayUUID(for frame: LayoutRect, topology: ScreenTopology, fallback: String) -> String {
+        topology.screen(containing: frame)?.displayUUID ?? fallback
+    }
+
+    private func automationFallbackGroup(source: Source) -> RestoreGroup? {
+        guard source == .automation, let id = lastArrangementGroupID else { return nil }
+        return restore.group(id: id)
+    }
+
+    /// 隱藏 App。受視窗排列開關限制，但不要求輔助使用權限。
+    @discardableResult
+    func hideApps(_ request: WindowActionCoding.HideApps) -> HideAppsResult {
+        guard settings.windowArrangementEnabled else {
+            lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
+            lastHideReport = nil
+            return HideAppsResult(outcome: .disabled, report: nil)
+        }
+        let apps = listRunningApps()
+        let hider = AppHider(
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            ownBundleID: Bundle.main.bundleIdentifier
+        )
+        if case .missingFrontmost = hider.decide(
+            apps: apps,
+            request: request,
+            frontmostBundleID: frontmostBundleID()
+        ) {
+            lastOutcome = .failed("找不到前景 App")
+            statusMessage = "找不到前景 App"
+            lastHideReport = nil
+            return HideAppsResult(outcome: .failed("找不到前景 App"), report: nil)
+        }
+        let report = hider.hide(
+            apps: apps,
+            request: request,
+            frontmostBundleID: frontmostBundleID(),
+            hide: hideRunningApp
+        )
+        lastHideReport = report
+        if case .listed = request, !report.missingBundleIDs.isEmpty,
+           report.hidden.isEmpty, report.alreadyHidden.isEmpty, report.failed.isEmpty {
+            lastOutcome = .appNotFound
+            statusMessage = "找不到 App：\(report.missingBundleIDs.joined(separator: "、"))"
+            return HideAppsResult(outcome: .appNotFound, report: report)
+        }
+        if !report.failed.isEmpty || !report.missingBundleIDs.isEmpty {
+            let outcome: Outcome = (report.hidden.isEmpty && report.alreadyHidden.isEmpty)
+                ? .failed("隱藏未完成")
+                : .partial
+            lastOutcome = outcome
+            statusMessage = "隱藏未完成"
+            return HideAppsResult(outcome: outcome, report: report)
+        }
+        lastOutcome = .applied
+        statusMessage = "已要求隱藏"
+        return HideAppsResult(outcome: .applied, report: report)
+    }
+
     private func resolveTarget(source: Source) -> AXWindowWorker.WindowRef? {
-        // 選單捕捉的視窗只給選單用；快捷鍵若沿用它，會排到上次開選單時的那個視窗
+        // 選單捕捉的視窗只給選單用；快捷鍵與自動化若沿用它，會排到上次開選單時的那個視窗
         if source == .menu, let captured {
             targetAppName = captured.appName
             return captured

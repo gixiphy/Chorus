@@ -136,6 +136,100 @@ struct WindowManagerArrangeTests {
         #expect(fixture.fake.windows["w1"]?.frame == original)
     }
 
+    @Test("成功排列後的提早失敗不回上一次報告")
+    func earlyFailureDoesNotReturnPreviousReport() {
+        let fixture = makeFixture()
+        let first = fixture.manager.arrange(.leftRight, source: .shortcut)
+        #expect(first.report != nil)
+        #expect(first.outcome == .applied)
+
+        fixture.settings.windowArrangementEnabled = false
+        let disabled = fixture.manager.arrange(.threeColumns, source: .shortcut)
+        #expect(disabled.outcome == .disabled)
+        #expect(disabled.report == nil)
+
+        fixture.settings.windowArrangementEnabled = true
+        fixture.fake.permissionRevoked = true
+        let permission = fixture.manager.arrange(.threeColumns, source: .shortcut)
+        #expect(permission.outcome == .permissionRequired)
+        #expect(permission.report == nil)
+
+        fixture.fake.permissionRevoked = false
+        fixture.fake.focusedToken = nil
+        let missing = fixture.manager.arrange(.threeColumns, source: .shortcut)
+        #expect(missing.outcome == .noTarget)
+        #expect(missing.report == nil)
+    }
+
+    @Test("可指定主視窗與螢幕，找不到時回明確錯誤")
+    func explicitPrimaryAndDisplay() {
+        let fixture = makeDualFixture()
+
+        let displayOnly = fixture.manager.arrange(
+            .leftRight,
+            source: .automation,
+            display: .uuid("B")
+        )
+        #expect(displayOnly.outcome == .applied)
+        #expect(displayOnly.report?.items.map(\.token) == ["w1", "w2"])
+        #expect(fixture.fake.windows["w1"]?.frame.x ?? 0 >= 1_600)
+
+        let again = makeDualFixture()
+        let primaryOnly = again.manager.arrange(
+            .leftRight,
+            source: .automation,
+            primary: .bundleID("com.example.w2")
+        )
+        #expect(primaryOnly.outcome == .applied)
+        #expect(primaryOnly.report?.items.first?.token == "w2")
+
+        let both = makeDualFixture()
+        let combined = both.manager.arrange(
+            .leftRight,
+            source: .automation,
+            display: .uuid("B"),
+            primary: .bundleID("com.example.w2")
+        )
+        #expect(combined.outcome == .applied)
+        #expect(combined.report?.items.first?.token == "w2")
+
+        let missingDisplay = makeDualFixture()
+        let noDisplay = missingDisplay.manager.arrange(
+            .leftRight,
+            source: .automation,
+            display: .uuid("missing")
+        )
+        #expect(noDisplay.outcome == .displayNotFound)
+        #expect(noDisplay.report == nil)
+
+        let missingApp = makeDualFixture()
+        let noApp = missingApp.manager.arrange(
+            .leftRight,
+            source: .automation,
+            primary: .bundleID("com.example.missing")
+        )
+        #expect(noApp.outcome == .appNotFound)
+        #expect(noApp.report == nil)
+
+        let builtin = makeDualFixture()
+        let onBuiltin = builtin.manager.arrange(
+            .leftRight,
+            source: .automation,
+            display: .builtin
+        )
+        #expect(onBuiltin.outcome == .applied)
+        #expect(builtin.fake.windows["w1"]?.frame.x ?? 9_999 < 1_600)
+    }
+
+    @Test("自動化來源不改選單目標名稱")
+    func automationDoesNotChangeMenuTargetName() {
+        let fixture = makeFixture()
+        fixture.manager.captureMenuTarget()
+        let before = fixture.manager.targetAppName
+        fixture.manager.arrange(.leftRight, source: .automation)
+        #expect(fixture.manager.targetAppName == before)
+    }
+
     @Test("相同 frame 對到同一視窗時依 token 去重")
     func duplicateFrameWindowsDeduped() {
         let fixture = makeFixture(tokens: ["w1", "w2"])
@@ -192,7 +286,47 @@ struct WindowManagerArrangeTests {
             },
             now: now
         )
-        return Fixture(manager: manager, fake: fake)
+        return Fixture(manager: manager, fake: fake, settings: settings)
+    }
+
+    private func makeDualFixture() -> Fixture {
+        let windows: [String: FakeWindowBackend.Window] = [
+            "w1": .init(
+                ref: WindowRef(token: "w1", pid: 101, bundleID: "com.example.w1", appName: "Safari"),
+                frame: LayoutRect(x: 80, y: 80, width: 640, height: 480)
+            ),
+            "w2": .init(
+                ref: WindowRef(token: "w2", pid: 102, bundleID: "com.example.w2", appName: "Finder"),
+                frame: LayoutRect(x: 1_700, y: 80, width: 640, height: 480)
+            ),
+        ]
+        let fake = FakeWindowBackend(windows: windows, focusedToken: "w1", zOrder: ["w1", "w2"])
+        let defaults = UserDefaults(suiteName: "window-dual-\(UUID().uuidString)")!
+        let settings = SettingsStore(defaults: defaults)
+        settings.windowArrangementEnabled = true
+        settings.windowArrangementGap = 8
+        let main = LayoutRect(x: 0, y: 0, width: 1_600, height: 900)
+        let secondary = LayoutRect(x: 1_600, y: 0, width: 1_200, height: 900)
+        let manager = WindowManager(
+            settings: settings,
+            worker: fake,
+            captureTopology: { generation in
+                ScreenTopology(
+                    generation: generation,
+                    screens: [
+                        .init(displayUUID: "A", displayID: 1, name: "Main", frame: main, visibleFrame: main, isLandscape: true),
+                        .init(displayUUID: "B", displayID: 2, name: "Secondary", frame: secondary, visibleFrame: secondary, isLandscape: true),
+                    ],
+                    primaryHeight: 900
+                )
+            },
+            now: { 100 },
+            pidForBundleID: { bundleID in
+                fake.windows.values.first { $0.ref.bundleID == bundleID }?.ref.pid
+            },
+            isBuiltinDisplay: { $0 == 1 }
+        )
+        return Fixture(manager: manager, fake: fake, settings: settings)
     }
 
     private static let visible = LayoutRect(x: 0, y: 0, width: 1_600, height: 900)
@@ -202,6 +336,7 @@ struct WindowManagerArrangeTests {
 private struct Fixture {
     let manager: WindowManager
     let fake: FakeWindowBackend
+    let settings: SettingsStore
 }
 
 private final class AdvancingClock: @unchecked Sendable {
