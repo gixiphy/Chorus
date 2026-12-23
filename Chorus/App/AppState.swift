@@ -490,6 +490,7 @@ final class AppState {
             scenes: sceneStore,
             displayConfiguration: displayConfiguration
         )
+        automation.windowManager = windowManager
 
         timeline.mark("automation")
         focus = FocusSessionController(settings: settings, executor: automation, scenes: sceneStore)

@@ -26,6 +26,12 @@ final class AutomationExecutor {
     /// 限時場景（B7-2）。**weak**：controller 反過來 unowned 持有 executor，
     /// 兩邊都強持有就是一個環。組裝順序上 controller 也比 executor 晚建立。
     weak var focus: FocusSessionController?
+    /// 視窗排列。App 組裝後指派；測試可換成假後端。
+    weak var windowManager: WindowManager?
+    #if DEBUG
+    /// 測試用：覆寫 peer 是否已連線。Release 不含此開關。
+    var debugPeerConnectedOverride: [String: Bool] = [:]
+    #endif
 
     init(
         settings: SettingsStore,
@@ -62,6 +68,10 @@ final class AutomationExecutor {
     /// 單一入口。所有錯誤都轉成帶 hint 的回應，不往外拋——
     /// 呼叫端（HTTP／CLI／MCP／TestHooks）拿到的一律是可序列化的 ControlResponse。
     func execute(_ request: ControlRequest) -> ControlResponse {
+        // 帶 peer 的視窗動作在驗證與解析 peer 之前拒絕；參數寫錯也一樣。
+        if request.verb == .perform, request.action?.isWindowAction == true, request.peer != nil {
+            return .failure(.unsupported(String(localized: "視窗動作不支援跨機")))
+        }
         do {
             let validated = try ControlRequestValidator.validate(request)
             if let peer = validated.peer {
@@ -147,8 +157,12 @@ final class AutomationExecutor {
             return try confirmDisplayMode(remote: request.peer != nil)
         case .cancelDisplayMode:
             return try cancelDisplayMode()
-        case .arrangeWindows, .hideApps, .restoreWindows:
-            throw ControlError.unsupported(String(localized: "視窗動作尚未接上"))
+        case .arrangeWindows:
+            return try performArrangeWindows(request)
+        case .hideApps:
+            return try performHideApps(request)
+        case .restoreWindows:
+            return try performRestoreWindows(request)
         case nil:
             throw ControlError.missingAction
         }
@@ -282,6 +296,7 @@ final class AutomationExecutor {
 
     /// 場景套用前：模式相關動作需唯一目標且模式存在。
     private func preflightScene(_ scene: ControlScene) throws(ControlError) {
+        try rejectWindowActionsAfterDisplayTrial(scene)
         for request in scene.requests {
             guard request.verb == .perform,
                   request.action == .trialDisplayMode || request.action == .listDisplayModes
@@ -322,6 +337,10 @@ final class AutomationExecutor {
         let query = (sceneName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             throw ControlError.badValue("", hint: String(localized: "perform runScene 需要場景名稱"))
+        }
+        // 在結束舊 session、快照與套用之前檢查順序，預檢失敗才不會動到進行中的場景。
+        if let scene = scenes.scene(named: query) {
+            try rejectWindowActionsAfterDisplayTrial(scene)
         }
         var results = try focus.start(sceneName: query, duration: duration)
         guard let session = focus.session else { return results }
@@ -381,11 +400,12 @@ final class AutomationExecutor {
             // 場景可含 trialDisplayMode（預檢後套用）；其餘 perform 仍拒絕，
             // 避免 runScene 包 runScene。確認必須走可見 UI，不在場景內代按。
             if request.verb == .perform {
-                guard request.action == .trialDisplayMode else {
+                let allowed = request.action == .trialDisplayMode || request.action?.isWindowAction == true
+                guard allowed else {
                     results.append(ControlResult(
                         target: scene.name,
                         property: "skipped",
-                        value: .string(String(localized: "場景內僅支援 trialDisplayMode，其餘 perform 已略過"))
+                        value: .string(String(localized: "場景內僅支援 trialDisplayMode 與視窗動作，其餘 perform 已略過"))
                     ))
                     continue
                 }
@@ -938,6 +958,174 @@ final class AutomationExecutor {
     private func result(_ target: String, _ property: ControlProperty, _ value: ControlJSONValue) -> ControlResult {
         ControlResult(target: target, property: property.rawValue, value: value)
     }
+
+    private func peerIsConnected(_ peerID: String) -> Bool {
+        #if DEBUG
+        if let override = debugPeerConnectedOverride[peerID] { return override }
+        #endif
+        return sessionManager.connectionStates[peerID] == .connected
+    }
+
+    /// 視窗動作必須排在 trialDisplayMode 之前；否則整份場景不套用。
+    private func rejectWindowActionsAfterDisplayTrial(_ scene: ControlScene) throws(ControlError) {
+        var sawTrial = false
+        for request in scene.requests {
+            if request.verb == .perform, request.action == .trialDisplayMode {
+                sawTrial = true
+            }
+            if sawTrial, request.verb == .perform, request.action?.isWindowAction == true {
+                throw ControlError.badValue(
+                    request.action?.rawValue ?? "",
+                    hint: String(localized: "視窗動作必須排在 trialDisplayMode 之前")
+                )
+            }
+        }
+    }
+
+    private func requireWindowManager() throws(ControlError) -> WindowManager {
+        guard let windowManager else {
+            throw ControlError.unsupported(String(localized: "視窗管理尚未就緒"))
+        }
+        return windowManager
+    }
+
+    private func performArrangeWindows(_ request: ValidatedControlRequest) throws(ControlError) -> [ControlResult] {
+        let manager = try requireWindowManager()
+        let parsed = try WindowActionCoding.parseArrange(request.actionArgument)
+        let result: WindowManager.ActionResult
+        switch parsed.layout {
+        case .auto:
+            result = manager.arrangeAuto(source: .automation, display: parsed.display, primary: parsed.primary)
+        case .arrangement(let arrangement):
+            result = manager.arrange(
+                arrangement,
+                source: .automation,
+                display: parsed.display,
+                primary: parsed.primary
+            )
+        }
+        return try windowActionResults(action: "arrangeWindows", result: result, manager: manager)
+    }
+
+    private func performHideApps(_ request: ValidatedControlRequest) throws(ControlError) -> [ControlResult] {
+        let manager = try requireWindowManager()
+        let parsed = try WindowActionCoding.parseHide(request.actionArgument)
+        let result = manager.hideApps(parsed)
+        switch result.outcome {
+        case .disabled:
+            throw ControlError.unsupported(String(localized: "視窗排列未啟用"))
+        case .appNotFound:
+            throw ControlError.targetNotFound(
+                request.actionArgument ?? "",
+                hint: manager.statusMessage ?? String(localized: "找不到 App")
+            )
+        case .failed(let reason):
+            throw ControlError.unsupported(manager.statusMessage ?? reason)
+        default:
+            break
+        }
+        guard let report = result.report else {
+            throw ControlError.unsupported(manager.statusMessage ?? String(localized: "隱藏未完成"))
+        }
+        let done = report.hidden.count + report.alreadyHidden.count
+        guard done > 0 || (report.failed.isEmpty && report.missingBundleIDs.isEmpty) else {
+            throw ControlError.unsupported(manager.statusMessage ?? String(localized: "隱藏未完成"))
+        }
+        var results = [
+            ControlResult(target: "system", property: "hideApps", value: .number(Double(report.hidden.count)))
+        ]
+        for item in report.alreadyHidden {
+            results.append(ControlResult(
+                target: item.name,
+                property: "alreadyHidden",
+                value: .string(item.bundleID ?? "")
+            ))
+        }
+        for item in report.failed {
+            results.append(ControlResult(target: item.name, property: "error", value: .string("隱藏失敗")))
+        }
+        for id in report.missingBundleIDs {
+            results.append(ControlResult(target: id, property: "error", value: .string("找不到 App")))
+        }
+        return results
+    }
+
+    private func performRestoreWindows(_ request: ValidatedControlRequest) throws(ControlError) -> [ControlResult] {
+        let manager = try requireWindowManager()
+        let parsed = try WindowActionCoding.parseRestore(request.actionArgument)
+        let result: WindowManager.ActionResult
+        switch parsed {
+        case .last:
+            result = manager.restoreLast(source: .automation)
+        case .group:
+            result = manager.restoreGroup(source: .automation)
+        }
+        if result.outcome == .restored, result.report == nil {
+            return [ControlResult(target: "system", property: "restoreWindows", value: .number(1))]
+        }
+        return try windowActionResults(action: "restoreWindows", result: result, manager: manager)
+    }
+
+    private func windowActionResults(
+        action: String,
+        result: WindowManager.ActionResult,
+        manager: WindowManager
+    ) throws(ControlError) -> [ControlResult] {
+        switch result.outcome {
+        case .disabled:
+            throw ControlError.unsupported(String(localized: "視窗排列未啟用"))
+        case .permissionRequired:
+            throw ControlError.unsupported(String(localized: "需要輔助使用權限"))
+        case .noTarget:
+            throw ControlError.unsupported(String(localized: "沒有可排列的視窗"))
+        case .displayNotFound, .appNotFound:
+            throw ControlError.targetNotFound(
+                action,
+                hint: manager.statusMessage ?? String(localized: "找不到目標")
+            )
+        case .unsupported:
+            throw ControlError.unsupported(manager.statusMessage ?? String(localized: "此視窗不支援排列"))
+        case .targetGone:
+            throw ControlError.unsupported(String(localized: "目標視窗已關閉"))
+        case .failed(let reason):
+            if result.report == nil {
+                throw ControlError.unsupported(manager.statusMessage ?? reason)
+            }
+        case .applied, .constrained, .partial, .restored:
+            break
+        }
+        guard let report = result.report else {
+            if result.outcome == .restored {
+                return [ControlResult(target: "system", property: action, value: .number(1))]
+            }
+            throw ControlError.unsupported(manager.statusMessage ?? String(localized: "排列未完成"))
+        }
+        let moved = report.items.filter { item in
+            switch item.status {
+            case .applied, .constrained: true
+            default: false
+            }
+        }.count
+        guard moved > 0 else {
+            throw ControlError.unsupported(report.summaryText)
+        }
+        var results = [
+            ControlResult(target: "system", property: action, value: .number(Double(report.items.count)))
+        ]
+        for item in report.items {
+            switch item.status {
+            case .applied, .constrained:
+                continue
+            case .failed(let reason):
+                results.append(ControlResult(target: item.appName, property: "error", value: .string(reason)))
+            case .skipped:
+                results.append(ControlResult(target: item.appName, property: "error", value: .string("略過")))
+            case .reverted(let reason), .revertFailed(let reason):
+                results.append(ControlResult(target: item.appName, property: "error", value: .string(reason)))
+            }
+        }
+        return results
+    }
 }
 
 // MARK: - 跨機轉發
@@ -986,7 +1174,7 @@ extension AutomationExecutor {
                     : String(localized: "已配對：") + peers.map(\.deviceName).joined(separator: String(localized: "、"))
             )
         }
-        guard sessionManager.connectionStates[peer.peerID] == .connected else {
+        guard peerIsConnected(peer.peerID) else {
             throw ControlError.peerOffline(peer.deviceName)
         }
         return peer.peerID
@@ -1187,7 +1375,11 @@ extension AutomationExecutor: FocusExecuting {
     /// 就用手上已知的值（可能過期），再不然就是 `unrestorable`——寧可慢一秒
     /// 也不要拿三天前的音量當「原值」放回去。
     func refreshPeerState(forScene scene: ControlScene) async {
-        let peerNames = Set(scene.requests.compactMap(\.peer))
+        let peerNames = Set(scene.requests.compactMap { request -> String? in
+            // 視窗動作帶 peer 會在執行時直接拒絕，這裡不解析、也不查詢。
+            if request.verb == .perform, request.action?.isWindowAction == true { return nil }
+            return request.peer
+        })
         guard !peerNames.isEmpty else { return }
         var asked = false
         for name in peerNames {
