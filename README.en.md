@@ -266,7 +266,17 @@ do not use this path; they ship signed with the app.
   Developer ID notarization is **unverified**; this stage does not notarize.
 - **Automatic Cooling** (off by default): automatically increases fan cooling
   after high temperature or high load lasts for a set time.
-  - The only supported model is `Mac17,2`.
+  - Not limited to a model; Chorus decides from this Mac's SMC keys. It takes
+    over only when there is a fan and it can read a temperature key (`TCMb`,
+    or `TC0P` if that is missing) and a mode key (`F0md`, or `F0Md` if that
+    is missing).
+  - Macs that have an `Ftst` key still are not taken over, and the UI shows
+    "尚未支援這台 Mac".
+  - Verification: key-based detection has only been run in offline tests
+    (fake hardware) on one `Mac17,2`. This build has not actually taken over
+    cooling on any Mac. Key names and whether takeover works on other models
+    are unverified.
+  - Public release 1.18.1 still supports only `Mac17,2`.
   - You need to allow the LaunchDaemon `com.hermes.Chorus.FanHelper` in
     System Settings › General › Login Items & Extensions.
   - The XPC interface between the app and the fan helper has only two methods
@@ -353,7 +363,12 @@ trap cleanup EXIT INT TERM
 ```
 
 **Scenes**: named action sets ("電影" = all displays 30% + output volume 20%).
-The menu bar, `chorus scene <name>`, and HTTP all hit the same definitions.
+Create and delete scenes on the Settings "General" tab. Creating one saves
+the current brightness, volume, and auto-brightness, and can add either a
+window arrangement or "Hide Other Apps", but not both. Apply a scene with
+`chorus scene <name>` or HTTP; both trigger the same definitions. Public
+release 1.18.1 does not have this settings block yet. See "Done, Not Yet
+Publicly Released".
 
 **Timed scenes** (`--for`): before apply, remember every value the scene will
 touch; when time is up, put them back. Ending early and quitting Chorus share
@@ -361,6 +376,32 @@ the same restore path. Scope follows scene contents, so only what we moved is
 restored; manual tweaks elsewhere in those 25 minutes stay put. Input-source
 switches cannot read back (action-style VCP) and are listed honestly under
 "will not auto-restore."
+
+## Done, Not Yet Publicly Released
+
+The latest public release is 1.18.1 (2026-12-23). Versions installed from
+Homebrew or Releases do not include the items below.
+
+Already on local `main`:
+- **Window actions**: `chorus perform arrangeWindows leftRight`,
+  `hideApps others`, and `restoreWindows group` can also be placed in a
+  scene. Window Arrangement must be on first, and moving windows needs
+  Accessibility permission. These actions run only on this Mac and cannot
+  target another Mac.
+- **Timed scenes restore windows**: when time is up, windows the scene moved
+  go back to their previous places, and apps the scene hid are shown again.
+  Windows you moved yourself during that time are skipped. The record lives
+  only in memory, so Chorus cannot restore after a relaunch.
+- **Cycle half-screen shortcuts** (on by default): pressing the same
+  half-screen shortcut again within 2 seconds cycles through half,
+  two-thirds, then one-third. You can turn this off in Settings.
+- **Scene settings**: the Settings "General" tab can create and delete scenes.
+
+Committed, not yet merged into `main`:
+- **Menu-bar calendar alignment**: weekday and date rows use the same column
+  width.
+- **Automatic Cooling is not limited to a model**: conditions and verification
+  status are in "Automatic Cooling" above.
 
 ---
 
@@ -456,6 +497,9 @@ python3 scripts/symbolicate-diagnostics.py <unzipped diagnostics/xxx-crash.json>
   quarantine only guarantees you will not crash on every launch.
 - In "mirror display hardware volume" mode, L/R balance on the virtual output
   does not apply (the UI warns).
+- The English interface still shows some text in Chinese, such as scene
+  arrangement names and error messages, window restore messages, the
+  menu-bar calendar panel, and fan status.
 
 ## License
 
