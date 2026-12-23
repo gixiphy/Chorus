@@ -168,4 +168,11 @@ struct KeepAwakeSourcesTests {
         #expect(state.isBusy)
         #expect(state.releaseAt == now.addingTimeInterval(300))
     }
+
+    @Test("KeepAwakeSourceKind 仍是五種，rawValue 鎖定")
+    func sourceKindRawValuesStayFive() {
+        #expect(KeepAwakeSourceKind.allCases.map(\.rawValue) == [
+            "agentActivity", "orca", "desktopApp", "lease", "appPresence",
+        ])
+    }
 }

@@ -438,4 +438,47 @@ struct FocusSessionControllerTests {
 
         #expect(f.controller.lastOutcome?.failed.count == 1)
     }
+
+    @Test("帶 trigger 時存檔有 origin 與 triggerID，且 focusLastDuration 不變；不帶時行為照舊")
+    func triggeredStartPersistsOriginWithoutRewritingLastDuration() throws {
+        let f = makeFixture(sceneNames: ["工作", "專注"])
+        try f.controller.start(sceneName: "工作", duration: 2_700)
+        #expect(f.settings.focusLastDuration == 2_700)
+        f.controller.end(reason: .manual)
+
+        try f.controller.start(
+            sceneName: "專注",
+            duration: 28_800,
+            trigger: (origin: .focusFilter, id: "f")
+        )
+        #expect(f.settings.focusSession?.origin == .focusFilter)
+        #expect(f.settings.focusSession?.triggerID == "f")
+        #expect(f.settings.focusLastDuration == 2_700)
+        #expect(SettingsStore(defaults: f.defaults).focusSession?.origin == .focusFilter)
+        #expect(SettingsStore(defaults: f.defaults).focusLastDuration == 2_700)
+
+        f.controller.end(reason: .manual)
+        try f.controller.start(sceneName: "工作", duration: 900)
+        #expect(f.settings.focusSession?.origin == nil)
+        #expect(f.settings.focusSession?.triggerID == nil)
+        #expect(f.settings.focusLastDuration == 900)
+    }
+
+    @Test("onEnded 在還原之後才呼叫，且每次結束只呼叫一次")
+    func onEndedFiresOnceAfterRestore() throws {
+        let f = makeFixture()
+        var ended: [(FocusEndReason, [String])] = []
+        f.controller.onEnded = { _, reason in
+            ended.append((reason, f.executor.calls))
+        }
+        try f.controller.start(sceneName: "工作", duration: 600)
+        f.controller.end(reason: .manual)
+
+        #expect(ended.count == 1)
+        #expect(ended[0].0 == .manual)
+        #expect(ended[0].1.contains("restore"))
+
+        f.controller.end(reason: .manual)
+        #expect(ended.count == 1)
+    }
 }

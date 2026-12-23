@@ -58,6 +58,11 @@ final class FocusSessionController {
     /// 結束時的系統通知（B7-3）。預設關，開了才發——見 `settings.focusNotifyOnEnd`。
     @ObservationIgnored var notifier: (any FocusNotifying)?
 
+    /// 還原完成後通知觸發仲裁。每次結束只呼叫一次。
+    @ObservationIgnored var onEnded: ((FocusSession, FocusEndReason) -> Void)?
+    /// 啟動接續了尚未到期的 session 之後呼叫，讓仲裁決定要不要接手。
+    @ObservationIgnored var onResumed: (() -> Void)?
+
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private unowned let executor: any FocusExecuting
     @ObservationIgnored private unowned let scenes: SceneStore
@@ -80,9 +85,14 @@ final class FocusSessionController {
         pendingPeerRestores = settings.focusPendingPeerRestores
     }
 
-    private var currentDate: Date { now().addingTimeInterval(clockOffset) }
+    /// 與測試時鐘同一份；`SceneTriggerController` 用它判斷訊號是否過期。
+    var currentDate: Date { now().addingTimeInterval(clockOffset) }
 
     var isRunning: Bool { session != nil }
+
+    /// 啟動後、接續完成前：記憶體裡還沒有 session，存檔卻還在。
+    /// 這段時間自動觸發若先 `start`，會覆寫存檔，舊快照就還原不了。
+    var hasPendingResume: Bool { session == nil && settings.focusSession != nil }
 
     // MARK: - 開始
 
@@ -91,7 +101,11 @@ final class FocusSessionController {
     /// 順序是刻意的：**先確認場景存在，再結束目前的 session**——場景名打錯
     /// 時不該把正在跑的那個一起還原掉。
     @discardableResult
-    func start(sceneName: String, duration: TimeInterval) throws(ControlError) -> [ControlResult] {
+    func start(
+        sceneName: String,
+        duration: TimeInterval,
+        trigger: (origin: SceneTriggerOrigin, id: String)? = nil
+    ) throws(ControlError) -> [ControlResult] {
         guard duration > 0 else {
             throw ControlError.badValue(
                 "\(duration)", hint: String(localized: "限時場景需要正的時長，例如 25m")
@@ -117,9 +131,14 @@ final class FocusSessionController {
             startedAt: started,
             deadline: started.addingTimeInterval(duration),
             snapshot: snapshot,
-            applied: applied
+            applied: applied,
+            origin: trigger?.origin,
+            triggerID: trigger?.id
         )
-        settings.focusLastDuration = duration
+        // 自動觸發不寫上次時長，避免把使用者選的 25 分鐘改成 8 小時。
+        if trigger == nil {
+            settings.focusLastDuration = duration
+        }
         persist()
         refreshRemaining()
         startTicking()
@@ -175,6 +194,7 @@ final class FocusSessionController {
             "restored": outcome.restored,
             "unrestored": outcome.failed + session.snapshot.unrestorable,
         ])
+        onEnded?(session, reason)
     }
 
     /// App 要結束了。與 B3「結束 Chorus 一定還原」同態度：使用者不該因為
@@ -272,6 +292,7 @@ final class FocusSessionController {
         } else {
             refreshRemaining()
             startTicking()
+            onResumed?()
         }
     }
 

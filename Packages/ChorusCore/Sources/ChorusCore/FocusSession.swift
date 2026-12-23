@@ -12,15 +12,18 @@ public enum FocusEndReason: String, Codable, Sendable, Equatable, CaseIterable {
     case quit
     /// 上次沒有正常結束（崩潰／強制結束），重新啟動時發現已過期，立即還原。
     case relaunch
+    /// 觸發這個自動場景的訊號已經消失。
+    case triggerEnded
 }
 
 public extension FocusEndReason {
-    /// 值得發系統通知的只有「使用者可能不在看」的兩種。
+    /// 值得發系統通知的只有「使用者可能不在看」的結束。
     ///
     /// 手動結束與被另一個限時場景取代都是使用者**當下的動作**，選單上立刻
     /// 看得到，再跳一則通知只是吵；結束 Chorus 更不必——App 正在關。
+    /// 訊號消失與倒數走完一樣，使用者可能不在看。
     var deservesNotification: Bool {
-        self == .elapsed || self == .relaunch
+        self == .elapsed || self == .relaunch || self == .triggerEnded
     }
 }
 
@@ -99,23 +102,31 @@ public struct FocusSession: Codable, Sendable, Equatable {
     public var snapshot: FocusSnapshot
     /// 套用當下的結果（幾項生效、哪幾項失敗）。UI 與事件流要講得出來。
     public var applied: [ControlResult]
+    /// 自動觸發的來源。`nil` 代表手動；不認得的值解碼後也是 nil，當成手動。
+    public var origin: SceneTriggerOrigin?
+    /// 觸發這個 session 的訊號 id。重啟後用來判斷是不是同一個訊號。
+    public var triggerID: String?
 
     public init(
         sceneName: String,
         startedAt: Date,
         deadline: Date,
         snapshot: FocusSnapshot,
-        applied: [ControlResult] = []
+        applied: [ControlResult] = [],
+        origin: SceneTriggerOrigin? = nil,
+        triggerID: String? = nil
     ) {
         self.sceneName = sceneName
         self.startedAt = startedAt
         self.deadline = deadline
         self.snapshot = snapshot
         self.applied = applied
+        self.origin = origin
+        self.triggerID = triggerID
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sceneName, startedAt, deadline, snapshot, applied
+        case sceneName, startedAt, deadline, snapshot, applied, origin, triggerID
     }
 
     /// 手寫而不是讓編譯器合成：**合成的版本不會用屬性預設值**，欄位缺一個
@@ -128,6 +139,21 @@ public struct FocusSession: Codable, Sendable, Equatable {
         deadline = try container.decode(Date.self, forKey: .deadline)
         snapshot = try container.decode(FocusSnapshot.self, forKey: .snapshot)
         applied = try container.decodeIfPresent([ControlResult].self, forKey: .applied) ?? []
+        // 缺欄位、不認得的字串、型別錯誤都得到 nil：整份 session 仍要解得開，快照才還原得了。
+        origin = (try? container.decodeIfPresent(SceneTriggerOrigin.self, forKey: .origin)) ?? nil
+        triggerID = try container.decodeIfPresent(String.self, forKey: .triggerID)
+    }
+
+    /// nil 不寫進 JSON，手動 session 的存檔格式與加上這兩個欄位之前相同。
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(sceneName, forKey: .sceneName)
+        try container.encode(startedAt, forKey: .startedAt)
+        try container.encode(deadline, forKey: .deadline)
+        try container.encode(snapshot, forKey: .snapshot)
+        try container.encode(applied, forKey: .applied)
+        try container.encodeIfPresent(origin, forKey: .origin)
+        try container.encodeIfPresent(triggerID, forKey: .triggerID)
     }
 }
 
