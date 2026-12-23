@@ -228,6 +228,43 @@ struct ControlRequestValidatorTests {
         #expect(validated.actionArgument == "電影")
     }
 
+    @Test("ControlAction 不含 quit，rawValue 清單鎖定")
+    func actionCatalogHasNoQuit() {
+        #expect(ControlAction.allCases.map(\.rawValue) == [
+            "runScene", "restoreAllPower", "refresh", "suggestOffsets", "endScene",
+            "listDisplayModes", "trialDisplayMode", "confirmDisplayMode", "cancelDisplayMode",
+            "arrangeWindows", "hideApps", "restoreWindows",
+        ])
+        #expect(!ControlAction.allCases.map(\.rawValue).contains("quit"))
+        #expect(ControlAction.arrangeWindows.isWindowAction)
+        #expect(ControlAction.hideApps.isWindowAction)
+        #expect(ControlAction.restoreWindows.isWindowAction)
+        #expect(!ControlAction.runScene.isWindowAction)
+    }
+
+    @Test("視窗動作目標不是 system 或參數錯誤都回 badValue")
+    func windowActionsRejectBadTargetAndValue() {
+        #expect(throws: ControlError.self) {
+            try ControlRequestValidator.validate(ControlRequest(
+                verb: .perform, target: .allDisplays, value: "leftRight", action: .arrangeWindows
+            ))
+        }
+        #expect(throws: ControlError.self) {
+            try ControlRequestValidator.validate(ControlRequest(
+                verb: .perform, target: .system, value: "leftRight,foo=1", action: .arrangeWindows
+            ))
+        }
+        #expect(throws: ControlError.self) {
+            try ControlRequestValidator.validate(ControlRequest(
+                verb: .perform, target: .system, value: "", action: .hideApps
+            ))
+        }
+        let restore = try? ControlRequestValidator.validate(ControlRequest(
+            verb: .perform, target: .system, action: .restoreWindows
+        ))
+        #expect(restore?.action == .restoreWindows)
+    }
+
     @Test("peer 原樣帶過——轉發由 executor 決定")
     func peerPassedThrough() throws {
         let validated = try ControlRequestValidator.validate(ControlRequest(

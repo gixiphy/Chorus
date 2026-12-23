@@ -147,6 +147,8 @@ final class AutomationExecutor {
             return try confirmDisplayMode(remote: request.peer != nil)
         case .cancelDisplayMode:
             return try cancelDisplayMode()
+        case .arrangeWindows, .hideApps, .restoreWindows:
+            throw ControlError.unsupported(String(localized: "視窗動作尚未接上"))
         case nil:
             throw ControlError.missingAction
         }
