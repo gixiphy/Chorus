@@ -32,6 +32,172 @@ public enum BackupCodec {
     }
 }
 
+/// 場景陣列的逐筆解碼結果。編碼仍輸出純場景陣列，備份檔格式不變。
+///
+/// 一筆解不開時略過該筆並把原文放進 `unreadable`，整份不得因此失敗。
+public struct SceneList: Codable, Sendable, Equatable, RandomAccessCollection {
+    public typealias Index = Int
+    public typealias Element = ControlScene
+
+    public var scenes: [ControlScene]
+    /// 解不開的原始 JSON 文字。編碼時不寫回檔案。
+    public var unreadable: [String]
+
+    public init(_ scenes: [ControlScene] = [], unreadable: [String] = []) {
+        self.scenes = scenes
+        self.unreadable = unreadable
+    }
+
+    public var startIndex: Int { scenes.startIndex }
+    public var endIndex: Int { scenes.endIndex }
+    public subscript(position: Int) -> ControlScene { scenes[position] }
+
+    /// 從原始資料逐筆解碼。整份不是合法陣列時回 `nil`，由呼叫端另存原文。
+    public static func decode(from data: Data) -> SceneList? {
+        guard let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+            return nil
+        }
+        return decode(array: array)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var scenes: [ControlScene] = []
+        var unreadable: [String] = []
+        let decoderJSON = JSONDecoder()
+        decoderJSON.dateDecodingStrategy = .iso8601
+        while !container.isAtEnd {
+            let fragment = try container.decode(JSONFragment.self)
+            let data = fragment.data
+            if let scene = try? decoderJSON.decode(ControlScene.self, from: data) {
+                scenes.append(scene)
+            } else {
+                unreadable.append(fragment.text)
+            }
+        }
+        self.scenes = scenes
+        self.unreadable = unreadable
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.unkeyedContainer()
+        for scene in scenes {
+            try container.encode(scene)
+        }
+    }
+
+    private static func decode(array: [Any]) -> SceneList {
+        var scenes: [ControlScene] = []
+        var unreadable: [String] = []
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        for element in array {
+            let data = (try? JSONSerialization.data(withJSONObject: element, options: [.sortedKeys]))
+                ?? Data()
+            if let scene = try? decoder.decode(ControlScene.self, from: data) {
+                scenes.append(scene)
+            } else if let text = String(data: data, encoding: .utf8), !text.isEmpty {
+                unreadable.append(text)
+            } else {
+                unreadable.append(String(describing: element))
+            }
+        }
+        return SceneList(scenes, unreadable: unreadable)
+    }
+}
+
+/// 把任意 JSON 片段收成可再解碼的資料，失敗時仍能留下原文。
+private struct JSONFragment: Decodable {
+    let data: Data
+    let text: String
+
+    init(from decoder: any Decoder) throws {
+        let value = try JSONValue.decode(from: decoder)
+        let encoded = (try? JSONEncoder.sorted.encode(value)) ?? Data("null".utf8)
+        data = encoded
+        text = String(data: encoded, encoding: .utf8) ?? "null"
+    }
+}
+
+private enum JSONValue: Codable {
+    case object([String: JSONValue])
+    case array([JSONValue])
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case null
+
+    static func decode(from decoder: any Decoder) throws -> JSONValue {
+        if let container = try? decoder.container(keyedBy: DynamicKey.self) {
+            var object: [String: JSONValue] = [:]
+            for key in container.allKeys {
+                object[key.stringValue] = try container.decode(JSONValue.self, forKey: key)
+            }
+            return .object(object)
+        }
+        if var container = try? decoder.unkeyedContainer() {
+            var array: [JSONValue] = []
+            while !container.isAtEnd {
+                array.append(try container.decode(JSONValue.self))
+            }
+            return .array(array)
+        }
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { return .null }
+        if let value = try? container.decode(Bool.self) { return .bool(value) }
+        if let value = try? container.decode(Double.self) { return .number(value) }
+        if let value = try? container.decode(String.self) { return .string(value) }
+        throw DecodingError.dataCorruptedError(in: container, debugDescription: "unsupported JSON")
+    }
+
+    init(from decoder: any Decoder) throws {
+        self = try Self.decode(from: decoder)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .object(let object):
+            var container = encoder.container(keyedBy: DynamicKey.self)
+            for (key, value) in object {
+                try container.encode(value, forKey: DynamicKey(key))
+            }
+        case .array(let array):
+            var container = encoder.unkeyedContainer()
+            for value in array {
+                try container.encode(value)
+            }
+        case .string(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .number(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .bool(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .null:
+            var container = encoder.singleValueContainer()
+            try container.encodeNil()
+        }
+    }
+}
+
+private struct DynamicKey: CodingKey {
+    var stringValue: String
+    var intValue: Int? { nil }
+    init(_ string: String) { stringValue = string }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
+
+private extension JSONEncoder {
+    static var sorted: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }
+}
+
 /// 這台 Mac 的設定備份（B8）。
 ///
 /// **只寫不讀**：這台的真相在 UserDefaults，iCloud 上那份是備份。重灌或換機
@@ -58,7 +224,7 @@ public struct DeviceBackup: VersionedSnapshot, Equatable {
 
     // MARK: 場景
 
-    public var scenes: [ControlScene]
+    public var scenes: SceneList
 
     // MARK: 音訊
 
@@ -173,7 +339,7 @@ public struct DeviceBackup: VersionedSnapshot, Equatable {
         self.savedAt = savedAt
         self.deviceName = deviceName
         self.deviceID = deviceID
-        self.scenes = scenes
+        self.scenes = SceneList(scenes)
         self.deviceEQ = deviceEQ
         self.deviceBalance = deviceBalance
         self.deviceEffects = deviceEffects
@@ -236,7 +402,7 @@ public struct DeviceBackup: VersionedSnapshot, Equatable {
         savedAt = try c.decode(Date.self, forKey: .savedAt)
         deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? "Mac"
         deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
-        scenes = try c.decodeIfPresent([ControlScene].self, forKey: .scenes) ?? []
+        scenes = try c.decodeIfPresent(SceneList.self, forKey: .scenes) ?? SceneList()
         deviceEQ = try c.decodeIfPresent([String: EQSettings].self, forKey: .deviceEQ) ?? [:]
         deviceBalance = try c.decodeIfPresent([String: Double].self, forKey: .deviceBalance) ?? [:]
         deviceEffects = try c.decodeIfPresent([String: [AUEffectEntry]].self, forKey: .deviceEffects) ?? [:]

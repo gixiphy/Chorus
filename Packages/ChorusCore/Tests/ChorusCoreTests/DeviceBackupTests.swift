@@ -274,4 +274,29 @@ struct DeviceBackupTests {
         let decoded = try BackupCodec.decode(DeviceBackup.self, from: corrupted)
         #expect(decoded.keepAwakeSystemLoadConfiguration == .default)
     }
+
+    @Test("備份 scenes 含一筆壞資料時整份仍可解碼，其餘場景仍在")
+    func scenesSkipUnreadableEntry() throws {
+        let backup = sample("A", port: 1, flag: true)
+        let data = try BackupCodec.encode(backup)
+        var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        var scenes = object["scenes"] as! [[String: Any]]
+        scenes.insert(["name": "壞場景", "requests": [["verb": "perform", "action": "notARealAction"]]], at: 1)
+        object["scenes"] = scenes
+        let mixed = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try BackupCodec.decode(DeviceBackup.self, from: mixed)
+        #expect(decoded.scenes.map(\.name) == ["場景-A"])
+        #expect(!decoded.scenes.unreadable.isEmpty)
+        #expect(decoded.scenes.unreadable.contains { $0.contains("壞場景") || $0.contains("notARealAction") })
+    }
+
+    @Test("舊格式備份仍可解碼")
+    func decodesLegacyBackupScenes() throws {
+        let json = """
+        {"version":1,"savedAt":"2026-09-02T00:00:00Z","deviceName":"舊 Mac","deviceID":"old","scenes":[{"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","name":"電影","requests":[]}]}
+        """
+        let decoded = try BackupCodec.decode(DeviceBackup.self, from: Data(json.utf8))
+        #expect(decoded.scenes.map(\.name) == ["電影"])
+        #expect(decoded.scenes.unreadable.isEmpty)
+    }
 }

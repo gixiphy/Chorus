@@ -35,7 +35,7 @@ struct FocusSessionControllerTests {
             return [ControlResult(target: name, property: "autoBrightness", value: .bool(false))]
         }
 
-        func restore(_ snapshot: FocusSnapshot) -> (restored: Int, failed: [String], retryable: [ControlRequest]) {
+        func restore(_ snapshot: FocusSnapshot, reason: FocusEndReason) -> (restored: Int, failed: [String], retryable: [ControlRequest]) {
             calls.append("restore")
             restored.append(snapshot)
             return restoreResult

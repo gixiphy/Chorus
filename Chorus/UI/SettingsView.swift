@@ -179,6 +179,7 @@ struct GeneralSettingsTab: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             InterfaceLanguageSection()
+            SceneSettingsSection()
             Section("鍵盤媒體鍵") {
                 Toggle("接管亮度／音量鍵", isOn: Binding(
                     get: { appState.settings.mediaKeyCaptureEnabled },

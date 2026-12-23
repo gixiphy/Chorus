@@ -296,4 +296,22 @@ struct CloudBackupTests {
             DeviceBackup.self, from: Data(contentsOf: deviceFile(f, named: "我的 Mac")))
         #expect(written.focusLastDuration == 2_700)
     }
+
+    @Test("匯入含壞場景的備份後原文已另存，其餘場景仍在")
+    func importKeepsReadableScenesAndStashesBad() async throws {
+        let f = makeFixture(deviceName: "我的 Mac", deviceID: "mine")
+        _ = await makeOther(root: f.root)
+        await f.backup.refresh()
+        let file = try #require(f.backup.files.first { !$0.isSelf })
+        var object = try JSONSerialization.jsonObject(with: Data(contentsOf: file.url)) as! [String: Any]
+        var scenes = object["scenes"] as? [[String: Any]] ?? []
+        scenes.append(["name": "壞場景", "requests": [["verb": "perform", "action": "notARealAction"]]])
+        object["scenes"] = scenes
+        try JSONSerialization.data(withJSONObject: object).write(to: file.url)
+
+        #expect(await f.backup.importBackup(file))
+        #expect(f.scenes.scenes.map(\.name) == ["來自另一台"])
+        let unreadable = f.defaults.stringArray(forKey: SceneStore.unreadableKey) ?? []
+        #expect(unreadable.contains { $0.contains("壞場景") || $0.contains("notARealAction") })
+    }
 }

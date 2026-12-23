@@ -65,6 +65,9 @@ public enum ControlRequestValidator {
         switch request.verb {
         case .perform:
             guard let action = request.action else { throw ControlError.missingAction }
+            if action.isWindowAction {
+                try validateWindowAction(action, request: request)
+            }
             return ValidatedControlRequest(
                 verb: .perform,
                 target: request.target,
@@ -147,6 +150,30 @@ public enum ControlRequestValidator {
             throw ControlError.badValue(raw, hint: String(localized: "限時場景需要正的時長，例如 25m、1h、90s"))
         }
         return seconds
+    }
+
+    /// 視窗動作的 `target` 固定 `system`；參數解析失敗回 `badValue`。
+    /// 不在這裡處理 `peer`——帶 peer 的拒絕屬於執行器，且必須早於解析 peer。
+    private static func validateWindowAction(
+        _ action: ControlAction,
+        request: ControlRequest
+    ) throws(ControlError) {
+        guard request.target == .system else {
+            throw ControlError.badValue(
+                request.target.stringValue,
+                hint: String(localized: "\(action.rawValue) 的目標必須是 system")
+            )
+        }
+        switch action {
+        case .arrangeWindows:
+            _ = try WindowActionCoding.parseArrange(request.value)
+        case .hideApps:
+            _ = try WindowActionCoding.parseHide(request.value)
+        case .restoreWindows:
+            _ = try WindowActionCoding.parseRestore(request.value)
+        default:
+            break
+        }
     }
 
     private static func check(

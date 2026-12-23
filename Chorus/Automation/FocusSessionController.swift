@@ -13,7 +13,7 @@ import Observation
 protocol FocusExecuting: AnyObject {
     func snapshot(forScene scene: ControlScene) -> FocusSnapshot
     func applyScene(named name: String) -> [ControlResult]
-    func restore(_ snapshot: FocusSnapshot) -> (restored: Int, failed: [String], retryable: [ControlRequest])
+    func restore(_ snapshot: FocusSnapshot, reason: FocusEndReason) -> (restored: Int, failed: [String], retryable: [ControlRequest])
     /// 補送先前因為對方離線而沒送出去的還原（B7-4）。
     func retry(_ requests: [ControlRequest]) -> (restored: Int, stillFailing: [ControlRequest])
 }
@@ -146,7 +146,7 @@ final class FocusSessionController {
         persist()
 
         ChorusLog.focus.notice("限時場景結束（\(reason.rawValue)）：\(session.sceneName) → 開始還原 \(session.snapshot.restorableCount) 項")
-        let outcome = executor.restore(session.snapshot)
+        let outcome = executor.restore(session.snapshot, reason: reason)
         ChorusLog.focus.notice("限時場景還原完成：\(session.sceneName) 已還原 \(outcome.restored) 失敗 \(outcome.failed) 待補送 \(outcome.retryable.count)")
         // 對方離線的那幾條不是壞掉，只是現在送不到——排進補送清單
         if !outcome.retryable.isEmpty {

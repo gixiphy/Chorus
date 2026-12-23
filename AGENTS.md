@@ -43,6 +43,17 @@
   - Antigravity：測試資料、翻譯、README（A01、A02）。
   - Grok：研究（R01）。
 
+## 功能：自動加強散熱的風扇輔助程序界線
+- 風扇寫入只經過獨立的 `ChorusFanHelper`，不使用既有 `ChorusPowerHelper`。
+- 支援機型只有 `Mac17,2`，Debug 與 Release 相同。
+- 正式版的 LaunchDaemon 是 `com.hermes.Chorus.FanHelper`；Debug 版是 `com.hermes.Chorus.debug.FanHelper`。
+- **不可以放寬的安全界線**：
+  - helper 的 XPC 只有 `setCooling` 與 `status`，不接受 RPM、百分比或 SMC 鍵名。
+  - 雙向驗證 code signing，Team 為 `2ENEDJHX95`。Release 的 requirement 要求 Developer ID，並排除 `get-task-allow`。
+  - 只寫模式鍵與目標鍵白名單，不寫 `Ftst`。
+  - 交還規則：斷線、租約 15 秒到期、關閉功能時都把模式設回 0。恢復紀錄經確認後才刪除。
+  - Release build 中沒有任何測試開關。
+
 ## 交接規則（handoff）
 1. 開工前先讀 spec 中對應的章節，以及 tasks 文件中你的任務段落。確認相依的任務已經完成，或者已經提交骨架。
 2. 只碰你的任務「檔案範圍」中列出的檔案。`Localizable.xcstrings` 只有 A02 可以提交，其他任務提交前要 `git checkout` 還原。

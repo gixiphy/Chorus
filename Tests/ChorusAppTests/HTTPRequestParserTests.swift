@@ -44,6 +44,18 @@ struct HTTPRequestParserTests {
         #expect(String(decoding: request.body, as: UTF8.self) == body)
     }
 
+    @Test("視窗動作 body 保留逗號、加號與等號")
+    func windowActionBodyKeepsPunctuation() {
+        let body = #"{"verb":"perform","target":"system","action":"arrangeWindows","value":"leftRight,display=builtin,primary=com.example.a+b"}"#
+        guard case let .complete(request) = parse(
+            "POST /v1/command HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
+        ) else {
+            Issue.record("未解析成功")
+            return
+        }
+        #expect(String(decoding: request.body, as: UTF8.self) == body)
+    }
+
     @Test("body 還沒收齊時回 incomplete，不是解析失敗")
     func partialBody() {
         let outcome = parse("POST /x HTTP/1.1\r\nContent-Length: 20\r\n\r\nshort")

@@ -107,6 +107,32 @@ struct FocusSessionTests {
         let onlyUnrestorable = FocusSnapshot(unrestorable: ["ASUS 的 input"])
         #expect(onlyUnrestorable.isEmpty)
         #expect(onlyUnrestorable.restorableCount == 0)
+
+        let journal = FocusSnapshot(windowJournalID: UUID())
+        #expect(!journal.isEmpty)
+        #expect(journal.restorableCount == 1)
+    }
+
+    @Test("舊快照沒有視窗日誌欄位仍可解碼")
+    func decodesSnapshotWithoutJournal() throws {
+        let json = """
+        { "requests": [], "unrestorable": [] }
+        """
+        let decoded = try JSONDecoder().decode(FocusSnapshot.self, from: Data(json.utf8))
+        #expect(decoded.windowJournalID == nil)
+        #expect(decoded.isEmpty)
+
+        let sessionJSON = """
+        {
+          "sceneName": "舊場景",
+          "startedAt": 0,
+          "deadline": 10,
+          "snapshot": { "requests": [], "unrestorable": [] },
+          "applied": []
+        }
+        """
+        let session = try JSONDecoder().decode(FocusSession.self, from: Data(sessionJSON.utf8))
+        #expect(session.snapshot.windowJournalID == nil)
     }
 
     // MARK: - 持久化
