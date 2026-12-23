@@ -1301,17 +1301,29 @@ extension AutomationExecutor: FocusExecuting {
             }
         }
 
+        var journalID: UUID?
+        let hasLocalWindowAction = scene.requests.contains { request in
+            request.verb == .perform
+                && request.action?.isWindowAction == true
+                && request.peer == nil
+        }
+        if hasLocalWindowAction, settings.windowArrangementEnabled, let windowManager {
+            journalID = windowManager.beginSceneJournal()
+        }
+
         return FocusSnapshot(
             requests: FocusPlanner.deduplicated(requests),
             keepAwake: keepAwakeMode,
             keepAwakeRemainingSeconds: keepAwakeRemaining,
-            unrestorable: unrestorable
+            unrestorable: unrestorable,
+            windowJournalID: journalID
         )
     }
 
     /// 套用具名場景。走 `perform runScene` 這條**公開**路徑，不另開後門——
     /// 限時場景與一般場景套用的是同一段程式碼，逐條獨立、一條失敗不放棄其餘。
     func applyScene(named name: String) -> [ControlResult] {
+        defer { windowManager?.stopSceneJournalRecording() }
         let response = execute(ControlRequest(
             verb: .perform, target: .system, value: name, action: .runScene
         ))
@@ -1324,11 +1336,14 @@ extension AutomationExecutor: FocusExecuting {
     }
 
     /// 把快照放回去。同樣逐條獨立——某台螢幕這 25 分鐘內被拔掉了，
-    /// 不該讓其餘項目跟著不還原。
+    /// 不該讓其餘項目跟著不還原。視窗日誌放在其他屬性之後。
     ///
     /// `retryable` 是**對方離線**的跨機項目：那不是壞掉，只是現在送不到。
     /// 其餘失敗（裝置不在、沒配對）重試也不會變好，不進這個清單。
-    func restore(_ snapshot: FocusSnapshot) -> (restored: Int, failed: [String], retryable: [ControlRequest]) {
+    func restore(
+        _ snapshot: FocusSnapshot,
+        reason: FocusEndReason
+    ) -> (restored: Int, failed: [String], retryable: [ControlRequest]) {
         var restored = 0
         var failed: [String] = []
         var retryable: [ControlRequest] = []
@@ -1348,6 +1363,17 @@ extension AutomationExecutor: FocusExecuting {
         if let mode = snapshot.keepAwake {
             restoreKeepAwake(mode: mode, remaining: snapshot.keepAwakeRemainingSeconds)
             restored += 1
+        }
+        if let journalID = snapshot.windowJournalID {
+            if let windowManager {
+                let journal = windowManager.restoreSceneJournal(journalID, reason: reason)
+                if journal.restored {
+                    restored += 1
+                }
+                failed.append(contentsOf: journal.failed)
+            } else {
+                failed.append("視窗位置與隱藏的 App 無法還原")
+            }
         }
         return (restored, failed, retryable)
     }

@@ -95,6 +95,7 @@ final class WindowManager {
     @ObservationIgnored private let isBuiltinDisplay: (CGDirectDisplayID) -> Bool
     @ObservationIgnored private let listRunningApps: () -> [AppHider.App]
     @ObservationIgnored private let hideRunningApp: (pid_t) -> Bool
+    @ObservationIgnored private let unhideRunningApp: (pid_t) -> Bool
     @ObservationIgnored private let frontmostBundleID: () -> String?
     @ObservationIgnored private let engine = LayoutEngine()
     /// 本次動作的報告；只有 `publish` 會填入。
@@ -115,6 +116,8 @@ final class WindowManager {
     @ObservationIgnored private var screenParametersObserver: NSObjectProtocol?
     @ObservationIgnored private var lastExternalPID: pid_t?
     @ObservationIgnored private var lastArrangementGroupID: UUID?
+    @ObservationIgnored private var sceneJournals: [UUID: WindowSceneJournal] = [:]
+    @ObservationIgnored private var activeSceneJournalID: UUID?
     @ObservationIgnored private var shortcutsSuspended = false
 
     static let batchTimeBudget: TimeInterval = 0.8
@@ -136,6 +139,9 @@ final class WindowManager {
         hideRunningApp: @escaping (pid_t) -> Bool = { pid in
             NSRunningApplication(processIdentifier: pid)?.hide() ?? false
         },
+        unhideRunningApp: @escaping (pid_t) -> Bool = { pid in
+            NSRunningApplication(processIdentifier: pid)?.unhide() ?? false
+        },
         frontmostBundleID: @escaping () -> String? = {
             NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         }
@@ -148,6 +154,7 @@ final class WindowManager {
         self.isBuiltinDisplay = isBuiltinDisplay
         self.listRunningApps = listRunningApps
         self.hideRunningApp = hideRunningApp
+        self.unhideRunningApp = unhideRunningApp
         self.frontmostBundleID = frontmostBundleID
         startFrontmostTracking()
         screenParametersObserver = NotificationCenter.default.addObserver(
@@ -402,6 +409,7 @@ final class WindowManager {
                     gap: settings.windowArrangementGap,
                     current: current
                 )
+                noteJournalHandling(token: ref.token, appName: ref.appName, frame: current, topology: topology)
                 restore.rememberOriginalIfNeeded(
                     token: ref.token,
                     original: current,
@@ -409,6 +417,7 @@ final class WindowManager {
                     topologyGeneration: topology.generation
                 )
                 let result = writeFrame(target, ref: ref, topology: topology, before: current)
+                noteJournalWrite(token: ref.token, result: result, topology: topology)
                 if let after = result.after {
                     sizeHints.recordReadBack(token: ref.token, requested: target, actual: after)
                 }
@@ -569,6 +578,12 @@ final class WindowManager {
                     continue
                 }
 
+                noteJournalHandling(
+                    token: placement.window.token,
+                    appName: placement.window.appName,
+                    frame: before,
+                    topology: topology
+                )
                 restore.rememberOriginalIfNeeded(
                     token: placement.window.token,
                     original: before,
@@ -582,6 +597,7 @@ final class WindowManager {
                         topology: topology,
                         before: before
                     )
+                    noteJournalWrite(token: placement.window.token, result: result, topology: topology)
                     if let after = result.after {
                         sizeHints.recordReadBack(
                             token: placement.window.token,
@@ -733,6 +749,9 @@ final class WindowManager {
             statusMessage = "沒有可還原的位置"
             return
         }
+        if let current = try? worker.getFrame(token: ref.token, topology: topology) {
+            noteJournalHandling(token: ref.token, appName: ref.appName, frame: current, topology: topology)
+        }
         var frame = entry.original
         let originalScreenMissing = topology.screen(uuid: entry.displayUUID) == nil
         if let screen = topology.screen(uuid: entry.displayUUID) ?? topology.screen(containing: frame) {
@@ -740,6 +759,7 @@ final class WindowManager {
         }
         switch worker.setFrame(token: ref.token, frame: frame, topology: topology) {
         case .applied(_, let after), .constrained(_, let after):
+            noteJournalReadBack(token: ref.token, frame: after)
             guard framesMatch(after, frame) else {
                 lastOutcome = .failed("還原後位置不符")
                 statusMessage = "還原後位置不符"
@@ -823,6 +843,7 @@ final class WindowManager {
             }
 
             let appName = appNames[token] ?? (token == ref.token ? ref.appName : "App")
+            noteJournalHandling(token: token, appName: appName, frame: current, topology: topology)
             if restore.isUserMoved(token: token, current: current) {
                 restore.invalidate(token: token)
                 items.append(ArrangementReport.Item(
@@ -845,6 +866,7 @@ final class WindowManager {
             case .applied, .constrained:
                 do {
                     let after = try worker.getFrame(token: token, topology: topology)
+                    noteJournalReadBack(token: token, frame: after)
                     if framesMatch(after, target) {
                         restore.consume(token: token)
                         items.append(ArrangementReport.Item(
@@ -1344,6 +1366,175 @@ final class WindowManager {
         }
     }
 
+    func beginSceneJournal() -> UUID {
+        let journal = WindowSceneJournal()
+        sceneJournals[journal.id] = journal
+        activeSceneJournalID = journal.id
+        return journal.id
+    }
+
+    func stopSceneJournalRecording() {
+        guard let id = activeSceneJournalID else { return }
+        sceneJournals[id]?.isRecording = false
+        activeSceneJournalID = nil
+    }
+
+    func hasSceneJournal(_ id: UUID) -> Bool {
+        sceneJournals[id] != nil
+    }
+
+    #if DEBUG
+    var debugSceneJournalCount: Int { sceneJournals.count }
+    #endif
+
+    /// 依日誌還原：先取消隱藏本場景隱藏的 App，再還原視窗。
+    func restoreSceneJournal(_ id: UUID, reason: FocusEndReason) -> (restored: Bool, failed: [String]) {
+        guard let journal = sceneJournals[id] else {
+            return (false, ["視窗位置與隱藏的 App 無法還原"])
+        }
+        journal.isRecording = false
+        var failed: [String] = []
+        for app in journal.hiddenApps {
+            if !unhideRunningApp(app.pid) {
+                failed.append("\(app.name)：無法取消隱藏")
+            }
+        }
+
+        let topology = bumpTopology()
+        let start = now()
+        let budgeted = reason == .quit
+        for record in journal.windows.values {
+            if budgeted, now() - start >= Self.batchTimeBudget {
+                failed.append("\(record.appName)：超過還原時間")
+                continue
+            }
+            let outcome = restoreJournalWindow(record, topology: topology)
+            if let message = outcome {
+                failed.append(message)
+            }
+        }
+        if failed.isEmpty {
+            sceneJournals[id] = nil
+            return (true, [])
+        }
+        return (false, failed)
+    }
+
+    private func activeJournal() -> WindowSceneJournal? {
+        guard let id = activeSceneJournalID else { return nil }
+        return sceneJournals[id]
+    }
+
+    private func noteJournalHandling(token: String, appName: String, frame: LayoutRect, topology: ScreenTopology) {
+        guard let journal = activeJournal(), journal.isRecording else { return }
+        let display = topology.screen(containing: frame)?.displayUUID ?? ""
+        journal.noteWindow(
+            token: token,
+            appName: appName,
+            frame: frame,
+            displayUUID: display,
+            entryBeforeScene: restore.entry(for: token),
+            groupBeforeScene: restore.group(containing: token)
+        )
+    }
+
+    private func noteJournalWrite(
+        token: String,
+        result: (status: ArrangementReport.Status, after: LayoutRect?),
+        topology: ScreenTopology
+    ) {
+        if let after = result.after {
+            noteJournalReadBack(token: token, frame: after)
+            return
+        }
+        if let frame = try? worker.getFrame(token: token, topology: topology) {
+            noteJournalReadBack(token: token, frame: frame)
+        } else {
+            noteJournalReadBack(token: token, frame: nil)
+        }
+    }
+
+    private func noteJournalReadBack(token: String, frame: LayoutRect?) {
+        activeJournal()?.noteReadBack(token: token, frame: frame)
+    }
+
+    /// 成功回 nil；失敗回說明。已在場景前位置視為完成。
+    private func restoreJournalWindow(
+        _ record: WindowSceneJournal.WindowRecord,
+        topology: ScreenTopology
+    ) -> String? {
+        let current: LayoutRect
+        do {
+            current = try worker.getFrame(token: record.token, topology: topology)
+        } catch {
+            return "\(record.appName)：視窗已關閉或讀不到位置"
+        }
+        if record.positionUnknown || record.lastReadBack == nil {
+            return "\(record.appName)：場景後位置未知"
+        }
+        if framesMatch(current, record.sceneStartFrame) {
+            settleRestoreRecord(record, succeeded: true)
+            return nil
+        }
+        if let last = record.lastReadBack, !framesMatch(current, last) {
+            settleRestoreRecord(record, succeeded: false)
+            return "\(record.appName)：已被移動，略過"
+        }
+
+        var target = record.sceneStartFrame
+        var screenMissing = false
+        if topology.screen(uuid: record.displayUUID) == nil {
+            screenMissing = true
+            if let screen = topology.screen(containing: current) ?? topology.screens.first {
+                target = clamp(target, to: screen.visibleFrame)
+            }
+        } else if let screen = topology.screen(uuid: record.displayUUID) {
+            target = clamp(target, to: screen.visibleFrame)
+        }
+
+        switch worker.setFrame(token: record.token, frame: target, topology: topology) {
+        case .applied(_, let after), .constrained(_, let after):
+            guard framesMatch(after, target) else {
+                settleRestoreRecord(record, succeeded: false)
+                return "\(record.appName)：還原後位置不符"
+            }
+            settleRestoreRecord(record, succeeded: true)
+            if screenMissing {
+                return "\(record.appName)：原螢幕已移除，已放到目前螢幕"
+            }
+            return nil
+        case .failed:
+            settleRestoreRecord(record, succeeded: false)
+            return "\(record.appName)：還原寫入失敗"
+        }
+    }
+
+    private func settleRestoreRecord(_ record: WindowSceneJournal.WindowRecord, succeeded: Bool) {
+        if let entry = record.entryBeforeScene {
+            if restore.entry(for: record.token) != nil {
+                restore.consume(token: record.token)
+            }
+            restore.rememberOriginalIfNeeded(
+                token: record.token,
+                original: entry.original,
+                displayUUID: entry.displayUUID,
+                topologyGeneration: entry.topologyGeneration,
+                groupID: entry.groupID
+            )
+            restore.noteApplied(token: record.token, after: record.sceneStartFrame)
+            if let group = record.groupBeforeScene {
+                restore.beginGroup(
+                    id: group.id,
+                    tokens: group.tokens,
+                    displayUUID: group.displayUUID,
+                    topologyGeneration: group.topologyGeneration
+                )
+            }
+        } else if succeeded, restore.entry(for: record.token) != nil {
+            restore.consume(token: record.token)
+        }
+    }
+
     private func beginAction() {
         actionReport = nil
         lastOutcome = nil
@@ -1486,6 +1677,11 @@ final class WindowManager {
             hide: hideRunningApp
         )
         lastHideReport = report
+        if let journal = activeJournal() {
+            for item in report.hidden {
+                journal.noteHidden(pid: item.pid, name: item.name)
+            }
+        }
         if case .listed = request, !report.missingBundleIDs.isEmpty,
            report.hidden.isEmpty, report.alreadyHidden.isEmpty, report.failed.isEmpty {
             lastOutcome = .appNotFound

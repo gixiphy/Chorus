@@ -55,23 +55,30 @@ public struct FocusSnapshot: Codable, Sendable, Equatable {
     /// B7-4。**誠實列出，不假裝還原了**——UI 會照著講「輸入源不會自動切回」。
     public var unrestorable: [String]
 
+    /// 視窗日誌識別碼。日誌只在記憶體，舊檔沒有這個欄位時為 nil。
+    public var windowJournalID: UUID?
+
     public init(
         requests: [ControlRequest] = [],
         keepAwake: KeepAwakeMode? = nil,
         keepAwakeRemainingSeconds: Double? = nil,
-        unrestorable: [String] = []
+        unrestorable: [String] = [],
+        windowJournalID: UUID? = nil
     ) {
         self.requests = requests
         self.keepAwake = keepAwake
         self.keepAwakeRemainingSeconds = keepAwakeRemainingSeconds
         self.unrestorable = unrestorable
+        self.windowJournalID = windowJournalID
     }
 
     /// 沒有任何東西要還原（場景全是不可還原項，或根本是空場景）。
-    public var isEmpty: Bool { requests.isEmpty && keepAwake == nil }
+    public var isEmpty: Bool { requests.isEmpty && keepAwake == nil && windowJournalID == nil }
 
-    /// 會還原幾項。UI 講「結束時還原 6 項」用的就是它。
-    public var restorableCount: Int { requests.count + (keepAwake == nil ? 0 : 1) }
+    /// 會還原幾項。UI 講「結束時還原 6 項」用的就是它。日誌整份算 1 項。
+    public var restorableCount: Int {
+        requests.count + (keepAwake == nil ? 0 : 1) + (windowJournalID == nil ? 0 : 1)
+    }
 }
 
 /// 進行中的限時場景。
