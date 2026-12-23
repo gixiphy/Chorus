@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.18.0</string>
 	<key>CFBundleVersion</key>
-	<string>175</string>
+	<string>176</string>
 	<key>ChorusBuildTag</key>
 	<string>$(CHORUS_BUILD_TAG)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
