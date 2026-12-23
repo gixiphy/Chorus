@@ -1,6 +1,6 @@
 # Chorus 功能路線圖任務卡
 
-文件版本：1.0  
+文件版本：1.1  
 基線：`2e6342d4dce226ebd2979ec708dcee9e533c4af5`  
 主規格：`docs/plans/chorus-features-roadmap.md`  
 待核准：`docs/plans/chorus-features-approvals.md`
@@ -34,19 +34,19 @@
 | I01 | P1 | 實作 | L1 | I00、S01 | 無 |
 | T10 | P1 | 測試資料 | L0 | T00、M02、M06、I01；被取消的卡其相依視為滿足 | 無 |
 | V10 | P1 | 研究 | L1 | T10 | 無 |
-| F00 | P2 | 研究 | L1 | I01 | 無 |
-| F01 | P2 | 實作 | L2 | F00、M04；M05 若未取消則再相依 M05 | 無 |
-| F02 | P2 | 實作 | L2 | F01 | A-06 |
-| F03 | P2 | UI | L1 | F02、M06；A-06 取消 F02 時只相依 F01、M06 | 無 |
+| F00 | P2 | 研究 | L1 | I00 | A-08 |
+| F01 | P2 | 實作 | L2 | F00、M04、S01；M05 若未取消則再相依 M05 | 無 |
+| F02 | P2 | 實作 | L2 | F01；F01 取消時改相依 M04，S01 未取消時再相依 S01，M01 未取消時再相依 M01，M05 未取消時再相依 M05 | A-06 |
+| F03 | P2 | UI | L1 | F02、M06；A-06 取消 F02 時只相依 F01、M06；F01 取消且 F02 仍在時只相依 F02、M06 | 無 |
 | U32 | P2 | 實作 | L1 | W05；M03 若未取消則再相依 M03 | A-09（兩台量測） |
 | T20 | P2 | 測試資料 | L0 | T10、F03、U32；F03 取消時只相依 T10、U32 | 無 |
 | V20 | P2 | 研究 | L1 | T20 | A-09 |
 | L00 | P3 | 研究 | L3 | V10 | A-04、A-05 |
 | L01 | P4 | 實作 | L3 | L00、M04；M01 若未取消則再相依 M01 | L00 為 Go |
-| L02 | P4 | 實作 | L3 | L01；F02 若未取消則再相依 F02 | A-04 的 App 選項、A-05 的產品路徑 |
+| L02 | P4 | 實作 | L3 | L01；F02 若未取消則再相依 F02；F02 取消且 M01 未取消時再相依 M01 | A-04 的 App 選項、A-05 的產品路徑 |
 | L03 | P4 | 實作 | L3 | L01；M02 若未取消則再相依 M02 | 無 |
 | L04 | P4 | UI | L2 | L02、L03；F03 若未取消則再相依 F03 | 無 |
-| L05 | P4 | 實作 | L3 | L02 | A-07 |
+| L05 | P4 | 實作 | L3 | L04 | A-07 |
 | T40 | P4 | 測試資料 | L0 | T20、L04、L05；L05 取消時只相依 T20、L04 | 無 |
 | V40 | P4 | 研究 | L3 | T40 | 無 |
 
@@ -344,11 +344,12 @@ xcodegen generate
 - 風險：L1
 
 ### 範圍
-四個半屏快捷鍵循環 ½→⅔→⅓→½。條件：同視窗、同指令、2 秒內（設計值）、讀回值相符。選單與自動化維持 ½。設定開關預設開啟。
+四個半屏快捷鍵循環 ½→⅔→⅓→½。條件：同視窗、同指令、2 秒內（設計值）、讀回值相符。選單與自動化維持 ½。設定開關預設開啟。同一按住期間的重複事件無條件忽略，不等 V00。現行快捷鍵控制器只處理按下事件；要辨識一次按住的結束，本卡處理放開事件。
 
 ### 檔案範圍
 - `Packages/ChorusCore/Sources/ChorusCore/WindowLayout/SnapCycle.swift`（新）
 - `Chorus/WindowManagement/WindowManager.swift`
+- `Chorus/WindowManagement/WindowShortcutController.swift`（處理放開事件，用來結束一次按住）
 - `Chorus/WindowManagement/WindowShortcutSettingsSection.swift`
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/SnapCycleTests.swift`（新）
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/WindowShortcutsTests.swift`
@@ -373,6 +374,7 @@ W04
 - [ ] 有最小寬度的視窗不會卡住
 - [ ] 選單連按維持 ½
 - [ ] 關閉開關後快捷鍵永遠是 ½
+- [ ] 同一按住期間即使重複送出，循環只前進一次
 
 ### 測試指令
 ```
@@ -404,7 +406,7 @@ xcodegen generate
 #### 給下游的注意事項
 （尚未開工）
 
-給下游的注意事項草稿：若 V00 尚未做，本卡仍可用單元測試完成；重複送出行為留給 V00 補測。
+給下游的注意事項草稿：按住期間的忽略規則寫進交接。V00 只補記系統是否重複送出，不回頭改本卡規則。
 
 ---
 
@@ -415,21 +417,26 @@ xcodegen generate
 - 風險：L1
 
 ### 範圍
-A-01 選 a：設定頁新增精簡場景區塊，可建立、保存、列出場景。不恢復選單上已移除的兩列。自動場景進行中才顯示狀態與結束列。A-01 選 b：改做 CLI 匯入，不改設定頁。A-01 選 c：本卡取消。
+A-01 選 a：設定頁新增精簡場景區塊，可建立、保存、列出場景。不恢復選單上已移除的兩列。本卡不做選單列的進行中狀態與結束列，該入口由 M06 負責。A-01 選 b：改做 CLI 匯入，不改設定頁；CLI 只改用戶端不夠，必須同時改 App 端寫入路徑。A-01 選 c：本卡取消。
 
 ### 檔案範圍
-- `Chorus/UI/SceneSettingsSection.swift`（新）
+- `Chorus/UI/SceneSettingsSection.swift`（新；選 b 時不新增）
 - `Chorus/UI/SettingsView.swift`（選 b 時不改）
 - `CLI/ChorusCLI.swift`（只在選 b 時新增匯入）
-- 測試：`Tests/ChorusAppTests/SceneSettingsSectionTests.swift`（新）
-- 測試：`Tests/ChorusAppTests/SettingsDeepLinkTests.swift`（只加本卡入口）
+- `Chorus/Automation/AutomationHTTPTransport.swift`（只在選 b 時新增寫入場景的本機路由）
+- `Chorus/Automation/AutomationExecutor.swift`（只在選 b 時把匯入接到 `SceneStore`）
+- 測試：`Tests/ChorusAppTests/SceneSettingsSectionTests.swift`（新；選 b 時不新增）
+- 測試：`Tests/ChorusAppTests/SettingsDeepLinkTests.swift`（只加本卡入口；選 b 時不改）
+- 測試：`Tests/ChorusAppTests/SceneImportHTTPTests.swift`（新；只在選 b 時新增）
+- 測試：`Tests/ChorusAppTests/HTTPRequestParserTests.swift`（只在選 b 時加本卡路由案例）
+- 測試：`Tests/ChorusAppTests/AutomationExecutorWindowActionTests.swift`（只在選 b 時加匯入案例）
 
 ### 不可碰的檔案
 - `Chorus/Resources/Localizable.xcstrings`（只有 T00、T10、T20、T40 可提交）
 - `AGENTS.md`、`docs/decisions.md`、其他任務卡未列在本卡範圍的產品碼
 - 其他卡的交接段落
 - `Chorus/App/TestHooks.swift`（不得把 DEBUG 寫入帶進 Release）
-- `Chorus/UI/MenuBarView.swift`（M06 才加自動場景列；本卡若需選單列，只加進行中狀態，並在交接註明）
+- `Chorus/UI/MenuBarView.swift`（M06 才加自動場景的進行中狀態與結束列）
 
 ### 相依
 W04
@@ -439,7 +446,9 @@ A-01
 
 ### 驗收
 - [ ] 非 DEBUG 路徑可新增或匯入場景，重開後仍在
+- [ ] 選 b 時，CLI 匯入經 App 端寫進 `SceneStore`，不是只改 CLI 行程
 - [ ] 選單不恢復已移除的兩列建立入口
+- [ ] 本卡不改 `MenuBarView.swift`
 - [ ] 失敗時不覆寫既有場景
 - [ ] A-01 未核准前不開工
 
@@ -468,7 +477,7 @@ xcodegen generate
 #### 給下游的注意事項
 （尚未開工）
 
-給下游的注意事項草稿：實際採用的 A-01 選項寫進交接。
+給下游的注意事項草稿：實際採用的 A-01 選項寫進交接。選 b 時寫明本機路由與失敗碼。
 
 ---
 
@@ -556,6 +565,7 @@ T00
 - [ ] 按住快捷鍵是否重複送出已記錄
 - [ ] HTTP 批次排列是否讓主執行緒超過既有 10 秒期限已記錄
 - [ ] 格點尺寸 App 的讀回誤差已記錄
+- [ ] Release 成品沒有 P0 測試開關：檢查 Release 組態產物與原始碼，確認場景崩潰還原與視窗日誌注入點都在 `#if DEBUG`，Release 沒有環境變數或隱藏手勢可注入這些狀態
 
 ### 測試指令
 上機紀錄。需要安裝時先取得 A-08。
@@ -589,7 +599,7 @@ T00
 - 風險：L1
 
 ### 範圍
-實測麥克風屬性是否觸發 TCC，以及會議 App 在開會、靜音、離開時的值。獨立腳本，不進 App。
+實測麥克風屬性是否觸發 TCC、是否需要 entitlement，以及會議 App 在開會、靜音、離開時的值。獨立腳本，不進 App。
 
 ### 檔案範圍
 - `scripts/spike-mic-usage.swift`（新）
@@ -608,11 +618,12 @@ T00
 
 ### 驗收
 - [ ] 記錄 `kAudioProcessPropertyIsRunningInput` 與 `IsRunningSomewhere` 是否跳 TCC 或出現橘點
+- [ ] 記錄是否需要 entitlement；未確認就寫未確認
 - [ ] 記錄 Zoom、Teams、Meet、FaceTime、Slack 在開會、靜音、離開時的值
-- [ ] 記錄聽寫與 Siri 的持續時間
+- [ ] 記錄聽寫與 Siri 的持續時間，以及它們是否寫入 HFP 記憶
 - [ ] 記錄會議 App 是否持有顯示器 assertion
 - [ ] 記錄 Chorus 的 tap 是否被算成輸入
-- [ ] 結論寫明 M01 是否需要 A-03
+- [ ] 結論寫明 M01 是否需要 A-03，以及是否需要改 entitlement
 
 ### 測試指令
 腳本輸出與觀察紀錄。不上產品路徑。
@@ -635,7 +646,7 @@ T00
 #### 給下游的注意事項
 （尚未開工）
 
-給下游的注意事項草稿：需要 TCC 時明確寫「需要 A-03」；不需要時寫「A-03 不適用」。
+給下游的注意事項草稿：需要 TCC 時明確寫「需要 A-03」；不需要時寫「A-03 不適用」。entitlement 需要、不需要或未確認，三選一寫進交接。
 
 ---
 
@@ -646,7 +657,7 @@ T00
 - 風險：L2
 
 ### 範圍
-麥克風監看。把麥克風狀態寫入 M04 已建立的 `ContextSignals`。Doctor 顯示狀態與來源 App。Chorus 自己不算。不建立 `ContextSignals` 骨架。A-03 不核准且需要 TCC 時本卡取消。
+麥克風監看。把麥克風狀態寫入 M04 已建立的 `ContextSignals`。Doctor 顯示狀態與來源 App。Chorus 自己不算。不建立 `ContextSignals` 骨架。A-03 不核准且需要 TCC 時本卡取消。只有 A-03 選 b 時，才加入 Microphone 用途宣告。
 
 ### 檔案範圍
 - `Chorus/Audio/MicrophoneUsageMonitor.swift`（新）
@@ -660,13 +671,16 @@ T00
 - 測試：`Tests/ChorusAppTests/TapEngineTests.swift`
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/DoctorTests.swift`
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/DoctorFailureTests.swift`
+- `project.yml`（只在 A-03 選 b 時加入已核准的 Microphone 用途宣告；M00 記錄需要 entitlement 時，一併改 entitlements 設定）
+- `Chorus/Support/Info.plist`（只在 A-03 選 b 時同步用途文字；若由 xcodegen 產生，以產生結果為準並在交接說明）
+- `Chorus/Support/Chorus.entitlements`（只在 A-03 選 b 且 M00 記錄需要 entitlement 時修改）
 
 ### 不可碰的檔案
 - `Chorus/Resources/Localizable.xcstrings`（只有 T00、T10、T20、T40 可提交）
 - `AGENTS.md`、`docs/decisions.md`、其他任務卡未列在本卡範圍的產品碼
 - 其他卡的交接段落
 - `Packages/ChorusCore/Sources/ChorusCore/AgentIdleBlank.swift`（M02）
-- `project.yml`（不得自行加 Microphone 宣告）
+- A-03 不是選 b 時的 `project.yml`、`Chorus/Support/Info.plist`、`Chorus/Support/Chorus.entitlements`
 
 ### 相依
 M00、W03、M04
@@ -679,6 +693,8 @@ A-03（僅 M00 證明需要 TCC 時）
 - [ ] Chorus 自己不算
 - [ ] Doctor 顯示狀態與來源 App
 - [ ] 不需要 TCC，或 A-03 已核准，才開工
+- [ ] A-03 選 b 時，用途宣告已寫入 `project.yml` 與 Info 用途字串
+- [ ] entitlement 只在 M00 記錄需要且 A-03 選 b 時修改
 - [ ] `KeepAwakeSourceKind` 仍是五種
 
 ### 測試指令
@@ -711,7 +727,7 @@ xcodegen generate
 #### 給下游的注意事項
 （尚未開工）
 
-給下游的注意事項草稿：麥克風欄位名稱寫進交接。
+給下游的注意事項草稿：麥克風欄位名稱寫進交接。若改了 `project.yml`，F02 與 L02 依相依順序再改自己的宣告。
 
 ---
 
@@ -933,7 +949,7 @@ xcodegen generate
 - 風險：L2
 
 ### 範圍
-會議自動觸發。進入：麥克風或 HFP 進入事件持續 5 秒（設計值）。HFP 只作為進入訊號。離開：麥克風在曾經 active 之後 inactive 滿 30 秒（設計值）；不得因 HFP 記憶到期而離開。擴充 M04 的 `SceneTriggerController`，不重新新增該檔。A-01 選 c 或 A-03 取消路徑成立時本卡取消。
+會議自動觸發。進入：麥克風持續 active 滿 5 秒，或麥克風為 unknown 時 HFP 進入事件本身持續滿 5 秒（設計值）。不得用 60 秒記憶窗把已結束的短暫藍牙語音算成持續 5 秒。HFP 只作為進入訊號。離開：麥克風在曾經 active 之後 inactive 滿 30 秒（設計值）；不得因 HFP 記憶到期而離開。麥克風可讀但本次從未 active 時，只在使用者結束或 8 小時上限離開。擴充 M04 的 `SceneTriggerController`，不重新新增該檔。A-01 選 c 或 A-03 取消路徑成立時本卡取消。
 
 ### 檔案範圍
 - `Chorus/Automation/MeetingTrigger.swift`（新）
@@ -956,8 +972,10 @@ M01、M03、M04
 
 ### 驗收
 - [ ] 5 秒內的短暫使用不觸發
+- [ ] 短暫藍牙語音不得只因 60 秒 HFP 記憶仍有效就進入
 - [ ] 手動場景進行中不被取代
 - [ ] 麥克風停止 30 秒後還原
+- [ ] 麥克風可讀但本次從未 active 時，不因 30 秒 inactive 離開
 - [ ] HFP 通話超過 3 分鐘，會議場景不中斷
 - [ ] 僅 HFP 進入且麥克風全程 unknown 時，不因 60 秒記憶到期而結束
 
@@ -997,7 +1015,7 @@ xcodegen generate
 - 風險：L1
 
 ### 範圍
-會議設定、進行中狀態與結束入口。A-01 選 c 時本卡取消。A-03 取消自動觸發時，本卡只做手動會議設定與結束入口。
+會議設定、自動場景進行中的選單列狀態與結束入口。A-01 選 c 時本卡取消。A-03 取消自動觸發時，本卡只做手動會議設定與結束入口。本卡負責選單列狀態與結束列，S01 不負責。
 
 ### 檔案範圍
 - `Chorus/UI/MeetingSettingsSection.swift`（新）
@@ -1021,7 +1039,7 @@ A-01
 
 ### 驗收
 - [ ] 可開關手動會議場景
-- [ ] 進行中看得到結束入口
+- [ ] 自動場景進行中，選單列看得到狀態與結束入口
 - [ ] 結束後狀態列消失
 - [ ] 沒有內建螢幕時可指定螢幕
 
@@ -1061,15 +1079,15 @@ xcodegen generate
 - 風險：L1
 
 ### 範圍
-實測選單列 App 以 Developer ID 簽署後，App Intents 能否在捷徑與 Spotlight 出現，以及 App 未執行時的啟動行為。不改產品碼。
+用獨立的選單列測試小 App，實測同型態 App 以 Developer ID 簽署後，測試 intent 能否在捷徑與 Spotlight 出現，以及測試 App 未執行時的啟動行為。不改產品碼，不把測試 App 加入產品目標。A-08 不核准時本卡取消，見主規格 §13.7。
 
 ### 檔案範圍
-- 不改產品碼
+- `scripts/spike-app-intents/`（新；獨立選單列測試小 App 與一個測試 intent；不加入產品目標）
 - 證據寫在本卡交接
 
 ### 不可碰的檔案
 - 全部產品碼
-- `project.yml`
+- `project.yml`（不得把測試 App 加進產品目標）
 - `Chorus/Resources/Localizable.xcstrings`
 
 ### 相依
@@ -1079,10 +1097,12 @@ xcodegen generate
 A-08
 
 ### 驗收
-- [ ] 已記錄捷徑是否列出本 App
-- [ ] 已記錄 Spotlight 是否列出本 App
-- [ ] 已記錄 App 未執行時的啟動行為
+- [ ] 已記錄捷徑是否列出同型態的簽署測試 App
+- [ ] 已記錄 Spotlight 是否列出同型態的簽署測試 App
+- [ ] 已記錄測試 App 未執行時的啟動行為
+- [ ] 測試 App 沒有加入產品目標
 - [ ] 未取得 A-08 前不安裝、不簽章
+- [ ] 正式 App 的結果不在本卡判定，留給 V10
 
 ### 測試指令
 上機紀錄。簽章成品依 A-08。
@@ -1105,7 +1125,7 @@ A-08
 #### 給下游的注意事項
 （尚未開工）
 
-給下游的注意事項草稿：I01 依本卡結論決定是否需要額外包裝；不得自行改方向。
+給下游的注意事項草稿：結論只寫測試 App 的觀察。否定時依主規格 §13.7 取消 I01。F00 沿用本目錄。
 
 ---
 
@@ -1116,7 +1136,7 @@ A-08
 - 風險：L1
 
 ### 範圍
-三個 App Intents：執行場景、排列視窗、隱藏 App。全部呼叫 `AutomationExecutor.executeAsync`。使用 `supportedModes`。`AppEnum` rawValue 用測試鎖定。A-01 選 c 時本卡取消。
+三個 App Intents：執行場景、排列視窗、隱藏 App。全部呼叫 `AutomationExecutor.executeAsync`。使用 `supportedModes`。`AppEnum` rawValue 用測試鎖定。A-01 選 c、A-08 不核准或 I00 否定時本卡取消。
 
 ### 檔案範圍
 - `Chorus/Intents/ChorusIntents.swift`（新）
@@ -1230,7 +1250,7 @@ T00、M02、M06、I01；被取消的卡其相依視為滿足
 - 風險：L1
 
 ### 範圍
-P1 上機驗收。含 HFP 通話超過 3 分鐘場景不中斷。
+P1 上機驗收。含 HFP 通話超過 3 分鐘場景不中斷，以及正式 App 的 App Intents 是否被捷徑與 Spotlight 列出。
 
 ### 檔案範圍
 - 不改產品碼
@@ -1249,6 +1269,8 @@ T10
 ### 驗收
 - [ ] 主規格 §6.4、§6.5、§6.6 的上機可觀察項已記錄
 - [ ] HFP 通話超過 3 分鐘，會議場景不中斷
+- [ ] I01 未取消時，正式 App 是否被捷徑與 Spotlight 列出已記錄；未取得安裝用 A-08 時標未驗證
+- [ ] Release 成品沒有 P1 測試開關：檢查仲裁與會議觸發注入點都在 `#if DEBUG`，Release 沒有環境變數或隱藏手勢可注入這些狀態
 - [ ] 被取消的卡不假裝已驗收
 
 ### 測試指令
@@ -1283,25 +1305,27 @@ T10
 - 風險：L1
 
 ### 範圍
-實測 Focus Filter 是否出現在系統設定，以及進入、離開、切換時的呼叫次數與參數。不改產品碼。A-01 選 c 時本卡取消。
+在 I00 的同型態簽署測試 App 上加測試用 Focus Filter，實測系統設定是否列出篩選條件，以及進入、離開、切換時的呼叫次數與參數。不改產品碼。A-01 選 c 或 A-08 不核准時本卡取消。
 
 ### 檔案範圍
-- 不改產品碼
+- `scripts/spike-app-intents/`（I00 已建立；本卡只加測試用 Focus Filter）
 - 證據寫在本卡交接
 
 ### 不可碰的檔案
 - 全部產品碼
+- `project.yml`
 - `Chorus/Resources/Localizable.xcstrings`
 
 ### 相依
-I01
+I00
 
 ### 閘門
-無
+A-08
 
 ### 驗收
-- [ ] 記錄系統設定是否列出篩選條件
+- [ ] 記錄同型態的簽署測試 App 是否讓系統設定列出篩選條件
 - [ ] 記錄進入、離開、切換時各呼叫幾次與參數
+- [ ] 正式 App 的結果不在本卡判定，留給 V20
 - [ ] 未確認項保持未確認
 
 ### 測試指令
@@ -1336,7 +1360,7 @@ I01
 - 風險：L2
 
 ### 範圍
-Focus Filter。進入套用場景，離開還原。使用 M04 已建立的 `SceneTriggerController`。
+Focus Filter。進入套用場景，離開還原。使用 M04 已建立的 `SceneTriggerController`。A-01 選 c、A-08 不核准或 F00 否定時本卡取消。
 
 ### 檔案範圍
 - `Chorus/Intents/ChorusFocusFilter.swift`（新）
@@ -1352,7 +1376,7 @@ Focus Filter。進入套用場景，離開還原。使用 M04 已建立的 `Scen
 - 讀取 `Assertions.json`
 
 ### 相依
-F00、M04；M05 若未取消則再相依 M05
+F00、M04、S01；M05 若未取消則再相依 M05
 
 ### 閘門
 無
@@ -1398,7 +1422,7 @@ xcodegen generate
 - 風險：L2
 
 ### 範圍
-行事曆觸發。新增與現在重疊的行程查詢，排除全天。使用者先選定行事曆。啟動時已進行中的行程要觸發。同步用途文字。
+行事曆觸發。新增與現在重疊的行程查詢，排除全天。使用者先選定行事曆。啟動時已進行中的行程要觸發。同步用途文字。本卡不依賴 App Intents；F01 取消時仍可獨立保留。
 
 ### 檔案範圍
 - `Chorus/MenuBarClock/MenuBarCalendarEventsStore.swift`
@@ -1417,7 +1441,7 @@ xcodegen generate
 - 讀取 `Assertions.json`
 
 ### 相依
-F01
+F01；F01 取消時改相依 M04，S01 未取消時再相依 S01，M01 未取消時再相依 M01，M05 未取消時再相依 M05
 
 ### 閘門
 A-06
@@ -1465,7 +1489,7 @@ xcodegen generate
 - 風險：L1
 
 ### 範圍
-觸發設定介面。A-06 不核准時只做 Focus Filter 部分。A-01 選 c 時本卡取消。
+觸發設定介面。A-06 不核准時只做 Focus Filter 部分。F01 取消且 F02 仍在時只做行事曆部分。F01 與 F02 都取消，或 A-01 選 c 時，本卡取消。
 
 ### 檔案範圍
 - `Chorus/UI/TriggerSettingsSection.swift`（新）
@@ -1479,7 +1503,7 @@ xcodegen generate
 - `Chorus/UI/AwayLockSettingsSection.swift`（L04）
 
 ### 相依
-F02、M06；A-06 取消 F02 時只相依 F01、M06
+F02、M06；A-06 取消 F02 時只相依 F01、M06；F01 取消且 F02 仍在時只相依 F02、M06
 
 ### 閘門
 無
@@ -1532,6 +1556,7 @@ xcodegen generate
 - `Chorus/WindowManagement/WindowManager.swift`
 - `Chorus/WindowManagement/DragMonitor.swift`
 - `Chorus/WindowManagement/WindowArrangementSettingsView.swift`
+- `Chorus/WindowManagement/WindowArrangementMenuSection.swift`（避免邏輯切分後 `displayUUID` 重複 id，並保持以實體螢幕判斷多螢幕）
 - 測試：`Tests/ChorusAppTests/WindowManagerArrangeTests.swift`
 - 測試：`Tests/ChorusAppTests/ScreenTopologySplitTests.swift`（新）
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/WindowArrangementTests.swift`
@@ -1556,6 +1581,7 @@ A-09（兩台量測）
 - [ ] A-09 核准後：記錄 M1 與 mini 的實際解析度與寬高比
 - [ ] 合格超寬螢幕上 ½ 落在所屬邏輯半區，拖曳不跨中線
 - [ ] mini 若不達 3.2 則不出現選項
+- [ ] 邏輯切分開啟時，移到螢幕的選單沒有重複的 `displayUUID` 列識別，單實體螢幕不因切分被當成多螢幕
 
 ### 測試指令
 ```
@@ -1651,7 +1677,7 @@ T10、F03、U32；F03 取消時只相依 T10、U32
 - 風險：L1
 
 ### 範圍
-P2 上機驗收。U32 用 M1 與 mini。未取得 A-09 前不上這兩台，對應項目標未驗證。
+P2 上機驗收。U32 用 M1 與 mini。未取得 A-09 前不上這兩台，對應項目標未驗證。含正式 App 的 Focus Filter 結果。
 
 ### 檔案範圍
 - 不改產品碼
@@ -1671,6 +1697,8 @@ A-09
 - [ ] 主規格 §6.7、§6.8 的上機可觀察項已記錄
 - [ ] M1 與 mini 的解析度、寬高比、系統版本已記錄
 - [ ] 未取得 A-09 時，兩台量測標未驗證
+- [ ] F01 未取消時，正式 App 的 Focus Filter 已記錄；未取得安裝用 A-08 時標未驗證
+- [ ] Release 成品沒有 P2 測試開關：檢查 Focus Filter 與行事曆觸發注入點都在 `#if DEBUG`，Release 沒有環境變數或隱藏手勢可注入這些狀態
 
 ### 測試指令
 上機紀錄。安裝依 A-08 與 A-09。
@@ -1728,6 +1756,7 @@ A-04、A-05
 - [ ] 條件 4：離開 10 次都在 15 秒內鎖定（設計值），在座誤鎖 0 次
 - [ ] 8 小時耗電已記錄，不作為 Go 門檻
 - [ ] 兩天到期無結論則 No-Go
+- [ ] 記錄產品 App 是否需要 Bluetooth entitlement；未確認就寫未確認
 
 ### 測試指令
 小工具紀錄。不做產品測試。
@@ -1823,13 +1852,14 @@ L00 為 Go
 - 風險：L3
 
 ### 範圍
-BLE 讀取、鎖定執行、闔蓋暫停。不實作解鎖。
+BLE 讀取、鎖定執行、闔蓋暫停。不實作解鎖。A-04 的 App 選項或 A-05 的產品路徑未核准時本卡取消，見主規格 §13.7。
 
 ### 檔案範圍
 - `Chorus/Proximity/ProximityReader.swift`（新）
 - `Chorus/Proximity/AwayLockController.swift`（新）
 - `project.yml`
 - `Chorus/Support/Info.plist`（只同步已核准的用途文字）
+- `Chorus/Support/Chorus.entitlements`（只在 L00 記錄需要 entitlement 時修改）
 - 測試：`Tests/ChorusAppTests/ProximityReaderTests.swift`（新）
 - 測試：`Tests/ChorusAppTests/AwayLockControllerTests.swift`（新）
 
@@ -1841,7 +1871,7 @@ BLE 讀取、鎖定執行、闔蓋暫停。不實作解鎖。
 - `Chorus/Display/DisplayManager.swift`（L03；本卡只在 `AppState.swift` 指派）
 
 ### 相依
-L01；F02 若未取消則再相依 F02
+L01；F02 若未取消則再相依 F02；F02 取消且 M01 未取消時再相依 M01
 
 ### 閘門
 A-04 的 App 選項、A-05 的產品路徑
@@ -1852,6 +1882,7 @@ A-04 的 App 選項、A-05 的產品路徑
 - [ ] 鎖定後 agent 任務持續
 - [ ] 程式碼沒有解鎖、密碼或模擬打字路徑
 - [ ] 未核准的鎖定方法不進入產品碼
+- [ ] entitlement 只在 L00 記錄需要且 A-04 的 App 選項已核准時修改
 
 ### 測試指令
 ```
@@ -1959,7 +1990,7 @@ xcodegen generate
 - 風險：L2
 
 ### 範圍
-設定頁與倒數提示。預設關閉。倒數最後 10 秒（設計值），可延後一次。
+設定頁與倒數提示。預設關閉。倒數最後 10 秒（設計值），可延後一次。L02 取消時本卡取消。多 Mac 開關不在本卡，由 L05 加在本卡建立的設定區塊。
 
 ### 檔案範圍
 - `Chorus/UI/AwayLockSettingsSection.swift`（新）
@@ -2020,18 +2051,20 @@ xcodegen generate
 - 風險：L3
 
 ### 範圍
-多 Mac 只傳 away/present。預設關閉。本機未開啟時收到即丟棄。收到後即使已開啟也不改變本機鎖定、熄屏或防睡。`PeerOutbox` 必須處理新 case。
+多 Mac 只傳 away/present。預設關閉。使用者可在設定開關。本機未開啟時收到即丟棄。收到後即使已開啟也不改變本機鎖定、熄屏或防睡，但要看得到對方狀態。`PeerOutbox` 必須處理新 case。A-07 不核准，或 L04 取消時，本卡取消。
 
 ### 檔案範圍
 - `Packages/ChorusCore/Sources/ChorusCore/SyncMessage.swift`
 - `Packages/ChorusCore/Sources/ChorusCore/PeerOutbox.swift`
 - `Packages/ChorusCore/Sources/ChorusCore/PeerPermissionPolicy.swift`
 - `Chorus/App/ControlCoordinator.swift`
+- `Chorus/UI/AwayLockSettingsSection.swift`（L04 已新增；本卡只加多 Mac 開關與對方狀態）
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/PeerOutboxTests.swift`
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/PeerPermissionPolicyTests.swift`
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/EnvelopeTests.swift`
 - 測試：`Tests/ChorusAppTests/SyncTransportTests.swift`
 - 測試：`Packages/ChorusCore/Tests/ChorusCoreTests/PresenceMessageTests.swift`（新）
+- 測試：`Tests/ChorusAppTests/AwayLockSettingsSectionTests.swift`（L04 已新增；本卡只加開關與對方狀態案例）
 
 ### 不可碰的檔案
 - `Chorus/Resources/Localizable.xcstrings`（只有 T00、T10、T20、T40 可提交）
@@ -2041,7 +2074,7 @@ xcodegen generate
 - 把 presence 寫進 `KeepAwakeSourceKind`
 
 ### 相依
-L02
+L04
 
 ### 閘門
 A-07
@@ -2050,6 +2083,7 @@ A-07
 - [ ] 雙方都有能力且都開啟才傳送
 - [ ] 本機未開啟時收到 presence 即丟棄，並有測試
 - [ ] 本機已開啟時收到，只更新顯示與紀錄
+- [ ] 可在設定開關，並看得到對方狀態
 - [ ] 不改變本機鎖定、熄屏或防睡
 - [ ] 舊版 peer 不斷線
 
@@ -2094,7 +2128,7 @@ xcodegen generate
 - 風險：L0
 
 ### 範圍
-補 P4 測試資料、英文翻譯、README。L00 No-Go 時本卡取消。
+補 P4 測試資料、英文翻譯、README。L00 No-Go，或 §13.7 取消 L02 時，本卡取消。
 
 ### 檔案範圍
 - `Chorus/Resources/Localizable.xcstrings`
@@ -2147,7 +2181,7 @@ T20、L04、L05；L05 取消時只相依 T20、L04
 - 風險：L3
 
 ### 範圍
-P4 上機驗收與安全審查。含 Release 成品沒有測試開關。L00 No-Go 時本卡取消。
+P4 上機驗收與安全審查。含 Release 成品沒有 presence 與鎖定測試開關。L00 No-Go，或 §13.7 取消本卡時，本卡取消。P0–P2 的 Release 檢查不依賴本卡。
 
 ### 檔案範圍
 - 不改產品碼
@@ -2168,7 +2202,7 @@ T40
 - [ ] 程式碼沒有解鎖、密碼或模擬打字路徑
 - [ ] `KeepAwakeSourceKind` 仍是五種
 - [ ] 本機未開啟時收到 presence 已丟棄
-- [ ] Release 成品沒有測試開關：檢查 Release 組態產物與原始碼，確認注入點都在 `#if DEBUG`，Release 沒有環境變數或隱藏手勢可注入仲裁、presence、鎖定或崩潰還原狀態
+- [ ] Release 成品沒有 P4 測試開關：檢查 presence 與鎖定注入點都在 `#if DEBUG`，Release 沒有環境變數或隱藏手勢可注入這些狀態
 - [ ] 建置 Release 若需簽章，先取得 A-08
 
 ### 測試指令
