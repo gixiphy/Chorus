@@ -1,4 +1,6 @@
 import ChorusCore
+import Foundation
+import ObjectiveC
 import Testing
 
 @Suite("Fan helper constants")
@@ -53,5 +55,44 @@ struct FanHelperXPCTests {
 
         #expect(FanHelperConstants.leaseSeconds == 15)
         #expect(FanHelperConstants.stageSeconds == 60)
+    }
+
+    @Test("Fan helper XPC protocol declares only setCooling and status")
+    func protocolHasTwoMethods() {
+        var requiredCount: UInt32 = 0
+        var optionalCount: UInt32 = 0
+        let required = protocol_copyMethodDescriptionList(
+            ChorusFanHelperXPC.self,
+            true,
+            true,
+            &requiredCount
+        )
+        let optional = protocol_copyMethodDescriptionList(
+            ChorusFanHelperXPC.self,
+            false,
+            true,
+            &optionalCount
+        )
+        defer {
+            free(required)
+            free(optional)
+        }
+        var names: [String] = []
+        if let required {
+            for index in 0..<Int(requiredCount) {
+                if let selector = required[index].name {
+                    names.append(NSStringFromSelector(selector))
+                }
+            }
+        }
+        if let optional {
+            for index in 0..<Int(optionalCount) {
+                if let selector = optional[index].name {
+                    names.append(NSStringFromSelector(selector))
+                }
+            }
+        }
+        #expect(requiredCount + optionalCount == 2)
+        #expect(Set(names) == ["setCooling:ticket:hotCelsius:withReply:", "statusWithReply:"])
     }
 }

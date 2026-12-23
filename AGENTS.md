@@ -45,7 +45,7 @@
 
 ## 功能：自動加強散熱的風扇輔助程序界線
 - 風扇寫入只經過獨立的 `ChorusFanHelper`，不使用既有 `ChorusPowerHelper`。
-- 支援機型只有 `Mac17,2`，Debug 與 Release 相同。
+- 風扇數大於 0，且讀得到溫度鍵與模式鍵時才接管，Debug 與 Release 相同。
 - 正式版的 LaunchDaemon 是 `com.hermes.Chorus.FanHelper`；Debug 版是 `com.hermes.Chorus.debug.FanHelper`。
 - **不可以放寬的安全界線**：
   - helper 的 XPC 只有 `setCooling` 與 `status`，不接受 RPM、百分比或 SMC 鍵名。

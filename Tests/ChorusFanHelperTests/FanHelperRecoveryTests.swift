@@ -229,6 +229,25 @@ struct FanHelperRecoveryTests {
         #expect(service.status(connection: 1).recovery == .none)
         #expect(h.smc.writes.isEmpty)
     }
+
+    @Test("Restart with no mode key writes nothing and keeps the recovery record until the key returns")
+    func restartWithoutModeKeyKeepsRecord() {
+        let h = HelperHarness()
+        h.store.put(record())
+        h.smc.modes = [1]
+        h.smc.modeSuffix = ""
+        let service = h.makeService()
+        #expect(h.smc.keyState.modeSuffix == nil)
+        h.run(service, seconds: 2)
+        #expect(h.smc.writes.isEmpty)
+        #expect(h.store.data != nil)
+        #expect(h.smc.modes == [1])
+
+        h.smc.modeSuffix = "md"
+        h.run(service, seconds: 70)
+        #expect(h.smc.modes == [0])
+        #expect(h.store.data == nil)
+    }
 }
 
 @Suite("Fan helper write packets")
@@ -280,7 +299,10 @@ struct FanSMCPacketTests {
     func restrictions() {
         #expect(FanSMCPacket.encodeWrite(key: "Ftst", modeSuffix: "md", dataSize: 1, dataType: "ui8 ", payload: [1]) == nil)
         #expect(FanSMCPacket.encodeWrite(key: "F0Md", modeSuffix: "md", dataSize: 1, dataType: "ui8 ", payload: [1]) == nil)
+        #expect(FanSMCPacket.encodeWrite(key: "F0Mo", modeSuffix: "Mo", dataSize: 1, dataType: "ui8 ", payload: [1]) == nil)
+        #expect(FanSMCPacket.encodeWrite(key: "F0Md", modeSuffix: "Md", dataSize: 1, dataType: "ui8 ", payload: [1]) != nil)
         #expect(!FanSMCPacket.isAllowedWriteKey("Ftst", modeSuffix: "md"))
+        #expect(!FanSMCPacket.isAllowedWriteKey("F0Mo", modeSuffix: "Md"))
         #expect(FanSMCPacket.modePayload(value: 1, dataType: "flt ", dataSize: 4) == nil)
         #expect(FanSMCPacket.modePayload(value: 1, dataType: "ui8 ", dataSize: 2) == nil)
         #expect(FanSMCPacket.targetPayload(rpm: 4857, dataType: "ui8 ", dataSize: 1) == nil)

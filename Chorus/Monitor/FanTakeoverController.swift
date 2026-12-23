@@ -58,7 +58,7 @@ final class FanTakeoverController {
     init(
         preferences: SystemMonitorPreferences,
         client: any FanHelperConnecting = FanHelperClient(),
-        reader: FanControlSensorReader = FanControlSensorReader(),
+        reader: FanControlSensorReader = .shared,
         sampler: any SystemLoadSampling = SystemLoadSampler()
     ) {
         self.preferences = preferences
@@ -303,14 +303,8 @@ final class FanTakeoverController {
         let reader = self.reader
         let modelID = FanControlMachine.modelIdentifier()
         model = modelID
-        let keys: [SMCKey]
-        if let profile = FanTakeoverSupport.profile(for: modelID) {
-            keys = [SMCKey(profile.temperatureKey)]
-        } else {
-            keys = []
-        }
         let snapshot = await Task.detached(priority: .utility) {
-            reader.readSnapshot(fanCount: count, temperatureKeys: keys)
+            reader.readSnapshot(fanCount: count)
         }.value
         var loadConfig = SystemLoadConfiguration.default
         loadConfig.networkEnabled = false
@@ -323,7 +317,8 @@ final class FanTakeoverController {
         let systemControlled = !fans.isEmpty && fans.allSatisfy {
             $0.modeRead == .value && (FanTakeoverPlanner.isSystemControlled(mode: $0.mode) || (controlling && Int(($0.mode ?? -1).rounded()) == 1))
         }
-        let temperature = FanTakeoverPlanner.modelTemperature(snapshot?.temperatures ?? [], modelIdentifier: modelID)
+        let temperatureKey = reader.selectedTemperatureKey
+        let temperature = snapshot?.temperatures.first { $0.key == temperatureKey && $0.celsius.isFinite }?.celsius
         lastTemperature = temperature
         let flags = (sleeping, woke)
         woke = false
@@ -333,7 +328,10 @@ final class FanTakeoverController {
             cpuPercent: percent(load.cpu),
             gpuPercent: percent(load.gpu),
             thermal: thermalLevel(),
-            modelSupported: modelID.map { FanTakeoverSupport.models.contains($0) } ?? false,
+            modelSupported: {
+                if case .supported = preferences.fanTakeoverCapability { return true }
+                return false
+            }(),
             fansSystemControlled: systemControlled,
             unconfirmedRecovery: status?.recovery == .unconfirmed || status?.recovery == .restoring,
             fans: fans.map { FanTakeoverFan(minRPM: $0.minRPM, maxRPM: $0.maxRPM, actualRPM: $0.actualRPM) },
@@ -424,6 +422,12 @@ final class FanTakeoverController {
             }
             if status.error == FanHelperError.otherProgram.rawValue {
                 display = .otherProgram
+                return
+            }
+            if status.error == FanHelperError.unsupportedModel.rawValue
+                || status.error == FanHelperError.ftstPresent.rawValue
+            {
+                display = .unsupported
                 return
             }
             if let error = status.error, isFailure(error), status.level == 0, status.phase != .takingOver {

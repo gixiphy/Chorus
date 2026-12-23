@@ -12,7 +12,6 @@ protocol FanThermalReading: AnyObject {
 struct FanHelperEnvironment {
     var model: String?
     var bootSession: String?
-    var supportedModels: Set<String>
 }
 
 /// Fan helper state machine. Hardware, record, clock, and thermal pressure are injected.
@@ -318,19 +317,33 @@ final class FanHelperService: @unchecked Sendable {
     // MARK: - Takeover
 
     private func takeoverBlock() -> FanHelperError? {
-        guard let model = environment.model,
-              environment.supportedModels.contains(model),
-              FanTakeoverSupport.profile(for: model) != nil
-        else { return .unsupportedModel }
-        guard let ftst = hardware.ftstPresent() else { return .unsupportedModel }
+        // The model identifier does not decide support. It still has to be readable for the recovery record.
+        guard environment.model != nil else { return .unsupportedModel }
+        guard let count = hardware.fanCount(), count > 0 else { return .limitsUnreadable }
+        guard let ftst = hardware.ftstPresent() else { return .limitsUnreadable }
         if ftst { return .ftstPresent }
+        switch hardware.ensureTemperatureKey() {
+        case .selected:
+            break
+        case .missing:
+            return .unsupportedModel
+        case .readFailed:
+            return .temperatureUnreadable
+        }
+        switch hardware.ensureModeKey() {
+        case .selected:
+            break
+        case .missing:
+            return .unsupportedModel
+        case .readFailed:
+            return .fansNotSystemControlled
+        }
         let level = thermal.thermalLevel()
         guard level == .nominal || level == .fair else { return .thermalPressure }
         guard let temperature = hardware.readTemperature() else { return .temperatureUnreadable }
         lastTemperature = temperature
         lastTemperatureAt = clock.now
         guard store.load() == .absent else { return .unconfirmed }
-        guard let count = hardware.fanCount(), count > 0 else { return .limitsUnreadable }
         var fans: [FanTakeoverFan] = []
         for index in 0..<count {
             let mode = hardware.readMode(index)
