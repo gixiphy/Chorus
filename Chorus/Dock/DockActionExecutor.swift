@@ -476,11 +476,15 @@ final class DockActionExecutor {
         }
         do {
             let launched = try await launcher.openApplication(identity.appURL)
+            // macOS 27.3 Apps launcher is a trampoline: open succeeds, then the process exits.
+            // Success is the open itself — do not wait for finished launching or frontmost.
+            if identity.bundleIdentifier == "com.apple.apps.launcher" {
+                return .launched
+            }
             let pid = launched.processIdentifier
             let finished = await launcher.awaitFinishedLaunching(pid)
-            // Accessory apps (e.g. the macOS 27.3 Apps launcher) show windows without becoming frontmost.
-            if let policy = launcher.launchedPolicy(launched),
-               policy == .accessory || identity.bundleIdentifier == "com.apple.apps.launcher" {
+            // Other accessory apps show windows without becoming frontmost, only while still running.
+            if launcher.launchedPolicy(launched) == .accessory {
                 return .launched
             }
             if !finished {

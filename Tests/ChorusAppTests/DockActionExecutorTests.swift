@@ -372,12 +372,13 @@ struct DockActionExecutorTests {
         #expect(axCount == 1)
     }
 
-    /// Apps launcher (LSUIElement) shows a window without becoming frontmost.
+    /// Apps launcher exits immediately after a successful open (policy nil, unfinished launch).
     @Test("coldStartAppsLauncherWithoutFrontmostReportsLaunched")
     func coldStartAppsLauncherWithoutFrontmostReportsLaunched() async {
         var opened: [URL] = []
         var axCount = 0
         var coldCount = 0
+        var finishedCount = 0
         let target = URL(fileURLWithPath: "/System/Applications/Apps.app")
         let launcher = makeLauncher(
             open: { url in
@@ -388,7 +389,10 @@ struct DockActionExecutorTests {
                 Issue.record("cold start must use awaitFrontmostCold, not short awaitFrontmost")
                 return false
             },
-            awaitFinishedLaunching: { _ in true },
+            awaitFinishedLaunching: { _ in
+                finishedCount += 1
+                return false
+            },
             awaitFrontmostCold: { _ in
                 coldCount += 1
                 return false
@@ -396,7 +400,8 @@ struct DockActionExecutorTests {
             axSetFrontmost: { _ in
                 axCount += 1
                 return false
-            }
+            },
+            launchedPolicy: { _ in nil }
         )
         let identity = DockAppIdentity(
             bundleIdentifier: "com.apple.apps.launcher",
@@ -408,6 +413,7 @@ struct DockActionExecutorTests {
         )
         #expect(result == .launched)
         #expect(opened == [target.standardizedFileURL])
+        #expect(finishedCount == 0)
         #expect(coldCount == 0)
         #expect(axCount == 0)
     }
@@ -464,11 +470,20 @@ struct DockActionExecutorTests {
         let terminatedLauncher = await run(
             bundle: "com.apple.apps.launcher",
             policy: nil,
+            finished: false
+        )
+        #expect(terminatedLauncher.0 == .launched)
+        #expect(terminatedLauncher.1 == 0)
+        #expect(terminatedLauncher.2 == 0)
+
+        let otherTerminated = await run(
+            bundle: fakeBundleID,
+            policy: nil,
             finished: true
         )
-        #expect(terminatedLauncher.0 == .failed)
-        #expect(terminatedLauncher.1 == 2)
-        #expect(terminatedLauncher.2 == 1)
+        #expect(otherTerminated.0 == .failed)
+        #expect(otherTerminated.1 == 2)
+        #expect(otherTerminated.2 == 1)
     }
 
     @Test("coldStartOpenBecomesFrontmostReportsLaunched")
