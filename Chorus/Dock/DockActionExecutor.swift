@@ -113,6 +113,8 @@ struct DockWorkspaceLaunching {
     /// Cold-start frontmost poll after finished launching (~3 s).
     var awaitFrontmostCold: (pid_t) async -> Bool
     var axSetFrontmost: (pid_t) -> Bool
+    /// Cold-start only: policy of the app just launched; nil when it already terminated.
+    var launchedPolicy: (NSRunningApplication) -> NSApplication.ActivationPolicy?
 
     /// Compatibility initializer used by overlay tests: Void activate always reports success.
     /// Frontmost confirmation defaults to true so overlay harnesses keep their bookkeeping.
@@ -166,6 +168,7 @@ struct DockWorkspaceLaunching {
         self.awaitFinishedLaunching = { _ in true }
         self.awaitFrontmostCold = { _ in true }
         self.axSetFrontmost = { _ in false }
+        self.launchedPolicy = { _ in .regular }
     }
 
     init(
@@ -185,7 +188,8 @@ struct DockWorkspaceLaunching {
         awaitFrontmost: @escaping (pid_t) async -> Bool = { _ in false },
         awaitFinishedLaunching: @escaping (pid_t) async -> Bool = { _ in true },
         awaitFrontmostCold: @escaping (pid_t) async -> Bool = { _ in false },
-        axSetFrontmost: @escaping (pid_t) -> Bool = { _ in false }
+        axSetFrontmost: @escaping (pid_t) -> Bool = { _ in false },
+        launchedPolicy: @escaping (NSRunningApplication) -> NSApplication.ActivationPolicy? = { _ in .regular }
     ) {
         self.openApplication = openApplication
         self.reopenRunning = reopenRunning
@@ -204,6 +208,7 @@ struct DockWorkspaceLaunching {
         self.awaitFinishedLaunching = awaitFinishedLaunching
         self.awaitFrontmostCold = awaitFrontmostCold
         self.axSetFrontmost = axSetFrontmost
+        self.launchedPolicy = launchedPolicy
     }
 
     /// Listing snapshot only — no AX. Minimized state is probed later for the matched target.
@@ -376,6 +381,9 @@ struct DockWorkspaceLaunching {
         },
         axSetFrontmost: { pid in
             DockMinimizedWindows.setFrontmost(pid: pid)
+        },
+        launchedPolicy: { app in
+            app.isTerminated ? nil : app.activationPolicy
         }
     )
 }
@@ -470,6 +478,11 @@ final class DockActionExecutor {
             let launched = try await launcher.openApplication(identity.appURL)
             let pid = launched.processIdentifier
             let finished = await launcher.awaitFinishedLaunching(pid)
+            // Accessory apps (e.g. the macOS 27.3 Apps launcher) show windows without becoming frontmost.
+            if let policy = launcher.launchedPolicy(launched),
+               policy == .accessory || identity.bundleIdentifier == "com.apple.apps.launcher" {
+                return .launched
+            }
             if !finished {
                 // Timed out waiting to finish launching: one frontmost check, no AX.
                 if launcher.frontmostPID() == pid {

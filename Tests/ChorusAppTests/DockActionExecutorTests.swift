@@ -52,7 +52,8 @@ struct DockActionExecutorTests {
         awaitFrontmostCold: ((pid_t) async -> Bool)? = nil,
         axSetFrontmost: @escaping (pid_t) -> Bool = { _ in false },
         hasOnScreenWindow: @escaping (pid_t) -> Bool = { _ in true },
-        pressExtrasMenuBar: @escaping (pid_t) -> Bool = { _ in false }
+        pressExtrasMenuBar: @escaping (pid_t) -> Bool = { _ in false },
+        launchedPolicy: @escaping (NSRunningApplication) -> NSApplication.ActivationPolicy? = { _ in .regular }
     ) -> DockWorkspaceLaunching {
         let resolvedAwait: (pid_t) async -> Bool
         if let awaitFrontmost {
@@ -83,7 +84,8 @@ struct DockActionExecutorTests {
             awaitFrontmost: resolvedAwait,
             awaitFinishedLaunching: resolvedFinished,
             awaitFrontmostCold: resolvedCold,
-            axSetFrontmost: axSetFrontmost
+            axSetFrontmost: axSetFrontmost,
+            launchedPolicy: launchedPolicy
         )
     }
 
@@ -368,6 +370,105 @@ struct DockActionExecutorTests {
         #expect(result == .failed)
         #expect(opened == [target.standardizedFileURL])
         #expect(axCount == 1)
+    }
+
+    /// Apps launcher (LSUIElement) shows a window without becoming frontmost.
+    @Test("coldStartAppsLauncherWithoutFrontmostReportsLaunched")
+    func coldStartAppsLauncherWithoutFrontmostReportsLaunched() async {
+        var opened: [URL] = []
+        var axCount = 0
+        var coldCount = 0
+        let target = URL(fileURLWithPath: "/System/Applications/Apps.app")
+        let launcher = makeLauncher(
+            open: { url in
+                opened.append(url)
+                return NSRunningApplication.current
+            },
+            awaitFrontmost: { _ in
+                Issue.record("cold start must use awaitFrontmostCold, not short awaitFrontmost")
+                return false
+            },
+            awaitFinishedLaunching: { _ in true },
+            awaitFrontmostCold: { _ in
+                coldCount += 1
+                return false
+            },
+            axSetFrontmost: { _ in
+                axCount += 1
+                return false
+            }
+        )
+        let identity = DockAppIdentity(
+            bundleIdentifier: "com.apple.apps.launcher",
+            appURL: target
+        )
+        let result = await DockActionExecutor(launcher: launcher).perform(
+            identity,
+            availability: .available
+        )
+        #expect(result == .launched)
+        #expect(opened == [target.standardizedFileURL])
+        #expect(coldCount == 0)
+        #expect(axCount == 0)
+    }
+
+    @Test("coldStartLaunchedPolicyDecidesFrontmostCheck")
+    func coldStartLaunchedPolicyDecidesFrontmostCheck() async {
+        let target = URL(fileURLWithPath: "/Applications/FakeAccessory.app")
+
+        func run(
+            bundle: String,
+            policy: NSApplication.ActivationPolicy?,
+            finished: Bool
+        ) async -> (DockActionResult, Int, Int) {
+            var axCount = 0
+            var coldCount = 0
+            let launcher = makeLauncher(
+                open: { _ in NSRunningApplication.current },
+                frontmostPID: { 9999 },
+                awaitFinishedLaunching: { _ in finished },
+                awaitFrontmostCold: { _ in
+                    coldCount += 1
+                    return false
+                },
+                axSetFrontmost: { _ in
+                    axCount += 1
+                    return false
+                },
+                launchedPolicy: { _ in policy }
+            )
+            let identity = DockAppIdentity(bundleIdentifier: bundle, appURL: target)
+            let result = await DockActionExecutor(launcher: launcher).perform(
+                identity,
+                availability: .available
+            )
+            return (result, coldCount, axCount)
+        }
+
+        let accessory = await run(bundle: fakeBundleID, policy: .accessory, finished: true)
+        #expect(accessory.0 == .launched)
+        #expect(accessory.1 == 0)
+        #expect(accessory.2 == 0)
+
+        let accessoryUnfinished = await run(bundle: fakeBundleID, policy: .accessory, finished: false)
+        #expect(accessoryUnfinished.0 == .launched)
+        #expect(accessoryUnfinished.1 == 0)
+        #expect(accessoryUnfinished.2 == 0)
+
+        let regular = await run(bundle: fakeBundleID, policy: .regular, finished: true)
+        #expect(regular.0 == .failed)
+        // confirmFrontmost polls once, tries AX, then polls again.
+        #expect(regular.1 == 2)
+        #expect(regular.2 == 1)
+
+        let terminatedLauncher = await run(
+            bundle: "com.apple.apps.launcher",
+            policy: nil,
+            finished: true
+        )
+        #expect(terminatedLauncher.0 == .failed)
+        #expect(terminatedLauncher.1 == 2)
+        #expect(terminatedLauncher.2 == 1)
     }
 
     @Test("coldStartOpenBecomesFrontmostReportsLaunched")
