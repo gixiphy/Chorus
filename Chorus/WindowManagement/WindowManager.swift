@@ -118,6 +118,7 @@ final class WindowManager {
     @ObservationIgnored private var lastArrangementGroupID: UUID?
     @ObservationIgnored private var sceneJournals: [UUID: WindowSceneJournal] = [:]
     @ObservationIgnored private var activeSceneJournalID: UUID?
+    @ObservationIgnored private var snapCycleMemory: SnapCycle.Memory?
     @ObservationIgnored private var shortcutsSuspended = false
 
     static let batchTimeBudget: TimeInterval = 0.8
@@ -680,13 +681,39 @@ final class WindowManager {
 
     func apply(_ action: LayoutAction, source: Source = .menu) {
         runArrangement(source: source) { topology, screen, current, ref in
+            let cycling = source == .shortcut
+                && settings.windowArrangementSnapCycleEnabled
+                && SnapCycle.isHalf(action)
+            let resolved: (action: LayoutAction, step: Int)
+            if cycling {
+                resolved = SnapCycle.next(
+                    half: action,
+                    token: ref.token,
+                    current: current,
+                    now: now(),
+                    memory: snapCycleMemory
+                )
+            } else {
+                resolved = (action, 0)
+            }
             let target = engine.frame(
-                for: action,
+                for: resolved.action,
                 visible: screen.visibleFrame,
                 gap: settings.windowArrangementGap,
                 current: current
             )
-            _ = applyFrame(target, ref: ref, topology: topology, screen: screen, before: current)
+            let readBack = applyFrame(target, ref: ref, topology: topology, screen: screen, before: current)
+            if cycling, let readBack {
+                snapCycleMemory = SnapCycle.Memory(
+                    token: ref.token,
+                    half: action,
+                    step: resolved.step,
+                    readBack: readBack,
+                    appliedAt: now()
+                )
+            } else {
+                snapCycleMemory = nil
+            }
         }
     }
 
@@ -1336,13 +1363,14 @@ final class WindowManager {
         statusMessage = report.summaryText
     }
 
+    /// 成功時回傳讀回值，供 snap 循環比對下一次的目前位置。寫入失敗回 nil。
     private func applyFrame(
         _ target: LayoutRect,
         ref: AXWindowWorker.WindowRef,
         topology: ScreenTopology,
         screen: ScreenTopology.ScreenInfo,
         before: LayoutRect
-    ) -> Outcome {
+    ) -> LayoutRect? {
         restore.rememberOriginalIfNeeded(
             token: ref.token,
             original: before,
@@ -1350,19 +1378,19 @@ final class WindowManager {
             topologyGeneration: topology.generation
         )
         switch worker.setFrame(token: ref.token, frame: target, topology: topology) {
-        case .applied:
+        case .applied(_, let after):
             lastOutcome = .applied
             statusMessage = nil
             if ref.token == captured?.token { canRestoreTarget = true }
-            return .applied
-        case .constrained:
+            return after
+        case .constrained(_, let after):
             if ref.token == captured?.token { canRestoreTarget = true }
             lastOutcome = .constrained
             statusMessage = String(localized: "此 App 的最小尺寸超過所選區域")
-            return .constrained
+            return after
         case .failed(let error):
             mapError(error)
-            return lastOutcome ?? .unsupported
+            return nil
         }
     }
 

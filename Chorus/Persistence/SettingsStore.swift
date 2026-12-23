@@ -102,6 +102,7 @@ final class SettingsStore {
         static let windowArrangementDragEnabled = "chorus.windowArrangement.dragEnabled"
         static let windowArrangementExcludedBundleIDs = "chorus.windowArrangement.excludedBundleIDs"
         static let windowArrangementTemplatesByDisplay = "chorus.windowArrangement.templatesByDisplay"
+        static let windowArrangementSnapCycle = "chorus.windowArrangement.snapCycle"
         static let windowArrangementShortcuts = "chorus.windowArrangement.shortcuts"
         static let windowArrangementShortcutsBuild = "chorus.windowArrangement.shortcutsBuild"
         static let volumeModes = "chorus.audio.volumeModes"
@@ -263,6 +264,11 @@ final class SettingsStore {
                 forKey: Key.windowArrangementStatusItemVisible
             )
         }
+    }
+
+    /// 半屏快捷鍵循環 ½→⅔→⅓。預設開啟；關閉後快捷鍵永遠是 ½。
+    var windowArrangementSnapCycleEnabled: Bool {
+        didSet { defaults.set(windowArrangementSnapCycleEnabled, forKey: Key.windowArrangementSnapCycle) }
     }
 
     /// 選單列整理總開關（預設關）。
@@ -808,6 +814,8 @@ final class SettingsStore {
         windowArrangementEnabled = defaults.bool(forKey: Key.windowArrangementEnabled)
         windowArrangementStatusItemVisible =
             defaults.object(forKey: Key.windowArrangementStatusItemVisible) as? Bool ?? true
+        windowArrangementSnapCycleEnabled =
+            defaults.object(forKey: Key.windowArrangementSnapCycle) as? Bool ?? true
         menuBarTidyEnabled = defaults.bool(forKey: Key.menuBarTidyEnabled)
         menuBarTidyStatusItemVisible =
             defaults.object(forKey: Key.menuBarTidyStatusItemVisible) as? Bool ?? true
