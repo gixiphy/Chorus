@@ -498,6 +498,7 @@ final class AppState {
         automation.focus = focus
         focusNotifier = FocusNotifier()
         focus.notifier = focusNotifier
+        AppStateRegistry.sceneTriggers = SceneTriggerController(focus: focus)
         // peer 連上就補送欠它的跨機還原（B7-4）
         coordinator.peerConnectedHandler = { _ in
             MainActor.assumeIsolated { AppStateRegistry.focus?.retryPendingRestores() }
@@ -603,6 +604,11 @@ final class AppState {
         // 上次沒正常結束時把限時場景接回來。**要等列舉完**——顯示器與音訊
         // 裝置還沒到齊時還原會誤判「裝置已不在」，所以是延後的，不在這裡直接跑
         focus.scheduleResume()
+        if !underTestHost {
+            AppStateRegistry.sceneTriggers?.startCalendar(
+                store: menuBarClockStatusItem.eventsStore, defaults: instance.defaults
+            )
+        }
         timeline.mark("focus.resume")
         // Test host shares UserDefaults with the installed app; cloudBackupEnabled can
         // already be true. Starting the minute tick here races XCTest (updateActivation
