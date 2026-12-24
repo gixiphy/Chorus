@@ -176,4 +176,59 @@ struct MainMenuCompositionTests {
         #expect(state.focus.lastOutcome?.reason == .manual)
         #expect(state.settings.ambientDeviceOffset == 0)
     }
+
+    @Test("短場景名「工作」不被截，結束按鈕維持自然寬度")
+    func shortSceneNameIsNotTruncatedByEndButton() async throws {
+        let (state, suite) = isolatedState()
+        defer { state.instance.defaults.removePersistentDomain(forName: suite) }
+        saveScene(state, name: "工作")
+        try state.focus.start(
+            sceneName: "工作", duration: 600, trigger: (.calendar, "e1|工作")
+        )
+        #expect(state.focus.session?.origin == .calendar)
+
+        let (host, window) = hostMenu(state)
+        defer { window.close() }
+        for _ in 0..<80 {
+            host.layoutSubtreeIfNeeded()
+            if AccessibilityRenderProbe.containsIdentifier("menubar-auto-scene", in: host),
+               AccessibilityRenderProbe.containsIdentifier("menubar-auto-scene-end", in: host) {
+                break
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        let marker = AccessibilityRenderProbe.firstView(withIdentifier: "menubar-auto-scene", in: host)
+        let button = AccessibilityRenderProbe.visibleButton(
+            forIdentifier: "menubar-auto-scene-end", in: host
+        )
+        #expect(marker != nil)
+        #expect(button != nil)
+        guard let marker, let button else { return }
+
+        let intrinsic = button.intrinsicContentSize.width
+        #expect(abs(button.frame.width - intrinsic) <= 0.5)
+
+        let titleNatural = naturalFittingWidth(
+            Label("自動場景：「工作」", systemImage: "timer")
+                .font(.callout)
+                .lineLimit(1)
+        )
+        let countdownNatural = naturalFittingWidth(
+            Text("99:59").font(.callout.monospacedDigit())
+        )
+        let markerMaxX = marker.convert(marker.bounds, to: host).maxX
+        let buttonMinX = button.convert(button.bounds, to: host).minX
+        let available = buttonMinX - markerMaxX
+        // HStack 有 4 個間距各 6，加上 Spacer 最小值 4。
+        let required = titleNatural + countdownNatural + 28
+        #expect(available + 0.5 >= required)
+    }
+
+    private func naturalFittingWidth<V: View>(_ view: V) -> CGFloat {
+        let hosting = NSHostingView(rootView: view)
+        hosting.layoutSubtreeIfNeeded()
+        return hosting.fittingSize.width
+    }
 }

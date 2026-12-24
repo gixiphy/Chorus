@@ -243,7 +243,7 @@ private struct LogicalSplitCheckbox: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(
-            checkboxWithTitle: "左右各當一台螢幕",
+            checkboxWithTitle: String(localized: "左右各當一台螢幕"),
             target: context.coordinator,
             action: #selector(Coordinator.toggled(_:))
         )

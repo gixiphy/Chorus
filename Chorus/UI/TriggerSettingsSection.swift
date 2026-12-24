@@ -55,7 +55,7 @@ struct TriggerSettingsSection: View {
     var body: some View {
         Section("自動場景") {
             HStack {
-                TriggerCaptionAnchor(identifier: "trigger-settings-scene", label: "行程進行中時套用")
+                TriggerCaptionAnchor(identifier: "trigger-settings-scene", label: String(localized: "行程進行中時套用"))
                     .frame(width: 1, height: 1)
                     .opacity(0)
                 Picker("行程進行中時套用", selection: sceneSelection) {
@@ -101,12 +101,12 @@ struct TriggerSettingsSection: View {
             // 正規化後名稱相同就算同一個場景；只有前綴退回才提示實際會套用的名稱。
             if !found.matches(name: stored) {
                 caption(
-                    "目前實際會套用「\(found.name)」，請重新選擇。",
+                    String(localized: "目前實際會套用「\(found.name)」，請重新選擇。"),
                     identifier: "trigger-settings-prefix-scene"
                 )
             }
         } else {
-            caption("找不到這個場景，請重新選擇。", identifier: "trigger-settings-missing-scene")
+            caption(String(localized: "找不到這個場景，請重新選擇。"), identifier: "trigger-settings-missing-scene")
         }
     }
 
@@ -119,7 +119,7 @@ struct TriggerSettingsSection: View {
             }
         case .denied, .restricted:
             caption(
-                "系統拒絕行事曆權限。請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus 後再開一次。",
+                String(localized: "系統拒絕行事曆權限。請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus 後再開一次。"),
                 identifier: "trigger-settings-calendar-denied"
             )
         case .authorized:
@@ -137,7 +137,7 @@ struct TriggerSettingsSection: View {
             )
         }
         if triggers.calendarRule.calendarIDs.isDisjoint(with: Set(sources.map(\.identifier))) {
-            caption("至少選一個行事曆才會觸發。", identifier: "trigger-settings-need-calendar")
+            caption(String(localized: "至少選一個行事曆才會觸發。"), identifier: "trigger-settings-need-calendar")
         }
         HStack {
             TextField("標題關鍵字", text: $keywordDraft, prompt: Text("不限標題"))
@@ -257,7 +257,7 @@ private struct TriggerAllowCalendarButton: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(
-            title: "允許讀取行事曆…",
+            title: String(localized: "允許讀取行事曆…"),
             target: context.coordinator,
             action: #selector(Coordinator.pressed(_:))
         )
@@ -289,7 +289,7 @@ private struct TriggerApplyKeywordButton: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(
-            title: "套用",
+            title: String(localized: "套用"),
             target: context.coordinator,
             action: #selector(Coordinator.pressed(_:))
         )

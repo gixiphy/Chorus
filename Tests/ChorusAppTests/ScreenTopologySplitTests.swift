@@ -167,12 +167,24 @@ struct ScreenTopologySplitTests {
     @Test("F1 游標在未切分螢幕、視窗大半在已切分螢幕時，填滿不跨中線")
     func fillDoesNotCrossNeighborSplit() async {
         let fixture = makeNeighborFixture()
-        let topOfA = CGPoint(x: Self.originX + 400, y: 1060)
-        _ = await drag(fixture, to: topOfA, modifiers: [])
+        let topOfA = CGPoint(x: Self.originX + 400, y: 1072)
+        let preview = await drag(fixture, to: topOfA, modifiers: [])
         let frame = fixture.fake.windows["w1"]!.frame
         let mid = Self.originX + 1600 + 2560
         #expect(frame.maxX <= mid)
         #expect(frame.x >= Self.originX + 1600)
+
+        let a = fixture.topology.screens[0]
+        let previewExpected = LayoutEngine().frame(
+            for: .maximize, visible: a.visibleFrame, gap: 8
+        )
+        #expect(preview == previewExpected)
+
+        let left = fixture.topology.logicalScreens(of: fixture.topology.screens[1])[0]
+        let expected = LayoutEngine().frame(
+            for: .maximize, visible: left.visibleFrame, gap: 8
+        )
+        #expect(frame == expected)
     }
 
     @Test("T14 關閉時 2555 不吸附，上緣填滿是整台寬度")

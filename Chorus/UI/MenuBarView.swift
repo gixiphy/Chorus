@@ -273,6 +273,7 @@ private struct AutoSceneRow: View {
                 AutoSceneEndButton {
                     appState.focus.end(reason: .manual)
                 }
+                .fixedSize()
             }
         }
     }
@@ -293,7 +294,7 @@ private final class AutoSceneRowAnchorView: NSView {
         wantsLayer = false
         setAccessibilityElement(true)
         setAccessibilityIdentifier("menubar-auto-scene")
-        setAccessibilityLabel("自動場景")
+        setAccessibilityLabel(String(localized: "自動場景"))
     }
 
     @available(*, unavailable)
@@ -312,7 +313,7 @@ private struct AutoSceneEndButton: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(
-            title: "提前結束",
+            title: String(localized: "提前結束"),
             target: context.coordinator,
             action: #selector(Coordinator.pressed(_:))
         )
