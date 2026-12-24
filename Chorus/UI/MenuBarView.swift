@@ -1,3 +1,4 @@
+import AppKit
 import ChorusCore
 import SwiftUI
 
@@ -34,6 +35,7 @@ struct MenuBarView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    AutoSceneRow()
                     displaySection
                         .frame(maxWidth: .infinity, alignment: .leading)
                     // Window arrangement lives on its own status-item popover
@@ -244,6 +246,94 @@ struct MenuBarView: View {
 
     private var listedAudioDevices: [AudioDeviceModel] {
         showHiddenDevices ? appState.audioManager.listableDevices : appState.audioManager.visibleDevices
+    }
+}
+
+/// 自動場景進行中才出現。剩餘秒數每秒更新，只重畫這一列。
+/// 沒有自動場景時不輸出任何 view，也不加 `.frame(maxWidth:)`，避免留下空位。
+private struct AutoSceneRow: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        if let session = appState.focus.session, session.origin != nil {
+            HStack(spacing: 6) {
+                AutoSceneRowAnchor()
+                    .frame(width: 1, height: 1)
+                    .opacity(0)
+                Label("自動場景：「\(session.sceneName)」", systemImage: "timer")
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(session.sceneName)
+                    .accessibilityIdentifier("menubar-auto-scene-label")
+                Spacer(minLength: 4)
+                Text(StatusIcon.countdownText(remainingSeconds: appState.focus.remainingSeconds ?? 0))
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                AutoSceneEndButton {
+                    appState.focus.end(reason: .manual)
+                }
+            }
+        }
+    }
+}
+
+/// Non-drawing marker so tests can find the auto-scene row by identifier.
+private struct AutoSceneRowAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> AutoSceneRowAnchorView {
+        AutoSceneRowAnchorView()
+    }
+
+    func updateNSView(_ nsView: AutoSceneRowAnchorView, context: Context) {}
+}
+
+private final class AutoSceneRowAnchorView: NSView {
+    override init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect)
+        wantsLayer = false
+        setAccessibilityElement(true)
+        setAccessibilityIdentifier("menubar-auto-scene")
+        setAccessibilityLabel("自動場景")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {}
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Formal AppKit button so the menu-bar row can be pressed from tests.
+private struct AutoSceneEndButton: NSViewRepresentable {
+    var action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            title: "提前結束",
+            target: context.coordinator,
+            action: #selector(Coordinator.pressed(_:))
+        )
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.setAccessibilityIdentifier("menubar-auto-scene-end")
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.action = action
+        nsView.setAccessibilityIdentifier("menubar-auto-scene-end")
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+
+        @objc func pressed(_ sender: NSButton) {
+            action()
+        }
     }
 }
 

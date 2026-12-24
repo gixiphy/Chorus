@@ -180,6 +180,9 @@ struct GeneralSettingsTab: View {
                 .foregroundStyle(.secondary)
             InterfaceLanguageSection()
             SceneSettingsSection()
+            if let triggers = AppStateRegistry.sceneTriggers {
+                TriggerSettingsSection(triggers: triggers)
+            }
             Section("鍵盤媒體鍵") {
                 Toggle("接管亮度／音量鍵", isOn: Binding(
                     get: { appState.settings.mediaKeyCaptureEnabled },
