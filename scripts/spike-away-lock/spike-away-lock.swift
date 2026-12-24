@@ -929,11 +929,19 @@ enum Checker {
         let returnedAt: Double
         let interrupt: Double
         if recovery.needsNote {
-            guard let gap = lastInterruptionGap(times: times, needOff: needOff) else {
+            let gaps = interruptionGaps(times: times, needOff: needOff)
+            guard let gap = gaps.last else {
                 if let last = times.last, recovery.time - last >= needOff {
                     return (false, "恢復後沒有封包 中斷=\(fmt(recovery.time - last))s")
                 }
                 return (false, "中斷不足")
+            }
+            // 要看每一段靜默：只看最後一段時，note 之後的靜默會蓋掉過晚的 note。
+            if let stale = gaps.last(where: { recovery.time - $0.end > SpikeLogic.noteLateSeconds }) {
+                return (
+                    false,
+                    "恢復時間不可信 note 比手機晚 \(fmt(recovery.time - stale.end))s 中斷=\(fmt(stale.end - stale.start))s 恢復後=0.000s"
+                )
             }
             lastBefore = gap.start
             returnedAt = gap.end
@@ -954,21 +962,7 @@ enum Checker {
             return (false, "中斷不足 中斷=\(fmt(interrupt))s")
         }
 
-        var delay = max(0, returnedAt - recovery.time)
-        if recovery.needsNote {
-            if returnedAt <= recovery.time {
-                let late = recovery.time - returnedAt
-                delay = 0
-                if late > SpikeLogic.noteLateSeconds {
-                    return (
-                        false,
-                        "恢復時間不可信 note 比手機晚 \(fmt(late))s 中斷=\(fmt(interrupt))s 恢復後=0.000s"
-                    )
-                }
-            } else {
-                delay = returnedAt - recovery.time
-            }
-        }
+        let delay = max(0, returnedAt - recovery.time)
         if delay > SpikeLogic.cond2ReturnSeconds {
             return (
                 false,
@@ -981,16 +975,10 @@ enum Checker {
         )
     }
 
-    static func lastInterruptionGap(times: [Double], needOff: Double) -> (start: Double, end: Double)? {
-        var found: (Double, Double)?
-        guard times.count >= 2 else { return nil }
-        for i in 1..<times.count {
-            if times[i] - times[i - 1] >= needOff {
-                found = (times[i - 1], times[i])
-            }
-        }
-        guard let found else { return nil }
-        return (found.0, found.1)
+    static func interruptionGaps(times: [Double], needOff: Double) -> [(start: Double, end: Double)] {
+        zip(times, times.dropFirst())
+            .filter { $1 - $0 >= needOff }
+            .map { (start: $0, end: $1) }
     }
 
     struct Recovery {
@@ -1549,6 +1537,24 @@ enum SelfTest {
         )
         expect("R3 late note untrusted", !lateText.ok && lateText.detail.contains("恢復時間不可信"))
 
+        // 手機 80 秒回來，之後又靜默一段。後面那段不能蓋掉過晚的 note。
+        for (scenario, back) in [("cond2-reboot", 131.0), ("cond2-bt-phone", 157.0)] {
+            for (late, passes) in [(10.0, true), (10.1, false), (15.0, false)] {
+                let dir = makeDir("late-note-then-quiet")
+                writeNoteScan(dir, scenario: scenario, packets: [5, 10, 80, 90, 96, back, back + 9], note: 80 + late)
+                let result = cond2Result(dir, scenario)
+                expect(
+                    "F1 \(scenario) note \(late)s late then quiet \(passes ? "passes" : "fails")",
+                    result.ok == passes && result.detail.contains("恢復時間不可信") != passes
+                )
+            }
+        }
+        for (late, passes) in [(10.0, true), (10.1, false)] {
+            let dir = makeDir("note-late-limit")
+            writeNoteScan(dir, scenario: "cond2-bt-phone", off: 70, noteAfterReturn: late)
+            expect("F1 single quiet note \(late)s late \(passes ? "passes" : "fails")", cond2OK(dir, "cond2-bt-phone") == passes)
+        }
+
         let rebootOK = makeDir("reboot-ok")
         writeNoteScan(rebootOK, scenario: "cond2-reboot", off: 40, noteAfterReturn: 1)
         expect("FU-5 reboot note passes", cond2OK(rebootOK, "cond2-reboot"))
@@ -1611,13 +1617,17 @@ enum SelfTest {
     }
 
     static func cond2OK(_ dir: URL, _ scenario: String) -> Bool {
+        cond2Result(dir, scenario).ok
+    }
+
+    static func cond2Result(_ dir: URL, _ scenario: String) -> (ok: Bool, detail: String) {
         let rows = JSONL.loadDirectory(dir)
-        guard let header = rows.last(where: { JSONL.string($0, "kind") == "header" && JSONL.string($0, "scenario") == scenario }) else { return false }
+        guard let header = rows.last(where: { JSONL.string($0, "kind") == "header" && JSONL.string($0, "scenario") == scenario }) else { return (false, "缺紀錄") }
         let file = JSONL.string(header, "_file") ?? ""
         let part = rows.filter { JSONL.string($0, "_file") == file }
         let phone = JSONL.string(header, "phone") ?? ""
         let packets = part.filter { JSONL.string($0, "kind") == "packet" && JSONL.string($0, "id") == phone }
-        return Checker.evaluateReturn(scenario: scenario, header: header, packets: packets, rows: part, allRows: rows).ok
+        return Checker.evaluateReturn(scenario: scenario, header: header, packets: packets, rows: part, allRows: rows)
     }
 
     static func makeDir(_ name: String) -> URL {
@@ -1732,16 +1742,19 @@ enum SelfTest {
     }
 
     static func writeNoteScan(_ dir: URL, scenario: String, off: Double, noteAfterReturn: Double) {
+        writeNoteScan(dir, scenario: scenario, packets: [10, 10 + off], note: 10 + off + noteAfterReturn)
+    }
+
+    static func writeNoteScan(_ dir: URL, scenario: String, packets: [Double], note: Double) {
         let phone = "00000000-0000-0000-0000-000000000001"
-        let returned = 10.0 + off
-        write(dir, "scan-\(scenario).jsonl", [
+        var rows: [[String: Any]] = [
             ["kind": "header", "tool": "scan", "scenario": scenario, "phone": phone, "wall": 0.0, "startedWall": 0.0],
-            ["kind": "packet", "wall": 10.0, "id": phone, "rssi": -50],
-            ["kind": "packet", "wall": returned, "id": phone, "rssi": -50],
-            ["kind": "footer", "wall": returned + 20],
-        ])
+        ]
+        rows += packets.map { ["kind": "packet", "wall": $0, "id": phone, "rssi": -50] }
+        rows.append(["kind": "footer", "wall": (packets.last ?? 0) + 20])
+        write(dir, "scan-\(scenario).jsonl", rows)
         write(dir, "note-\(scenario).jsonl", [
-            ["kind": "note", "scenario": scenario, "target": "scan-\(scenario).jsonl", "wall": returned + noteAfterReturn],
+            ["kind": "note", "scenario": scenario, "target": "scan-\(scenario).jsonl", "wall": note],
         ])
     }
 
