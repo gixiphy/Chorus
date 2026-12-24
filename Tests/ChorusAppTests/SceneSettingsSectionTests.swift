@@ -70,4 +70,67 @@ struct SceneSettingsSectionTests {
         #expect(hidden.requests.contains { $0.action == .hideApps && $0.value == "others" })
         #expect(!hidden.requests.contains { $0.action == .arrangeWindows })
     }
+
+    @Test("FU-1 清單字串都緊接在 String(localized: 後面")
+    func listedStringsUseLocalized() throws {
+        let files = [
+            "Chorus/UI/SceneSettingsSection.swift",
+            "Chorus/Automation/AutomationExecutor.swift",
+            "Chorus/WindowManagement/WindowManager.swift",
+        ]
+        let source = try files
+            .map { try SourceText.withoutComments(SourceText.load(repoRelative: $0)) }
+            .joined(separator: "\n")
+        let literals = [
+            "\"名稱不能空白\"",
+            "\"已有同名場景，沒有覆寫\"",
+            "\"隱藏失敗\"",
+            "\"找不到 App\"",
+            "\"略過\"",
+            "\"視窗位置與隱藏的 App 無法還原\"",
+            "\"\\(app.name)：無法取消隱藏\"",
+            "\"\\(record.appName)：超過還原時間\"",
+            "\"\\(record.appName)：視窗已關閉或讀不到位置\"",
+            "\"\\(record.appName)：場景後位置未知\"",
+            "\"\\(record.appName)：已被移動，略過\"",
+            "\"\\(record.appName)：還原後位置不符\"",
+            "\"\\(record.appName)：原螢幕已移除，已放到目前螢幕\"",
+            "\"\\(record.appName)：還原寫入失敗\"",
+        ]
+        for literal in literals {
+            var searchStart = source.startIndex
+            var count = 0
+            while let range = source.range(of: literal, range: searchStart..<source.endIndex) {
+                count += 1
+                let prefix = source[..<range.lowerBound]
+                #expect(
+                    prefix.hasSuffix("String(localized: "),
+                    "\(literal) 必須緊接在 String(localized: 後面"
+                )
+                searchStart = range.upperBound
+            }
+            #expect(count > 0, "找不到 \(literal)")
+        }
+
+        let windowManager = try SourceText.withoutComments(
+            SourceText.load(repoRelative: "Chorus/WindowManagement/WindowManager.swift")
+        )
+        #expect(windowManager.contains("reason: \"已被移動，略過\""))
+        #expect(!windowManager.contains("reason: String(localized: \"已被移動，略過\")"))
+    }
+
+    @Test("13 個排列名稱與 WindowCommand.title 一致且不重複")
+    func arrangementTitlesMatchWindowCommand() {
+        #expect(WindowArrangement.allCases.count == 13)
+        var titles: [String] = []
+        for arrangement in WindowArrangement.allCases {
+            let command = WindowCommand.allCases.first { $0.arrangement == arrangement }
+            #expect(command != nil)
+            let title = SceneCreation.title(for: arrangement)
+            #expect(title == command?.title)
+            titles.append(title)
+        }
+        #expect(Set(titles).count == 13)
+        #expect(titles.count == 13)
+    }
 }

@@ -190,6 +190,125 @@ struct WindowSceneJournalTests {
         #expect(quitFixture.state.focus.lastOutcome?.failed.contains { $0.contains("超過還原時間") } == true)
     }
 
+    @Test("寫入失敗後還原整組仍回到最初位置")
+    func failedJournalWriteStillRestoresGroup() async {
+        let fixture = makeFixture()
+        let originalW1 = fixture.fake.windows["w1"]!.frame
+        let originalW2 = fixture.fake.windows["w2"]!.frame
+        fixture.manager.arrange(.leftRight, source: .shortcut)
+        await startTimedScene(fixture, name: "四分", value: "quarters")
+        fixture.fake.setFrameFailures["w1"] = [.unsupported]
+
+        fixture.state.focus.end(reason: .manual)
+        #expect(fixture.state.focus.lastOutcome?.failed.contains { $0.contains("還原寫入失敗") } == true)
+
+        fixture.fake.focusedToken = "w1"
+        let result = fixture.manager.restoreGroup(source: .shortcut)
+        #expect(fixture.fake.windows["w1"]?.frame == originalW1)
+        #expect(fixture.fake.windows["w2"]?.frame == originalW2)
+        #expect(result.outcome == .restored)
+    }
+
+    @Test("寫入失敗但視窗已移動一半時，重讀後還原整組仍成功", arguments: [true, false])
+    func failedWriteAfterPartialMoveStillRestoresGroup(recordBeforeScene: Bool) async {
+        let fixture = makeFixture()
+        let originalW1 = fixture.fake.windows["w1"]!.frame
+        if recordBeforeScene {
+            fixture.manager.arrange(.leftRight, source: .shortcut)
+        }
+        await startTimedScene(fixture, name: "四分", value: "quarters")
+        fixture.fake.onBeforeSetFrame = { token in
+            if token == "w1" {
+                fixture.fake.windows["w1"]?.frame.x += 40
+            }
+        }
+        fixture.fake.setFrameFailures["w1"] = [.unsupported]
+
+        fixture.state.focus.end(reason: .manual)
+        fixture.fake.onBeforeSetFrame = nil
+        fixture.fake.setFrameFailures["w1"] = []
+        #expect(fixture.state.focus.lastOutcome?.failed.contains { $0.contains("還原寫入失敗") } == true)
+
+        fixture.fake.focusedToken = "w1"
+        fixture.manager.restoreGroup(source: .shortcut)
+        #expect(fixture.fake.windows["w1"]?.frame == originalW1)
+    }
+
+    @Test("還原後位置不符時，拿掉限制後還原整組成功")
+    func constrainedJournalRestoreStillRestoresGroup() async {
+        let fixture = makeFixture()
+        let originalW1 = fixture.fake.windows["w1"]!.frame
+        fixture.manager.arrange(.leftRight, source: .shortcut)
+        let sceneStart = fixture.fake.windows["w1"]!.frame
+        await startTimedScene(fixture, name: "四分", value: "quarters")
+        fixture.fake.windows["w1"]?.minSize = LayoutSize(
+            width: sceneStart.width + 20,
+            height: sceneStart.height + 20
+        )
+
+        fixture.state.focus.end(reason: .manual)
+        #expect(fixture.state.focus.lastOutcome?.failed.contains { $0.contains("還原後位置不符") } == true)
+
+        fixture.fake.windows["w1"]?.minSize = nil
+        fixture.fake.focusedToken = "w1"
+        fixture.manager.restoreGroup(source: .shortcut)
+        #expect(fixture.fake.windows["w1"]?.frame == originalW1)
+    }
+
+    @Test("場景中使用者移動的視窗，還原整組仍略過", arguments: [true, false])
+    func userMovedWindowStillSkippedByRestoreGroup(recordBeforeScene: Bool) async {
+        let fixture = makeFixture()
+        if recordBeforeScene {
+            fixture.manager.arrange(.leftRight, source: .shortcut)
+        }
+        await startTimedScene(fixture, name: "排列", value: "leftRight")
+        fixture.fake.windows["w1"]?.frame.x += 40
+        let moved = fixture.fake.windows["w1"]!.frame
+
+        fixture.state.focus.end(reason: .manual)
+        let writesAfterJournal = fixture.fake.setFrameLog.filter { $0.token == "w1" }.count
+
+        fixture.fake.focusedToken = "w1"
+        fixture.manager.restoreGroup(source: .shortcut)
+        #expect(fixture.fake.windows["w1"]?.frame == moved)
+        #expect(fixture.fake.setFrameLog.filter { $0.token == "w1" }.count == writesAfterJournal)
+        #expect(
+            fixture.manager.lastReport?.items.contains {
+                $0.token == "w1" && $0.status == .failed(reason: "已被移動，略過")
+            } == true
+        )
+    }
+
+    @Test("有失敗項時仍移除日誌，找不到日誌仍無法還原")
+    func failedRestoreRemovesJournalAndMissingJournalStaysExplicit() async {
+        let fixture = makeFixture()
+        await startTimedScene(fixture, name: "排列", value: "leftRight")
+        let journalID = fixture.state.focus.session?.snapshot.windowJournalID
+        #expect(journalID != nil)
+        #expect(fixture.manager.debugSceneJournalCount == 1)
+
+        fixture.fake.setFrameFailures["w1"] = [.unsupported]
+        fixture.state.focus.end(reason: .manual)
+        #expect(fixture.state.focus.lastOutcome?.failed.contains { $0.contains("還原寫入失敗") } == true)
+        #expect(fixture.manager.debugSceneJournalCount == 0)
+
+        let writes = fixture.fake.setFrameLog.count
+        let again = fixture.manager.restoreSceneJournal(journalID!, reason: .manual)
+        #expect(again.restored == false)
+        #expect(again.failed.contains("視窗位置與隱藏的 App 無法還原"))
+        #expect(fixture.fake.setFrameLog.count == writes)
+    }
+
+    private func startTimedScene(_ fixture: JournalFixture, name: String, value: String) async {
+        fixture.state.sceneStore.save(ControlScene(name: name, requests: [
+            ControlRequest(verb: .perform, target: .system, value: value, action: .arrangeWindows),
+        ]))
+        let started = await fixture.state.automation.executeAsync(
+            ControlRequest(verb: .perform, target: .system, value: name, action: .runScene, duration: "30s")
+        )
+        #expect(started.ok)
+    }
+
     private func makeFixture(
         alreadyHidden: Bool = false,
         now: @escaping () -> TimeInterval = { 100 }

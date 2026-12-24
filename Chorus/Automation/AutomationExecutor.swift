@@ -1042,10 +1042,10 @@ final class AutomationExecutor {
             ))
         }
         for item in report.failed {
-            results.append(ControlResult(target: item.name, property: "error", value: .string("隱藏失敗")))
+            results.append(ControlResult(target: item.name, property: "error", value: .string(String(localized: "隱藏失敗"))))
         }
         for id in report.missingBundleIDs {
-            results.append(ControlResult(target: id, property: "error", value: .string("找不到 App")))
+            results.append(ControlResult(target: id, property: "error", value: .string(String(localized: "找不到 App"))))
         }
         return results
     }
@@ -1119,7 +1119,7 @@ final class AutomationExecutor {
             case .failed(let reason):
                 results.append(ControlResult(target: item.appName, property: "error", value: .string(reason)))
             case .skipped:
-                results.append(ControlResult(target: item.appName, property: "error", value: .string("略過")))
+                results.append(ControlResult(target: item.appName, property: "error", value: .string(String(localized: "略過"))))
             case .reverted(let reason), .revertFailed(let reason):
                 results.append(ControlResult(target: item.appName, property: "error", value: .string(reason)))
             }
@@ -1372,7 +1372,7 @@ extension AutomationExecutor: FocusExecuting {
                 }
                 failed.append(contentsOf: journal.failed)
             } else {
-                failed.append("視窗位置與隱藏的 App 無法還原")
+                failed.append(String(localized: "視窗位置與隱藏的 App 無法還原"))
             }
         }
         return (restored, failed, retryable)

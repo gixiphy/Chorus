@@ -102,9 +102,9 @@ enum SceneCreation {
 
     static func validationError(name: String, existing: [ControlScene]) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "名稱不能空白" }
+        if trimmed.isEmpty { return String(localized: "名稱不能空白") }
         if existing.contains(where: { $0.matches(name: trimmed) }) {
-            return "已有同名場景，沒有覆寫"
+            return String(localized: "已有同名場景，沒有覆寫")
         }
         return nil
     }
@@ -143,20 +143,6 @@ enum SceneCreation {
     }
 
     static func title(for arrangement: WindowArrangement) -> String {
-        switch arrangement {
-        case .leftRight: "左右並排"
-        case .mainLeft: "左主右輔"
-        case .mainRight: "右主左輔"
-        case .threeColumns: "三欄"
-        case .quarters: "四分"
-        case .centerStage: "中央"
-        case .fourColumns: "四欄"
-        case .widePrimary: "寬主欄"
-        case .widePrimaryMirrored: "寬主欄（鏡像）"
-        case .quarterSide: "四分側欄"
-        case .quarterSideMirrored: "四分側欄（鏡像）"
-        case .primaryStack: "主欄堆疊"
-        case .primaryStackMirrored: "主欄堆疊（鏡像）"
-        }
+        WindowCommand.allCases.first { $0.arrangement == arrangement }?.title ?? arrangement.rawValue
     }
 }

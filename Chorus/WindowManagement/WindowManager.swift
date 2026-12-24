@@ -1480,14 +1480,14 @@ final class WindowManager {
 
     /// 依日誌還原：先取消隱藏本場景隱藏的 App，再還原視窗。
     func restoreSceneJournal(_ id: UUID, reason: FocusEndReason) -> (restored: Bool, failed: [String]) {
-        guard let journal = sceneJournals[id] else {
-            return (false, ["視窗位置與隱藏的 App 無法還原"])
+        guard let journal = sceneJournals.removeValue(forKey: id) else {
+            return (false, [String(localized: "視窗位置與隱藏的 App 無法還原")])
         }
         journal.isRecording = false
         var failed: [String] = []
         for app in journal.hiddenApps {
             if !unhideRunningApp(app.pid) {
-                failed.append("\(app.name)：無法取消隱藏")
+                failed.append(String(localized: "\(app.name)：無法取消隱藏"))
             }
         }
 
@@ -1496,7 +1496,7 @@ final class WindowManager {
         let budgeted = reason == .quit
         for record in journal.windows.values {
             if budgeted, now() - start >= Self.batchTimeBudget {
-                failed.append("\(record.appName)：超過還原時間")
+                failed.append(String(localized: "\(record.appName)：超過還原時間"))
                 continue
             }
             let outcome = restoreJournalWindow(record, topology: topology)
@@ -1504,11 +1504,7 @@ final class WindowManager {
                 failed.append(message)
             }
         }
-        if failed.isEmpty {
-            sceneJournals[id] = nil
-            return (true, [])
-        }
-        return (false, failed)
+        return (failed.isEmpty, failed)
     }
 
     private func activeJournal() -> WindowSceneJournal? {
@@ -1558,10 +1554,10 @@ final class WindowManager {
         do {
             current = try worker.getFrame(token: record.token, topology: topology)
         } catch {
-            return "\(record.appName)：視窗已關閉或讀不到位置"
+            return String(localized: "\(record.appName)：視窗已關閉或讀不到位置")
         }
         if record.positionUnknown || record.lastReadBack == nil {
-            return "\(record.appName)：場景後位置未知"
+            return String(localized: "\(record.appName)：場景後位置未知")
         }
         if framesMatch(current, record.sceneStartFrame) {
             settleRestoreRecord(record, succeeded: true)
@@ -1569,7 +1565,7 @@ final class WindowManager {
         }
         if let last = record.lastReadBack, !framesMatch(current, last) {
             settleRestoreRecord(record, succeeded: false)
-            return "\(record.appName)：已被移動，略過"
+            return String(localized: "\(record.appName)：已被移動，略過")
         }
 
         var target = record.sceneStartFrame
@@ -1586,21 +1582,26 @@ final class WindowManager {
         switch worker.setFrame(token: record.token, frame: target, topology: topology) {
         case .applied(_, let after), .constrained(_, let after):
             guard framesMatch(after, target) else {
-                settleRestoreRecord(record, succeeded: false)
-                return "\(record.appName)：還原後位置不符"
+                settleRestoreRecord(record, succeeded: false, readBack: after)
+                return String(localized: "\(record.appName)：還原後位置不符")
             }
             settleRestoreRecord(record, succeeded: true)
             if screenMissing {
-                return "\(record.appName)：原螢幕已移除，已放到目前螢幕"
+                return String(localized: "\(record.appName)：原螢幕已移除，已放到目前螢幕")
             }
             return nil
         case .failed:
-            settleRestoreRecord(record, succeeded: false)
-            return "\(record.appName)：還原寫入失敗"
+            let readBack = (try? worker.getFrame(token: record.token, topology: topology)) ?? current
+            settleRestoreRecord(record, succeeded: false, readBack: readBack)
+            return String(localized: "\(record.appName)：還原寫入失敗")
         }
     }
 
-    private func settleRestoreRecord(_ record: WindowSceneJournal.WindowRecord, succeeded: Bool) {
+    private func settleRestoreRecord(
+        _ record: WindowSceneJournal.WindowRecord,
+        succeeded: Bool,
+        readBack: LayoutRect? = nil
+    ) {
         if let entry = record.entryBeforeScene {
             if restore.entry(for: record.token) != nil {
                 restore.consume(token: record.token)
@@ -1612,7 +1613,7 @@ final class WindowManager {
                 topologyGeneration: entry.topologyGeneration,
                 groupID: entry.groupID
             )
-            restore.noteApplied(token: record.token, after: record.sceneStartFrame)
+            restore.noteApplied(token: record.token, after: readBack ?? record.sceneStartFrame)
             if let group = record.groupBeforeScene {
                 restore.beginGroup(
                     id: group.id,
@@ -1621,6 +1622,8 @@ final class WindowManager {
                     topologyGeneration: group.topologyGeneration
                 )
             }
+        } else if let readBack, !succeeded, restore.entry(for: record.token) != nil {
+            restore.noteApplied(token: record.token, after: readBack)
         } else if succeeded, restore.entry(for: record.token) != nil {
             restore.consume(token: record.token)
         }
