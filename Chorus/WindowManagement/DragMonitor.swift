@@ -8,6 +8,8 @@ final class DragMonitor {
     struct Commit {
         var candidate: SnapResolver.Candidate
         var token: String
+        /// 只有切分時才帶游標所在半區；沒切分時是 nil。
+        var area: ScreenTopology.ScreenInfo? = nil
     }
 
     var onCommit: ((Commit) -> Void)?
@@ -17,6 +19,7 @@ final class DragMonitor {
     var excludedBundleIDs: (() -> Set<String>)?
 
     private let worker: any WindowBackend
+    private let captureTopology: (UInt64) -> ScreenTopology
     private var session = SnapDragSession()
     private var monitors: [Any] = []
     private var dragToken: String?
@@ -25,11 +28,16 @@ final class DragMonitor {
     private var recognizedDrag = false
     private var topologyGeneration: UInt64 = 0
     private var startedAt: ContinuousClock.Instant?
+    private var commitArea: ScreenTopology.ScreenInfo?
     private let clock = ContinuousClock()
     private let moveThreshold: CGFloat = 4
 
-    init(worker: any WindowBackend) {
+    init(
+        worker: any WindowBackend,
+        captureTopology: @escaping (UInt64) -> ScreenTopology = { ScreenTopology.capture(generation: $0) }
+    ) {
         self.worker = worker
+        self.captureTopology = captureTopology
     }
 
     func start() {
@@ -75,14 +83,14 @@ final class DragMonitor {
         }
     }
 
-    private func handle(_ event: NSEvent) {
+    func handle(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
-            mouseDown()
+            mouseDown(at: NSEvent.mouseLocation)
         case .leftMouseDragged:
-            mouseDragged()
+            mouseDragged(at: NSEvent.mouseLocation, modifiers: event.modifierFlags)
         case .leftMouseUp:
-            mouseUp(modifiers: event.modifierFlags)
+            mouseUp(at: NSEvent.mouseLocation, modifiers: event.modifierFlags)
         case .flagsChanged:
             if recognizedDrag {
                 pointerMoved(screenPoint: NSEvent.mouseLocation, modifiers: event.modifierFlags)
@@ -97,9 +105,8 @@ final class DragMonitor {
         }
     }
 
-    private func mouseDown() {
+    func mouseDown(at point: CGPoint) {
         resetDrag()
-        let point = NSEvent.mouseLocation
         // 點在自己的視窗上就不要追蹤——**而且一定要在進 AX queue 之前擋掉**。
         //
         // `AXUIElementCopyElementAtPosition` 會回頭問「擁有這個點的行程」；那個
@@ -131,8 +138,7 @@ final class DragMonitor {
         }
     }
 
-    private func mouseDragged() {
-        let point = NSEvent.mouseLocation
+    func mouseDragged(at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) {
         guard let down = mouseDownPoint, let token = dragToken, let start = dragStartFrame else { return }
 
         if !recognizedDrag {
@@ -150,10 +156,10 @@ final class DragMonitor {
             session.beginDrag(at: .zero)
         }
 
-        pointerMoved(screenPoint: point, modifiers: NSEvent.modifierFlags)
+        pointerMoved(screenPoint: point, modifiers: modifiers)
     }
 
-    private func mouseUp(modifiers: NSEvent.ModifierFlags) {
+    func mouseUp(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
         defer {
             onPreview?(nil, nil)
             resetDrag()
@@ -161,31 +167,33 @@ final class DragMonitor {
         guard recognizedDrag, let token = dragToken else {
             // 選字、拉捲軸也會走到這裡，所以只留 debug；查「拖了沒反應」時才看
             if let down = mouseDownPoint, let dragToken {
-                let point = NSEvent.mouseLocation
                 ChorusLog.window.debug("拖曳未認定為搬視窗：\(dragToken) 游標位移 \(Int(point.x - down.x)),\(Int(point.y - down.y))")
             }
             return
         }
-        pointerMoved(screenPoint: NSEvent.mouseLocation, modifiers: modifiers)
+        pointerMoved(screenPoint: point, modifiers: modifiers)
         let shift = modifiers.contains(.shift)
         if let candidate = session.mouseUp(now: elapsed(), shiftDown: shift) {
             ChorusLog.window.info("拖曳放開 → \(candidate.action?.rawValue ?? candidate.zoneID ?? "?")")
-            onCommit?(Commit(candidate: candidate, token: token))
+            onCommit?(Commit(candidate: candidate, token: token, area: commitArea))
         } else {
             ChorusLog.window.info("拖曳放開：沒有吸附候選")
         }
     }
 
-    private func pointerMoved(screenPoint: CGPoint, modifiers: NSEvent.ModifierFlags) {
+    func pointerMoved(screenPoint: CGPoint, modifiers: NSEvent.ModifierFlags) {
         guard recognizedDrag else { return }
         let topology = bumpTopology()
         let shift = modifiers.contains(.shift)
         let x = Double(screenPoint.x)
         let y = Double(screenPoint.y)
-        guard let screenInfo = topology.screen(containingPointX: x, y: y) else {
+        guard let physical = topology.screen(containingPointX: x, y: y) else {
+            commitArea = nil
             onPreview?(nil, nil)
             return
         }
+        let screenInfo = topology.logicalScreen(of: physical, atX: x)
+        commitArea = screenInfo.half == nil ? nil : screenInfo
 
         let edge = SnapResolver.ScreenMetrics(frame: screenInfo.frame, isLandscape: screenInfo.isLandscape)
         var zoneContext: SnapDragSession.ZoneContext?
@@ -278,7 +286,7 @@ final class DragMonitor {
 
     private func bumpTopology() -> ScreenTopology {
         topologyGeneration &+= 1
-        return ScreenTopology.capture(generation: topologyGeneration)
+        return captureTopology(topologyGeneration)
     }
 
     private func resetDrag() {
@@ -288,5 +296,6 @@ final class DragMonitor {
         mouseDownPoint = nil
         recognizedDrag = false
         startedAt = nil
+        commitArea = nil
     }
 }

@@ -280,23 +280,31 @@ final class WindowManager {
         else { return nil }
 
         let topology = bumpTopology()
-        guard let screen = topology.screen(containing: capturedFrame) else { return nil }
+        guard let screen = topology.logicalScreen(containing: capturedFrame) else { return nil }
         let requestedLimit = command.arrangement?.slotCount ?? 4
+        // 切分時快照不限數量，先濾出同一半再取用；沒切分時參數與結果與現況相同。
+        let snapshotLimit = screen.half == nil ? requestedLimit : Int.max
         let snapshot = worker.onScreenWindowSnapshot(
             on: screen,
             topology: topology,
             excludingBundleIDs: excludedBundleIDs(),
-            limit: requestedLimit
+            limit: snapshotLimit
         )
-        let others = snapshot.filter {
+        let sameHalf = snapshot.filter { item in
+            guard screen.half != nil else { return true }
+            return topology.logicalScreen(containing: item.frame)?.half == screen.half
+                && topology.logicalScreen(containing: item.frame)?.displayUUID == screen.displayUUID
+        }
+        let others = sameHalf.filter {
             !($0.pid == captured.pid && framesMatch($0.frame, capturedFrame))
         }
+        let limitedOthers = screen.half == nil ? others : Array(others.prefix(requestedLimit))
 
         let arrangement: WindowArrangement
         if let fixed = command.arrangement {
             arrangement = fixed
         } else if command == .arrangeAuto {
-            let count = min(4, 1 + others.count)
+            let count = min(4, 1 + limitedOthers.count)
             guard let chosen = ArrangementPlanner.choose(
                 minSizes: Array(repeating: nil, count: count),
                 visible: screen.visibleFrame,
@@ -311,7 +319,7 @@ final class WindowManager {
             visible: screen.visibleFrame,
             gap: settings.windowArrangementGap
         )
-        let names = [captured.appName] + others.prefix(max(0, frames.count - 1)).map(\.appName)
+        let names = [captured.appName] + limitedOthers.prefix(max(0, frames.count - 1)).map(\.appName)
         let slots = frames.enumerated().map { index, frame in
             ArrangementPreview.Slot(
                 frame: frame,
@@ -393,10 +401,9 @@ final class WindowManager {
         let current = context.current
         let ref = context.ref
         do {
-            let others = try worker.frontToBackWindows(
+            let others = try sameHalfWindows(
                 on: screen,
                 topology: topology,
-                excludingBundleIDs: excludedBundleIDs(),
                 excludingTokens: [ref.token],
                 limit: 3
             )
@@ -520,10 +527,9 @@ final class WindowManager {
         let current = context.current
         let ref = context.ref
         do {
-            let others = try worker.frontToBackWindows(
+            let others = try sameHalfWindows(
                 on: screen,
                 topology: topology,
-                excludingBundleIDs: excludedBundleIDs(),
                 excludingTokens: [ref.token],
                 limit: arrangement.slotCount - 1
             )
@@ -1004,18 +1010,21 @@ final class WindowManager {
         current: LayoutRect,
         topology: ScreenTopology
     ) {
-        let relX = (current.x - screen.visibleFrame.x) / max(screen.visibleFrame.width, 1)
-        let relY = (current.y - screen.visibleFrame.y) / max(screen.visibleFrame.height, 1)
-        let relW = current.width / max(screen.visibleFrame.width, 1)
-        let relH = current.height / max(screen.visibleFrame.height, 1)
+        // 移到其他螢幕以實體螢幕為準；runArrangement 在切分時傳入的是半區。
+        let physicalFrom = topology.screen(uuid: screen.displayUUID) ?? screen
+        let physicalTo = topology.screen(uuid: next.displayUUID) ?? next
+        let relX = (current.x - physicalFrom.visibleFrame.x) / max(physicalFrom.visibleFrame.width, 1)
+        let relY = (current.y - physicalFrom.visibleFrame.y) / max(physicalFrom.visibleFrame.height, 1)
+        let relW = current.width / max(physicalFrom.visibleFrame.width, 1)
+        let relH = current.height / max(physicalFrom.visibleFrame.height, 1)
         var target = LayoutRect(
-            x: next.visibleFrame.x + relX * next.visibleFrame.width,
-            y: next.visibleFrame.y + relY * next.visibleFrame.height,
-            width: relW * next.visibleFrame.width,
-            height: relH * next.visibleFrame.height
+            x: physicalTo.visibleFrame.x + relX * physicalTo.visibleFrame.width,
+            y: physicalTo.visibleFrame.y + relY * physicalTo.visibleFrame.height,
+            width: relW * physicalTo.visibleFrame.width,
+            height: relH * physicalTo.visibleFrame.height
         )
-        target = clamp(target, to: next.visibleFrame)
-        _ = applyFrame(target, ref: ref, topology: topology, screen: next, before: current)
+        target = clamp(target, to: physicalTo.visibleFrame)
+        _ = applyFrame(target, ref: ref, topology: topology, screen: physicalTo, before: current)
     }
 
     func templateID(for screen: ScreenTopology.ScreenInfo) -> LayoutTemplateID {
@@ -1029,6 +1038,39 @@ final class WindowManager {
 
     func setTemplate(_ id: LayoutTemplateID, forDisplayUUID uuid: String) {
         settings.windowArrangementTemplatesByDisplay[uuid] = id.rawValue
+    }
+
+    func setLogicalSplit(_ enabled: Bool, forDisplayUUID uuid: String) {
+        if enabled {
+            settings.windowArrangementSplitDisplays.insert(uuid)
+        } else {
+            settings.windowArrangementSplitDisplays.remove(uuid)
+        }
+    }
+
+    /// 實體螢幕快照，並帶上目前的切分開關。選單、拖曳與排列都走這裡。
+    func topology(generation: UInt64) -> ScreenTopology {
+        var topology = captureTopology(generation)
+        topology.splitDisplayUUIDs = settings.windowArrangementSplitDisplays
+        return topology
+    }
+
+    /// 鍵盤選區用的螢幕。切分且視窗就在游標這台時，以視窗所在半區為準。
+    func zoneSelectionScreen(
+        topology: ScreenTopology,
+        pointX: Double,
+        pointY: Double,
+        windowFrame: LayoutRect?
+    ) -> ScreenTopology.ScreenInfo? {
+        guard let physical = topology.screen(containingPointX: pointX, y: pointY)
+                ?? topology.screens.first
+        else { return nil }
+        let cursorArea = topology.logicalScreen(of: physical, atX: pointX)
+        guard cursorArea.half != nil, let windowFrame,
+              let windowPhysical = topology.screen(containing: windowFrame),
+              windowPhysical.displayUUID == physical.displayUUID
+        else { return cursorArea }
+        return topology.logicalScreen(containing: windowFrame) ?? cursorArea
     }
 
     /// 鍵盤選區：方向鍵移動、Enter 套用、Esc 取消。
@@ -1046,9 +1088,21 @@ final class WindowManager {
         }
         let topology = bumpTopology()
         let point = NSEvent.mouseLocation
-        guard let screen = topology.screen(containingPointX: Double(point.x), y: Double(point.y))
-                ?? topology.screens.first
-        else {
+        // 沒切分時不多讀 AX；切分時才看視窗在哪一半。
+        let splitActive = topology.screens.contains {
+            topology.logicalScreens(of: $0).count == 2
+        }
+        var windowFrame = capturedFrame
+        if splitActive, windowFrame == nil, let captured {
+            windowFrame = try? worker.getFrame(token: captured.token, topology: topology)
+        }
+        if !splitActive { windowFrame = nil }
+        guard let screen = zoneSelectionScreen(
+            topology: topology,
+            pointX: Double(point.x),
+            pointY: Double(point.y),
+            windowFrame: windowFrame
+        ) else {
             statusMessage = "找不到螢幕"
             return
         }
@@ -1183,7 +1237,9 @@ final class WindowManager {
             return
         }
         if dragMonitor == nil {
-            let monitor = DragMonitor(worker: worker)
+            let monitor = DragMonitor(worker: worker) { [weak self] generation in
+                self?.topology(generation: generation) ?? ScreenTopology.capture(generation: generation)
+            }
             monitor.excludedBundleIDs = { [weak self] in self?.excludedBundleIDs() ?? [] }
             monitor.gapProvider = { [weak self] in self?.settings.windowArrangementGap ?? 8 }
             monitor.templateProvider = { [weak self] screen in
@@ -1211,11 +1267,18 @@ final class WindowManager {
         previewOverlay.tearDown()
     }
 
-    private func applyDragCommit(_ commit: DragMonitor.Commit) {
+    func applyDragCommit(_ commit: DragMonitor.Commit) {
         let topology = bumpTopology()
         do {
             let before = try worker.getFrame(token: commit.token, topology: topology)
-            guard let screen = topology.screen(containing: before) ?? topology.screens.first else {
+            // 有游標半區就用它，預覽與放開才會落在同一半。area 為 nil 時改看視窗重疊的半區；
+            // 沒切分時 logicalScreen 回傳實體螢幕，行為與現況相同。
+            let screen: ScreenTopology.ScreenInfo
+            if let area = commit.area {
+                screen = area
+            } else if let logical = topology.logicalScreen(containing: before) ?? topology.screens.first {
+                screen = logical
+            } else {
                 lastOutcome = .failed("找不到螢幕")
                 return
             }
@@ -1281,7 +1344,7 @@ final class WindowManager {
         let topology = bumpTopology()
         do {
             let current = try worker.getFrame(token: ref.token, topology: topology)
-            guard let screen = topology.screen(containing: current) ?? topology.screens.first else {
+            guard let screen = topology.logicalScreen(containing: current) ?? topology.screens.first else {
                 lastOutcome = .failed("找不到螢幕")
                 return
             }
@@ -1644,7 +1707,7 @@ final class WindowManager {
         topology: ScreenTopology
     ) -> ScreenTopology.ScreenInfo? {
         guard let display else {
-            if let screen = topology.screen(containing: current) ?? topology.screens.first {
+            if let screen = topology.logicalScreen(containing: current) ?? topology.screens.first {
                 return screen
             }
             lastOutcome = .failed("找不到螢幕")
@@ -1771,7 +1834,50 @@ final class WindowManager {
 
     private func bumpTopology() -> ScreenTopology {
         topologyGeneration &+= 1
-        return captureTopology(topologyGeneration)
+        return topology(generation: topologyGeneration)
+    }
+
+    /// 多視窗排列只收同一半的視窗。沒切分時原樣轉給後端。
+    /// shortcut: 切分時會讀整台螢幕上每個 App 的視窗，不能湊滿就停；沒回應的 App 每個最多等 1.5 秒。
+    private func sameHalfWindows(
+        on screen: ScreenTopology.ScreenInfo,
+        topology: ScreenTopology,
+        excludingTokens: Set<String>,
+        limit: Int
+    ) throws -> [AXWindowWorker.WindowRef] {
+        guard screen.half != nil else {
+            return try worker.frontToBackWindows(
+                on: screen,
+                topology: topology,
+                excludingBundleIDs: excludedBundleIDs(),
+                excludingTokens: excludingTokens,
+                limit: limit
+            )
+        }
+        let listed = try worker.frontToBackWindows(
+            on: screen,
+            topology: topology,
+            excludingBundleIDs: excludedBundleIDs(),
+            excludingTokens: excludingTokens,
+            limit: Int.max
+        )
+        var kept: [AXWindowWorker.WindowRef] = []
+        for window in listed {
+            do {
+                let frame = try worker.getFrame(token: window.token, topology: topology)
+                guard let area = topology.logicalScreen(containing: frame),
+                      area.displayUUID == screen.displayUUID,
+                      area.half == screen.half
+                else { continue }
+                kept.append(window)
+                if kept.count == limit { break }
+            } catch AXWindowWorker.WorkerError.permissionRequired {
+                throw AXWindowWorker.WorkerError.permissionRequired
+            } catch {
+                continue
+            }
+        }
+        return kept
     }
 
     private func clamp(_ rect: LayoutRect, to visible: LayoutRect) -> LayoutRect {

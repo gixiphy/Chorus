@@ -103,4 +103,10 @@ struct LayoutTemplateTests {
         #expect(!LayoutTemplateCatalog.isUltrawide(width: 1440, height: 3440))
         #expect(!LayoutTemplateCatalog.isUltrawide(width: 1920, height: 0))
     }
+
+    @Test("四欄門檻固定 3.2：3840/1200 合格，3839/1200 不合格")
+    func fourColumnAspectThreshold() {
+        #expect(LayoutTemplateCatalog.secondaryRecommendation(aspectRatio: 3840.0 / 1200.0) == .fourColumns)
+        #expect(LayoutTemplateCatalog.secondaryRecommendation(aspectRatio: 3839.0 / 1200.0) != .fourColumns)
+    }
 }

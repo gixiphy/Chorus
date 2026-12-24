@@ -101,6 +101,7 @@ final class SettingsStore {
         static let windowArrangementGap = "chorus.windowArrangement.gap"
         static let windowArrangementDragEnabled = "chorus.windowArrangement.dragEnabled"
         static let windowArrangementExcludedBundleIDs = "chorus.windowArrangement.excludedBundleIDs"
+        static let windowArrangementSplitDisplays = "chorus.windowArrangement.splitDisplays"
         static let windowArrangementTemplatesByDisplay = "chorus.windowArrangement.templatesByDisplay"
         static let windowArrangementSnapCycle = "chorus.windowArrangement.snapCycle"
         static let windowArrangementShortcuts = "chorus.windowArrangement.shortcuts"
@@ -337,6 +338,16 @@ final class SettingsStore {
             defaults.set(
                 Array(windowArrangementExcludedBundleIDs).sorted(),
                 forKey: Key.windowArrangementExcludedBundleIDs
+            )
+        }
+    }
+
+    /// 開啟左右邏輯切分的實體螢幕 UUID。沒存過是空集合。
+    var windowArrangementSplitDisplays: Set<String> {
+        didSet {
+            defaults.set(
+                Array(windowArrangementSplitDisplays).sorted(),
+                forKey: Key.windowArrangementSplitDisplays
             )
         }
     }
@@ -837,6 +848,9 @@ final class SettingsStore {
         windowArrangementDragEnabled = defaults.bool(forKey: Key.windowArrangementDragEnabled)
         windowArrangementExcludedBundleIDs = Set(
             defaults.stringArray(forKey: Key.windowArrangementExcludedBundleIDs) ?? []
+        )
+        windowArrangementSplitDisplays = Set(
+            defaults.stringArray(forKey: Key.windowArrangementSplitDisplays) ?? []
         )
         windowArrangementTemplatesByDisplay =
             (defaults.dictionary(forKey: Key.windowArrangementTemplatesByDisplay) as? [String: String]) ?? [:]

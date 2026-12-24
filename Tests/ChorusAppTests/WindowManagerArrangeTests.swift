@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import ChorusCore
 import Foundation
@@ -361,6 +362,124 @@ struct WindowManagerArrangeTests {
         #expect(fixture.manager.lastReport?.items.count == 2)
     }
 
+    @Test("T7 左右半屏落在所屬半區，快捷鍵循環不跨中線")
+    func splitHalvesMatchPlanNumbers() {
+        let left = makeSplitFixture(windowX: 200)
+        left.manager.apply(.leftHalf, source: .menu)
+        #expect(left.fake.windows["w1"]?.frame == LayoutRect(x: 8, y: 8, width: 1268, height: 1394))
+        left.manager.apply(.rightHalf, source: .menu)
+        #expect(left.fake.windows["w1"]?.frame == LayoutRect(x: 1284, y: 8, width: 1268, height: 1394))
+
+        let right = makeSplitFixture(windowX: 3000)
+        right.manager.apply(.leftHalf, source: .menu)
+        #expect(right.fake.windows["w1"]?.frame == LayoutRect(x: 2568, y: 8, width: 1268, height: 1394))
+        right.manager.apply(.rightHalf, source: .menu)
+        #expect(right.fake.windows["w1"]?.frame == LayoutRect(x: 3844, y: 8, width: 1268, height: 1394))
+
+        let cycle = makeSplitFixture(windowX: 200)
+        for _ in 0..<4 {
+            cycle.manager.apply(.leftHalf, source: .shortcut)
+            let frame = cycle.fake.windows["w1"]!.frame
+            #expect(frame.maxX <= 2560)
+            #expect(frame.x >= 0)
+        }
+    }
+
+    @Test("T8 從沒開過與開過再關，結果都等於整台螢幕")
+    func splitOffMatchesFullScreen() {
+        let never = makeSplitFixture(windowX: 200, split: false)
+        let toggled = makeSplitFixture(windowX: 200, split: true)
+        toggled.settings.windowArrangementSplitDisplays = []
+        let visible = LayoutRect(x: 0, y: 0, width: 5120, height: 1410)
+        let engine = LayoutEngine()
+        for fixture in [never, toggled] {
+            fixture.manager.apply(.leftHalf, source: .menu)
+            #expect(fixture.fake.windows["w1"]?.frame == engine.frame(for: .leftHalf, visible: visible, gap: 8))
+            fixture.manager.arrange(.threeColumns, source: .shortcut)
+            #expect(fixture.fake.windows["w1"]?.frame == WindowArrangement.threeColumns.frames(visible: visible, gap: 8)[0])
+            fixture.manager.applyUltrawide(zoneIndex: 0, source: .shortcut)
+            let zone = LayoutTemplateCatalog.template(id: fixture.manager.templateID(for: fixture.physical))
+                .resolvedZones(visible: visible, gap: 8)[0].1
+            #expect(fixture.fake.windows["w1"]?.frame == zone)
+            fixture.manager.arrangeAuto(source: .shortcut)
+            #expect(fixture.fake.windows["w1"]?.frame.width ?? 0 > 2000)
+        }
+        #expect(never.fake.windows["w1"]?.frame == toggled.fake.windows["w1"]?.frame)
+    }
+
+    @Test("T9 開啟時三欄與自動排列只動同一半")
+    func splitArrangeIgnoresOtherHalf() {
+        let fixture = makeSplitFixture(windowX: 200, extras: [
+            ("w2", 400), ("w3", 700), ("w4", 3200),
+        ])
+        let rightBefore = fixture.fake.windows["w4"]!.frame
+        fixture.manager.arrange(.threeColumns, source: .shortcut)
+        #expect(fixture.fake.setFrameLog.map(\.token).contains("w4") == false)
+        #expect(fixture.fake.windows["w4"]?.frame == rightBefore)
+
+        let auto = makeSplitFixture(windowX: 200, extras: [("w2", 400), ("w4", 3200)])
+        let autoRight = auto.fake.windows["w4"]!.frame
+        auto.manager.arrangeAuto(source: .shortcut)
+        #expect(auto.fake.setFrameLog.map(\.token).contains("w4") == false)
+        #expect(auto.fake.windows["w4"]?.frame == autoRight)
+    }
+
+    @Test("F2 讀不到的其他視窗只跳過，權限錯誤仍往外丟")
+    func splitFilterSkipsUnreadableWindows() {
+        let skipped = makeSplitFixture(windowX: 200, extras: [("w2", 400), ("w3", 700)])
+        skipped.manager.captureMenuTarget()
+        let target = skipped.manager.targetAppName
+        skipped.fake.getFrameFailures["w2"] = .targetGone
+        skipped.manager.arrange(.threeColumns, source: .shortcut)
+        #expect(skipped.manager.lastOutcome != .targetGone)
+        #expect(skipped.manager.targetAppName == target)
+        #expect(skipped.fake.setFrameLog.map(\.token).contains("w2") == false)
+
+        let denied = makeSplitFixture(windowX: 200, extras: [("w2", 400)])
+        denied.fake.getFrameFailures["w2"] = .permissionRequired
+        denied.manager.arrange(.threeColumns, source: .shortcut)
+        #expect(denied.manager.lastOutcome == .permissionRequired)
+    }
+
+    @Test("T10 關閉時三欄收進整台螢幕的視窗")
+    func unsplitThreeColumnsUsesWholeScreen() {
+        let fixture = makeSplitFixture(windowX: 200, split: false, extras: [
+            ("w2", 1800), ("w3", 3400),
+        ])
+        fixture.manager.arrange(.threeColumns, source: .shortcut)
+        #expect(Set(fixture.fake.setFrameLog.map(\.token)) == ["w1", "w2", "w3"])
+    }
+
+    @Test("T11 單螢幕開啟後按下一台仍是只有一台")
+    func splitDoesNotCountAsTwoScreens() {
+        let fixture = makeSplitFixture(windowX: 200)
+        fixture.manager.moveToAdjacentDisplay(delta: 1, source: .shortcut)
+        #expect(fixture.manager.statusMessage == "只有一台螢幕")
+        #expect(fixture.fake.setFrameLog.isEmpty)
+    }
+
+    @Test("T12 移動不受切分影響，跨中線可原樣還原，指定螢幕用整台寬度")
+    func moveRestoreAndExplicitDisplay() {
+        let off = makeDualSplitFixture(split: false)
+        off.manager.moveToDisplay(uuid: "B")
+        let movedOff = off.fake.windows["w1"]!.frame
+
+        let on = makeDualSplitFixture(split: true)
+        on.manager.moveToDisplay(uuid: "B")
+        #expect(on.fake.windows["w1"]?.frame == movedOff)
+
+        let crossing = makeSplitFixture(windowX: 2400, windowWidth: 400)
+        let original = crossing.fake.windows["w1"]!.frame
+        crossing.manager.apply(.leftHalf, source: .shortcut)
+        crossing.manager.restoreLast(source: .shortcut)
+        #expect(crossing.fake.windows["w1"]?.frame == original)
+
+        let explicit = makeSplitFixture(windowX: 200, extras: [("w2", 400)])
+        explicit.manager.arrange(.leftRight, source: .automation, display: .uuid("A"))
+        let visible = LayoutRect(x: 0, y: 0, width: 5120, height: 1410)
+        #expect(explicit.fake.windows["w1"]?.frame == WindowArrangement.leftRight.frames(visible: visible, gap: 8)[0])
+    }
+
     private func makeFixture(
         tokens: [String] = ["w1", "w2", "w3"],
         now: @escaping () -> TimeInterval = { 100 }
@@ -450,6 +569,115 @@ struct WindowManagerArrangeTests {
     }
 
     private static let visible = LayoutRect(x: 0, y: 0, width: 1_600, height: 900)
+
+    private func makeSplitFixture(
+        windowX: Double,
+        windowWidth: Double = 700,
+        split: Bool = true,
+        extras: [(String, Double)] = []
+    ) -> SplitFixture {
+        let physical = ScreenTopology.ScreenInfo(
+            displayUUID: "A",
+            displayID: 1,
+            name: "Wide",
+            frame: LayoutRect(x: 0, y: 0, width: 5120, height: 1440),
+            visibleFrame: LayoutRect(x: 0, y: 0, width: 5120, height: 1410),
+            isLandscape: true
+        )
+        var windows: [String: FakeWindowBackend.Window] = [
+            "w1": .init(
+                ref: WindowRef(
+                    token: "w1",
+                    pid: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 101,
+                    bundleID: "com.example.w1",
+                    appName: "Safari"
+                ),
+                frame: LayoutRect(x: windowX, y: 120, width: windowWidth, height: 600)
+            ),
+        ]
+        for (index, extra) in extras.enumerated() {
+            windows[extra.0] = .init(
+                ref: WindowRef(
+                    token: extra.0,
+                    pid: pid_t(102 + index),
+                    bundleID: "com.example.\(extra.0)",
+                    appName: extra.0
+                ),
+                frame: LayoutRect(x: extra.1, y: 160, width: 500, height: 400)
+            )
+        }
+        let fake = FakeWindowBackend(
+            windows: windows,
+            focusedToken: "w1",
+            zOrder: ["w1"] + extras.map(\.0)
+        )
+        let defaults = UserDefaults(suiteName: "window-split-\(UUID().uuidString)")!
+        let settings = SettingsStore(defaults: defaults)
+        settings.windowArrangementEnabled = true
+        settings.windowArrangementGap = 8
+        if split { settings.windowArrangementSplitDisplays = ["A"] }
+        let manager = WindowManager(
+            settings: settings,
+            worker: fake,
+            captureTopology: { generation in
+                ScreenTopology(
+                    generation: generation,
+                    screens: [physical],
+                    primaryHeight: 1440
+                )
+            }
+        )
+        return SplitFixture(manager: manager, fake: fake, settings: settings, physical: physical)
+    }
+
+    private func makeDualSplitFixture(split: Bool) -> SplitFixture {
+        let main = ScreenTopology.ScreenInfo(
+            displayUUID: "A", displayID: 1, name: "Main",
+            frame: LayoutRect(x: 0, y: 0, width: 1600, height: 900),
+            visibleFrame: LayoutRect(x: 0, y: 0, width: 1600, height: 900),
+            isLandscape: true
+        )
+        let wide = ScreenTopology.ScreenInfo(
+            displayUUID: "B", displayID: 2, name: "Wide",
+            frame: LayoutRect(x: 1600, y: 0, width: 5120, height: 1440),
+            visibleFrame: LayoutRect(x: 1600, y: 0, width: 5120, height: 1410),
+            isLandscape: true
+        )
+        let fake = FakeWindowBackend(
+            windows: [
+                "w1": .init(
+                    ref: WindowRef(token: "w1", pid: 101, bundleID: "com.example.w1", appName: "Safari"),
+                    frame: LayoutRect(x: 80, y: 80, width: 640, height: 480)
+                ),
+            ],
+            focusedToken: "w1"
+        )
+        let defaults = UserDefaults(suiteName: "window-dual-split-\(UUID().uuidString)")!
+        let settings = SettingsStore(defaults: defaults)
+        settings.windowArrangementEnabled = true
+        settings.windowArrangementGap = 8
+        if split { settings.windowArrangementSplitDisplays = ["B"] }
+        let manager = WindowManager(
+            settings: settings,
+            worker: fake,
+            captureTopology: { generation in
+                ScreenTopology(
+                    generation: generation,
+                    screens: [main, wide],
+                    primaryHeight: 1440
+                )
+            }
+        )
+        return SplitFixture(manager: manager, fake: fake, settings: settings, physical: wide)
+    }
+}
+
+@MainActor
+private struct SplitFixture {
+    let manager: WindowManager
+    let fake: FakeWindowBackend
+    let settings: SettingsStore
+    let physical: ScreenTopology.ScreenInfo
 }
 
 @MainActor

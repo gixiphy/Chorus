@@ -101,19 +101,28 @@ struct WindowArrangementSettingsView: View {
             }
 
             // 每台橫向螢幕各記一個版型（以 display UUID 存）；直立螢幕不切直欄，不列
-            let templateScreens = ScreenTopology.capture(generation: 0).screens.filter(\.supportsZoneTemplates)
+            let topology = appState.windowManager.topology(generation: 0)
+            let templateScreens = topology.screens.filter(\.supportsZoneTemplates)
             if !templateScreens.isEmpty {
                 Section("特型拖曳佈局") {
                     ForEach(templateScreens, id: \.displayUUID) { screen in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(screenLabel(screen, among: templateScreens))
                                 .font(.callout.weight(.medium))
-                            WindowLayoutTemplatePicker(visibleFrame: screen.visibleFrame, selection: Binding(
+                            LogicalSplitToggle(
+                                screen: screen,
+                                isOn: Binding(
+                                    get: { appState.settings.windowArrangementSplitDisplays.contains(screen.displayUUID) },
+                                    set: { appState.windowManager.setLogicalSplit($0, forDisplayUUID: screen.displayUUID) }
+                                )
+                            )
+                            let layoutScreen = Self.layoutPreviewScreen(screen, topology: topology)
+                            WindowLayoutTemplatePicker(visibleFrame: layoutScreen.visibleFrame, selection: Binding(
                                 get: { appState.windowManager.templateID(for: screen) },
                                 set: { appState.windowManager.setTemplate($0, forDisplayUUID: screen.displayUUID) }
                             ))
                             .accessibilityLabel(screenLabel(screen, among: templateScreens))
-                            narrowZoneHint(for: screen)
+                            narrowZoneHint(for: layoutScreen)
                         }
                     }
                     Text("按住 Shift 拖曳視窗時，依視窗所在螢幕在這裡選的版型選區，每台螢幕各自記住；⌃⌥⇧1–4 則直接把目前視窗放進第 1–4 區（由左到右、由上到下）。切換版型不會搬動現有視窗。")
@@ -199,6 +208,67 @@ struct WindowArrangementSettingsView: View {
         return String(format: "%@（%.0f×%.0f）", screen.name, screen.frame.width, screen.frame.height)
     }
 
+    /// 開啟切分時，版型縮圖與窄區提示用半區；兩半大小幾乎相同，用左半代表。
+    static func layoutPreviewScreen(
+        _ screen: ScreenTopology.ScreenInfo,
+        topology: ScreenTopology
+    ) -> ScreenTopology.ScreenInfo {
+        let halves = topology.logicalScreens(of: screen)
+        return halves.count == 2 ? halves[0] : screen
+    }
+
+}
+
+/// 寬高比合格的螢幕才出現。不合格時不輸出任何內容。
+struct LogicalSplitToggle: View {
+    var screen: ScreenTopology.ScreenInfo
+    @Binding var isOn: Bool
+
+    var body: some View {
+        if screen.supportsLogicalSplit {
+            // SwiftUI Toggle 的 identifier 不會出現在測試宿主的 AppKit／AX 樹上。
+            LogicalSplitCheckbox(isOn: $isOn)
+            Text("左右半屏、版型與拖曳都只在視窗所在的那一半內。移到其他螢幕、場景指定螢幕與還原仍以整台螢幕為準。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Formal AppKit checkbox — SwiftUI Toggle identifiers are unreliable in hosted tests.
+private struct LogicalSplitCheckbox: NSViewRepresentable {
+    var isOn: Binding<Bool>
+
+    func makeCoordinator() -> Coordinator { Coordinator(isOn: isOn) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            checkboxWithTitle: "左右各當一台螢幕",
+            target: context.coordinator,
+            action: #selector(Coordinator.toggled(_:))
+        )
+        button.state = isOn.wrappedValue ? .on : .off
+        button.setAccessibilityIdentifier("window-arrangement-logical-split")
+        return button
+    }
+
+    func updateNSView(_ nsView: NSButton, context: Context) {
+        context.coordinator.isOn = isOn
+        let desired: NSControl.StateValue = isOn.wrappedValue ? .on : .off
+        if nsView.state != desired {
+            nsView.state = desired
+        }
+        nsView.setAccessibilityIdentifier("window-arrangement-logical-split")
+    }
+
+    final class Coordinator: NSObject {
+        var isOn: Binding<Bool>
+        init(isOn: Binding<Bool>) { self.isOn = isOn }
+
+        @objc func toggled(_ sender: NSButton) {
+            isOn.wrappedValue = sender.state == .on
+        }
+    }
 }
 
 /// Formal status-item checkbox — clicks write through the Binding setter.
