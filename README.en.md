@@ -402,6 +402,23 @@ Committed, not yet merged into `main`:
   width.
 - **Automatic Cooling is not limited to a model**: conditions and verification
   status are in "Automatic Cooling" above.
+- **Calendar-triggered scenes** (nothing triggers by default): in "Auto
+  Scene" on the Settings "General" tab, choose a scene and calendars, and
+  optionally a title keyword. The scene applies while a selected calendar
+  has an event in progress and restores when the event ends. All-day events
+  do not trigger it, and an auto scene never replaces a timed scene you
+  started yourself. Needs Calendar access. Triggering from a real calendar
+  is **not yet verified**.
+- **Auto-scene end row**: while an auto scene is active, the menu-bar panel
+  shows the scene name, the time left, and "End Early", which restores
+  right away.
+- **32:9 logical split** (off by default): for displays with an aspect ratio
+  of 3.2 or wider, turn on "Treat Left and Right Halves as Separate
+  Displays" per display in Window Arrangement settings. Left and right
+  halves, layouts, and dragging stay within the half that contains the
+  window; moving to another display, a scene's target display, and restoring
+  still use the whole display. 32:9 measurements on the M1 and Mac mini are
+  **not yet verified**.
 
 ---
 
@@ -497,9 +514,9 @@ python3 scripts/symbolicate-diagnostics.py <unzipped diagnostics/xxx-crash.json>
   quarantine only guarantees you will not crash on every launch.
 - In "mirror display hardware volume" mode, L/R balance on the virtual output
   does not apply (the UI warns).
-- The English interface still shows some text in Chinese, such as scene
-  arrangement names and error messages, window restore messages, the
-  menu-bar calendar panel, and fan status.
+- The English interface still shows some text in Chinese, such as window
+  arrangement status messages, the menu-bar calendar panel, fan status, and
+  the system prompt for Calendar access.
 
 ## License
 

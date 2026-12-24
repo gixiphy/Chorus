@@ -728,6 +728,56 @@
         }
       }
     },
+    "%@：原螢幕已移除，已放到目前螢幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Original display was removed; placed on the current display"
+          }
+        }
+      }
+    },
+    "%@：場景後位置未知" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Position after the scene is unknown"
+          }
+        }
+      }
+    },
+    "%@：已被移動，略過" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Moved by user, skipped"
+          }
+        }
+      }
+    },
+    "%@：無法取消隱藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Couldn't unhide"
+          }
+        }
+      }
+    },
+    "%@：視窗已關閉或讀不到位置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Window was closed or its position couldn't be read"
+          }
+        }
+      }
+    },
     "%@：讀取失敗（螢幕不支援讀或通道不通）" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -741,6 +791,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@：读取失败（屏幕不支持读取或通道不通）"
+          }
+        }
+      }
+    },
+    "%@：超過還原時間" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Ran out of time to restore"
+          }
+        }
+      }
+    },
+    "%@：還原寫入失敗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Couldn't write the restored position"
+          }
+        }
+      }
+    },
+    "%@：還原後位置不符" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Position doesn't match after restoring"
           }
         }
       }
@@ -3970,6 +4050,26 @@
         }
       }
     },
+    "不觸發" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don't Trigger"
+          }
+        }
+      }
+    },
+    "不限標題" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any title"
+          }
+        }
+      }
+    },
     "中" : {
       "localizations" : {
         "en" : {
@@ -4945,6 +5045,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許…"
+          }
+        }
+      }
+    },
+    "允許讀取行事曆…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Calendar Access…"
           }
         }
       }
@@ -6868,6 +6978,16 @@
         }
       }
     },
+    "名稱不能空白" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name can't be blank"
+          }
+        }
+      }
+    },
     "名稱（例：家、公司）" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -8775,6 +8895,26 @@
         }
       }
     },
+    "左右半屏、版型與拖曳都只在視窗所在的那一半內。移到其他螢幕、場景指定螢幕與還原仍以整台螢幕為準。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left and right halves, layouts, and dragging stay within the half that contains the window. Moving to another display, a scene's target display, and restoring still use the whole display."
+          }
+        }
+      }
+    },
+    "左右各當一台螢幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Treat Left and Right Halves as Separate Displays"
+          }
+        }
+      }
+    },
     "左右平衡" : {
       "localizations" : {
         "en" : {
@@ -9314,6 +9454,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已是此模式"
+          }
+        }
+      }
+    },
+    "已有同名場景，沒有覆寫" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A scene with this name already exists and was not overwritten"
           }
         }
       }
@@ -10480,6 +10630,16 @@
         }
       }
     },
+    "找不到這個場景，請重新選擇。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This scene can't be found. Choose the scene again."
+          }
+        }
+      }
+    },
     "找不到顯示器" : {
       "localizations" : {
         "en" : {
@@ -10985,7 +11145,6 @@
       }
     },
     "提前結束" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12332,6 +12491,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "标记此显示器不支持 DDC 音量"
+          }
+        }
+      }
+    },
+    "標題關鍵字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Title Keyword"
           }
         }
       }
@@ -14253,6 +14422,16 @@
         }
       }
     },
+    "目前實際會套用「%@」，請重新選擇。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This rule will actually apply \"%@\". Choose the scene again."
+          }
+        }
+      }
+    },
     "目前有音訊的 App：" : {
       "localizations" : {
         "en" : {
@@ -14972,6 +15151,16 @@
         }
       }
     },
+    "空白代表不限標題。按 Return 或「套用」才寫入。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave blank to match any title. Changes are saved only when you press Return or click Apply."
+          }
+        }
+      }
+    },
     "立即交還系統" : {
       "localizations" : {
         "en" : {
@@ -15427,6 +15616,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Calendar access was denied. Date and time still work. Allow Chorus in System Settings › Privacy & Security › Calendars, then turn this on again."
+          }
+        }
+      }
+    },
+    "系統拒絕行事曆權限。請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus 後再開一次。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendar access was denied. Allow Chorus in System Settings › Privacy & Security › Calendars, then open this page again."
           }
         }
       }
@@ -16211,6 +16410,26 @@
         }
       }
     },
+    "自動場景" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto Scene"
+          }
+        }
+      }
+    },
+    "自動場景：「%@」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto: \"%@\""
+          }
+        }
+      }
+    },
     "自動尋找" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16396,6 +16615,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Keep at least one item"
+          }
+        }
+      }
+    },
+    "至少選一個行事曆才會觸發。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select at least one calendar to trigger the scene."
           }
         }
       }
@@ -16848,6 +17077,16 @@
         }
       }
     },
+    "行程進行中時套用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply During Events"
+          }
+        }
+      }
+    },
     "補翻 %lld 條新字串" : {
       "localizations" : {
         "en" : {
@@ -17037,6 +17276,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Calendars to show (uncheck to exclude)"
+          }
+        }
+      }
+    },
+    "視窗位置與隱藏的 App 無法還原" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window positions and hidden apps can't be restored"
           }
         }
       }
@@ -18901,6 +19150,16 @@
         }
       }
     },
+    "選定的行事曆有行程進行時套用，行程結束時還原。全天行程不觸發。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies while a selected calendar has an event in progress and restores when the event ends. All-day events don't trigger it."
+          }
+        }
+      }
+    },
     "還原" : {
       "localizations" : {
         "en" : {
@@ -20377,6 +20636,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hide Other Apps"
+          }
+        }
+      }
+    },
+    "隱藏失敗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to hide"
           }
         }
       }
