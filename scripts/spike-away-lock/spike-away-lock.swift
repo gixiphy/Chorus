@@ -24,6 +24,12 @@ enum SpikeLogic {
     static let cond2OffSeconds = 30.0
     static let cond4LimitSeconds = 15.0
     static let rssiUnknown = 127
+    static let noteLateSeconds = 10.0
+    static let liveHeartbeatSeconds = 3.0
+    static let seatMinSeconds = 180.0
+    static let powerMinSeconds = 28800.0
+    static let lockConfirmSeconds = 15.0
+    static let wakeResultsNeeded = 3
 
     /// lastNear 只在 RSSI 已知且不低於 T 時更新。127 算收到封包，但不更新 lastNear。
     static func shouldUpdateLastNear(rssi: Int, threshold: Int) -> Bool {
@@ -121,14 +127,21 @@ enum SpikeLogic {
             let holdScreen = hold.filter { $0.lockScreenAppeared == true }.count
             let missingHuman = none.contains { $0.lockScreenAppeared == nil } || hold.contains { $0.lockScreenAppeared == nil }
                 || none.count < 3 || hold.count < 3
+            let noneRecorded = recordedWakes(none)
+            let holdRecorded = recordedWakes(hold)
             let noneWake = summarizeWake(none)
             let holdWake = summarizeWake(hold)
             let passed = none.count >= 3 && hold.count >= 3
                 && noneLocked == none.count && holdLocked == hold.count
                 && noneScreen == none.count && holdScreen == hold.count
                 && !missingHuman
+                && noneRecorded.count >= wakeResultsNeeded
+                && holdRecorded.count >= wakeResultsNeeded
             if passed { anyPass = true }
-            if passed && noneWake == "未喚醒" && holdWake == "未喚醒" {
+            if noneRecorded.count >= wakeResultsNeeded && holdRecorded.count >= wakeResultsNeeded
+                && noneRecorded.allSatisfy({ $0 == false })
+                && holdRecorded.allSatisfy({ $0 == false })
+            {
                 bothUnwakeable = true
             }
             rows.append(
@@ -150,13 +163,41 @@ enum SpikeLogic {
         return (rows, anyPass && !bothUnwakeable, bothUnwakeable)
     }
 
+    /// 未熄屏與沒有輸入都不算喚醒結果。
+    static func recordedWakes(_ trials: [LockTrial]) -> [Bool] {
+        trials.compactMap { trial in
+            guard trial.screensSlept else { return nil }
+            return trial.screensWoke
+        }
+    }
+
     static func summarizeWake(_ trials: [LockTrial]) -> String {
         if trials.isEmpty { return "缺紀錄" }
-        if trials.contains(where: { !$0.screensSlept }) { return "未熄屏" }
-        if trials.contains(where: { $0.screensWoke == nil }) { return "未記錄" }
-        if trials.allSatisfy({ $0.screensWoke == true }) { return "可喚醒" }
-        if trials.allSatisfy({ $0.screensWoke == false }) { return "未喚醒" }
+        let recorded = recordedWakes(trials)
+        let unslept = trials.contains { !$0.screensSlept }
+        if recorded.count < wakeResultsNeeded {
+            if recorded.isEmpty && unslept { return "未熄屏" }
+            if unslept { return "未記錄（含未熄屏）" }
+            return "未記錄"
+        }
+        if recorded.allSatisfy({ $0 }) { return unslept ? "可喚醒（另有未熄屏）" : "可喚醒" }
+        if recorded.allSatisfy({ !$0 }) { return unslept ? "未喚醒（另有未熄屏）" : "未喚醒" }
         return "結果不一致"
+    }
+
+    /// 第 10 次鎖定後，要確認已鎖定或滿 15 秒才結束。
+    static func tenthLockShouldFinish(confirmed: Bool, waited: Double) -> Bool {
+        confirmed || waited >= lockConfirmSeconds
+    }
+
+    /// 等待確認期間不可重新待命。
+    static func mayRearm(waitingForConfirm: Bool) -> Bool {
+        !waitingForConfirm
+    }
+
+    static func heartbeatStillLive(lastHeartbeat: Double?, now: Double) -> Bool {
+        guard let lastHeartbeat else { return false }
+        return now - lastHeartbeat <= liveHeartbeatSeconds && now >= lastHeartbeat
     }
 
     struct AwayMachine {
@@ -485,6 +526,10 @@ enum Paths {
 
 // MARK: - 紀錄
 
+enum RecordLogError: Error {
+    case alreadyExists(String)
+}
+
 final class RecordLog: @unchecked Sendable {
     let url: URL
     private let handle: FileHandle
@@ -492,7 +537,13 @@ final class RecordLog: @unchecked Sendable {
     init(directory: URL, name: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         url = directory.appendingPathComponent(name)
-        FileManager.default.createFile(atPath: url.path, contents: nil)
+        if FileManager.default.fileExists(atPath: url.path) {
+            throw RecordLogError.alreadyExists(url.lastPathComponent)
+        }
+        let created = FileManager.default.createFile(atPath: url.path, contents: nil)
+        if !created {
+            throw RecordLogError.alreadyExists(url.lastPathComponent)
+        }
         handle = try FileHandle(forWritingTo: url)
     }
 
@@ -546,7 +597,8 @@ enum JSONL {
             return []
         }
         var rows: [[String: Any]] = []
-        for file in files where file.pathExtension == "jsonl" {
+        let jsonl = files.filter { $0.pathExtension == "jsonl" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for file in jsonl {
             rows.append(contentsOf: loadFile(file))
         }
         return rows
@@ -611,6 +663,13 @@ struct CLI {
     var trial: Int = 1
     var fiLockScreen: Bool?
     var fiLoginVisible: Bool?
+    var fiLockScreenRaw: String?
+    var fiLoginVisibleRaw: String?
+    var sawFiLockScreen = false
+    var sawFiLoginVisible = false
+    var sawMethod = false
+    var sawAssertion = false
+    var sawTrial = false
     var help = false
 
     static func parse(_ args: [String]) -> CLI {
@@ -647,15 +706,24 @@ struct CLI {
             case "--fi-present":
                 cli.fiPresent = true
             case "--method":
+                cli.sawMethod = true
                 if let v = take() { cli.method = v }
             case "--assertion":
+                cli.sawAssertion = true
                 if let v = take() { cli.assertion = v }
             case "--trial":
+                cli.sawTrial = true
                 if let v = take(), let n = Int(v) { cli.trial = n }
             case "--fi-lock-screen":
-                cli.fiLockScreen = parseYesNo(take())
+                cli.sawFiLockScreen = true
+                let raw = take()
+                cli.fiLockScreenRaw = raw
+                cli.fiLockScreen = parseYesNoStrict(raw)
             case "--fi-login-visible":
-                cli.fiLoginVisible = parseYesNo(take())
+                cli.sawFiLoginVisible = true
+                let raw = take()
+                cli.fiLoginVisibleRaw = raw
+                cli.fiLoginVisible = parseYesNoStrict(raw)
             case "--help", "-h":
                 cli.help = true
             default:
@@ -670,6 +738,14 @@ struct CLI {
         switch raw?.lowercased() {
         case "yes", "y", "true", "1": return true
         case "no", "n", "false", "0": return false
+        default: return nil
+        }
+    }
+
+    static func parseYesNoStrict(_ raw: String?) -> Bool? {
+        switch raw?.lowercased() {
+        case "yes": return true
+        case "no": return false
         default: return nil
         }
     }
@@ -691,11 +767,12 @@ func printHelp() {
           discover [--seconds 20]
           scan --phone UUID [--seconds 3600] [--active] [--ticks-only] [--scenario NAME]
           locktest --fi-present --method pmset|sac --assertion none|hold --trial N
-                   [--fi-lock-screen yes|no] [--fi-login-visible yes|no]
+          note --fi-present --method pmset|sac --assertion none|hold --trial N --fi-lock-screen yes|no --fi-login-visible yes|no
+          note --fi-present --scenario cond2-reboot|cond2-bt-phone
           away --fi-present --phone UUID --T N --W SEC --until ISO8601 [--method pmset|sac] [--scenario NAME]
           check [--records DIR]
           selftest
-        鎖定測試只在 Fi 在場時執行。可用 pkill -x SpikeAwayLock 停止。
+        鎖定測試只在 Fi 在場時執行。鎖定畫面與登入畫面要在測試結束後用 note 補記。可用 pkill -x SpikeAwayLock 停止。
         """
     )
 }
@@ -763,6 +840,7 @@ enum Checker {
         var anyPass = false
         for header in scans {
             let file = JSONL.string(header, "_file") ?? ""
+            let scenario = JSONL.string(header, "scenario") ?? ""
             let part = fileRows(rows, file: file)
             let start = JSONL.double(header, "startedWall") ?? JSONL.double(header, "wall") ?? 0
             let footer = part.last { JSONL.string($0, "kind") == "footer" }
@@ -781,10 +859,20 @@ enum Checker {
                 && SpikeLogic.intervalPasses(gap)
                 && !hbGap
                 && !slept
-            if machine { anyPass = true }
-            lines.append(
-                "  \(file) 時長=\(fmt(duration))s 最大間隔=\(fmt(gap))s 心跳缺口=\(hbGap) 睡眠=\(slept) 機器部分=\(machine ? "符合" : "未符合")"
-            )
+                && footer != nil
+            if scenario == "cond1-active" {
+                lines.append(
+                    "  \(file) 時長=\(fmt(duration))s 最大間隔=\(fmt(gap))s 心跳缺口=\(hbGap) 睡眠=\(slept) 機器部分=\(machine ? "符合" : "未符合")"
+                )
+                if machine {
+                    lines.append("  缺 AirPods 中斷次數，由人依 README 裁定")
+                }
+            } else {
+                if machine { anyPass = true }
+                lines.append(
+                    "  \(file) 時長=\(fmt(duration))s 最大間隔=\(fmt(gap))s 心跳缺口=\(hbGap) 睡眠=\(slept) 機器部分=\(machine ? "符合" : "未符合")"
+                )
+            }
         }
         if !anyPass {
             lines.append("  條件 1 尚未符合")
@@ -810,7 +898,7 @@ enum Checker {
             let part = fileRows(rows, file: file)
             let phone = JSONL.string(header, "phone") ?? ""
             let packets = part.filter { JSONL.string($0, "kind") == "packet" && JSONL.string($0, "id") == phone }
-            let result = evaluateReturn(scenario: scenario, header: header, packets: packets, rows: part)
+            let result = evaluateReturn(scenario: scenario, header: header, packets: packets, rows: part, allRows: rows)
             lines.append("  \(scenario)：\(result.detail)")
             if !result.ok { all = false }
         }
@@ -820,38 +908,159 @@ enum Checker {
         return (lines, all)
     }
 
-    static func evaluateReturn(scenario: String, header: [String: Any], packets: [[String: Any]], rows: [[String: Any]]) -> (ok: Bool, detail: String) {
+    static func evaluateReturn(
+        scenario: String,
+        header: [String: Any],
+        packets: [[String: Any]],
+        rows: [[String: Any]],
+        allRows: [[String: Any]]
+    ) -> (ok: Bool, detail: String) {
         let times = packets.compactMap { JSONL.double($0, "wall") }.sorted()
-        if times.count < 2 {
+        if times.isEmpty {
             return (false, "封包不足")
         }
-        var longestOff = 0.0
-        var offStart: Double?
-        var returnedWithin: Double?
-        for i in 1..<times.count {
-            let gap = times[i] - times[i - 1]
-            if gap > longestOff {
-                longestOff = gap
-                offStart = times[i - 1]
-                returnedWithin = gap
-            }
-        }
         let needOff = scenario == "cond2-reboot" ? SpikeLogic.cond2OffSeconds : 60.0
-        if scenario == "cond2-sleep" {
-            let startC = JSONL.double(header, "startedCont") ?? 0
-            let startS = JSONL.double(header, "startedSusp") ?? 0
-            let footer = rows.last { JSONL.string($0, "kind") == "footer" }
-            let endC = footer.flatMap { JSONL.double($0, "cont") } ?? startC
-            let endS = footer.flatMap { JSONL.double($0, "susp") } ?? startS
-            let slept = SpikeLogic.macDidSleep(continuousElapsed: endC - startC, suspendingElapsed: endS - startS, slack: 30)
-            if !slept {
-                return (false, "時鐘差不足以證明睡過")
+        let file = JSONL.string(header, "_file") ?? ""
+        guard let recovery = recoveryTime(scenario: scenario, header: header, rows: rows, allRows: allRows, file: file) else {
+            return (false, "缺少恢復時間")
+        }
+
+        let lastBefore: Double
+        let returnedAt: Double
+        let interrupt: Double
+        if recovery.needsNote {
+            guard let gap = lastInterruptionGap(times: times, needOff: needOff) else {
+                if let last = times.last, recovery.time - last >= needOff {
+                    return (false, "恢復後沒有封包 中斷=\(fmt(recovery.time - last))s")
+                }
+                return (false, "中斷不足")
+            }
+            lastBefore = gap.start
+            returnedAt = gap.end
+            interrupt = gap.end - gap.start
+        } else {
+            guard let before = times.last(where: { $0 < recovery.time }) else {
+                return (false, "中斷前沒有收到識別碼")
+            }
+            lastBefore = before
+            interrupt = recovery.interrupt ?? (recovery.time - before)
+            guard let after = times.first(where: { $0 >= recovery.time }) else {
+                return (false, "恢復後沒有封包 中斷=\(fmt(interrupt))s")
+            }
+            returnedAt = after
+        }
+        _ = lastBefore
+        if interrupt < needOff {
+            return (false, "中斷不足 中斷=\(fmt(interrupt))s")
+        }
+
+        var delay = max(0, returnedAt - recovery.time)
+        if recovery.needsNote {
+            if returnedAt <= recovery.time {
+                let late = recovery.time - returnedAt
+                delay = 0
+                if late > SpikeLogic.noteLateSeconds {
+                    return (
+                        false,
+                        "恢復時間不可信 note 比手機晚 \(fmt(late))s 中斷=\(fmt(interrupt))s 恢復後=0.000s"
+                    )
+                }
+            } else {
+                delay = returnedAt - recovery.time
             }
         }
-        let ok = longestOff >= needOff && (returnedWithin ?? 9999) <= SpikeLogic.cond2ReturnSeconds + longestOff
-            && longestOff <= needOff + SpikeLogic.cond2ReturnSeconds
-        _ = offStart
-        return (ok, "最長斷訊=\(fmt(longestOff))s 識別碼=\(JSONL.string(header, "phone") ?? "")")
+        if delay > SpikeLogic.cond2ReturnSeconds {
+            return (
+                false,
+                "恢復後逾時 中斷=\(fmt(interrupt))s 恢復後=\(fmt(delay))s 識別碼=\(JSONL.string(header, "phone") ?? "")"
+            )
+        }
+        return (
+            true,
+            "中斷=\(fmt(interrupt))s 恢復後=\(fmt(delay))s 識別碼=\(JSONL.string(header, "phone") ?? "")"
+        )
+    }
+
+    static func lastInterruptionGap(times: [Double], needOff: Double) -> (start: Double, end: Double)? {
+        var found: (Double, Double)?
+        guard times.count >= 2 else { return nil }
+        for i in 1..<times.count {
+            if times[i] - times[i - 1] >= needOff {
+                found = (times[i - 1], times[i])
+            }
+        }
+        guard let found else { return nil }
+        return (found.0, found.1)
+    }
+
+    struct Recovery {
+        var time: Double
+        var interrupt: Double?
+        var needsNote: Bool
+    }
+
+    static func recoveryTime(
+        scenario: String,
+        header: [String: Any],
+        rows: [[String: Any]],
+        allRows: [[String: Any]],
+        file: String
+    ) -> Recovery? {
+        switch scenario {
+        case "cond2-sleep":
+            guard let sleep = lastSleep(rows: rows) else { return nil }
+            return Recovery(time: sleep.wokeAt, interrupt: sleep.duration, needsNote: false)
+        case "cond2-bt-mac":
+            guard let restored = lastBluetoothRestore(rows: rows) else { return nil }
+            return Recovery(time: restored.onAt, interrupt: restored.offFor, needsNote: false)
+        case "cond2-bt-phone", "cond2-reboot":
+            let notes = allRows.filter {
+                JSONL.string($0, "kind") == "note"
+                    && JSONL.string($0, "scenario") == scenario
+                    && (JSONL.string($0, "target") == file || JSONL.string($0, "target") == nil)
+            }
+            let start = JSONL.double(header, "startedWall") ?? JSONL.double(header, "wall") ?? 0
+            let usable = notes.filter { (JSONL.double($0, "wall") ?? 0) >= start }
+            guard let last = usable.last, let wall = JSONL.double(last, "wall") else { return nil }
+            return Recovery(time: wall, interrupt: nil, needsNote: true)
+        default:
+            return nil
+        }
+    }
+
+    static func lastSleep(rows: [[String: Any]]) -> (wokeAt: Double, duration: Double)? {
+        let beats = rows.filter { JSONL.string($0, "kind") == "heartbeat" }
+        guard beats.count >= 2 else { return nil }
+        var found: (Double, Double)?
+        for i in 1..<beats.count {
+            let prev = beats[i - 1]
+            let cur = beats[i]
+            let cont = (JSONL.double(cur, "cont") ?? 0) - (JSONL.double(prev, "cont") ?? 0)
+            let susp = (JSONL.double(cur, "susp") ?? 0) - (JSONL.double(prev, "susp") ?? 0)
+            if SpikeLogic.macDidSleep(continuousElapsed: cont, suspendingElapsed: susp) {
+                let woke = JSONL.double(cur, "wall") ?? 0
+                found = (woke, max(0, cont - susp))
+            }
+        }
+        guard let found else { return nil }
+        return (found.0, found.1)
+    }
+
+    static func lastBluetoothRestore(rows: [[String: Any]]) -> (onAt: Double, offFor: Double)? {
+        let states = rows.filter { JSONL.string($0, "kind") == "btState" }
+        var offAt: Double?
+        var found: (Double, Double)?
+        for row in states {
+            let state = JSONL.string(row, "state") ?? ""
+            let wall = JSONL.double(row, "wall") ?? 0
+            if state == "poweredOff" {
+                offAt = wall
+            } else if state == "poweredOn", let offAt {
+                found = (wall, wall - offAt)
+            }
+        }
+        guard let found else { return nil }
+        return (found.0, found.1)
     }
 
     static func checkCond3(_ rows: [[String: Any]]) -> (lines: [String], passed: Bool) {
@@ -859,24 +1068,44 @@ enum Checker {
         if trialsRows.isEmpty {
             return (["條件 3：缺紀錄"], false)
         }
+        var noteCounts = 0
         let trials: [SpikeLogic.LockTrial] = trialsRows.map { row in
-            SpikeLogic.LockTrial(
+            let file = JSONL.string(row, "_file") ?? ""
+            let testWall = JSONL.double(row, "wall") ?? 0
+            let notes = rows.filter {
+                JSONL.string($0, "kind") == "note"
+                    && JSONL.string($0, "target") == file
+                    && (JSONL.double($0, "wall") ?? 0) > testWall
+                    && JSONL.bool($0, "fiLockScreen") != nil
+                    && JSONL.bool($0, "fiLoginVisible") != nil
+            }
+            noteCounts += notes.count
+            let last = notes.last
+            let input = JSONL.double(row, "inputWall")
+            let woke: Bool? = input == nil ? nil : JSONL.bool(row, "screensWoke")
+            return SpikeLogic.LockTrial(
                 method: JSONL.string(row, "method") ?? "",
                 assertion: JSONL.string(row, "assertion") ?? "",
                 sessionLocked: JSONL.bool(row, "sessionLocked") ?? false,
-                lockScreenAppeared: JSONL.bool(row, "fiLockScreen"),
+                lockScreenAppeared: last.flatMap { JSONL.bool($0, "fiLockScreen") },
                 screensSlept: JSONL.bool(row, "screensSlept") ?? false,
-                screensWoke: JSONL.bool(row, "screensWoke")
+                screensWoke: woke
             )
         }
         let eval = SpikeLogic.evaluateCondition3(trials: trials)
         var lines = ["條件 3："]
+        if noteCounts > 0 {
+            lines.append("  補記次數=\(noteCounts)")
+        }
         for m in eval.methods {
             lines.append(
                 "  方法 \(m.method)：無 assertion 鎖定 \(m.noneLocked)/\(m.noneTotal) 鎖定畫面 \(m.noneLockScreen)/\(m.noneTotal) 喚醒 \(m.noneWake)；有 assertion 鎖定 \(m.holdLocked)/\(m.holdTotal) 鎖定畫面 \(m.holdLockScreen)/\(m.holdTotal) 喚醒 \(m.holdWake)；同一方法通過=\(m.passed)"
             )
             if m.missingHuman {
-                lines.append("  方法 \(m.method) 缺 Fi 的鎖定畫面欄，不得判定通過")
+                lines.append("  方法 \(m.method) 缺測試後的補記，不得判定通過")
+            }
+            if m.noneWake.contains("未熄屏") || m.holdWake.contains("未熄屏") {
+                lines.append("  方法 \(m.method) 有未熄屏，不計入喚醒次數")
             }
         }
         if eval.bothStatesUnwakeable {
@@ -889,36 +1118,60 @@ enum Checker {
     }
 
     static func checkCond4(_ rows: [[String: Any]]) -> (lines: [String], passed: Bool) {
-        let leaves = rows.filter { JSONL.string($0, "kind") == "awayLock" }
+        let leaveHeaders = headers(rows, tool: "away").filter { (JSONL.string($0, "scenario") ?? "").hasPrefix("leave") }
+        let leaveFiles = Set(leaveHeaders.compactMap { JSONL.string($0, "_file") })
+        let leaves = rows.filter { JSONL.string($0, "kind") == "awayLock" && leaveFiles.contains(JSONL.string($0, "_file") ?? "") }
         let seats = headers(rows, tool: "away").filter { (JSONL.string($0, "scenario") ?? "").hasPrefix("seat") }
-        if leaves.isEmpty && seats.isEmpty {
+        if leaves.isEmpty && seats.isEmpty && leaveHeaders.isEmpty {
             return (["條件 4：缺紀錄"], false)
         }
         var lines = ["條件 4："]
-        var leaveOK = leaves.count >= 10
+        var confirmedLeaves = 0
+        var leaveOK = true
         if leaves.isEmpty {
             lines.append("  離開：缺紀錄")
             leaveOK = false
         } else {
-            for (idx, row) in leaves.enumerated() {
-                let lock = JSONL.double(row, "lockWall") ?? 0
-                let t0 = JSONL.double(row, "t0") ?? 0
-                let lastNear = JSONL.double(row, "lastNear") ?? 0
-                let d0 = lock - t0
-                let dNear = lock - lastNear
-                let pass = SpikeLogic.lockDelayPasses(lockTime: lock, t0: t0)
-                if !pass { leaveOK = false }
-                lines.append(
-                    "  離開 #\(idx + 1) 鎖定減最後輸入=\(fmt(d0))s 鎖定減 lastNear=\(fmt(dNear))s （通過與否只看前者 ≤ 15 秒）"
-                )
+            let grouped = Dictionary(grouping: leaves) { JSONL.string($0, "_file") ?? "" }
+            var index = 0
+            for file in grouped.keys.sorted() {
+                let part = fileRows(rows, file: file)
+                let locks = (grouped[file] ?? []).sorted { (JSONL.double($0, "lockWall") ?? 0) < (JSONL.double($1, "lockWall") ?? 0) }
+                for (offset, row) in locks.enumerated() {
+                    index += 1
+                    let send = JSONL.double(row, "lockWall") ?? JSONL.double(row, "wall") ?? 0
+                    let t0 = JSONL.double(row, "t0") ?? 0
+                    let lastNear = JSONL.double(row, "lastNear") ?? 0
+                    let beforeLocked = JSONL.bool(row, "beforeLocked")
+                    let nextSend = offset + 1 < locks.count ? (JSONL.double(locks[offset + 1], "lockWall") ?? JSONL.double(locks[offset + 1], "wall")) : nil
+                    let confirm = part.first { beat in
+                        guard JSONL.string(beat, "kind") == "heartbeat" else { return false }
+                        let wall = JSONL.double(beat, "wall") ?? 0
+                        guard wall >= send else { return false }
+                        if let nextSend, wall >= nextSend { return false }
+                        return JSONL.bool(beat, "sessionLocked") == true
+                    }
+                    let lockTime = confirm.flatMap { JSONL.double($0, "wall") }
+                    let d0 = (lockTime ?? send) - t0
+                    let dNear = (lockTime ?? send) - lastNear
+                    let pass = beforeLocked == false
+                        && lockTime != nil
+                        && SpikeLogic.lockDelayPasses(lockTime: lockTime ?? 0, t0: t0)
+                    if pass { confirmedLeaves += 1 } else { leaveOK = false }
+                    let confirmText = lockTime == nil ? "未確認鎖定" : "已確認鎖定"
+                    lines.append(
+                        "  離開 #\(index) \(confirmText) 鎖定減最後輸入=\(fmt(d0))s 鎖定減 lastNear=\(fmt(dNear))s beforeLocked=\(beforeLocked.map(String.init) ?? "缺") （通過與否只看已確認且前者 ≤ 15 秒）"
+                    )
+                }
             }
-            if leaves.count < 10 {
-                lines.append("  離開次數不足 10，缺紀錄")
+            if confirmedLeaves < 10 {
+                lines.append("  離開確認次數不足 10，尚未符合")
                 leaveOK = false
             }
         }
-        var seatOK = seats.count >= 10
+        var validSeats = 0
         var falseLocks = 0
+        var seatOK = true
         if seats.isEmpty {
             lines.append("  在座：缺紀錄")
             seatOK = false
@@ -928,17 +1181,49 @@ enum Checker {
                 let part = fileRows(rows, file: file)
                 let locks = part.filter { JSONL.string($0, "kind") == "awayLock" }.count
                 falseLocks += locks
-                lines.append("  在座 \(JSONL.string(header, "scenario") ?? file) 鎖定次數=\(locks)")
+                let verdict = seatValidity(header: header, rows: part)
+                if verdict.valid { validSeats += 1 }
+                lines.append("  在座 \(JSONL.string(header, "scenario") ?? file) 鎖定次數=\(locks) \(verdict.detail)")
             }
-            if seats.count < 10 {
-                lines.append("  在座次數不足 10，缺紀錄")
+            if validSeats < 10 {
+                lines.append("  在座有效次數不足 10，缺紀錄")
                 seatOK = false
             }
             if falseLocks > 0 { seatOK = false }
         }
-        let passed = leaveOK && seatOK && leaves.count >= 10 && seats.count >= 10
+        let passed = leaveOK && seatOK && confirmedLeaves >= 10 && validSeats >= 10 && falseLocks == 0
         if !passed { lines.append("  條件 4 尚未符合") }
         return (lines, passed)
+    }
+
+    static func seatValidity(header: [String: Any], rows: [[String: Any]]) -> (valid: Bool, detail: String) {
+        let footer = rows.last { JSONL.string($0, "kind") == "footer" }
+        guard let footer else { return (false, "無效：沒有 footer") }
+        let beats = rows.filter { JSONL.string($0, "kind") == "heartbeat" }
+        if beats.isEmpty || beats.contains(where: { JSONL.bool($0, "sessionLocked") != false }) {
+            return (false, "無效：期間曾鎖定或鎖定狀態不明")
+        }
+        let cont0 = JSONL.double(header, "startedCont") ?? JSONL.double(header, "cont") ?? 0
+        let susp0 = JSONL.double(header, "startedSusp") ?? JSONL.double(header, "susp") ?? 0
+        let cont1 = JSONL.double(footer, "cont") ?? cont0
+        let susp1 = JSONL.double(footer, "susp") ?? susp0
+        if SpikeLogic.macDidSleep(continuousElapsed: cont1 - cont0, suspendingElapsed: susp1 - susp0) {
+            return (false, "無效：期間睡過")
+        }
+        let threshold = JSONL.int(header, "T") ?? 0
+        let near = rows.first { row in
+            JSONL.string(row, "kind") == "packet"
+                && SpikeLogic.shouldUpdateLastNear(rssi: JSONL.int(row, "rssi") ?? 127, threshold: threshold)
+        }
+        guard let near, let nearWall = JSONL.double(near, "wall") else {
+            return (false, "無效：沒有近距離封包")
+        }
+        let end = JSONL.double(footer, "wall") ?? nearWall
+        let held = end - nearWall
+        if held < SpikeLogic.seatMinSeconds {
+            return (false, "無效：近距離後只維持 \(fmt(held))s")
+        }
+        return (true, "有效：近距離後 \(fmt(held))s")
     }
 
     static func checkPower(_ rows: [[String: Any]]) -> [String] {
@@ -950,8 +1235,34 @@ enum Checker {
         }
         var lines = ["8 小時耗電（不設門檻）："]
         for header in headers {
+            let file = JSONL.string(header, "_file") ?? ""
+            let part = fileRows(rows, file: file)
             let prevent = JSONL.bool(header, "preventIdleSleep") ?? false
-            lines.append("  \(JSONL.string(header, "_file") ?? "") 阻止閒置睡眠=\(prevent)")
+            let phone = JSONL.string(header, "phone") ?? ""
+            let footer = part.last { JSONL.string($0, "kind") == "footer" }
+            let start = JSONL.double(header, "startedWall") ?? JSONL.double(header, "wall") ?? 0
+            let end = footer.flatMap { JSONL.double($0, "wall") } ?? start
+            let duration = end - start
+            let packetRows = part.filter { JSONL.string($0, "kind") == "packet" }.count
+            let beatCount = part.filter { JSONL.string($0, "kind") == "heartbeat" }.compactMap { JSONL.int($0, "packetCount") }.max() ?? 0
+            let packets = max(packetRows, beatCount)
+            let cont0 = JSONL.double(header, "startedCont") ?? JSONL.double(header, "cont") ?? 0
+            let susp0 = JSONL.double(header, "startedSusp") ?? JSONL.double(header, "susp") ?? 0
+            let cont1 = footer.flatMap { JSONL.double($0, "cont") } ?? cont0
+            let susp1 = footer.flatMap { JSONL.double($0, "susp") } ?? susp0
+            let slept = footer != nil && SpikeLogic.macDidSleep(continuousElapsed: cont1 - cont0, suspendingElapsed: susp1 - susp0)
+            lines.append("  \(file) 時長=\(fmt(duration))s 封包=\(packets) 阻止閒置睡眠=\(prevent)")
+            if phone.isEmpty || packets == 0 || footer == nil {
+                lines.append("  不算耗電紀錄")
+            } else {
+                lines.append("  列為耗電紀錄")
+            }
+            if duration < SpikeLogic.powerMinSeconds {
+                lines.append("  未滿 8 小時")
+            }
+            if slept {
+                lines.append("  期間睡過")
+            }
         }
         return lines
     }
@@ -1037,7 +1348,33 @@ enum SelfTest {
         let joined = empty.lines.joined(separator: "\n")
         expect("empty check lists four missing", joined.contains("條件 1：缺紀錄") && joined.contains("條件 2：缺紀錄") && joined.contains("條件 3：缺紀錄") && joined.contains("條件 4：缺紀錄"))
         expect("empty check shows no condition passed", !empty.anyPassed && !joined.contains("條件 1 通過") && !joined.contains("已通過"))
+        expect("empty check condition 4 not passed", !joined.contains("條件 4：") || joined.contains("條件 4：缺紀錄"))
         try? FileManager.default.removeItem(at: emptyDir)
+
+        expect("tenth lock waits until confirm", !SpikeLogic.tenthLockShouldFinish(confirmed: false, waited: 0))
+        expect("tenth lock finishes after confirm", SpikeLogic.tenthLockShouldFinish(confirmed: true, waited: 0.2))
+        expect("tenth lock finishes after 15s", SpikeLogic.tenthLockShouldFinish(confirmed: false, waited: 15))
+        expect("no rearm while confirming", !SpikeLogic.mayRearm(waitingForConfirm: true))
+        expect("stale heartbeat is not live", !SpikeLogic.heartbeatStillLive(lastHeartbeat: 10, now: 20))
+        expect("recent heartbeat is live", SpikeLogic.heartbeatStillLive(lastHeartbeat: 18, now: 20))
+
+        let noInput = (0..<6).map { _ in
+            SpikeLogic.LockTrial(method: "pmset", assertion: "none", sessionLocked: true, lockScreenAppeared: true, screensSlept: true, screensWoke: nil)
+        }
+        expect("no input is 未記錄", SpikeLogic.summarizeWake(noInput) == "未記錄")
+        let noInputEval = SpikeLogic.evaluateCondition3(trials: noInput + noInput.map {
+            SpikeLogic.LockTrial(method: $0.method, assertion: "hold", sessionLocked: true, lockScreenAppeared: true, screensSlept: true, screensWoke: nil)
+        })
+        expect("no input is not unwakeable", !noInputEval.bothStatesUnwakeable && !noInputEval.passed)
+
+        let mixedWake = triple("pmset", "none", woke: true) + [
+            SpikeLogic.LockTrial(method: "pmset", assertion: "none", sessionLocked: true, lockScreenAppeared: true, screensSlept: true, screensWoke: nil),
+        ] + triple("pmset", "hold", woke: true) + [
+            SpikeLogic.LockTrial(method: "pmset", assertion: "hold", sessionLocked: true, lockScreenAppeared: true, screensSlept: true, screensWoke: nil),
+        ]
+        expect("three wakes plus one missing input can pass", SpikeLogic.evaluateCondition3(trials: mixedWake).passed)
+
+        runCheckerFixtures(expect: expect)
 
         if failed == 0 {
             print("selftest ok")
@@ -1060,6 +1397,381 @@ enum SelfTest {
 
     static func triple(_ method: String, _ assertion: String, woke: Bool) -> [SpikeLogic.LockTrial] {
         (0..<3).map { _ in trial(method, assertion, locked: true, screen: true, slept: true, woke: woke) }
+    }
+
+    static func runCheckerFixtures(expect: (String, Bool) -> Void) {
+        let phone = "00000000-0000-0000-0000-000000000001"
+
+        let unlocked = makeDir("unlocked-leave")
+        for i in 1...10 {
+            write(unlocked, "away-leave-\(i).jsonl", [
+                ["kind": "header", "tool": "away", "scenario": "leave", "wall": 1000.0, "startedWall": 1000.0, "startedCont": 0.0, "startedSusp": 0.0, "T": -70],
+                ["kind": "awayLock", "lockWall": 1010.0, "wall": 1010.0, "t0": 1000.0, "lastNear": 1000.0, "beforeLocked": false, "sessionLocked": false],
+                ["kind": "heartbeat", "wall": 1011.0, "sessionLocked": false],
+                ["kind": "footer", "wall": 1020.0, "cont": 20.0, "susp": 20.0],
+            ])
+        }
+        for i in 1...10 {
+            write(unlocked, "away-seat-\(i).jsonl", [
+                ["kind": "header", "tool": "away", "scenario": "seat-\(i)", "wall": 2000.0, "startedWall": 2000.0, "T": -70],
+            ])
+        }
+        let unlockedReport = Checker.run(records: unlocked).lines.joined(separator: "\n")
+        expect("unlocked leave and empty seat do not pass cond4", unlockedReport.contains("條件 4 尚未符合") && !Checker.run(records: unlocked).anyPassed)
+
+        let fu1Missing = makeDir("fu1-missing")
+        writeLockSeries(fu1Missing, notes: false, noteWall: 50, humanOnLocktest: false, onlyOneField: false)
+        let fu1MissingText = Checker.run(records: fu1Missing).lines.joined(separator: "\n")
+        expect("FU-1 missing note fails", fu1MissingText.contains("條件 3 尚未符合"))
+
+        let fu1One = makeDir("fu1-one")
+        writeLockSeries(fu1One, notes: true, noteWall: 50, humanOnLocktest: false, onlyOneField: true)
+        expect("FU-1 one field fails", Checker.run(records: fu1One).lines.joined(separator: "\n").contains("條件 3 尚未符合"))
+
+        let fu1OnRow = makeDir("fu1-row")
+        writeLockSeries(fu1OnRow, notes: false, noteWall: 50, humanOnLocktest: true, onlyOneField: false)
+        expect("FU-1 human fields on locktest fail", Checker.run(records: fu1OnRow).lines.joined(separator: "\n").contains("條件 3 尚未符合"))
+
+        let fu1Early = makeDir("fu1-early")
+        writeLockSeries(fu1Early, notes: true, noteWall: 1, humanOnLocktest: false, onlyOneField: false)
+        expect("FU-1 note before test fails", Checker.run(records: fu1Early).lines.joined(separator: "\n").contains("條件 3 尚未符合"))
+
+        let fu1OK = makeDir("fu1-ok")
+        writeLockSeries(fu1OK, notes: true, noteWall: 50, humanOnLocktest: false, onlyOneField: false)
+        let fu1OKReport = Checker.run(records: fu1OK)
+        expect("FU-1 notes after test pass", fu1OKReport.lines.joined(separator: "\n").contains("同一方法通過=true") && fu1OKReport.anyPassed)
+
+        let powerBad = makeDir("power-bad")
+        write(powerBad, "scan-power8h-a.jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": "power8h", "ticksOnly": true, "phone": "", "startedWall": 0.0, "wall": 0.0, "preventIdleSleep": true],
+            ["kind": "heartbeat", "wall": 1.0, "packetCount": 0],
+            ["kind": "footer", "wall": 2.0],
+        ])
+        let powerBadText = Checker.run(records: powerBad).lines.joined(separator: "\n")
+        expect("FU-2 empty phone is not power record", powerBadText.contains("不算耗電紀錄"))
+
+        let powerOK = makeDir("power-ok")
+        write(powerOK, "scan-power8h-b.jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": "power8h", "ticksOnly": true, "phone": phone, "startedWall": 0.0, "wall": 0.0, "startedCont": 0.0, "startedSusp": 0.0, "preventIdleSleep": true],
+            ["kind": "heartbeat", "wall": 28800.0, "packetCount": 12, "cont": 28800.0, "susp": 28800.0],
+            ["kind": "footer", "wall": 28800.0, "cont": 28800.0, "susp": 28800.0],
+        ])
+        let powerOKText = Checker.run(records: powerOK).lines.joined(separator: "\n")
+        expect("FU-2 scanned power record listed", powerOKText.contains("列為耗電紀錄") && powerOKText.contains("封包=12"))
+        expect("R5 full duration not marked short", !powerOKText.contains("未滿 8 小時"))
+
+        let powerShort = makeDir("power-short")
+        write(powerShort, "scan-power8h-c.jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": "power8h", "ticksOnly": true, "phone": phone, "startedWall": 0.0, "wall": 0.0, "startedCont": 0.0, "startedSusp": 0.0, "preventIdleSleep": true],
+            ["kind": "heartbeat", "wall": 30.0, "packetCount": 3, "cont": 40.0, "susp": 30.0],
+            ["kind": "footer", "wall": 30.0, "cont": 40.0, "susp": 30.0],
+        ])
+        let powerShortText = Checker.run(records: powerShort).lines.joined(separator: "\n")
+        expect("R5 short or slept power marked", powerShortText.contains("未滿 8 小時") && powerShortText.contains("期間睡過"))
+
+        let leaveOK = makeDir("leave-ok")
+        writeConfirmedLeaves(leaveOK, confirmDelay: 5, beforeLocked: false, count: 10)
+        writeValidSeats(leaveOK, count: 10, lockedBeat: false, seconds: 180, near: true, footer: true)
+        let leaveOKText = Checker.run(records: leaveOK).lines.joined(separator: "\n")
+        expect("FU-3 ten confirmed leaves and seats pass", !leaveOKText.contains("條件 4 尚未符合"))
+
+        let leaveLate = makeDir("leave-late")
+        writeConfirmedLeaves(leaveLate, confirmDelay: 15.1, beforeLocked: false, count: 10)
+        writeValidSeats(leaveLate, count: 10, lockedBeat: false, seconds: 180, near: true, footer: true)
+        expect("FU-3 15.1s confirm fails", Checker.run(records: leaveLate).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let leaveBefore = makeDir("leave-before")
+        writeConfirmedLeaves(leaveBefore, confirmDelay: 5, beforeLocked: true, count: 10)
+        writeValidSeats(leaveBefore, count: 10, lockedBeat: false, seconds: 180, near: true, footer: true)
+        expect("FU-3 beforeLocked fails", Checker.run(records: leaveBefore).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let leaveNine = makeDir("leave-nine")
+        writeConfirmedLeaves(leaveNine, confirmDelay: 5, beforeLocked: false, count: 9)
+        writeValidSeats(leaveNine, count: 10, lockedBeat: false, seconds: 180, near: true, footer: true)
+        expect("FU-3 nine leaves fail", Checker.run(records: leaveNine).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let seatShort = makeDir("seat-short")
+        writeConfirmedLeaves(seatShort, confirmDelay: 5, beforeLocked: false, count: 10)
+        writeValidSeats(seatShort, count: 10, lockedBeat: false, seconds: 179, near: true, footer: true)
+        expect("FU-3 179s seat fails", Checker.run(records: seatShort).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let seatNoNear = makeDir("seat-nonear")
+        writeConfirmedLeaves(seatNoNear, confirmDelay: 5, beforeLocked: false, count: 10)
+        writeValidSeats(seatNoNear, count: 10, lockedBeat: false, seconds: 180, near: false, footer: true)
+        expect("FU-3 seat without near packet fails", Checker.run(records: seatNoNear).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let seatLock = makeDir("seat-lock")
+        writeConfirmedLeaves(seatLock, confirmDelay: 5, beforeLocked: false, count: 10)
+        writeValidSeats(seatLock, count: 9, lockedBeat: false, seconds: 180, near: true, footer: true)
+        writeValidSeats(seatLock, count: 1, lockedBeat: false, seconds: 180, near: true, footer: true, falseLock: true, startIndex: 10)
+        expect("FU-3 one false lock fails", Checker.run(records: seatLock).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let seatNine = makeDir("seat-nine")
+        writeConfirmedLeaves(seatNine, confirmDelay: 5, beforeLocked: false, count: 10)
+        writeValidSeats(seatNine, count: 9, lockedBeat: false, seconds: 180, near: true, footer: true)
+        expect("FU-3 nine seats fail", Checker.run(records: seatNine).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let seatR1 = makeDir("seat-r1")
+        writeConfirmedLeaves(seatR1, confirmDelay: 5, beforeLocked: false, count: 10)
+        writeValidSeats(seatR1, count: 10, lockedBeat: true, seconds: 180, near: true, footer: true)
+        expect("R1 locked heartbeat invalidates seat", Checker.run(records: seatR1).lines.joined(separator: "\n").contains("條件 4 尚未符合"))
+
+        let sleepOK = makeDir("sleep-ok")
+        writeSleepScan(sleepOK, sleepSeconds: 300, returnAfter: 5)
+        expect("FU-5 sleep then return passes", Checker.evaluateReturn(
+            scenario: "cond2-sleep",
+            header: JSONL.loadDirectory(sleepOK).first { JSONL.string($0, "kind") == "header" } ?? [:],
+            packets: JSONL.loadDirectory(sleepOK).filter { JSONL.string($0, "kind") == "packet" },
+            rows: JSONL.loadDirectory(sleepOK),
+            allRows: JSONL.loadDirectory(sleepOK)
+        ).ok)
+
+        let sleepLate = makeDir("sleep-late")
+        writeSleepScan(sleepLate, sleepSeconds: 300, returnAfter: 121)
+        expect("FU-5 return after 121s fails", !cond2OK(sleepLate, "cond2-sleep"))
+
+        let sleepShort = makeDir("sleep-short")
+        writeSleepScan(sleepShort, sleepSeconds: 20, returnAfter: 5)
+        expect("FU-5 short sleep fails", !cond2OK(sleepShort, "cond2-sleep"))
+
+        let phoneOK = makeDir("phone-ok")
+        writeNoteScan(phoneOK, scenario: "cond2-bt-phone", off: 70, noteAfterReturn: 2)
+        expect("FU-5 phone bluetooth note passes", cond2OK(phoneOK, "cond2-bt-phone"))
+
+        let phoneLateNote = makeDir("phone-late-note")
+        writeNoteScan(phoneLateNote, scenario: "cond2-bt-phone", off: 70, noteAfterReturn: 11)
+        let lateText = Checker.evaluateReturn(
+            scenario: "cond2-bt-phone",
+            header: JSONL.loadDirectory(phoneLateNote).first { JSONL.string($0, "kind") == "header" } ?? [:],
+            packets: JSONL.loadDirectory(phoneLateNote).filter { JSONL.string($0, "kind") == "packet" },
+            rows: JSONL.loadDirectory(phoneLateNote).filter { JSONL.string($0, "_file")?.contains("scan") == true },
+            allRows: JSONL.loadDirectory(phoneLateNote)
+        )
+        expect("R3 late note untrusted", !lateText.ok && lateText.detail.contains("恢復時間不可信"))
+
+        let rebootOK = makeDir("reboot-ok")
+        writeNoteScan(rebootOK, scenario: "cond2-reboot", off: 40, noteAfterReturn: 1)
+        expect("FU-5 reboot note passes", cond2OK(rebootOK, "cond2-reboot"))
+
+        let macOK = makeDir("mac-ok")
+        writeMacScan(macOK, off: 70, returnAfter: 5)
+        expect("FU-5 mac bluetooth restore passes", cond2OK(macOK, "cond2-bt-mac"))
+
+        let active = makeDir("cond1-active")
+        write(active, "scan-cond1-active.jsonl", cond1Rows(scenario: "cond1-active", phone: phone))
+        let activeText = Checker.run(records: active).lines.joined(separator: "\n")
+        expect("cond1-active missing AirPods does not pass", activeText.contains("缺 AirPods 中斷次數") && activeText.contains("條件 1 尚未符合"))
+
+        let fu6 = makeDir("fu6")
+        writeLockSeries(fu6, notes: true, noteWall: 50, humanOnLocktest: false, onlyOneField: false, input: false)
+        let fu6Text = Checker.run(records: fu6).lines.joined(separator: "\n")
+        expect("FU-6 no input shows 未記錄", fu6Text.contains("未記錄") && !fu6Text.contains("喚不醒") && fu6Text.contains("條件 3 尚未符合"))
+
+        let overwrite = makeDir("overwrite")
+        write(overwrite, "same.jsonl", [["kind": "header", "wall": 1.0]])
+        var refused = false
+        do {
+            _ = try RecordLog(directory: overwrite, name: "same.jsonl")
+        } catch {
+            refused = true
+        }
+        expect("existing record is not overwritten", refused)
+
+        let noteDir = makeDir("note-cmd")
+        write(noteDir, "locktest-pmset-2026.jsonl", [
+            ["kind": "header", "tool": "locktest", "method": "pmset", "assertion": "none", "trial": 1, "wall": 10.0],
+            ["kind": "locktest", "method": "pmset", "assertion": "none", "trial": 1, "wall": 12.0, "sessionLocked": true, "screensSlept": true, "screensWoke": true, "inputWall": 11.0],
+            ["kind": "footer", "wall": 13.0],
+        ])
+        let before = sha(noteDir.appendingPathComponent("locktest-pmset-2026.jsonl"))
+        var noteCLI = CLI.parse(["SpikeAwayLock", "note", "--fi-present", "--method", "pmset", "--assertion", "none", "--trial", "1", "--fi-lock-screen", "yes", "--fi-login-visible", "no", "--records", noteDir.path])
+        expect("note writes after completed locktest", NoteCommand.run(noteCLI) == 0)
+        expect("note leaves original hash", sha(noteDir.appendingPathComponent("locktest-pmset-2026.jsonl")) == before)
+        noteCLI = CLI.parse(["SpikeAwayLock", "note", "--method", "pmset", "--assertion", "none", "--trial", "1", "--fi-lock-screen", "yes", "--fi-login-visible", "no", "--records", noteDir.path])
+        expect("note without fi-present refused", NoteCommand.run(noteCLI) == 2)
+        let missing = CLI.parse(["SpikeAwayLock", "note", "--fi-present", "--records", noteDir.path])
+        expect("note missing fields refused", NoteCommand.run(missing) == 2)
+
+        let live = makeDir("note-live")
+        let now = Clocks.wall()
+        write(live, "scan-cond2-bt-phone-live.jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": "cond2-bt-phone", "phone": phone, "wall": now - 2, "startedWall": now - 2],
+            ["kind": "heartbeat", "wall": now - 1, "sessionLocked": false],
+        ])
+        let liveCLI = CLI.parse(["SpikeAwayLock", "note", "--fi-present", "--scenario", "cond2-bt-phone", "--records", live.path])
+        expect("R4 live scan accepts note", NoteCommand.run(liveCLI) == 0)
+
+        let stale = makeDir("note-stale")
+        write(stale, "scan-cond2-bt-phone-stale.jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": "cond2-bt-phone", "phone": phone, "wall": now - 30, "startedWall": now - 30],
+            ["kind": "heartbeat", "wall": now - 20, "sessionLocked": false],
+        ])
+        let staleCLI = CLI.parse(["SpikeAwayLock", "note", "--fi-present", "--scenario", "cond2-bt-phone", "--records", stale.path])
+        expect("R4 stopped scan rejects note", NoteCommand.run(staleCLI) == 2)
+    }
+
+    static func cond2OK(_ dir: URL, _ scenario: String) -> Bool {
+        let rows = JSONL.loadDirectory(dir)
+        guard let header = rows.last(where: { JSONL.string($0, "kind") == "header" && JSONL.string($0, "scenario") == scenario }) else { return false }
+        let file = JSONL.string(header, "_file") ?? ""
+        let part = rows.filter { JSONL.string($0, "_file") == file }
+        let phone = JSONL.string(header, "phone") ?? ""
+        let packets = part.filter { JSONL.string($0, "kind") == "packet" && JSONL.string($0, "id") == phone }
+        return Checker.evaluateReturn(scenario: scenario, header: header, packets: packets, rows: part, allRows: rows).ok
+    }
+
+    static func makeDir(_ name: String) -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spike-\(name)-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func write(_ dir: URL, _ name: String, _ rows: [[String: Any]]) {
+        let url = dir.appendingPathComponent(name)
+        var text = ""
+        for row in rows {
+            guard JSONSerialization.isValidJSONObject(row),
+                  let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+                  let line = String(data: data, encoding: .utf8)
+            else { continue }
+            text += line + "\n"
+        }
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    static func sha(_ url: URL) -> String {
+        guard let data = try? Data(contentsOf: url) else { return "" }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func writeLockSeries(_ dir: URL, notes: Bool, noteWall: Double, humanOnLocktest: Bool, onlyOneField: Bool, input: Bool = true) {
+        let combos = [("none", 1), ("none", 2), ("none", 3), ("hold", 1), ("hold", 2), ("hold", 3)]
+        for (assertion, trial) in combos {
+            let file = "locktest-pmset-\(assertion)-\(trial).jsonl"
+            var row: [String: Any] = [
+                "kind": "locktest",
+                "method": "pmset",
+                "assertion": assertion,
+                "trial": trial,
+                "wall": 10.0,
+                "sessionLocked": true,
+                "screensSlept": true,
+                "screensWoke": true,
+            ]
+            if input { row["inputWall"] = 11.0 }
+            if humanOnLocktest {
+                row["fiLockScreen"] = true
+                row["fiLoginVisible"] = true
+            }
+            write(dir, file, [
+                ["kind": "header", "tool": "locktest", "method": "pmset", "assertion": assertion, "trial": trial, "wall": 9.0],
+                row,
+                ["kind": "footer", "wall": 12.0],
+            ])
+            if notes {
+                var note: [String: Any] = [
+                    "kind": "note",
+                    "target": file,
+                    "method": "pmset",
+                    "assertion": assertion,
+                    "trial": trial,
+                    "wall": noteWall,
+                    "fiLockScreen": true,
+                ]
+                if !onlyOneField { note["fiLoginVisible"] = true }
+                write(dir, "note-\(assertion)-\(trial).jsonl", [note])
+            }
+        }
+    }
+
+    static func writeConfirmedLeaves(_ dir: URL, confirmDelay: Double, beforeLocked: Bool, count: Int) {
+        for i in 1...count {
+            let t0 = 1000.0 + Double(i) * 100
+            let send = t0 + 2
+            write(dir, "away-leave-\(String(format: "%02d", i)).jsonl", [
+                ["kind": "header", "tool": "away", "scenario": "leave", "wall": t0, "startedWall": t0, "startedCont": 0.0, "startedSusp": 0.0, "T": -70],
+                ["kind": "awayLock", "wall": send, "lockWall": send, "t0": t0, "lastNear": t0, "beforeLocked": beforeLocked, "sessionLocked": false],
+                ["kind": "heartbeat", "wall": t0 + confirmDelay, "sessionLocked": true],
+                ["kind": "footer", "wall": t0 + 20, "cont": 20.0, "susp": 20.0],
+            ])
+        }
+    }
+
+    static func writeValidSeats(_ dir: URL, count: Int, lockedBeat: Bool, seconds: Double, near: Bool, footer: Bool, falseLock: Bool = false, startIndex: Int = 1) {
+        for offset in 0..<count {
+            let i = startIndex + offset
+            var rows: [[String: Any]] = [
+                ["kind": "header", "tool": "away", "scenario": "seat-\(i)", "wall": 5000.0, "startedWall": 5000.0, "startedCont": 0.0, "startedSusp": 0.0, "T": -70],
+                ["kind": "heartbeat", "wall": 5001.0, "sessionLocked": lockedBeat, "cont": 1.0, "susp": 1.0],
+            ]
+            if near {
+                rows.append(["kind": "packet", "wall": 5010.0, "rssi": -60, "id": "00000000-0000-0000-0000-000000000001"])
+            }
+            rows.append(["kind": "heartbeat", "wall": 5010.0 + seconds, "sessionLocked": lockedBeat, "cont": 10.0 + seconds, "susp": 10.0 + seconds])
+            if falseLock {
+                rows.append(["kind": "awayLock", "wall": 5020.0, "lockWall": 5020.0, "t0": 5019.0, "beforeLocked": false, "sessionLocked": true])
+            }
+            if footer {
+                rows.append(["kind": "footer", "wall": 5010.0 + seconds, "cont": 10.0 + seconds, "susp": 10.0 + seconds])
+            }
+            write(dir, "away-seat-\(String(format: "%02d", i)).jsonl", rows)
+        }
+    }
+
+    static func writeSleepScan(_ dir: URL, sleepSeconds: Double, returnAfter: Double) {
+        let phone = "00000000-0000-0000-0000-000000000001"
+        let wake = 10.0 + sleepSeconds
+        write(dir, "scan-cond2-sleep.jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": "cond2-sleep", "phone": phone, "wall": 0.0, "startedWall": 0.0, "startedCont": 0.0, "startedSusp": 0.0],
+            ["kind": "packet", "wall": 1.0, "id": phone, "rssi": -50],
+            ["kind": "heartbeat", "wall": 10.0, "cont": 10.0, "susp": 10.0, "sessionLocked": false],
+            ["kind": "heartbeat", "wall": wake, "cont": 10.0 + sleepSeconds, "susp": 10.0, "sessionLocked": false],
+            ["kind": "packet", "wall": wake + returnAfter, "id": phone, "rssi": -50],
+            ["kind": "footer", "wall": wake + returnAfter + 5, "cont": 15.0 + sleepSeconds + returnAfter, "susp": 15.0 + returnAfter],
+        ])
+    }
+
+    static func writeNoteScan(_ dir: URL, scenario: String, off: Double, noteAfterReturn: Double) {
+        let phone = "00000000-0000-0000-0000-000000000001"
+        let returned = 10.0 + off
+        write(dir, "scan-\(scenario).jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": scenario, "phone": phone, "wall": 0.0, "startedWall": 0.0],
+            ["kind": "packet", "wall": 10.0, "id": phone, "rssi": -50],
+            ["kind": "packet", "wall": returned, "id": phone, "rssi": -50],
+            ["kind": "footer", "wall": returned + 20],
+        ])
+        write(dir, "note-\(scenario).jsonl", [
+            ["kind": "note", "scenario": scenario, "target": "scan-\(scenario).jsonl", "wall": returned + noteAfterReturn],
+        ])
+    }
+
+    static func writeMacScan(_ dir: URL, off: Double, returnAfter: Double) {
+        let phone = "00000000-0000-0000-0000-000000000001"
+        let onAt = 10.0 + off
+        write(dir, "scan-cond2-bt-mac.jsonl", [
+            ["kind": "header", "tool": "scan", "scenario": "cond2-bt-mac", "phone": phone, "wall": 0.0, "startedWall": 0.0],
+            ["kind": "packet", "wall": 5.0, "id": phone, "rssi": -50],
+            ["kind": "btState", "wall": 10.0, "state": "poweredOff"],
+            ["kind": "btState", "wall": onAt, "state": "poweredOn"],
+            ["kind": "packet", "wall": onAt + returnAfter, "id": phone, "rssi": -50],
+            ["kind": "footer", "wall": onAt + returnAfter + 5],
+        ])
+    }
+
+    static func cond1Rows(scenario: String, phone: String) -> [[String: Any]] {
+        var rows: [[String: Any]] = [
+            ["kind": "header", "tool": "scan", "scenario": scenario, "phone": phone, "wall": 0.0, "startedWall": 0.0, "startedCont": 0.0, "startedSusp": 0.0],
+        ]
+        var t = 0.0
+        while t <= 3610 {
+            if Int(t) % 10 == 0 {
+                rows.append(["kind": "packet", "wall": t, "id": phone, "rssi": -50])
+            }
+            rows.append(["kind": "heartbeat", "wall": t, "cont": t, "susp": t, "sessionLocked": false])
+            t += 1
+        }
+        rows.append(["kind": "footer", "wall": 3610.0, "cont": 3610.0, "susp": 3610.0])
+        return rows
     }
 }
 
@@ -1155,6 +1867,9 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
     var seen: [UUID: (rssi: Int, name: String?)] = [:]
     var cond2LostAt: Double?
     var exitCode: Int32 = 0
+    var packetCount = 0
+    var waitingLockConfirm = false
+    var lockConfirmStarted = 0.0
 
     init(cli: CLI) {
         self.cli = cli
@@ -1224,13 +1939,38 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
     }
 
     func armHeartbeat(log: RecordLog) {
-        heartbeat = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+        heartbeat = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
             log.write([
                 "kind": "heartbeat",
                 "hidIdle": HIDIdle.seconds(),
                 "sessionLocked": SessionLock.isLocked() as Any,
                 "screensAsleep": Displays.allAsleep(),
+                "packetCount": self.packetCount,
             ])
+        }
+    }
+
+    func writeHeartbeatNow() {
+        log?.write([
+            "kind": "heartbeat",
+            "hidIdle": HIDIdle.seconds(),
+            "sessionLocked": SessionLock.isLocked() as Any,
+            "screensAsleep": Displays.allAsleep(),
+            "packetCount": packetCount,
+            "lockConfirm": true,
+        ])
+    }
+
+    static func bluetoothStateName(_ state: CBManagerState) -> String {
+        switch state {
+        case .poweredOn: return "poweredOn"
+        case .poweredOff: return "poweredOff"
+        case .unauthorized: return "unauthorized"
+        case .unsupported: return "unsupported"
+        case .resetting: return "resetting"
+        case .unknown: return "unknown"
+        @unknown default: return "unknown"
         }
     }
 
@@ -1267,8 +2007,8 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
     }
 
     func startScan() {
-        if !cli.ticksOnly && cli.phone == nil {
-            fputs("scan 需要 --phone UUID（耗電可用 --ticks-only）\n", stderr)
+        guard let phone = cli.phone, let uuid = UUID(uuidString: phone) else {
+            fputs("scan 需要合法的 --phone UUID，缺少或格式錯誤就拒絕開始\n", stderr)
             finish(2)
             return
         }
@@ -1278,6 +2018,10 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
         let prevent = hold.acquire(type: Assertions.systemSleepType, name: "SpikeAwayLock scan prevent idle sleep")
         do {
             log = try makeLog(prefix: "scan")
+        } catch let error as RecordLogError {
+            fputs("紀錄檔已存在，拒絕覆寫：\(error)\n", stderr)
+            finish(2)
+            return
         } catch {
             fputs("無法寫紀錄：\(error)\n", stderr)
             finish(1)
@@ -1288,25 +2032,28 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
             "batteryStart": Battery.snapshot(),
         ]))
         if let log { armHeartbeat(log: log) }
-        if cli.ticksOnly && cli.phone == nil {
-            scheduleEnd(seconds: cli.seconds ?? 28800)
-            return
-        }
-        guard let phone = cli.phone, let uuid = UUID(uuidString: phone) else {
-            fputs("手機識別碼不是 UUID\n", stderr)
-            finish(2)
-            return
-        }
         let radio = Radio()
         radio.target = uuid
         radio.active = cli.active
         radio.allowDuplicates = true
+        radio.onState = { [weak self] state in
+            self?.log?.write([
+                "kind": "btState",
+                "state": Runtime.bluetoothStateName(state),
+                "raw": state.rawValue,
+            ])
+            if state == .unauthorized || state == .unsupported || state == .poweredOff {
+                fputs("藍牙狀態：\(state.rawValue)\n", stderr)
+            }
+        }
         radio.onPacket = { [weak self] id, rssi, _ in
             guard let self, id == uuid else { return }
+            self.packetCount += 1
             let now = Clocks.wall()
             if let t = self.cli.threshold, SpikeLogic.shouldUpdateLastNear(rssi: rssi, threshold: t) {
                 self.lastNear = now
             }
+            if self.cli.ticksOnly { return }
             self.log?.write([
                 "kind": "packet",
                 "id": id.uuidString,
@@ -1315,12 +2062,22 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
             ])
         }
         self.radio = radio
-        scheduleEnd(seconds: cli.seconds ?? 3600)
+        scheduleEnd(seconds: cli.seconds ?? (cli.ticksOnly ? 28800 : 3600))
     }
 
     func startLockTest() {
+        if cli.sawFiLockScreen || cli.sawFiLoginVisible {
+            fputs("鎖定畫面與登入畫面要在測試結束後用 note 補記，locktest 不接受這兩個參數\n", stderr)
+            finish(2)
+            return
+        }
         guard cli.fiPresent else {
             fputs("locktest 需要 --fi-present，且只在 Fi 在場時執行\n", stderr)
+            finish(2)
+            return
+        }
+        if NoteCommand.existingLockTest(records: cli.records, method: cli.method, assertion: cli.assertion, trial: cli.trial) != nil {
+            fputs("這個方法、assertion 與編號已經測過。重做請改用下一個 --trial\n", stderr)
             finish(2)
             return
         }
@@ -1343,6 +2100,10 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
         startedSusp = Clocks.suspending()
         do {
             log = try makeLog(prefix: "locktest")
+        } catch let error as RecordLogError {
+            fputs("紀錄檔已存在，拒絕覆寫：\(error)\n", stderr)
+            finish(2)
+            return
         } catch {
             fputs("無法寫紀錄：\(error)\n", stderr)
             finish(1)
@@ -1400,7 +2161,10 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
             Thread.sleep(forTimeInterval: 1.0)
             let woke: Bool?
             let wakeLabel: String
-            if !slept {
+            if inputWall == nil {
+                woke = nil
+                wakeLabel = "未記錄"
+            } else if !slept {
                 woke = nil
                 wakeLabel = SpikeLogic.wakeLabel(screensSlept: false, screensWoke: nil)
             } else {
@@ -1420,8 +2184,6 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 "wakeLabel": wakeLabel,
                 "inputWall": inputWall as Any,
                 "hidIdleBeforeWait": hidBeforeWait,
-                "fiLockScreen": self.cli.fiLockScreen as Any,
-                "fiLoginVisible": self.cli.fiLoginVisible as Any,
                 "pmsetStatus": Int(pmsetStatus),
                 "pmsetStderr": pmsetStderr,
             ]
@@ -1478,6 +2240,10 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
         _ = hold.acquire(type: Assertions.systemSleepType, name: "SpikeAwayLock away prevent idle sleep")
         do {
             log = try makeLog(prefix: "away")
+        } catch let error as RecordLogError {
+            fputs("紀錄檔已存在，拒絕覆寫：\(error)\n", stderr)
+            finish(2)
+            return
         } catch {
             finish(1)
             return
@@ -1522,14 +2288,34 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
             finish(0)
             return
         }
+        let now = Clocks.wall()
         let locked = SessionLock.isLocked() ?? false
-        if machine.lockedThisEpisode && !locked {
-            let near = lastNear.map { Clocks.wall() - $0 < window } ?? false
+        if waitingLockConfirm {
+            if locked {
+                writeHeartbeatNow()
+                waitingLockConfirm = false
+                if SpikeLogic.tenthLockShouldFinish(confirmed: true, waited: now - lockConfirmStarted), machine.lockCount >= 10 {
+                    finish(0)
+                }
+            } else if SpikeLogic.tenthLockShouldFinish(confirmed: false, waited: now - lockConfirmStarted) {
+                waitingLockConfirm = false
+                if machine.lockCount >= 10 {
+                    finish(0)
+                }
+            }
+            return
+        }
+        if machine.lockedThisEpisode && !locked && SpikeLogic.mayRearm(waitingForConfirm: waitingLockConfirm) {
+            let near = lastNear.map { now - $0 < window } ?? false
             machine.sessionIsOpen(sawNearSinceOpen: near)
         }
-        let now = Clocks.wall()
+        if locked { return }
         let away = SpikeLogic.isAway(now: now, lastNear: lastNear, window: window)
         if machine.tryLock(isAway: away) {
+            let beforeLocked = SessionLock.isLocked() ?? false
+            if beforeLocked {
+                return
+            }
             let t0 = HIDIdle.lastInputWall(now: now)
             if cli.method == "sac" {
                 _ = LockActions.sacLockScreenImmediate()
@@ -1543,16 +2329,130 @@ final class Runtime: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 "lockWall": lockWall,
                 "t0": t0,
                 "lastNear": lastNear as Any,
+                "beforeLocked": beforeLocked,
                 "lockMinusT0": lockWall - t0,
                 "lockMinusLastNear": lastNear.map { lockWall - $0 } as Any,
                 "sessionLocked": SessionLock.isLocked() as Any,
                 "screensSlept": Displays.allAsleep(),
                 "hidSource": "hidSystemState",
             ])
-            if machine.lockCount >= 10 {
-                finish(0)
+            waitingLockConfirm = true
+            lockConfirmStarted = lockWall
+        }
+    }
+}
+
+enum NoteCommand {
+    static func run(_ cli: CLI) -> Int32 {
+        guard cli.fiPresent else {
+            fputs("note 需要 --fi-present\n", stderr)
+            return 2
+        }
+        if let scenario = cli.scenario, scenario == "cond2-reboot" || scenario == "cond2-bt-phone" {
+            return writeCond2(cli, scenario: scenario)
+        }
+        return writeLock(cli)
+    }
+
+    static func existingLockTest(records: URL, method: String, assertion: String, trial: Int) -> String? {
+        let rows = JSONL.loadDirectory(records)
+        for row in rows where JSONL.string(row, "kind") == "locktest" {
+            if JSONL.string(row, "method") == method,
+               JSONL.string(row, "assertion") == assertion,
+               JSONL.int(row, "trial") == trial
+            {
+                return JSONL.string(row, "_file")
             }
         }
+        return nil
+    }
+
+    static func writeLock(_ cli: CLI) -> Int32 {
+        guard cli.sawMethod, cli.sawAssertion, cli.sawTrial,
+              cli.sawFiLockScreen, cli.sawFiLoginVisible,
+              let lockScreen = cli.fiLockScreen,
+              let login = cli.fiLoginVisible
+        else {
+            fputs("note 缺少欄位，或鎖定畫面／登入畫面不是 yes 或 no\n", stderr)
+            return 2
+        }
+        guard let target = existingLockTest(records: cli.records, method: cli.method, assertion: cli.assertion, trial: cli.trial) else {
+            fputs("找不到已完成的測試\n", stderr)
+            return 2
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+        let name = "note-lock-\(cli.method)-\(cli.assertion)-\(cli.trial)-\(stamp).jsonl"
+        do {
+            let log = try RecordLog(directory: cli.records, name: name)
+            log.write([
+                "kind": "header",
+                "tool": "note",
+                "target": target,
+                "method": cli.method,
+                "assertion": cli.assertion,
+                "trial": cli.trial,
+            ])
+            log.write([
+                "kind": "note",
+                "target": target,
+                "method": cli.method,
+                "assertion": cli.assertion,
+                "trial": cli.trial,
+                "fiLockScreen": lockScreen,
+                "fiLoginVisible": login,
+            ])
+            log.write(["kind": "footer"])
+            log.close()
+        } catch {
+            fputs("無法寫補記：\(error)\n", stderr)
+            return 2
+        }
+        return 0
+    }
+
+    static func writeCond2(_ cli: CLI, scenario: String) -> Int32 {
+        let rows = JSONL.loadDirectory(cli.records)
+        let scans = rows.filter {
+            JSONL.string($0, "kind") == "header"
+                && JSONL.string($0, "tool") == "scan"
+                && JSONL.string($0, "scenario") == scenario
+        }
+        guard let header = scans.last, let file = JSONL.string(header, "_file") else {
+            fputs("找不到進行中的掃描\n", stderr)
+            return 2
+        }
+        let part = rows.filter { JSONL.string($0, "_file") == file }
+        if part.contains(where: { JSONL.string($0, "kind") == "footer" }) {
+            fputs("掃描已結束，不能補記恢復時間\n", stderr)
+            return 2
+        }
+        let lastBeat = part.last { JSONL.string($0, "kind") == "heartbeat" }.flatMap { JSONL.double($0, "wall") }
+        if !SpikeLogic.heartbeatStillLive(lastHeartbeat: lastBeat, now: Clocks.wall()) {
+            fputs("最後一筆心跳已超過幾秒，掃描不像還在執行\n", stderr)
+            return 2
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
+        let name = "note-\(scenario)-\(stamp).jsonl"
+        do {
+            let log = try RecordLog(directory: cli.records, name: name)
+            log.write([
+                "kind": "header",
+                "tool": "note",
+                "scenario": scenario,
+                "target": file,
+            ])
+            log.write([
+                "kind": "note",
+                "scenario": scenario,
+                "target": file,
+            ])
+            log.write(["kind": "footer"])
+            log.close()
+        } catch {
+            fputs("無法寫補記：\(error)\n", stderr)
+            return 2
+        }
+        return 0
     }
 }
 
@@ -1570,6 +2470,9 @@ if cli.command == "check" {
     let report = Checker.run(records: cli.records)
     for line in report.lines { print(line) }
     exit(0)
+}
+if cli.command == "note" {
+    exit(NoteCommand.run(cli))
 }
 
 let allowed: Set<String> = ["discover", "scan", "locktest", "away"]
