@@ -123,28 +123,12 @@ service.exitRequested = { code in
     exit(code)
 }
 
-queue.sync {
-    service.start()
-}
-
 private let delegate = FanHelperListenerDelegate(service: service, queue: queue)
 private let listener = NSXPCListener(machServiceName: FanHelperConstants.machServiceName(forRelease: isReleaseBuild))
 listener.setConnectionCodeSigningRequirement(FanHelperConstants.clientRequirement(forRelease: isReleaseBuild))
 listener.delegate = delegate
 
-let timer = DispatchSource.makeTimerSource(queue: queue)
-timer.schedule(deadline: .now(), repeating: .milliseconds(100))
-timer.setEventHandler {
-    service.tick()
-}
-timer.resume()
-
-signal(SIGTERM, SIG_IGN)
-let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)
-termination.setEventHandler {
-    service.terminate()
-}
-termination.resume()
+private let sources = startFanHelperStateQueue(service: service, queue: queue)
 
 // Sleep notification through the public IORegisterForSystemPower API.
 nonisolated(unsafe) private var powerPort: IONotificationPortRef?
@@ -155,16 +139,7 @@ private let powerCallback: IOServiceInterestCallback = { _, _, messageType, mess
     let message = messageType
     // iokit_common_msg values from IOMessage.h: 0xE0000270, 0xE0000280.
     if message == 0xE0000270 || message == 0xE0000280 {
-        queue.sync {
-            service.willSleep()
-            let deadline = MonotonicTime.seconds() + 20
-            while MonotonicTime.seconds() < deadline {
-                service.tick()
-                let status = service.status(connection: 0)
-                if status.phase != .handingBack || status.recovery == .unconfirmed { break }
-                Thread.sleep(forTimeInterval: 0.1)
-            }
-        }
+        releaseFansBeforeSleep(service: service, queue: queue)
         IOAllowPowerChange(rootPower, Int(bitPattern: messageArgument))
     } else if message == 0xE0000300 {
         queue.async {
