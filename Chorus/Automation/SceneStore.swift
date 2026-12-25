@@ -11,13 +11,11 @@ final class SceneStore {
 
     @ObservationIgnored private let defaults: UserDefaults
     private static let key = "chorus.automation.scenes"
+    static let unreadableKey = "chorus.automation.scenes.unreadable"
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.key),
-           let stored = try? JSONDecoder().decode([ControlScene].self, from: data) {
-            scenes = stored
-        }
+        load()
     }
 
     func scene(named name: String) -> ControlScene? {
@@ -42,9 +40,14 @@ final class SceneStore {
     }
 
     /// 整份換掉（B8 匯入備份用）。名稱去頭尾空白後為空的條目一併丟掉，
-    /// 與 `save` 同一條規則。
+    /// 與 `save` 同一條規則。解不開的原文先另存，再覆寫主 key。
     func replaceAll(_ incoming: [ControlScene]) {
-        scenes = incoming.compactMap { scene in
+        replaceAll(SceneList(incoming))
+    }
+
+    func replaceAll(_ incoming: SceneList) {
+        stashUnreadable(incoming.unreadable)
+        scenes = incoming.scenes.compactMap { scene in
             var copy = scene
             copy.name = scene.name.trimmingCharacters(in: .whitespacesAndNewlines)
             return copy.name.isEmpty ? nil : copy
@@ -57,8 +60,33 @@ final class SceneStore {
         persist()
     }
 
+    private func load() {
+        guard let data = defaults.data(forKey: Self.key) else { return }
+        if let list = SceneList.decode(from: data) {
+            stashUnreadable(list.unreadable)
+            scenes = list.scenes
+            if !list.unreadable.isEmpty {
+                persist()
+            }
+        } else {
+            let text = String(data: data, encoding: .utf8) ?? data.base64EncodedString()
+            stashUnreadable([text])
+        }
+    }
+
     private func persist() {
         guard let data = try? JSONEncoder().encode(scenes) else { return }
         defaults.set(data, forKey: Self.key)
+    }
+
+    /// 去重附加，不覆蓋舊內容。
+    private func stashUnreadable(_ items: [String]) {
+        guard !items.isEmpty else { return }
+        var stored = defaults.stringArray(forKey: Self.unreadableKey) ?? []
+        var seen = Set(stored)
+        for item in items where seen.insert(item).inserted {
+            stored.append(item)
+        }
+        defaults.set(stored, forKey: Self.unreadableKey)
     }
 }

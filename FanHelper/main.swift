@@ -98,10 +98,8 @@ final class FanHelperListenerDelegate: NSObject, NSXPCListenerDelegate {
 
 private let queue = DispatchQueue(label: FanHelperConstants.machServiceName(forRelease: isReleaseBuild) + ".state")
 private let model = FanControlMachine.modelIdentifier()
-private let profile = FanTakeoverSupport.profile(for: model)
-    ?? FanTakeoverModelProfile(model: model ?? "", temperatureKey: "TCMb", modeSuffix: "md")
 
-guard let hardware = FanSMC(profile: profile) else {
+guard let hardware = FanSMC() else {
     exit(1)
 }
 
@@ -112,8 +110,7 @@ private let service = FanHelperService(
     thermal: SystemThermalReading(),
     environment: FanHelperEnvironment(
         model: model,
-        bootSession: MonotonicTime.bootSessionUUID(),
-        supportedModels: FanTakeoverSupport.models
+        bootSession: MonotonicTime.bootSessionUUID()
     )
 )
 

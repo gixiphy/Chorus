@@ -176,15 +176,17 @@ struct FanTakeoverControllerTests {
     func mac172() {
         let capability = FanMachineCapability.interpret(
             modelIdentifier: "Mac17,2",
-            supportedModels: ["Mac17,2"],
             observation: .fanCount(1)
         )
         #expect(capability == .supported(fanCount: 1))
         #expect(FanTakeoverStatusText.canTurnOn(capability))
         #expect(FanTakeoverStatusText.showsFields(capability))
-        #if DEBUG
-        #expect(FanTakeoverSupport.models == ["Mac17,2"])
-        #endif
+        let unknown = FanMachineCapability.interpret(
+            modelIdentifier: "Mac99,9",
+            observation: .fanCount(1)
+        )
+        #expect(unknown == .supported(fanCount: 1))
+        #expect(FanTakeoverStatusText.canTurnOn(unknown))
     }
 
     @Test("D.7 allowing the helper while off registers once, leaves the switch off, and sends no level 1 or 2")

@@ -931,6 +931,8 @@ enum AppStateRegistry {
     /// closure 直接捕獲 self 在 Swift 6 的嚴格併發下不合法（non-Sendable
     /// 的 @MainActor 型別），與 keepAwake 的 App observer 同一個理由。
     static var focus: FocusSessionController?
+    /// 場景觸發仲裁（G01）。F01 或 F02 接線前為 nil，本卡不建立實例。
+    static var sceneTriggers: SceneTriggerController?
     /// 設定備份（B8）。結束 App 時補寫最後一分鐘的變更。
     static var cloudBackup: CloudBackup?
     /// Dock overlay coordinator — dismissed on terminate.

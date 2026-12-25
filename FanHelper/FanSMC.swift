@@ -31,7 +31,54 @@ struct FanSMCRead: Equatable {
     var dataSize: UInt32?
 }
 
+/// Selection state for one helper process or one test double. Restarting the helper clears it.
+final class FanKeySelectionState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var keys = FanTakeoverKeys()
+
+    func reset() {
+        lock.lock()
+        keys.reset()
+        lock.unlock()
+    }
+
+    var temperatureKey: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return keys.temperatureKey
+    }
+
+    var modeSuffix: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return keys.modeSuffix
+    }
+
+    func modeKey(fan index: Int) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return keys.modeKey(fan: index)
+    }
+
+    func selectTemperature(read: (String) -> FanKeyReadStatus) -> FanKeySelection {
+        lock.lock()
+        defer { lock.unlock() }
+        return keys.selectTemperature(read: read)
+    }
+
+    func selectMode(read: (String) -> FanKeyReadStatus) -> FanKeySelection {
+        lock.lock()
+        defer { lock.unlock() }
+        return keys.selectMode(read: read)
+    }
+}
+
 protocol FanHardware: AnyObject {
+    var keyState: FanKeySelectionState { get }
+    func readKey(_ name: String) -> FanSMCRead
+    func writeSelectedMode(fan: Int, suffix: String, value: UInt8) -> FanSMCWriteOutcome
+    func writeSelectedTarget(fan: Int, rpm: Int, modeSuffix: String) -> FanSMCWriteOutcome
+
     func fanCount() -> Int?
     func readMode(_ fan: Int) -> FanSMCRead
     func readTarget(_ fan: Int) -> FanSMCRead
@@ -44,13 +91,96 @@ protocol FanHardware: AnyObject {
     func writeTarget(_ fan: Int, _ rpm: Int) -> FanSMCWriteOutcome
 }
 
+/// Shared reads and writes. `FanSMC` and the test double both use this selection path.
+extension FanHardware {
+    private func readStatus(_ name: String) -> FanKeyReadStatus {
+        let read = readKey(name)
+        switch read.status {
+        case .value:
+            return read.value == nil ? .failed : .value
+        case .missing:
+            return .missing
+        case .failed:
+            return .failed
+        }
+    }
+
+    func ensureTemperatureKey() -> FanKeySelection {
+        keyState.selectTemperature { readStatus($0) }
+    }
+
+    func ensureModeKey() -> FanKeySelection {
+        keyState.selectMode { readStatus($0) }
+    }
+
+    func fanCount() -> Int? {
+        let read = readKey("FNum")
+        guard read.status == .value, let value = read.value, value.isFinite else { return nil }
+        let count = Int(value)
+        return count >= 0 ? count : nil
+    }
+
+    func readMode(_ fan: Int) -> FanSMCRead {
+        switch ensureModeKey() {
+        case .selected:
+            guard let key = keyState.modeKey(fan: fan) else {
+                return FanSMCRead(status: .failed, value: nil)
+            }
+            return readKey(key)
+        case .missing:
+            return FanSMCRead(status: .missing, value: nil)
+        case .readFailed:
+            return FanSMCRead(status: .failed, value: nil)
+        }
+    }
+
+    func readTarget(_ fan: Int) -> FanSMCRead { readKey("F\(fan)Tg") }
+    func readActual(_ fan: Int) -> FanSMCRead { readKey("F\(fan)Ac") }
+    func readMinimum(_ fan: Int) -> FanSMCRead { readKey("F\(fan)Mn") }
+    func readMaximum(_ fan: Int) -> FanSMCRead { readKey("F\(fan)Mx") }
+
+    func readTemperature() -> Double? {
+        guard case .selected(let key) = ensureTemperatureKey() else { return nil }
+        let read = readKey(key)
+        guard read.status == .value, let value = read.value, value.isFinite, value >= 1, value <= 130 else {
+            return nil
+        }
+        return value
+    }
+
+    func ftstPresent() -> Bool? {
+        switch readKey("Ftst").status {
+        case .value: return true
+        case .missing: return false
+        case .failed: return nil
+        }
+    }
+
+    func writeMode(_ fan: Int, _ value: UInt8) -> FanSMCWriteOutcome {
+        // Recovery writes mode before any read. Select first; refuse only if still unselected.
+        if keyState.modeSuffix == nil {
+            _ = ensureModeKey()
+        }
+        guard let suffix = keyState.modeSuffix else { return .disallowedKey }
+        return writeSelectedMode(fan: fan, suffix: suffix, value: value)
+    }
+
+    func writeTarget(_ fan: Int, _ rpm: Int) -> FanSMCWriteOutcome {
+        if keyState.modeSuffix == nil {
+            _ = ensureModeKey()
+        }
+        guard let suffix = keyState.modeSuffix else { return .disallowedKey }
+        return writeSelectedTarget(fan: fan, rpm: rpm, modeSuffix: suffix)
+    }
+}
+
 /// Packet construction for the fan helper. Write command 6 exists only here.
 enum FanSMCPacket {
     static let writeCommand: UInt8 = 6
 
     static func keyName(fan: Int, kind: FanSMCWriteKind, modeSuffix: String) -> String? {
         guard (0...9).contains(fan) else { return nil }
-        guard modeSuffix == "md" || modeSuffix == "Md" || modeSuffix == "Mo" else { return nil }
+        guard modeSuffix == "md" || modeSuffix == "Md" else { return nil }
         switch kind {
         case .mode: return "F\(fan)\(modeSuffix)"
         case .target: return "F\(fan)Tg"
@@ -132,13 +262,12 @@ enum FanSMCPacket {
 
 /// Real SMC access for the fan helper. Reads reuse the app's read-only client.
 final class FanSMC: FanHardware, @unchecked Sendable {
-    private let reader: FanControlSensorReader
+    let keyState = FanKeySelectionState()
     private let connection: io_connect_t
-    private let profile: FanTakeoverModelProfile
     private let lock = NSLock()
     var onCallDurationExceeded: (() -> Void)?
 
-    init?(profile: FanTakeoverModelProfile) {
+    init?() {
         let matching = IOServiceMatching("AppleSMC")
         let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
         guard service != 0 else { return nil }
@@ -146,59 +275,18 @@ final class FanSMC: FanHardware, @unchecked Sendable {
         var conn: io_connect_t = 0
         guard IOServiceOpen(service, mach_task_self_, 0, &conn) == KERN_SUCCESS else { return nil }
         connection = conn
-        self.profile = profile
-        reader = FanControlSensorReader(modelIdentifier: { profile.model })
     }
 
     deinit {
         if connection != 0 { IOServiceClose(connection) }
     }
 
-    func fanCount() -> Int? {
-        let read = readNumber("FNum")
-        guard read.status == .value, let value = read.value, value.isFinite else { return nil }
-        if case .fanCount(let count) = FanCapabilityObservation.fanCount(Int(value)) {
-            return count >= 0 ? count : nil
-        }
-        return nil
+    func readKey(_ name: String) -> FanSMCRead {
+        readNumber(name)
     }
 
-    func readMode(_ fan: Int) -> FanSMCRead {
-        readNumber(profile.modeKey(fan: fan))
-    }
-
-    func readTarget(_ fan: Int) -> FanSMCRead {
-        readNumber(profile.targetKey(fan: fan))
-    }
-
-    func readActual(_ fan: Int) -> FanSMCRead {
-        readNumber("F\(fan)Ac")
-    }
-
-    func readMinimum(_ fan: Int) -> FanSMCRead {
-        readNumber("F\(fan)Mn")
-    }
-
-    func readMaximum(_ fan: Int) -> FanSMCRead {
-        readNumber("F\(fan)Mx")
-    }
-
-    func readTemperature() -> Double? {
-        let read = readNumber(profile.temperatureKey)
-        guard read.status == .value, let value = read.value, value.isFinite, value >= 1, value <= 130 else { return nil }
-        return value
-    }
-
-    func ftstPresent() -> Bool? {
-        switch readNumber("Ftst").status {
-        case .value: return true
-        case .missing: return false
-        case .failed: return nil
-        }
-    }
-
-    func writeMode(_ fan: Int, _ value: UInt8) -> FanSMCWriteOutcome {
-        guard let key = FanSMCPacket.keyName(fan: fan, kind: .mode, modeSuffix: profile.modeSuffix) else {
+    func writeSelectedMode(fan: Int, suffix: String, value: UInt8) -> FanSMCWriteOutcome {
+        guard let key = FanSMCPacket.keyName(fan: fan, kind: .mode, modeSuffix: suffix) else {
             return .disallowedKey
         }
         let info = readNumber(key)
@@ -206,11 +294,11 @@ final class FanSMC: FanHardware, @unchecked Sendable {
         guard let payload = FanSMCPacket.modePayload(value: value, dataType: type, dataSize: size) else {
             return .incompatible
         }
-        return write(key: key, size: size, type: type, payload: payload)
+        return write(key: key, modeSuffix: suffix, size: size, type: type, payload: payload)
     }
 
-    func writeTarget(_ fan: Int, _ rpm: Int) -> FanSMCWriteOutcome {
-        guard let key = FanSMCPacket.keyName(fan: fan, kind: .target, modeSuffix: profile.modeSuffix) else {
+    func writeSelectedTarget(fan: Int, rpm: Int, modeSuffix: String) -> FanSMCWriteOutcome {
+        guard let key = FanSMCPacket.keyName(fan: fan, kind: .target, modeSuffix: modeSuffix) else {
             return .disallowedKey
         }
         let info = readNumber(key)
@@ -218,13 +306,13 @@ final class FanSMC: FanHardware, @unchecked Sendable {
         guard let payload = FanSMCPacket.targetPayload(rpm: rpm, dataType: type, dataSize: size) else {
             return .incompatible
         }
-        return write(key: key, size: size, type: type, payload: payload)
+        return write(key: key, modeSuffix: modeSuffix, size: size, type: type, payload: payload)
     }
 
-    private func write(key: String, size: UInt32, type: String, payload: [UInt8]) -> FanSMCWriteOutcome {
+    private func write(key: String, modeSuffix: String, size: UInt32, type: String, payload: [UInt8]) -> FanSMCWriteOutcome {
         guard let packet = FanSMCPacket.encodeWrite(
             key: key,
-            modeSuffix: profile.modeSuffix,
+            modeSuffix: modeSuffix,
             dataSize: size,
             dataType: type,
             payload: payload

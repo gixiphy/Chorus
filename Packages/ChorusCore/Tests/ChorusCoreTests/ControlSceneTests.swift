@@ -58,4 +58,15 @@ struct ControlSceneTests {
         #expect(scenes.scene(named: "  ") == nil)
         #expect(scenes.scene(named: "不存在") == nil)
     }
+
+    @Test("舊格式場景仍可解碼")
+    func decodesLegacySceneJSON() throws {
+        let json = """
+        {"id":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","name":"電影","requests":[{"verb":"set","target":"allDisplays","property":"brightness","value":"30%"}]}
+        """
+        let decoded = try JSONDecoder().decode(ControlScene.self, from: Data(json.utf8))
+        #expect(decoded.name == "電影")
+        #expect(decoded.requests.count == 1)
+        #expect(decoded.requests[0].property == .brightness)
+    }
 }

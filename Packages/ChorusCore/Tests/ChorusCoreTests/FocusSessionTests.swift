@@ -107,6 +107,34 @@ struct FocusSessionTests {
         let onlyUnrestorable = FocusSnapshot(unrestorable: ["ASUS 的 input"])
         #expect(onlyUnrestorable.isEmpty)
         #expect(onlyUnrestorable.restorableCount == 0)
+
+        let journal = FocusSnapshot(windowJournalID: UUID())
+        #expect(!journal.isEmpty)
+        #expect(journal.restorableCount == 1)
+    }
+
+    @Test("舊快照沒有視窗日誌欄位仍可解碼")
+    func decodesSnapshotWithoutJournal() throws {
+        let json = """
+        { "requests": [], "unrestorable": [] }
+        """
+        let decoded = try JSONDecoder().decode(FocusSnapshot.self, from: Data(json.utf8))
+        #expect(decoded.windowJournalID == nil)
+        #expect(decoded.isEmpty)
+
+        let sessionJSON = """
+        {
+          "sceneName": "舊場景",
+          "startedAt": 0,
+          "deadline": 10,
+          "snapshot": { "requests": [], "unrestorable": [] },
+          "applied": []
+        }
+        """
+        let session = try JSONDecoder().decode(FocusSession.self, from: Data(sessionJSON.utf8))
+        #expect(session.snapshot.windowJournalID == nil)
+        #expect(session.origin == nil)
+        #expect(session.triggerID == nil)
     }
 
     // MARK: - 持久化
@@ -139,6 +167,77 @@ struct FocusSessionTests {
         #expect(decoded.sceneName == "工作")
         #expect(decoded.applied.isEmpty)
         #expect(decoded.snapshot.keepAwake == nil)
+        #expect(decoded.origin == nil)
+        #expect(decoded.triggerID == nil)
+    }
+
+    @Test("舊格式 JSON 沒有 origin 與 triggerID 仍可解碼且為 nil")
+    func decodesLegacySessionWithoutOrigin() throws {
+        let json = """
+        {
+          "sceneName": "工作",
+          "startedAt": 100.0,
+          "deadline": 1600.0,
+          "snapshot": { "requests": [], "unrestorable": [] },
+          "applied": []
+        }
+        """
+        let decoded = try JSONDecoder().decode(FocusSession.self, from: Data(json.utf8))
+        #expect(decoded.sceneName == "工作")
+        #expect(decoded.origin == nil)
+        #expect(decoded.triggerID == nil)
+        #expect(decoded.deadline.timeIntervalSince(decoded.startedAt) == 1_500)
+    }
+
+    @Test("不認得的 origin 解成 nil，其他欄位完整")
+    func unknownOriginDecodesAsNil() throws {
+        func decode(originJSON: String) throws -> FocusSession {
+            let json = """
+            {
+              "sceneName": "工作",
+              "startedAt": 100.0,
+              "deadline": 1600.0,
+              "snapshot": { "requests": [], "unrestorable": [] },
+              "applied": [],
+              "origin": \(originJSON),
+              "triggerID": "keep-me"
+            }
+            """
+            return try JSONDecoder().decode(FocusSession.self, from: Data(json.utf8))
+        }
+
+        for raw in ["\"meeting\"", "1", "null"] {
+            let decoded = try decode(originJSON: raw)
+            #expect(decoded.origin == nil)
+            #expect(decoded.sceneName == "工作")
+            #expect(decoded.deadline.timeIntervalSince(decoded.startedAt) == 1_500)
+            #expect(decoded.triggerID == "keep-me")
+            #expect(decoded.applied.isEmpty)
+            #expect(decoded.snapshot.unrestorable.isEmpty)
+        }
+    }
+
+    @Test("兩種來源可往返；手動 session 編碼後沒有 origin 這個鍵")
+    func originRoundTripAndManualOmitsKey() throws {
+        for origin in SceneTriggerOrigin.allCases {
+            let original = FocusSession(
+                sceneName: "工作",
+                startedAt: Date(timeIntervalSince1970: 100),
+                deadline: Date(timeIntervalSince1970: 200),
+                snapshot: FocusSnapshot(),
+                origin: origin,
+                triggerID: "sig-1"
+            )
+            let data = try JSONEncoder().encode(original)
+            #expect(try JSONDecoder().decode(FocusSession.self, from: data) == original)
+        }
+
+        let manual = session()
+        let data = try JSONEncoder().encode(manual)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?["origin"] == nil)
+        #expect(object?["triggerID"] == nil)
+        #expect(try JSONDecoder().decode(FocusSession.self, from: data) == manual)
     }
 
     // MARK: - 快照值的往返（收值規則的地雷）
@@ -258,6 +357,7 @@ struct FocusNotificationRuleTests {
         #expect(!FocusEndReason.manual.deservesNotification)
         #expect(!FocusEndReason.replaced.deservesNotification)
         #expect(!FocusEndReason.quit.deservesNotification)
+        #expect(FocusEndReason.triggerEnded.deservesNotification)
     }
 }
 

@@ -49,7 +49,16 @@
         }
       }
     },
-    "%@ %@" : {},
+    "%@ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ %@"
+          }
+        }
+      }
+    },
     "%@ (build %@)" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -389,6 +398,16 @@
         }
       }
     },
+    "%@ 的目標必須是 system" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The target of %@ must be system"
+          }
+        }
+      }
+    },
     "%@ 等 %lld 個" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -422,7 +441,16 @@
         }
       }
     },
-    "%@ 註冊失敗（可能被其他 App 佔用），請換一組" : {},
+    "%@ 註冊失敗（可能被其他 App 佔用），請換一組" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ failed to register (another app may be using it). Try a different shortcut."
+          }
+        }
+      }
+    },
     "%@ 趨勢" : {
       "localizations" : {
         "en" : {
@@ -471,7 +499,16 @@
         }
       }
     },
-    "%@ 需要輔助使用權限才能監聽 🌐 fn（見下方說明）" : {},
+    "%@ 需要輔助使用權限才能監聽 🌐 fn（見下方說明）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ needs Accessibility permission to listen for 🌐 fn (see below)."
+          }
+        }
+      }
+    },
     "%@ 高負載 — %@" : {
       "localizations" : {
         "en" : {
@@ -569,7 +606,16 @@
         }
       }
     },
-    "%@，%@" : {},
+    "%@，%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %@"
+          }
+        }
+      }
+    },
     "%@，且無法回復原位" : {
       "localizations" : {
         "en" : {
@@ -682,6 +728,56 @@
         }
       }
     },
+    "%@：原螢幕已移除，已放到目前螢幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Original display was removed; placed on the current display"
+          }
+        }
+      }
+    },
+    "%@：場景後位置未知" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Position after the scene is unknown"
+          }
+        }
+      }
+    },
+    "%@：已被移動，略過" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Moved by user, skipped"
+          }
+        }
+      }
+    },
+    "%@：無法取消隱藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Couldn't unhide"
+          }
+        }
+      }
+    },
+    "%@：視窗已關閉或讀不到位置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Window was closed or its position couldn't be read"
+          }
+        }
+      }
+    },
     "%@：讀取失敗（螢幕不支援讀或通道不通）" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -695,6 +791,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@：读取失败（屏幕不支持读取或通道不通）"
+          }
+        }
+      }
+    },
+    "%@：超過還原時間" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Ran out of time to restore"
+          }
+        }
+      }
+    },
+    "%@：還原寫入失敗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Couldn't write the restored position"
+          }
+        }
+      }
+    },
+    "%@：還原後位置不符" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: Position doesn't match after restoring"
           }
         }
       }
@@ -732,7 +858,6 @@
       }
     },
     "%lld 個動作" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "variations" : {
@@ -1140,7 +1265,16 @@
         }
       }
     },
-    "24 小時制" : {},
+    "24 小時制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "24-Hour Time"
+          }
+        }
+      }
+    },
     "3 分鐘" : {
       "localizations" : {
         "en" : {
@@ -1825,7 +1959,16 @@
         }
       }
     },
-    "Dock" : {},
+    "Dock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dock"
+          }
+        }
+      }
+    },
     "EDID：%@" : {
       "localizations" : {
         "en" : {
@@ -1858,7 +2001,16 @@
         }
       }
     },
-    "English" : {},
+    "English" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        }
+      }
+    },
     "GPU" : {
       "localizations" : {
         "en" : {
@@ -1957,7 +2109,16 @@
         }
       }
     },
-    "ICU 格式" : {},
+    "ICU 格式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ICU Format"
+          }
+        }
+      }
+    },
     "IOAVService：已配對" : {
       "localizations" : {
         "en" : {
@@ -1990,8 +2151,26 @@
         }
       }
     },
-    "ISO 8601" : {},
-    "Mac 即將睡眠；打開螢幕後會重新計算。" : {},
+    "ISO 8601" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ISO 8601"
+          }
+        }
+      }
+    },
+    "Mac 即將睡眠；打開螢幕後會重新計算。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac is about to sleep. Opening the lid will reset the timer."
+          }
+        }
+      }
+    },
     "Mac 過熱 — 暫停中" : {
       "localizations" : {
         "en" : {
@@ -2073,7 +2252,16 @@
         }
       }
     },
-    "SleepDisabled=1 不是 Chorus 設的，可能來自其他工具。" : {},
+    "SleepDisabled=1 不是 Chorus 設的，可能來自其他工具。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SleepDisabled=1 was not set by Chorus. Another tool may have set it."
+          }
+        }
+      }
+    },
     "Token" : {
       "localizations" : {
         "en" : {
@@ -2122,6 +2310,16 @@
         }
       }
     },
+    "`chorus scene <名稱>` 與 HTTP 觸發的是同一份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`chorus scene <name>` and HTTP trigger the same scenes."
+          }
+        }
+      }
+    },
     "aider, goose" : {
       "localizations" : {
         "en" : {
@@ -2150,6 +2348,66 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "app（逐 App 音频）"
+          }
+        }
+      }
+    },
+    "arrangeWindows 參數不可空白" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "arrangeWindows parameters can't be empty"
+          }
+        }
+      }
+    },
+    "arrangeWindows 參數不可重複" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "arrangeWindows parameters can't be repeated"
+          }
+        }
+      }
+    },
+    "arrangeWindows 只接受 display 與 primary" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "arrangeWindows accepts only display and primary"
+          }
+        }
+      }
+    },
+    "arrangeWindows 的排列名稱不可空白" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The arrangement name for arrangeWindows can't be empty"
+          }
+        }
+      }
+    },
+    "arrangeWindows 的鍵與值都不可空白" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "arrangeWindows keys and values can't be empty"
+          }
+        }
+      }
+    },
+    "arrangeWindows 需要排列名稱，例如 leftRight 或 auto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "arrangeWindows needs an arrangement name, such as leftRight or auto"
           }
         }
       }
@@ -2237,6 +2495,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "display:<名称>、displayLike:<片段>、displayUUID:<uuid>、displayWithMouse、displayWithFocus、builtinDisplay、allDisplays、device:<名称>、deviceLike:<片段>、deviceUID:<uid>、defaultOutput、allDevices、app:<bundle id>、appLike:<片段>、allApps、system"
+          }
+        }
+      }
+    },
+    "hideApps others 只接受 keep" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hideApps others accepts only keep"
+          }
+        }
+      }
+    },
+    "hideApps 的 App 清單不可空白" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The app list for hideApps can't be empty"
+          }
+        }
+      }
+    },
+    "hideApps 需要 others 或 bundle id 清單" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "hideApps needs others or a list of bundle IDs"
           }
         }
       }
@@ -2435,6 +2723,16 @@
         }
       }
     },
+    "restoreWindows 只接受 last 或 group" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "restoreWindows accepts only last or group"
+          }
+        }
+      }
+    },
     "set %@ 需要一個值" : {
       "localizations" : {
         "en" : {
@@ -2500,7 +2798,16 @@
         }
       }
     },
-    "·" : {},
+    "·" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "·"
+          }
+        }
+      }
+    },
     "—" : {
       "localizations" : {
         "en" : {
@@ -2927,7 +3234,16 @@
         }
       }
     },
-    "「有 agent 工作或高負載時」一律保持螢幕與系統清醒，不受上面這個開關影響。已知的 agent 看 session log 是否在寫入；其餘 CLI agent 看有終端機的行程樹 30 秒內是否有 CPU 活動（IDE 內嵌、無終端機的不算）；停手 5 分鐘後放開。高負載看整機 CPU／GPU／網路門檻。" : {},
+    "「有 agent 工作或高負載時」一律保持螢幕與系統清醒，不受上面這個開關影響。已知的 agent 看 session log 是否在寫入；其餘 CLI agent 看有終端機的行程樹 30 秒內是否有 CPU 活動（IDE 內嵌、無終端機的不算）；停手 5 分鐘後放開。高負載看整機 CPU／GPU／網路門檻。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"While agents are working or under high load\" always keeps the display and the Mac awake, regardless of the switch above. Known agents are detected by whether the session log is being written. Other CLI agents are detected by CPU activity in a process tree that has a terminal within 30 seconds (IDE-embedded agents without a terminal do not count). After 5 minutes of inactivity, keep-awake is released. High load uses whole-machine CPU, GPU, and network thresholds."
+          }
+        }
+      }
+    },
     "・%@" : {
       "localizations" : {
         "en" : {
@@ -2960,7 +3276,16 @@
         }
       }
     },
-    "一般 App" : {},
+    "一般 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regular Apps"
+          }
+        }
+      }
+    },
     "三分之一" : {
       "localizations" : {
         "en" : {
@@ -3105,9 +3430,36 @@
         }
       }
     },
-    "上弧＝外環量、下弧＝內環量、中間＝狀態圖示；網路下行藍、上行橙，無箭頭" : {},
-    "上排" : {},
-    "上次 Chorus 未正常結束，闔蓋睡眠已恢復。" : {},
+    "上弧＝外環量、下弧＝內環量、中間＝狀態圖示；網路下行藍、上行橙，無箭頭" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upper arc = outer ring, lower arc = inner ring, center = status icon; download is blue, upload is orange, with no arrows"
+          }
+        }
+      }
+    },
+    "上排" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Top Line"
+          }
+        }
+      }
+    },
+    "上次 Chorus 未正常結束，闔蓋睡眠已恢復。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chorus did not quit normally last time. Lid sleep has been restored."
+          }
+        }
+      }
+    },
     "上次備份" : {
       "localizations" : {
         "en" : {
@@ -3205,7 +3557,16 @@
         }
       }
     },
-    "上移 %@" : {},
+    "上移 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move %@ Up"
+          }
+        }
+      }
+    },
     "上行" : {
       "localizations" : {
         "en" : {
@@ -3222,7 +3583,16 @@
         }
       }
     },
-    "上行 %@" : {},
+    "上行 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upload %@"
+          }
+        }
+      }
+    },
     "下 1/3" : {
       "localizations" : {
         "en" : {
@@ -3480,8 +3850,26 @@
         }
       }
     },
-    "下排" : {},
-    "下移 %@" : {},
+    "下排" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bottom Line"
+          }
+        }
+      }
+    },
+    "下移 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move %@ Down"
+          }
+        }
+      }
+    },
     "下行" : {
       "localizations" : {
         "en" : {
@@ -3498,7 +3886,16 @@
         }
       }
     },
-    "下行 %@" : {},
+    "下行 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download %@"
+          }
+        }
+      }
+    },
     "下行 %@，上行 %@" : {
       "localizations" : {
         "en" : {
@@ -3595,6 +3992,16 @@
         }
       }
     },
+    "不排列" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don't Arrange"
+          }
+        }
+      }
+    },
     "不支援或讀取失敗" : {
       "localizations" : {
         "en" : {
@@ -3643,7 +4050,36 @@
         }
       }
     },
-    "中" : {},
+    "不觸發" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Don't Trigger"
+          }
+        }
+      }
+    },
+    "不限標題" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any title"
+          }
+        }
+      }
+    },
+    "中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Medium"
+          }
+        }
+      }
+    },
     "中 1/3" : {
       "localizations" : {
         "en" : {
@@ -3724,7 +4160,48 @@
         }
       }
     },
-    "中文" : {},
+    "中文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chinese"
+          }
+        }
+      }
+    },
+    "主 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primary App"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主 App"
+          }
+        }
+      }
+    },
+    "主 App 不能同時隱藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The primary app cannot also be hidden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主 App 不能同时隐藏"
+          }
+        }
+      }
+    },
     "主區＋雙側窗並排" : {
       "localizations" : {
         "en" : {
@@ -3785,6 +4262,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主接口"
+          }
+        }
+      }
+    },
+    "主視窗所在螢幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display of the Primary Window"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主窗口所在屏幕"
           }
         }
       }
@@ -3943,6 +4436,16 @@
         }
       }
     },
+    "以目前狀態建立" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create from Current State"
+          }
+        }
+      }
+    },
     "以目前的亮度、音量與自動亮度狀態建立場景" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4072,7 +4575,16 @@
         }
       }
     },
-    "使用未公開的 SMC 介面；此 Mac 讀不到時會自動停用；不會控制風扇。" : {},
+    "使用未公開的 SMC 介面；此 Mac 讀不到時會自動停用；不會控制風扇。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses an undocumented SMC interface. If this Mac cannot read it, Chorus disables SMC automatically. This does not control the fans."
+          }
+        }
+      }
+    },
     "使用本機光線感測器" : {
       "localizations" : {
         "en" : {
@@ -4317,7 +4829,16 @@
         }
       }
     },
-    "個別模組" : {},
+    "個別模組" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Individual Modules"
+          }
+        }
+      }
+    },
     "值不可為空" : {
       "localizations" : {
         "en" : {
@@ -4512,9 +5033,36 @@
         }
       }
     },
-    "僅在『有 agent 工作或高負載時』且正在持有長亮時生效。預設關閉——有人就是要看著畫面。一有滑鼠或鍵盤輸入、工作結束、或離開該模式就開回螢幕。" : {},
-    "僅時間（24 時）" : {},
-    "僅選單列" : {},
+    "僅在『有 agent 工作或高負載時』且正在持有長亮時生效。預設關閉——有人就是要看著畫面。一有滑鼠或鍵盤輸入、工作結束、或離開該模式就開回螢幕。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies only in \"While agents are working or under high load\" while Keep Awake is held. Off by default, for when you still want to see the screen. Any mouse or keyboard input, the end of the work, or leaving that mode turns the display back on."
+          }
+        }
+      }
+    },
+    "僅時間（24 時）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time Only (24-Hour)"
+          }
+        }
+      }
+    },
+    "僅選單列" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menu Bar Only"
+          }
+        }
+      }
+    },
     "儲存" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4545,6 +5093,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許…"
+          }
+        }
+      }
+    },
+    "允許讀取行事曆…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Calendar Access…"
           }
         }
       }
@@ -4948,7 +5506,16 @@
         }
       }
     },
-    "分享本機摘要給已配對裝置" : {},
+    "分享本機摘要給已配對裝置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share This Mac's Summary with Paired Devices"
+          }
+        }
+      }
+    },
     "分析中…（預期 20–60 秒；若跳出鑰匙圈授權，請選「永遠允許」）" : {
       "localizations" : {
         "en" : {
@@ -5095,7 +5662,6 @@
       }
     },
     "刪除" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5161,7 +5727,16 @@
         }
       }
     },
-    "到「登入項目與延伸功能」允許後，闔蓋防睡才會生效。" : {},
+    "到「登入項目與延伸功能」允許後，闔蓋防睡才會生效。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lid keep-awake takes effect only after you allow it in Login Items & Extensions."
+          }
+        }
+      }
+    },
     "前往自動化介面" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5179,7 +5754,28 @@
         }
       }
     },
-    "前瞻 %lld 天" : {},
+    "前瞻 %lld 天" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Look ahead %lld day"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Look ahead %lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "前置增益取自校正檔——AutoEq 已依整條曲線的峰值算好。" : {
       "localizations" : {
         "en" : {
@@ -5414,7 +6010,16 @@
         }
       }
     },
-    "區網摘要" : {},
+    "區網摘要" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAN Summary"
+          }
+        }
+      }
+    },
     "半屏" : {
       "localizations" : {
         "en" : {
@@ -5433,6 +6038,16 @@
     },
     "半屏、三分、超寬分區與還原。預設關閉，啟用時需輔助使用權限。" : {
       "extractionState" : "stale"
+    },
+    "半屏快捷鍵循環" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cycle Half-Screen Shortcuts"
+          }
+        }
+      }
     },
     "卡住" : {
       "localizations" : {
@@ -5482,7 +6097,16 @@
         }
       }
     },
-    "原因：%@" : {},
+    "原因：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reason: %@"
+          }
+        }
+      }
+    },
     "原聲" : {
       "localizations" : {
         "en" : {
@@ -5675,7 +6299,28 @@
         }
       }
     },
-    "另有 %lld 個 App 未標快捷鍵" : {},
+    "另有 %lld 個 App 未標快捷鍵" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more app has no shortcut"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more apps have no shortcut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "另有 %lld 個 Chorus 連線（例如其他使用者帳號）正在讓 Mac 保持不睡。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5738,7 +6383,16 @@
         }
       }
     },
-    "只傳數字（使用率、電量、熱狀態），不傳 App 名稱或網路名稱；舊版 Chorus 不支援時不顯示。" : {},
+    "只傳數字（使用率、電量、熱狀態），不傳 App 名稱或網路名稱；舊版 Chorus 不支援時不顯示。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only numbers are sent (usage, battery, thermal state), not app names or network names. Hidden when an older Chorus does not support this."
+          }
+        }
+      }
+    },
     "只在 Agent 模式生效。輔助程序會以管理員權限修改系統睡眠設定；Chorus 或輔助程序當掉時可能需要手動還原，請參閱 README。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5772,7 +6426,16 @@
         }
       }
     },
-    "只在『有 agent 工作或高負載時』模式、由 agent 來源觸發時生效。輔助程序會以管理員權限修改系統睡眠設定；Chorus 或輔助程序當掉時可能需要手動還原，請參閱 README。" : {},
+    "只在『有 agent 工作或高負載時』模式、由 agent 來源觸發時生效。輔助程序會以管理員權限修改系統睡眠設定；Chorus 或輔助程序當掉時可能需要手動還原，請參閱 README。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies only in \"While agents are working or under high load\" mode, and only when an agent source triggers it. The helper changes system sleep settings with administrator privileges. If Chorus or the helper crashes, manual restoration may be needed; see the README."
+          }
+        }
+      }
+    },
     "只在回送介面（127.0.0.1）上接受連線，需要 Bearer token。跨機控制一律走已配對的加密同步通道，不經這個介面。" : {
       "localizations" : {
         "en" : {
@@ -5805,8 +6468,26 @@
         }
       }
     },
-    "只有圖示" : {},
-    "只有數字" : {},
+    "只有圖示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Icon Only"
+          }
+        }
+      }
+    },
+    "只有數字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Value Only"
+          }
+        }
+      }
+    },
     "只看使用中" : {
       "localizations" : {
         "en" : {
@@ -5839,7 +6520,16 @@
         }
       }
     },
-    "只要有 App 被藏，macOS 也會一併藏起專注模式、正在播放等系統圖示；通知中心打開時，被藏的圖示會暫時出現；macOS 更新後若不相容，會自動停止隱藏。選單列整理不能藏 Chorus 自己的圖示，要藏 Chorus 的某個圖示，請用該功能的『在選單列顯示…』開關。" : {},
+    "只要有 App 被藏，macOS 也會一併藏起專注模式、正在播放等系統圖示；通知中心打開時，被藏的圖示會暫時出現；macOS 更新後若不相容，會自動停止隱藏。選單列整理不能藏 Chorus 自己的圖示，要藏 Chorus 的某個圖示，請用該功能的『在選單列顯示…』開關。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When any app is hidden, macOS also hides system icons such as Focus and Now Playing. Hidden icons appear temporarily while Notification Center is open. If a macOS update makes this incompatible, hiding stops automatically. Menu Bar Tidy cannot hide Chorus's own icons. To hide a Chorus icon, use that feature's \"Show in Menu Bar...\" switch."
+          }
+        }
+      }
+    },
     "只記住偏好，重新連接時不會自動套用" : {
       "localizations" : {
         "en" : {
@@ -5976,6 +6666,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可用属性："
+          }
+        }
+      }
+    },
+    "可用排列：auto、" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Available arrangements: auto, "
           }
         }
       }
@@ -6236,7 +6936,16 @@
         }
       }
     },
-    "合併圖示" : {},
+    "合併圖示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Combined Icon"
+          }
+        }
+      }
+    },
     "同步" : {
       "localizations" : {
         "en" : {
@@ -6313,6 +7022,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "名单里的 CLI 都已检测到。"
+          }
+        }
+      }
+    },
+    "名稱不能空白" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name can't be blank"
           }
         }
       }
@@ -6430,7 +7149,16 @@
         }
       }
     },
-    "啟用快捷鍵疊層" : {},
+    "啟用快捷鍵疊層" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable Shortcut Overlay"
+          }
+        }
+      }
+    },
     "啟用拖曳吸附" : {
       "localizations" : {
         "en" : {
@@ -6463,7 +7191,16 @@
         }
       }
     },
-    "啟用系統監控" : {},
+    "啟用系統監控" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable System Status"
+          }
+        }
+      }
+    },
     "啟用視窗排列" : {
       "localizations" : {
         "en" : {
@@ -6480,10 +7217,46 @@
         }
       }
     },
-    "啟用選單列整理" : {},
-    "單層" : {},
-    "單色" : {},
-    "單行" : {},
+    "啟用選單列整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable Menu Bar Tidy"
+          }
+        }
+      }
+    },
+    "單層" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Single Line"
+          }
+        }
+      }
+    },
+    "單色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Monochrome"
+          }
+        }
+      }
+    },
+    "單行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Single Line"
+          }
+        }
+      }
+    },
     "嘻哈" : {
       "localizations" : {
         "en" : {
@@ -6660,7 +7433,16 @@
         }
       }
     },
-    "圖示加數字" : {},
+    "圖示加數字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Icon and Value"
+          }
+        }
+      }
+    },
     "在 Finder 顯示" : {
       "localizations" : {
         "en" : {
@@ -6741,9 +7523,36 @@
         }
       }
     },
-    "在選單列顯示日期與時間" : {},
-    "在選單列顯示系統狀態項目" : {},
-    "在選單顯示其他裝置的摘要" : {},
+    "在選單列顯示日期與時間" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Date and Time in the Menu Bar"
+          }
+        }
+      }
+    },
+    "在選單列顯示系統狀態項目" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show System Status in the Menu Bar"
+          }
+        }
+      }
+    },
+    "在選單顯示其他裝置的摘要" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Other Devices' Summaries in the Menu"
+          }
+        }
+      }
+    },
     "執行" : {
       "localizations" : {
         "en" : {
@@ -6809,7 +7618,6 @@
       }
     },
     "場景" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6858,7 +7666,18 @@
         }
       }
     },
+    "場景內僅支援 trialDisplayMode 與視窗動作，其餘 perform 已略過" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only trialDisplayMode and window actions are supported in scenes; the other perform actions were skipped"
+          }
+        }
+      }
+    },
     "場景內僅支援 trialDisplayMode，其餘 perform 已略過" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6875,7 +7694,6 @@
       }
     },
     "場景名稱" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7035,6 +7853,16 @@
         }
       }
     },
+    "多視窗排列與隱藏其他 App 不能同時選。排列會移動視窗，隱藏會把其他 App 收起來。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can't choose both a window arrangement and Hide Other Apps. Arranging moves windows; hiding puts other apps out of view."
+          }
+        }
+      }
+    },
     "夜晚，只開掛燈" : {
       "localizations" : {
         "en" : {
@@ -7083,8 +7911,26 @@
         }
       }
     },
-    "大" : {},
-    "大小" : {},
+    "大" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Large"
+          }
+        }
+      }
+    },
+    "大小" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Size"
+          }
+        }
+      }
+    },
     "天亮時間" : {
       "localizations" : {
         "en" : {
@@ -7133,7 +7979,16 @@
         }
       }
     },
-    "失敗" : {},
+    "失敗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed"
+          }
+        }
+      }
+    },
     "套用" : {
       "localizations" : {
         "en" : {
@@ -7270,7 +8125,16 @@
         }
       }
     },
-    "安全條件不成立，Mac 即將睡眠。" : {},
+    "安全條件不成立，Mac 即將睡眠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Safety conditions are not met. This Mac is about to sleep."
+          }
+        }
+      }
+    },
     "安裝 chorus 到 /usr/local/bin" : {
       "localizations" : {
         "en" : {
@@ -7433,7 +8297,16 @@
         }
       }
     },
-    "完整（中文）" : {},
+    "完整（中文）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full (Chinese)"
+          }
+        }
+      }
+    },
     "定位被拒絕，改用下方的手動時間。到「系統設定 › 隱私權與安全性 › 定位服務」允許 Chorus 後再開一次。" : {
       "localizations" : {
         "en" : {
@@ -7466,7 +8339,16 @@
         }
       }
     },
-    "實驗性：讀取 SMC 溫度與風扇（只讀）" : {},
+    "實驗性：讀取 SMC 溫度與風扇（只讀）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimental: Read SMC Temperature and Fans (Read-Only)"
+          }
+        }
+      }
+    },
     "寫下這張照片的照明情境。照片是自動曝光的，畫面看不出絕對亮度，也分不出暗處是沒有燈還是燈關著——標註補的正是這段資訊" : {
       "localizations" : {
         "en" : {
@@ -7565,7 +8447,16 @@
         }
       }
     },
-    "對應預覽" : {},
+    "對應預覽" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mapping Preview"
+          }
+        }
+      }
+    },
     "對方" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -7615,7 +8506,16 @@
         }
       }
     },
-    "小" : {},
+    "小" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Small"
+          }
+        }
+      }
+    },
     "小喇叭" : {
       "localizations" : {
         "en" : {
@@ -7648,7 +8548,16 @@
         }
       }
     },
-    "尚未向系統提出授權。" : {},
+    "尚未向系統提出授權。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendar access hasn't been requested yet."
+          }
+        }
+      }
+    },
     "尚未安裝" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7714,7 +8623,16 @@
         }
       }
     },
-    "尚無固定 App" : {},
+    "尚無固定 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Pinned Apps"
+          }
+        }
+      }
+    },
     "尚無場景——按 ＋ 把目前的亮度與音量存成一組" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -7745,6 +8663,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚无场景。在菜单栏按场景栏的 ＋ 可将当前亮度、音量与自动亮度状态存为一组。"
+          }
+        }
+      }
+    },
+    "尚無場景。建立時會保存目前的亮度、音量與自動亮度，並可加上視窗排列或隱藏其他 App。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No scenes yet. Creating one saves the current brightness, volume, and auto-brightness, and can add a window arrangement or hide other apps."
           }
         }
       }
@@ -7813,7 +8741,16 @@
         }
       }
     },
-    "工作已結束，Mac 即將睡眠。" : {},
+    "工作已結束，Mac 即將睡眠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work has ended. This Mac is about to sleep."
+          }
+        }
+      }
+    },
     "左" : {
       "localizations" : {
         "en" : {
@@ -8006,6 +8943,26 @@
         }
       }
     },
+    "左右半屏、版型與拖曳都只在視窗所在的那一半內。移到其他螢幕、場景指定螢幕與還原仍以整台螢幕為準。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left and right halves, layouts, and dragging stay within the half that contains the window. Moving to another display, a scene's target display, and restoring still use the whole display."
+          }
+        }
+      }
+    },
+    "左右各當一台螢幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Treat Left and Right Halves as Separate Displays"
+          }
+        }
+      }
+    },
     "左右平衡" : {
       "localizations" : {
         "en" : {
@@ -8153,7 +9110,16 @@
         }
       }
     },
-    "已啟動" : {},
+    "已啟動" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launched"
+          }
+        }
+      }
+    },
     "已啟用" : {
       "localizations" : {
         "en" : {
@@ -8390,7 +9356,16 @@
         }
       }
     },
-    "已授權讀取本機行事曆（唯讀）。" : {},
+    "已授權讀取本機行事曆（唯讀）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access to this Mac's calendars is granted (read-only)."
+          }
+        }
+      }
+    },
     "已排列 %lld 個視窗" : {
       "localizations" : {
         "en" : {
@@ -8527,6 +9502,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已是此模式"
+          }
+        }
+      }
+    },
+    "已有同名場景，沒有覆寫" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A scene with this name already exists and was not overwritten"
           }
         }
       }
@@ -8671,7 +9656,16 @@
         }
       }
     },
-    "已註冊 %@" : {},
+    "已註冊 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registered %@"
+          }
+        }
+      }
+    },
     "已連線" : {
       "localizations" : {
         "en" : {
@@ -8760,7 +9754,16 @@
         }
       }
     },
-    "已還原系統睡眠設定" : {},
+    "已還原系統睡眠設定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Sleep Setting Restored"
+          }
+        }
+      }
+    },
     "已配對的 Mac" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -8948,7 +9951,16 @@
         }
       }
     },
-    "年" : {},
+    "年" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Year"
+          }
+        }
+      }
+    },
     "延伸調暗（硬體亮度到底後接續軟體調光）" : {
       "localizations" : {
         "en" : {
@@ -9193,7 +10205,16 @@
         }
       }
     },
-    "快捷鍵疊層" : {},
+    "快捷鍵疊層" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcut Overlay"
+          }
+        }
+      }
+    },
     "快捷鍵至少要包含 ⌃、⌥ 或 ⌘ 其中一個修飾鍵。" : {
       "localizations" : {
         "en" : {
@@ -9278,7 +10299,16 @@
         }
       }
     },
-    "恢復隱藏" : {},
+    "恢復隱藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Again"
+          }
+        }
+      }
+    },
     "恢復預設" : {
       "localizations" : {
         "en" : {
@@ -9295,8 +10325,26 @@
         }
       }
     },
-    "恢復預設排序" : {},
-    "恢復預設順序" : {},
+    "恢復預設排序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore Default Order"
+          }
+        }
+      }
+    },
+    "恢復預設順序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore Default Order"
+          }
+        }
+      }
+    },
     "情境" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -9411,6 +10459,16 @@
         }
       }
     },
+    "找不到 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App not found"
+          }
+        }
+      }
+    },
     "找不到 App 內嵌的驅動——這個 App 可能已損壞，請重新安裝 Chorus。" : {
       "localizations" : {
         "en" : {
@@ -9497,6 +10555,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No matching DDC display found"
+          }
+        }
+      }
+    },
+    "找不到目標" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Target not found"
           }
         }
       }
@@ -9606,6 +10674,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "找不到转发目标——将没有声音"
+          }
+        }
+      }
+    },
+    "找不到這個場景，請重新選擇。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This scene can't be found. Choose the scene again."
           }
         }
       }
@@ -9820,7 +10898,16 @@
         }
       }
     },
-    "按住 Control 和 fn，叫出 Dock 疊層。疊層出現後，按對應按鍵開啟 App。按 Esc，或等大約 %lld 秒，就會關掉。" : {},
+    "按住 Control 和 fn，叫出 Dock 疊層。疊層出現後，按對應按鍵開啟 App。按 Esc，或等大約 %lld 秒，就會關掉。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold Control and fn to open the Dock overlay. After it appears, press the matching key to open an app. Press Esc, or wait about %lld seconds, to close it."
+          }
+        }
+      }
+    },
     "按住 Shift 拖曳視窗時，依視窗所在螢幕在這裡選的版型選區，每台螢幕各自記住；⌃⌥⇧1–4 則直接把目前視窗放進第 1–4 區（由左到右、由上到下）。切換版型不會搬動現有視窗。" : {
       "localizations" : {
         "en" : {
@@ -9837,7 +10924,16 @@
         }
       }
     },
-    "按對應按鍵開啟 App。按 Esc，或等大約 %lld 秒，就會關掉。" : {},
+    "按對應按鍵開啟 App。按 Esc，或等大約 %lld 秒，就會關掉。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press the matching key to open an app. Press Esc, or wait about %lld seconds, to close it."
+          }
+        }
+      }
+    },
     "掃描順序：自訂路徑 → PATH → 常見安裝位置。找不到時可在上方填入執行檔完整路徑。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -10097,7 +11193,6 @@
       }
     },
     "提前結束" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10603,7 +11698,16 @@
         }
       }
     },
-    "日期與時間" : {},
+    "日期與時間" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Date & Time"
+          }
+        }
+      }
+    },
     "日間環境光" : {
       "localizations" : {
         "en" : {
@@ -10620,7 +11724,16 @@
         }
       }
     },
-    "星期" : {},
+    "星期" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weekday"
+          }
+        }
+      }
+    },
     "時長只能配 perform runScene（場景 ＋ 時長 ＝ 限時場景）" : {
       "localizations" : {
         "en" : {
@@ -10703,7 +11816,16 @@
         }
       }
     },
-    "暫時顯示全部圖示" : {},
+    "暫時顯示全部圖示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show All Icons Temporarily"
+          }
+        }
+      }
+    },
     "更新中…" : {
       "localizations" : {
         "en" : {
@@ -10785,7 +11907,28 @@
         }
       }
     },
-    "最多 %lld 筆" : {},
+    "最多 %lld 筆" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Up to %lld event"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Up to %lld events"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "最小尺寸超過區域" : {
       "localizations" : {
         "en" : {
@@ -10882,7 +12025,16 @@
         }
       }
     },
-    "月日" : {},
+    "月日" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Month & Day"
+          }
+        }
+      }
+    },
     "有 agent 在工作時" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -11335,7 +12487,9 @@
         }
       }
     },
-    "桌面小工具" : {},
+    "桌面小工具" : {
+      "extractionState" : "stale"
+    },
     "桌面情境：各自記住照片、節點位置與亮度設定；接上對應螢幕組合時自動切換" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -11353,8 +12507,26 @@
         }
       }
     },
-    "標準" : {},
-    "標準（中文）" : {},
+    "標準" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regular"
+          }
+        }
+      }
+    },
+    "標準（中文）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard (Chinese)"
+          }
+        }
+      }
+    },
     "標記此螢幕不支援 DDC 音量" : {
       "localizations" : {
         "en" : {
@@ -11367,6 +12539,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "标记此显示器不支持 DDC 音量"
+          }
+        }
+      }
+    },
+    "標題關鍵字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Title Keyword"
           }
         }
       }
@@ -11486,7 +12668,16 @@
         }
       }
     },
-    "樣式" : {},
+    "樣式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Style"
+          }
+        }
+      }
+    },
     "機型" : {
       "localizations" : {
         "en" : {
@@ -12017,7 +13208,16 @@
         }
       }
     },
-    "決定選單與狀態項目面板要顯示哪些模組；點擊模組可展開細節。拖曳可調整順序，重開後仍保留。" : {},
+    "決定選單與狀態項目面板要顯示哪些模組；點擊模組可展開細節。拖曳可調整順序，重開後仍保留。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose which modules appear in the menu and the status item panel. Click a module to expand details. Drag to reorder; the order is kept after relaunch."
+          }
+        }
+      }
+    },
     "沒有" : {
       "localizations" : {
         "en" : {
@@ -12413,7 +13613,16 @@
         }
       }
     },
-    "溫度過高，Mac 即將睡眠。" : {},
+    "溫度過高，Mac 即將睡眠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Temperature is too high. This Mac is about to sleep."
+          }
+        }
+      }
+    },
     "滑桿下段 25% 改為軟體調光：外接螢幕的硬體最低亮度常常還是太亮，夜間可再往下壓。" : {
       "localizations" : {
         "en" : {
@@ -12462,7 +13671,16 @@
         }
       }
     },
-    "無法使用" : {},
+    "無法使用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unavailable"
+          }
+        }
+      }
+    },
     "無法取得位置（%@），改用下方的手動時間。" : {
       "localizations" : {
         "en" : {
@@ -12528,7 +13746,16 @@
         }
       }
     },
-    "無法自動還原睡眠設定" : {},
+    "無法自動還原睡眠設定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't Restore Sleep Settings"
+          }
+        }
+      }
+    },
     "無法解析的值「%@」" : {
       "localizations" : {
         "en" : {
@@ -12802,7 +14029,16 @@
         }
       }
     },
-    "版面" : {},
+    "版面" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Layout"
+          }
+        }
+      }
+    },
     "特型分區" : {
       "localizations" : {
         "en" : {
@@ -12851,7 +14087,16 @@
         }
       }
     },
-    "狀態色" : {},
+    "狀態色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Status Colors"
+          }
+        }
+      }
+    },
     "現在" : {
       "localizations" : {
         "en" : {
@@ -13013,8 +14258,26 @@
         }
       }
     },
-    "疊層自動關閉秒數" : {},
-    "疊層開啟時 %@ 無法接管" : {},
+    "疊層自動關閉秒數" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overlay Auto-Close Delay"
+          }
+        }
+      }
+    },
+    "疊層開啟時 %@ 無法接管" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ can't take over while the overlay is open"
+          }
+        }
+      }
+    },
     "登入時啟動 Chorus" : {
       "localizations" : {
         "en" : {
@@ -13207,6 +14470,16 @@
         }
       }
     },
+    "目前實際會套用「%@」，請重新選擇。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This rule will actually apply \"%@\". Choose the scene again."
+          }
+        }
+      }
+    },
     "目前有音訊的 App：" : {
       "localizations" : {
         "en" : {
@@ -13287,7 +14560,16 @@
         }
       }
     },
-    "目前沒有可整理的選單列 App" : {},
+    "目前沒有可整理的選單列 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No menu bar apps to organize"
+          }
+        }
+      }
+    },
     "目前沒有可逐段對照的等化——套用會建立一組 10 段。" : {
       "localizations" : {
         "en" : {
@@ -13426,6 +14708,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前场景："
+          }
+        }
+      }
+    },
+    "目前的視窗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current Window"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前的窗口"
           }
         }
       }
@@ -13793,7 +15091,16 @@
         }
       }
     },
-    "秒" : {},
+    "秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seconds"
+          }
+        }
+      }
+    },
     "移到「%@」" : {
       "localizations" : {
         "en" : {
@@ -13908,6 +15215,16 @@
         }
       }
     },
+    "空白代表不限標題。按 Return 或「套用」才寫入。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave blank to match any title. Changes are saved only when you press Return or click Apply."
+          }
+        }
+      }
+    },
     "立即交還系統" : {
       "localizations" : {
         "en" : {
@@ -14014,7 +15331,28 @@
         }
       }
     },
-    "等 %lld 個" : {},
+    "等 %lld 個" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "等化只在此裝置是預設輸出時生效" : {
       "localizations" : {
         "en" : {
@@ -14274,9 +15612,36 @@
         }
       }
     },
-    "粗" : {},
-    "粗細" : {},
-    "精簡（中文）" : {},
+    "粗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bold"
+          }
+        }
+      }
+    },
+    "粗細" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thickness"
+          }
+        }
+      }
+    },
+    "精簡（中文）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compact (Chinese)"
+          }
+        }
+      }
+    },
     "系統" : {
       "localizations" : {
         "en" : {
@@ -14309,7 +15674,26 @@
         }
       }
     },
-    "系統拒絕行事曆權限。日期與時間仍可使用；請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus 後再開一次。" : {},
+    "系統拒絕行事曆權限。日期與時間仍可使用；請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus 後再開一次。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendar access was denied. Date and time still work. Allow Chorus in System Settings › Privacy & Security › Calendars, then turn this on again."
+          }
+        }
+      }
+    },
+    "系統拒絕行事曆權限。請到「系統設定 › 隱私權與安全性 › 行事曆」允許 Chorus 後再開一次。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendar access was denied. Allow Chorus in System Settings › Privacy & Security › Calendars, then open this page again."
+          }
+        }
+      }
+    },
     "系統拒絕註冊「%@」的按鍵，已撤回這次變更並恢復原本的快捷鍵。" : {
       "localizations" : {
         "en" : {
@@ -14390,7 +15774,16 @@
         }
       }
     },
-    "系統目前不會睡眠" : {},
+    "系統目前不會睡眠" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System Sleep Is Currently Disabled"
+          }
+        }
+      }
+    },
     "系統目前不會睡眠（SleepDisabled=1）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14669,7 +16062,16 @@
         }
       }
     },
-    "細" : {},
+    "細" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thin"
+          }
+        }
+      }
+    },
     "結束 Chorus" : {
       "localizations" : {
         "en" : {
@@ -15072,6 +16474,26 @@
         }
       }
     },
+    "自動場景" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto Scene"
+          }
+        }
+      }
+    },
+    "自動場景：「%@」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto: \"%@\""
+          }
+        }
+      }
+    },
     "自動尋找" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -15221,10 +16643,56 @@
         }
       }
     },
-    "自訂元件" : {},
-    "自訂格式" : {},
-    "至少保留一組" : {},
-    "至少保留一項" : {},
+    "自訂元件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Components"
+          }
+        }
+      }
+    },
+    "自訂格式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Format"
+          }
+        }
+      }
+    },
+    "至少保留一組" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep at least one group"
+          }
+        }
+      }
+    },
+    "至少保留一項" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep at least one item"
+          }
+        }
+      }
+    },
+    "至少選一個行事曆才會觸發。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select at least one calendar to trigger the scene."
+          }
+        }
+      }
+    },
     "至少選擇一項監測指標" : {
       "localizations" : {
         "en" : {
@@ -15338,7 +16806,16 @@
         }
       }
     },
-    "英文短格式" : {},
+    "英文短格式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English Short Format"
+          }
+        }
+      }
+    },
     "藍牙" : {
       "localizations" : {
         "en" : {
@@ -15638,7 +17115,16 @@
         }
       }
     },
-    "行事曆" : {},
+    "行事曆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendar"
+          }
+        }
+      }
+    },
     "行程" : {
       "localizations" : {
         "en" : {
@@ -15651,6 +17137,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "进程"
+          }
+        }
+      }
+    },
+    "行程進行中時套用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apply During Events"
           }
         }
       }
@@ -15838,7 +17334,46 @@
         }
       }
     },
-    "要顯示的行事曆（取消勾選＝排除）" : {},
+    "要顯示的行事曆（取消勾選＝排除）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendars to show (uncheck to exclude)"
+          }
+        }
+      }
+    },
+    "視窗位置與隱藏的 App 無法還原" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window positions and hidden apps can't be restored"
+          }
+        }
+      }
+    },
+    "視窗動作不支援跨機" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window actions can't run on another Mac"
+          }
+        }
+      }
+    },
+    "視窗動作必須排在 trialDisplayMode 之前" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window actions must come before trialDisplayMode"
+          }
+        }
+      }
+    },
     "視窗排列" : {
       "localizations" : {
         "en" : {
@@ -15855,6 +17390,16 @@
         }
       }
     },
+    "視窗排列未啟用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window Arrangement is off"
+          }
+        }
+      }
+    },
     "視窗排列設定…" : {
       "localizations" : {
         "en" : {
@@ -15867,6 +17412,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "窗口排列设置…"
+          }
+        }
+      }
+    },
+    "視窗管理尚未就緒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Window management isn't ready yet"
           }
         }
       }
@@ -16154,7 +17709,16 @@
         }
       }
     },
-    "語言" : {},
+    "語言" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language"
+          }
+        }
+      }
+    },
     "調整對方的整機亮度差異值" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -16393,7 +17957,16 @@
         }
       }
     },
-    "讓 Mac 保持清醒：%@。電量低於 30%% 或過熱時會自動解除。" : {},
+    "讓 Mac 保持清醒：%@。電量低於 30%% 或過熱時會自動解除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeping this Mac awake: %@. Releases automatically below 30%% battery or if it overheats."
+          }
+        }
+      }
+    },
     "負載" : {
       "localizations" : {
         "en" : {
@@ -16688,7 +18261,16 @@
         }
       }
     },
-    "輔助使用已授權，但系統拒絕建立按鍵攔截；請在『輸入監控』也允許 Chorus" : {},
+    "輔助使用已授權，但系統拒絕建立按鍵攔截；請在『輸入監控』也允許 Chorus" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accessibility is granted, but the system refused to create a key tap. Also allow Chorus in Input Monitoring."
+          }
+        }
+      }
+    },
     "輔助使用權限已授予" : {
       "localizations" : {
         "en" : {
@@ -16739,7 +18321,16 @@
         }
       }
     },
-    "輔助程序帳本異常，SleepDisabled 仍為 1。請手動執行 sudo pmset -a disablesleep 0。" : {},
+    "輔助程序帳本異常，SleepDisabled 仍為 1。請手動執行 sudo pmset -a disablesleep 0。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The helper ledger is inconsistent, and SleepDisabled is still 1. Run sudo pmset -a disablesleep 0 manually."
+          }
+        }
+      }
+    },
     "輔助程序操作失敗：%@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17039,7 +18630,16 @@
         }
       }
     },
-    "輸入監控" : {},
+    "輸入監控" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Input Monitoring"
+          }
+        }
+      }
+    },
     "輸出到" : {
       "localizations" : {
         "en" : {
@@ -17152,7 +18752,16 @@
         }
       }
     },
-    "這個 macOS 版本不支援選單列整理" : {},
+    "這個 macOS 版本不支援選單列整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This macOS version does not support Menu Bar Tidy"
+          }
+        }
+      }
+    },
     "這個屬性需要數值或相對增減" : {
       "localizations" : {
         "en" : {
@@ -17169,7 +18778,16 @@
         }
       }
     },
-    "這個格式沒有產生任何文字，選單列暫時使用預設樣式（目前顯示：%@）" : {},
+    "這個格式沒有產生任何文字，選單列暫時使用預設樣式（目前顯示：%@）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This format produced no text. The menu bar is temporarily using the default style (currently showing: %@)."
+          }
+        }
+      }
+    },
     "這個裝置不支援這項控制" : {
       "localizations" : {
         "en" : {
@@ -17325,7 +18943,16 @@
         }
       }
     },
-    "速查：y 年、M 月、d 日、EEE 星期、HH 24 小時、h 12 小時、a 上午／下午、mm 分、ss 秒、'文字' 原樣輸出" : {},
+    "速查：y 年、M 月、d 日、EEE 星期、HH 24 小時、h 12 小時、a 上午／下午、mm 分、ss 秒、'文字' 原樣輸出" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cheat sheet: y year, M month, d day, EEE weekday, HH 24-hour, h 12-hour, a AM/PM, mm minute, ss second, 'text' literal output"
+          }
+        }
+      }
+    },
     "連按 8 次 ⌘ 的緊急復原需要輔助使用權限（目前未授權，只在 Chorus 為前景時有效）；結束 Chorus 一定會還原。" : {
       "localizations" : {
         "en" : {
@@ -17390,8 +19017,19 @@
         }
       }
     },
-    "週" : {},
-    "週數規則" : {},
+    "週" : {
+      "extractionState" : "stale"
+    },
+    "週數規則" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Week Numbering"
+          }
+        }
+      }
+    },
     "進階模式" : {
       "localizations" : {
         "en" : {
@@ -17500,12 +19138,66 @@
         }
       }
     },
-    "選單列以小字堆疊顯示已勾選欄位；點一下打開模組面板。拖曳可調整順序。可選個別模組或合併圖示樣式。" : {},
-    "選單列實際會顯示：" : {},
-    "選單列整理" : {},
-    "選單列整理：顯示並按下" : {},
-    "選單列日期與時間" : {},
-    "選單列系統狀態" : {},
+    "選單列以小字堆疊顯示已勾選欄位；點一下打開模組面板。拖曳可調整順序。可選個別模組或合併圖示樣式。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The menu bar stacks the checked fields in small type. Click to open the module panel. Drag to reorder. Choose individual modules or a combined icon."
+          }
+        }
+      }
+    },
+    "選單列實際會顯示：" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The menu bar will show:"
+          }
+        }
+      }
+    },
+    "選單列整理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menu Bar Tidy"
+          }
+        }
+      }
+    },
+    "選單列整理：顯示並按下" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menu Bar Tidy: Reveal and Press"
+          }
+        }
+      }
+    },
+    "選單列日期與時間" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menu Bar Date & Time"
+          }
+        }
+      }
+    },
+    "選單列系統狀態" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Menu Bar System Status"
+          }
+        }
+      }
+    },
     "選好的語言要重新啟動 Chorus 才會切換。" : {
       "localizations" : {
         "en" : {
@@ -17518,6 +19210,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选好的语言需要重新启动 Chorus 才会切换。"
+          }
+        }
+      }
+    },
+    "選定的行事曆有行程進行時套用，行程結束時還原。全天行程不觸發。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applies while a selected calendar has an event in progress and restores when the event ends. All-day events don't trigger it."
           }
         }
       }
@@ -17721,7 +19423,16 @@
         }
       }
     },
-    "配對資訊與自動化介面的 token（存在鑰匙串，備份是明文 JSON）、亮度與音量的當下值、Dock 快捷鍵的本機偏好（chorus.dock.*）。換機器後配對要重做一次。" : {},
+    "配對資訊與自動化介面的 token（存在鑰匙串，備份是明文 JSON）、亮度與音量的當下值、Dock 快捷鍵的本機偏好（chorus.dock.*）。換機器後配對要重做一次。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pairing info and the automation interface token (stored in the Keychain; the backup is plaintext JSON), current brightness and volume values, and local Dock shortcut preferences (chorus.dock.*). After moving to another Mac, pairing must be done again."
+          }
+        }
+      }
+    },
     "配對資訊與自動化介面的 token（存在鑰匙串，備份是明文 JSON）、亮度與音量的當下值、進行中的限時場景。換機器後配對要重做一次。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -17900,7 +19611,16 @@
         }
       }
     },
-    "重新讀取 Dock" : {},
+    "重新讀取 Dock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload Dock"
+          }
+        }
+      }
+    },
     "重設" : {
       "localizations" : {
         "en" : {
@@ -17981,7 +19701,16 @@
         }
       }
     },
-    "錄製…" : {},
+    "錄製…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record…"
+          }
+        }
+      }
+    },
     "鍵盤媒體鍵" : {
       "localizations" : {
         "en" : {
@@ -18173,6 +19902,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "开启后系统会询问“系统音频录制”权限。音频只在本机处理，不会传送到任何地方；未调整的 App 完全不经过 Chorus。"
+          }
+        }
+      }
+    },
+    "開啟後，同一個視窗在 2 秒內連按同一個半屏快捷鍵，會依序變成三分之二、三分之一，再回到一半。選單不受影響。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When on, pressing the same half-screen shortcut again within 2 seconds on the same window cycles it through two-thirds, one-third, and back to half. Menu commands aren't affected."
           }
         }
       }
@@ -18391,7 +20130,16 @@
         }
       }
     },
-    "開關與觸發條件（30 分鐘／1 小時／無限期／接著某台螢幕時／某個 App 執行時／有 agent 工作或高負載時）在選單列。" : {},
+    "開關與觸發條件（30 分鐘／1 小時／無限期／接著某台螢幕時／某個 App 執行時／有 agent 工作或高負載時）在選單列。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controls and triggers (30 minutes / 1 hour / indefinite / while a display is connected / while an app is running / while agents are working or under high load) are in the menu bar."
+          }
+        }
+      }
+    },
     "閒置多久後熄屏" : {
       "localizations" : {
         "en" : {
@@ -18424,7 +20172,16 @@
         }
       }
     },
-    "闔上螢幕也不會睡" : {},
+    "闔上螢幕也不會睡" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stays Awake with the Lid Closed"
+          }
+        }
+      }
+    },
     "闔上螢幕時" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18493,7 +20250,16 @@
         }
       }
     },
-    "闔蓋已達 %lld 小時上限" : {},
+    "闔蓋已達 %lld 小時上限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The %lld-hour lid-closed limit was reached"
+          }
+        }
+      }
+    },
     "闔蓋已達 %lld 小時上限，開蓋後重新計算" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18681,8 +20447,26 @@
         }
       }
     },
-    "闔蓋防睡已被強制解除" : {},
-    "闔蓋防睡已解除" : {},
+    "闔蓋防睡已被強制解除" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lid Keep-Awake Was Forced Off"
+          }
+        }
+      }
+    },
+    "闔蓋防睡已解除" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lid Keep-Awake Released"
+          }
+        }
+      }
+    },
     "闔蓋防睡通知" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18734,8 +20518,26 @@
         }
       }
     },
-    "關閉後選單列不顯示這個圖示；Dock 疊層仍可用快捷鍵叫出。" : {},
-    "關閉後選單列不顯示這個圖示；排列仍可用 ⌃⌥ 快捷鍵與拖曳吸附。" : {},
+    "關閉後選單列不顯示這個圖示；Dock 疊層仍可用快捷鍵叫出。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When off, this icon is hidden from the menu bar. The Dock overlay can still be opened with its shortcut."
+          }
+        }
+      }
+    },
+    "關閉後選單列不顯示這個圖示；排列仍可用 ⌃⌥ 快捷鍵與拖曳吸附。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When off, this icon is hidden from the menu bar. Arrangement still works with the ⌃⌥ shortcuts and drag snapping."
+          }
+        }
+      }
+    },
     "關閉螢幕（DDC 電源，背光真的斷電）。%@" : {
       "localizations" : {
         "en" : {
@@ -18892,6 +20694,52 @@
         }
       }
     },
+    "隱藏其他 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Other Apps"
+          }
+        }
+      }
+    },
+    "隱藏失敗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to hide"
+          }
+        }
+      }
+    },
+    "隱藏指定 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Specified Apps"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏指定 App"
+          }
+        }
+      }
+    },
+    "隱藏未完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiding didn't finish"
+          }
+        }
+      }
+    },
     "隱藏此裝置" : {
       "localizations" : {
         "en" : {
@@ -18924,7 +20772,16 @@
         }
       }
     },
-    "雙層" : {},
+    "雙層" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two Lines"
+          }
+        }
+      }
+    },
     "雙方已確認" : {
       "localizations" : {
         "en" : {
@@ -18941,7 +20798,16 @@
         }
       }
     },
-    "雙行（標籤在上）" : {},
+    "雙行（標籤在上）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two Lines (Label on Top)"
+          }
+        }
+      }
+    },
     "離線" : {
       "localizations" : {
         "en" : {
@@ -19091,7 +20957,16 @@
         }
       }
     },
-    "電量 %lld%%，低於 %lld%%，Mac 即將睡眠。" : {},
+    "電量 %lld%%，低於 %lld%%，Mac 即將睡眠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Battery is %lld%%, below %lld%%. This Mac is about to sleep."
+          }
+        }
+      }
+    },
     "電量低於 %lld%% — 暫停中" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -19109,8 +20984,26 @@
         }
       }
     },
-    "電量低於 %lld%%%% — 暫停中" : {},
-    "電量低於 %lld%%，Mac 即將睡眠。" : {},
+    "電量低於 %lld%%%% — 暫停中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Battery below %lld%%%% — paused"
+          }
+        }
+      }
+    },
+    "電量低於 %lld%%，Mac 即將睡眠。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Battery is below %lld%%. This Mac is about to sleep."
+          }
+        }
+      }
+    },
     "電量低於底線，接上電源後會自動恢復" : {
       "localizations" : {
         "en" : {
@@ -19159,7 +21052,16 @@
         }
       }
     },
-    "需要允許 Chorus 輔助程序" : {},
+    "需要允許 Chorus 輔助程序" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chorus Helper Needs Approval"
+          }
+        }
+      }
+    },
     "需要先在設定 → 音訊開啟「App 音訊接管」" : {
       "localizations" : {
         "en" : {
@@ -19224,9 +21126,36 @@
         }
       }
     },
-    "非主要實例不註冊" : {},
-    "面板以模組列呈現：點模組展開細節。沒人看時不做完整取樣。不需新權限，也不會寫入 iCloud 備份。" : {},
-    "面板模組" : {},
+    "非主要實例不註冊" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secondary instances don't register"
+          }
+        }
+      }
+    },
+    "面板以模組列呈現：點模組展開細節。沒人看時不做完整取樣。不需新權限，也不會寫入 iCloud 備份。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The panel shows a module list. Click a module to expand details. Full sampling does not run when nobody is looking. No new permissions are needed, and nothing is written to iCloud backup."
+          }
+        }
+      }
+    },
+    "面板模組" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Panel Modules"
+          }
+        }
+      }
+    },
     "音訊" : {
       "localizations" : {
         "en" : {
@@ -19381,7 +21310,16 @@
         }
       }
     },
-    "預覽疊層" : {},
+    "預覽疊層" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview Overlay"
+          }
+        }
+      }
+    },
     "預設" : {
       "localizations" : {
         "en" : {
@@ -19408,9 +21346,29 @@
         }
       }
     },
-    "預設關閉。以 App 內桌面層視窗顯示彩色長條，不做 WidgetKit。" : {},
-    "預設關閉。啟用後可從選單列圖示與 ⌃⌥ 快捷鍵排列前景視窗；拖曳吸附可另外開啟。" : {},
-    "預設關閉。啟用後可用 ⌃⌥ 快捷鍵與拖曳吸附排列前景視窗（選單列圖示已關閉）。" : {},
+    "預設關閉。以 App 內桌面層視窗顯示彩色長條，不做 WidgetKit。" : {
+      "extractionState" : "stale"
+    },
+    "預設關閉。啟用後可從選單列圖示與 ⌃⌥ 快捷鍵排列前景視窗；拖曳吸附可另外開啟。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off by default. When on, you can arrange the front window from the menu bar icon and the ⌃⌥ shortcuts. Drag snapping can be turned on separately."
+          }
+        }
+      }
+    },
+    "預設關閉。啟用後可用 ⌃⌥ 快捷鍵與拖曳吸附排列前景視窗（選單列圖示已關閉）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off by default. When on, you can arrange the front window with the ⌃⌥ shortcuts and drag snapping (the menu bar icon is off)."
+          }
+        }
+      }
+    },
     "預設關閉。啟用後可用選單與 ⌃⌥ 快捷鍵排列前景視窗；拖曳吸附可另外開啟。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -19428,7 +21386,16 @@
         }
       }
     },
-    "預設關閉。開啟時才會向系統請求行事曆權限；只讀取本機行程，不會寫入或修改，也不會送到外部。" : {},
+    "預設關閉。開啟時才會向系統請求行事曆權限；只讀取本機行程，不會寫入或修改，也不會送到外部。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off by default. Calendar access is requested only when you turn this on. Chorus only reads events on this Mac; it does not write or change them, and it does not send them anywhere."
+          }
+        }
+      }
+    },
     "額外的工作來源" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19446,8 +21413,26 @@
         }
       }
     },
-    "顏色" : {},
-    "顯示" : {},
+    "顏色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Color"
+          }
+        }
+      }
+    },
+    "顯示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display"
+          }
+        }
+      }
+    },
     "顯示 %lld 個隱藏裝置" : {
       "localizations" : {
         "en" : {
@@ -19492,8 +21477,19 @@
         }
       }
     },
-    "顯示方式" : {},
-    "顯示桌面小工具" : {},
+    "顯示方式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display Mode"
+          }
+        }
+      }
+    },
+    "顯示桌面小工具" : {
+      "extractionState" : "stale"
+    },
     "顯示模式控制尚未就緒" : {
       "localizations" : {
         "en" : {
@@ -19864,7 +21860,16 @@
         }
       }
     },
-    "（無標題）" : {},
+    "（無標題）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(No Title)"
+          }
+        }
+      }
+    },
     "，%lld 個受最小尺寸限制" : {
       "localizations" : {
         "en" : {

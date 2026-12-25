@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import ChorusCore
+import CoreGraphics
 import Observation
 
 struct ArrangementPreview: Equatable {
@@ -30,13 +31,29 @@ final class WindowManager {
         case unsupported
         case disabled
         case targetGone
+        case displayNotFound
+        case appNotFound
         case failed(String)
     }
 
-    /// 指令從哪裡來：選單用開面板前捕捉的視窗；快捷鍵一律抓當下前景視窗。
+    /// 指令從哪裡來：選單用開面板前捕捉的視窗；快捷鍵與自動化一律抓當下前景視窗。
     enum Source {
         case menu
         case shortcut
+        /// 不使用選單捕捉的視窗，也不改選單的目標名稱。
+        case automation
+    }
+
+    /// 單次排列或還原的結果。提早失敗時 `report` 為 nil，不會帶上一次的報告。
+    struct ActionResult: Equatable {
+        var outcome: Outcome
+        var report: ArrangementReport?
+    }
+
+    /// 隱藏 App 的結果。未啟用或找不到前景時 `report` 為 nil。
+    struct HideAppsResult: Equatable {
+        var outcome: Outcome
+        var report: AppHider.Report?
     }
 
     /// 開選單當下的外部前景 App（含已被忽略的，供「忽略／恢復管理」入口使用）。
@@ -64,6 +81,7 @@ final class WindowManager {
     /// 選單目標視窗是否有可還原的記錄。
     private(set) var canRestoreTarget = false
     private(set) var lastReport: ArrangementReport?
+    private(set) var lastHideReport: AppHider.Report?
     private(set) var canRestoreGroup = false
     private(set) var arrangementPreview: ArrangementPreview?
     /// 註冊失敗、目前按了沒反應的快捷鍵。
@@ -73,7 +91,15 @@ final class WindowManager {
     @ObservationIgnored private let worker: any WindowBackend
     @ObservationIgnored private let captureTopology: @Sendable (UInt64) -> ScreenTopology
     @ObservationIgnored private let now: () -> TimeInterval
+    @ObservationIgnored private let pidForBundleID: (String) -> pid_t?
+    @ObservationIgnored private let isBuiltinDisplay: (CGDirectDisplayID) -> Bool
+    @ObservationIgnored private let listRunningApps: () -> [AppHider.App]
+    @ObservationIgnored private let hideRunningApp: (pid_t) -> Bool
+    @ObservationIgnored private let unhideRunningApp: (pid_t) -> Bool
+    @ObservationIgnored private let frontmostBundleID: () -> String?
     @ObservationIgnored private let engine = LayoutEngine()
+    /// 本次動作的報告；只有 `publish` 會填入。
+    @ObservationIgnored private var actionReport: ArrangementReport?
     @ObservationIgnored private var restore = RestoreStore()
     @ObservationIgnored private var sizeHints = WindowSizeHints()
     @ObservationIgnored private var captured: AXWindowWorker.WindowRef?
@@ -89,6 +115,12 @@ final class WindowManager {
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var screenParametersObserver: NSObjectProtocol?
     @ObservationIgnored private var lastExternalPID: pid_t?
+    /// 本次排列要排除的 bundle id。只有呼叫端傳入的 `excluding` 會寫入，結束時清空。
+    @ObservationIgnored private var actionExcludedBundleIDs: Set<String> = []
+    @ObservationIgnored private var lastArrangementGroupID: UUID?
+    @ObservationIgnored private var sceneJournals: [UUID: WindowSceneJournal] = [:]
+    @ObservationIgnored private var activeSceneJournalID: UUID?
+    @ObservationIgnored private var snapCycleMemory: SnapCycle.Memory?
     @ObservationIgnored private var shortcutsSuspended = false
 
     static let batchTimeBudget: TimeInterval = 0.8
@@ -99,12 +131,34 @@ final class WindowManager {
         settings: SettingsStore,
         worker: any WindowBackend = AXWindowWorker(),
         captureTopology: @escaping @Sendable (UInt64) -> ScreenTopology = ScreenTopology.capture,
-        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        pidForBundleID: @escaping (String) -> pid_t? = { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .first(where: { !$0.isTerminated })?
+                .processIdentifier
+        },
+        isBuiltinDisplay: @escaping (CGDirectDisplayID) -> Bool = { CGDisplayIsBuiltin($0) != 0 },
+        listRunningApps: @escaping () -> [AppHider.App] = AppHider.systemApps,
+        hideRunningApp: @escaping (pid_t) -> Bool = { pid in
+            NSRunningApplication(processIdentifier: pid)?.hide() ?? false
+        },
+        unhideRunningApp: @escaping (pid_t) -> Bool = { pid in
+            NSRunningApplication(processIdentifier: pid)?.unhide() ?? false
+        },
+        frontmostBundleID: @escaping () -> String? = {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
     ) {
         self.settings = settings
         self.worker = worker
         self.captureTopology = captureTopology
         self.now = now
+        self.pidForBundleID = pidForBundleID
+        self.isBuiltinDisplay = isBuiltinDisplay
+        self.listRunningApps = listRunningApps
+        self.hideRunningApp = hideRunningApp
+        self.unhideRunningApp = unhideRunningApp
+        self.frontmostBundleID = frontmostBundleID
         startFrontmostTracking()
         screenParametersObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -228,23 +282,31 @@ final class WindowManager {
         else { return nil }
 
         let topology = bumpTopology()
-        guard let screen = topology.screen(containing: capturedFrame) else { return nil }
+        guard let screen = topology.logicalScreen(containing: capturedFrame) else { return nil }
         let requestedLimit = command.arrangement?.slotCount ?? 4
+        // 切分時快照不限數量，先濾出同一半再取用；沒切分時參數與結果與現況相同。
+        let snapshotLimit = screen.half == nil ? requestedLimit : Int.max
         let snapshot = worker.onScreenWindowSnapshot(
             on: screen,
             topology: topology,
             excludingBundleIDs: excludedBundleIDs(),
-            limit: requestedLimit
+            limit: snapshotLimit
         )
-        let others = snapshot.filter {
+        let sameHalf = snapshot.filter { item in
+            guard screen.half != nil else { return true }
+            return topology.logicalScreen(containing: item.frame)?.half == screen.half
+                && topology.logicalScreen(containing: item.frame)?.displayUUID == screen.displayUUID
+        }
+        let others = sameHalf.filter {
             !($0.pid == captured.pid && framesMatch($0.frame, capturedFrame))
         }
+        let limitedOthers = screen.half == nil ? others : Array(others.prefix(requestedLimit))
 
         let arrangement: WindowArrangement
         if let fixed = command.arrangement {
             arrangement = fixed
         } else if command == .arrangeAuto {
-            let count = min(4, 1 + others.count)
+            let count = min(4, 1 + limitedOthers.count)
             guard let chosen = ArrangementPlanner.choose(
                 minSizes: Array(repeating: nil, count: count),
                 visible: screen.visibleFrame,
@@ -259,7 +321,7 @@ final class WindowManager {
             visible: screen.visibleFrame,
             gap: settings.windowArrangementGap
         )
-        let names = [captured.appName] + others.prefix(max(0, frames.count - 1)).map(\.appName)
+        let names = [captured.appName] + limitedOthers.prefix(max(0, frames.count - 1)).map(\.appName)
         let slots = frames.enumerated().map { index, frame in
             ArrangementPreview.Slot(
                 frame: frame,
@@ -319,78 +381,107 @@ final class WindowManager {
     }
 
     /// 依同螢幕視窗數與已知最小尺寸挑選版型；單一視窗直接填滿。
-    func arrangeAuto(source: Source = .menu) {
-        runArrangement(source: source) { topology, screen, current, ref in
-            do {
-                let others = try worker.frontToBackWindows(
-                    on: screen,
-                    topology: topology,
-                    excludingBundleIDs: excludedBundleIDs(),
-                    excludingTokens: [ref.token],
-                    limit: 3
+    @discardableResult
+    func arrangeAuto(
+        source: Source = .menu,
+        display: WindowActionCoding.ArrangeDisplay? = nil,
+        primary: WindowActionCoding.ArrangePrimary? = nil,
+        excluding: Set<String> = []
+    ) -> ActionResult {
+        beginAction()
+        actionExcludedBundleIDs = excluding
+        defer { actionExcludedBundleIDs = [] }
+        arrangeAutoBody(source: source, display: display, primary: primary, excluding: excluding)
+        return finishAction()
+    }
+
+    private func arrangeAutoBody(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?,
+        primary: WindowActionCoding.ArrangePrimary?,
+        excluding: Set<String>
+    ) {
+        guard let context = prepareArrangement(
+            source: source, display: display, primary: primary, excluding: excluding
+        ) else { return }
+        let topology = context.topology
+        let screen = context.screen
+        let current = context.current
+        let ref = context.ref
+        do {
+            let others = try sameHalfWindows(
+                on: screen,
+                topology: topology,
+                excludingTokens: [ref.token],
+                limit: 3
+            )
+            var seen = Set<String>()
+            let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
+
+            guard windows.count > 1 else {
+                let target = engine.frame(
+                    for: .maximize,
+                    visible: screen.visibleFrame,
+                    gap: settings.windowArrangementGap,
+                    current: current
                 )
-                var seen = Set<String>()
-                let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
-
-                guard windows.count > 1 else {
-                    let target = engine.frame(
-                        for: .maximize,
-                        visible: screen.visibleFrame,
-                        gap: settings.windowArrangementGap,
-                        current: current
-                    )
-                    restore.rememberOriginalIfNeeded(
-                        token: ref.token,
-                        original: current,
-                        displayUUID: screen.displayUUID,
-                        topologyGeneration: topology.generation
-                    )
-                    let result = writeFrame(target, ref: ref, topology: topology, before: current)
-                    if let after = result.after {
-                        sizeHints.recordReadBack(token: ref.token, requested: target, actual: after)
-                    }
-                    if case .applied = result.status, let after = result.after {
-                        restore.noteApplied(token: ref.token, after: after)
-                    } else if case .constrained = result.status, let after = result.after {
-                        restore.noteApplied(token: ref.token, after: after)
-                    } else if case .failed(let reason) = result.status, reason == Self.targetGoneReason {
-                        restore.invalidate(token: ref.token)
-                        sizeHints.forget(token: ref.token)
-                        worker.forget(token: ref.token)
-                    }
-                    let report = ArrangementReport(
-                        arrangement: nil,
-                        slotCount: 1,
-                        items: [
-                            ArrangementReport.Item(
-                                token: ref.token,
-                                appName: ref.appName,
-                                target: target,
-                                before: current,
-                                after: result.after,
-                                status: result.status
-                            )
-                        ],
-                        groupID: nil
-                    )
-                    publish(report)
-                    statusMessage = String(localized: "自動排列：填滿。") + report.summaryText
-                    return
+                noteJournalHandling(token: ref.token, appName: ref.appName, frame: current, topology: topology)
+                restore.rememberOriginalIfNeeded(
+                    token: ref.token,
+                    original: current,
+                    displayUUID: originalDisplayUUID(for: current, topology: topology, fallback: screen.displayUUID),
+                    topologyGeneration: topology.generation
+                )
+                let result = writeFrame(target, ref: ref, topology: topology, before: current)
+                noteJournalWrite(token: ref.token, result: result, topology: topology)
+                if let after = result.after {
+                    sizeHints.recordReadBack(token: ref.token, requested: target, actual: after)
                 }
-
-                guard let arrangement = chooseArrangement(target: ref, others: Array(windows.dropFirst()), screen: screen)
-                else { return }
-                arrange(arrangement, source: source)
-                if let report = lastReport {
-                    let title = WindowCommand.allCases.first { $0.arrangement == arrangement }?.title
-                        ?? arrangement.rawValue
-                    statusMessage = String(localized: "自動排列：\(title)。") + report.summaryText
+                if case .applied = result.status, let after = result.after {
+                    restore.noteApplied(token: ref.token, after: after)
+                } else if case .constrained = result.status, let after = result.after {
+                    restore.noteApplied(token: ref.token, after: after)
+                } else if case .failed(let reason) = result.status, reason == Self.targetGoneReason {
+                    restore.invalidate(token: ref.token)
+                    sizeHints.forget(token: ref.token)
+                    worker.forget(token: ref.token)
                 }
-            } catch let error as WorkerError {
-                mapError(error)
-            } catch {
-                lastOutcome = .failed(error.localizedDescription)
+                let report = ArrangementReport(
+                    arrangement: nil,
+                    slotCount: 1,
+                    items: [
+                        ArrangementReport.Item(
+                            token: ref.token,
+                            appName: ref.appName,
+                            target: target,
+                            before: current,
+                            after: result.after,
+                            status: result.status
+                        )
+                    ],
+                    groupID: nil
+                )
+                publish(report)
+                statusMessage = String(localized: "自動排列：填滿。") + report.summaryText
+                return
             }
+
+            guard let arrangement = chooseArrangement(target: ref, others: Array(windows.dropFirst()), screen: screen)
+            else {
+                lastOutcome = .failed("沒有合適的排列")
+                statusMessage = "沒有合適的排列"
+                return
+            }
+            arrangeBody(arrangement, source: source, display: display, primary: primary, excluding: excluding)
+            if let report = actionReport {
+                let title = WindowCommand.allCases.first { $0.arrangement == arrangement }?.title
+                    ?? arrangement.rawValue
+                statusMessage = String(localized: "自動排列：\(title)。") + report.summaryText
+            }
+        } catch let error as WorkerError {
+            mapError(error)
+        } catch {
+            lastOutcome = .failed(error.localizedDescription)
         }
     }
 
@@ -420,81 +511,114 @@ final class WindowManager {
 
     /// 一次排多個視窗：目標視窗放第一格，同螢幕其餘視窗依由前到後的順序填入。
     /// 視窗不夠就只排現有的；逐窗結果會彙整成一份批次報告。
-    func arrange(_ arrangement: WindowArrangement, source: Source = .menu) {
-        runArrangement(source: source) { topology, screen, current, ref in
-            do {
-                let others = try worker.frontToBackWindows(
-                    on: screen,
-                    topology: topology,
-                    excludingBundleIDs: excludedBundleIDs(),
-                    excludingTokens: [ref.token],
-                    limit: arrangement.slotCount - 1
-                )
-                var seen = Set<String>()
-                let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
-                let plan = arrangement.plan(
-                    windows: windows,
-                    visible: screen.visibleFrame,
-                    gap: settings.windowArrangementGap
-                )
-                let groupID = UUID()
-                restore.beginGroup(
-                    id: groupID,
-                    tokens: plan.map(\.window.token),
-                    displayUUID: screen.displayUUID,
-                    topologyGeneration: topology.generation
-                )
-                let start = now()
-                var items: [ArrangementReport.Item] = []
+    @discardableResult
+    func arrange(
+        _ arrangement: WindowArrangement,
+        source: Source = .menu,
+        display: WindowActionCoding.ArrangeDisplay? = nil,
+        primary: WindowActionCoding.ArrangePrimary? = nil,
+        excluding: Set<String> = []
+    ) -> ActionResult {
+        beginAction()
+        actionExcludedBundleIDs = excluding
+        defer { actionExcludedBundleIDs = [] }
+        arrangeBody(arrangement, source: source, display: display, primary: primary, excluding: excluding)
+        return finishAction()
+    }
 
-                for (index, placement) in plan.enumerated() {
-                    guard topology.generation == topologyGeneration else {
-                        items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.topologyChanged)))
-                        continue
-                    }
-                    if index > 0, now() - start >= Self.batchTimeBudget {
-                        items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.timeBudget)))
-                        continue
-                    }
+    private func arrangeBody(
+        _ arrangement: WindowArrangement,
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?,
+        primary: WindowActionCoding.ArrangePrimary?,
+        excluding: Set<String>
+    ) {
+        guard let context = prepareArrangement(
+            source: source, display: display, primary: primary, excluding: excluding
+        ) else { return }
+        let topology = context.topology
+        let screen = context.screen
+        let current = context.current
+        let ref = context.ref
+        do {
+            let others = try sameHalfWindows(
+                on: screen,
+                topology: topology,
+                excludingTokens: [ref.token],
+                limit: arrangement.slotCount - 1
+            )
+            var seen = Set<String>()
+            let windows = ([ref] + others).filter { seen.insert($0.token).inserted }
+            let plan = arrangement.plan(
+                windows: windows,
+                visible: screen.visibleFrame,
+                gap: settings.windowArrangementGap
+            )
+            let groupID = UUID()
+            restore.beginGroup(
+                id: groupID,
+                tokens: plan.map(\.window.token),
+                displayUUID: screen.displayUUID,
+                topologyGeneration: topology.generation
+            )
+            let start = now()
+            var items: [ArrangementReport.Item] = []
 
-                    let before: LayoutRect
-                    do {
-                        before = placement.window.token == ref.token
-                            ? current
-                            : try worker.getFrame(token: placement.window.token, topology: topology)
-                    } catch WorkerError.permissionRequired {
-                        lastTrusted = false
-                        for remaining in plan[index...] {
-                            items.append(reportItem(
-                                for: remaining, before: nil, after: nil,
-                                status: .skipped(.permissionRevoked)
-                            ))
-                        }
-                        break
-                    } catch WorkerError.targetGone {
+            for (index, placement) in plan.enumerated() {
+                guard topology.generation == topologyGeneration else {
+                    items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.topologyChanged)))
+                    continue
+                }
+                if index > 0, now() - start >= Self.batchTimeBudget {
+                    items.append(reportItem(for: placement, before: nil, after: nil, status: .skipped(.timeBudget)))
+                    continue
+                }
+
+                let before: LayoutRect
+                do {
+                    before = placement.window.token == ref.token
+                        ? current
+                        : try worker.getFrame(token: placement.window.token, topology: topology)
+                } catch WorkerError.permissionRequired {
+                    lastTrusted = false
+                    for remaining in plan[index...] {
                         items.append(reportItem(
-                            for: placement, before: nil, after: nil,
-                            status: .failed(reason: Self.targetGoneReason)
+                            for: remaining, before: nil, after: nil,
+                            status: .skipped(.permissionRevoked)
                         ))
-                        restore.invalidate(token: placement.window.token)
-                        sizeHints.forget(token: placement.window.token)
-                        worker.forget(token: placement.window.token)
-                        continue
                     }
+                    break
+                } catch WorkerError.targetGone {
+                    items.append(reportItem(
+                        for: placement, before: nil, after: nil,
+                        status: .failed(reason: Self.targetGoneReason)
+                    ))
+                    restore.invalidate(token: placement.window.token)
+                    sizeHints.forget(token: placement.window.token)
+                    worker.forget(token: placement.window.token)
+                    continue
+                }
 
-                    restore.rememberOriginalIfNeeded(
-                        token: placement.window.token,
-                        original: before,
-                        displayUUID: screen.displayUUID,
-                        topologyGeneration: topology.generation,
-                        groupID: groupID
-                    )
+                noteJournalHandling(
+                    token: placement.window.token,
+                    appName: placement.window.appName,
+                    frame: before,
+                    topology: topology
+                )
+                restore.rememberOriginalIfNeeded(
+                    token: placement.window.token,
+                    original: before,
+                    displayUUID: originalDisplayUUID(for: before, topology: topology, fallback: screen.displayUUID),
+                    topologyGeneration: topology.generation,
+                    groupID: groupID
+                )
                     let result = writeFrame(
                         placement.frame,
                         ref: placement.window,
                         topology: topology,
                         before: before
                     )
+                    noteJournalWrite(token: placement.window.token, result: result, topology: topology)
                     if let after = result.after {
                         sizeHints.recordReadBack(
                             token: placement.window.token,
@@ -573,18 +697,43 @@ final class WindowManager {
             } catch {
                 lastOutcome = .failed(error.localizedDescription)
             }
-        }
     }
 
     func apply(_ action: LayoutAction, source: Source = .menu) {
         runArrangement(source: source) { topology, screen, current, ref in
+            let cycling = source == .shortcut
+                && settings.windowArrangementSnapCycleEnabled
+                && SnapCycle.isHalf(action)
+            let resolved: (action: LayoutAction, step: Int)
+            if cycling {
+                resolved = SnapCycle.next(
+                    half: action,
+                    token: ref.token,
+                    current: current,
+                    now: now(),
+                    memory: snapCycleMemory
+                )
+            } else {
+                resolved = (action, 0)
+            }
             let target = engine.frame(
-                for: action,
+                for: resolved.action,
                 visible: screen.visibleFrame,
                 gap: settings.windowArrangementGap,
                 current: current
             )
-            _ = applyFrame(target, ref: ref, topology: topology, screen: screen, before: current)
+            let readBack = applyFrame(target, ref: ref, topology: topology, screen: screen, before: current)
+            if cycling, let readBack {
+                snapCycleMemory = SnapCycle.Memory(
+                    token: ref.token,
+                    half: action,
+                    step: resolved.step,
+                    readBack: readBack,
+                    appliedAt: now()
+                )
+            } else {
+                snapCycleMemory = nil
+            }
         }
     }
 
@@ -627,9 +776,17 @@ final class WindowManager {
         }
     }
 
-    func restoreLast(source: Source = .menu) {
+    @discardableResult
+    func restoreLast(source: Source = .menu) -> ActionResult {
+        beginAction()
+        performRestoreLast(source: source)
+        return finishAction()
+    }
+
+    private func performRestoreLast(source: Source) {
         guard settings.windowArrangementEnabled else {
             lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
             return
         }
         guard let ref = resolveTarget(source: source) else { return }
@@ -639,6 +796,9 @@ final class WindowManager {
             statusMessage = "沒有可還原的位置"
             return
         }
+        if let current = try? worker.getFrame(token: ref.token, topology: topology) {
+            noteJournalHandling(token: ref.token, appName: ref.appName, frame: current, topology: topology)
+        }
         var frame = entry.original
         let originalScreenMissing = topology.screen(uuid: entry.displayUUID) == nil
         if let screen = topology.screen(uuid: entry.displayUUID) ?? topology.screen(containing: frame) {
@@ -646,6 +806,7 @@ final class WindowManager {
         }
         switch worker.setFrame(token: ref.token, frame: frame, topology: topology) {
         case .applied(_, let after), .constrained(_, let after):
+            noteJournalReadBack(token: ref.token, frame: after)
             guard framesMatch(after, frame) else {
                 lastOutcome = .failed("還原後位置不符")
                 statusMessage = "還原後位置不符"
@@ -666,13 +827,23 @@ final class WindowManager {
     }
 
     /// 還原目標視窗所屬排列群組；每個成員確認讀回成功後才清除記錄。
-    func restoreGroup(source: Source = .menu) {
+    @discardableResult
+    func restoreGroup(source: Source = .menu) -> ActionResult {
+        beginAction()
+        performRestoreGroup(source: source)
+        return finishAction()
+    }
+
+    private func performRestoreGroup(source: Source) {
         guard settings.windowArrangementEnabled else {
             lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
             return
         }
         guard let ref = resolveTarget(source: source) else { return }
-        guard let group = restore.group(containing: ref.token) else {
+        let group = restore.group(containing: ref.token)
+            ?? automationFallbackGroup(source: source)
+        guard let group else {
             lastOutcome = .failed("沒有可還原的群組")
             statusMessage = "沒有可還原的群組"
             canRestoreGroup = false
@@ -719,6 +890,7 @@ final class WindowManager {
             }
 
             let appName = appNames[token] ?? (token == ref.token ? ref.appName : "App")
+            noteJournalHandling(token: token, appName: appName, frame: current, topology: topology)
             if restore.isUserMoved(token: token, current: current) {
                 restore.invalidate(token: token)
                 items.append(ArrangementReport.Item(
@@ -741,6 +913,7 @@ final class WindowManager {
             case .applied, .constrained:
                 do {
                     let after = try worker.getFrame(token: token, topology: topology)
+                    noteJournalReadBack(token: token, frame: after)
                     if framesMatch(after, target) {
                         restore.consume(token: token)
                         items.append(ArrangementReport.Item(
@@ -851,18 +1024,21 @@ final class WindowManager {
         current: LayoutRect,
         topology: ScreenTopology
     ) {
-        let relX = (current.x - screen.visibleFrame.x) / max(screen.visibleFrame.width, 1)
-        let relY = (current.y - screen.visibleFrame.y) / max(screen.visibleFrame.height, 1)
-        let relW = current.width / max(screen.visibleFrame.width, 1)
-        let relH = current.height / max(screen.visibleFrame.height, 1)
+        // 移到其他螢幕以實體螢幕為準；runArrangement 在切分時傳入的是半區。
+        let physicalFrom = topology.screen(uuid: screen.displayUUID) ?? screen
+        let physicalTo = topology.screen(uuid: next.displayUUID) ?? next
+        let relX = (current.x - physicalFrom.visibleFrame.x) / max(physicalFrom.visibleFrame.width, 1)
+        let relY = (current.y - physicalFrom.visibleFrame.y) / max(physicalFrom.visibleFrame.height, 1)
+        let relW = current.width / max(physicalFrom.visibleFrame.width, 1)
+        let relH = current.height / max(physicalFrom.visibleFrame.height, 1)
         var target = LayoutRect(
-            x: next.visibleFrame.x + relX * next.visibleFrame.width,
-            y: next.visibleFrame.y + relY * next.visibleFrame.height,
-            width: relW * next.visibleFrame.width,
-            height: relH * next.visibleFrame.height
+            x: physicalTo.visibleFrame.x + relX * physicalTo.visibleFrame.width,
+            y: physicalTo.visibleFrame.y + relY * physicalTo.visibleFrame.height,
+            width: relW * physicalTo.visibleFrame.width,
+            height: relH * physicalTo.visibleFrame.height
         )
-        target = clamp(target, to: next.visibleFrame)
-        _ = applyFrame(target, ref: ref, topology: topology, screen: next, before: current)
+        target = clamp(target, to: physicalTo.visibleFrame)
+        _ = applyFrame(target, ref: ref, topology: topology, screen: physicalTo, before: current)
     }
 
     func templateID(for screen: ScreenTopology.ScreenInfo) -> LayoutTemplateID {
@@ -876,6 +1052,39 @@ final class WindowManager {
 
     func setTemplate(_ id: LayoutTemplateID, forDisplayUUID uuid: String) {
         settings.windowArrangementTemplatesByDisplay[uuid] = id.rawValue
+    }
+
+    func setLogicalSplit(_ enabled: Bool, forDisplayUUID uuid: String) {
+        if enabled {
+            settings.windowArrangementSplitDisplays.insert(uuid)
+        } else {
+            settings.windowArrangementSplitDisplays.remove(uuid)
+        }
+    }
+
+    /// 實體螢幕快照，並帶上目前的切分開關。選單、拖曳與排列都走這裡。
+    func topology(generation: UInt64) -> ScreenTopology {
+        var topology = captureTopology(generation)
+        topology.splitDisplayUUIDs = settings.windowArrangementSplitDisplays
+        return topology
+    }
+
+    /// 鍵盤選區用的螢幕。切分且視窗就在游標這台時，以視窗所在半區為準。
+    func zoneSelectionScreen(
+        topology: ScreenTopology,
+        pointX: Double,
+        pointY: Double,
+        windowFrame: LayoutRect?
+    ) -> ScreenTopology.ScreenInfo? {
+        guard let physical = topology.screen(containingPointX: pointX, y: pointY)
+                ?? topology.screens.first
+        else { return nil }
+        let cursorArea = topology.logicalScreen(of: physical, atX: pointX)
+        guard cursorArea.half != nil, let windowFrame,
+              let windowPhysical = topology.screen(containing: windowFrame),
+              windowPhysical.displayUUID == physical.displayUUID
+        else { return cursorArea }
+        return topology.logicalScreen(containing: windowFrame) ?? cursorArea
     }
 
     /// 鍵盤選區：方向鍵移動、Enter 套用、Esc 取消。
@@ -893,9 +1102,21 @@ final class WindowManager {
         }
         let topology = bumpTopology()
         let point = NSEvent.mouseLocation
-        guard let screen = topology.screen(containingPointX: Double(point.x), y: Double(point.y))
-                ?? topology.screens.first
-        else {
+        // 沒切分時不多讀 AX；切分時才看視窗在哪一半。
+        let splitActive = topology.screens.contains {
+            topology.logicalScreens(of: $0).count == 2
+        }
+        var windowFrame = capturedFrame
+        if splitActive, windowFrame == nil, let captured {
+            windowFrame = try? worker.getFrame(token: captured.token, topology: topology)
+        }
+        if !splitActive { windowFrame = nil }
+        guard let screen = zoneSelectionScreen(
+            topology: topology,
+            pointX: Double(point.x),
+            pointY: Double(point.y),
+            windowFrame: windowFrame
+        ) else {
             statusMessage = "找不到螢幕"
             return
         }
@@ -1030,7 +1251,9 @@ final class WindowManager {
             return
         }
         if dragMonitor == nil {
-            let monitor = DragMonitor(worker: worker)
+            let monitor = DragMonitor(worker: worker) { [weak self] generation in
+                self?.topology(generation: generation) ?? ScreenTopology.capture(generation: generation)
+            }
             monitor.excludedBundleIDs = { [weak self] in self?.excludedBundleIDs() ?? [] }
             monitor.gapProvider = { [weak self] in self?.settings.windowArrangementGap ?? 8 }
             monitor.templateProvider = { [weak self] screen in
@@ -1058,11 +1281,18 @@ final class WindowManager {
         previewOverlay.tearDown()
     }
 
-    private func applyDragCommit(_ commit: DragMonitor.Commit) {
+    func applyDragCommit(_ commit: DragMonitor.Commit) {
         let topology = bumpTopology()
         do {
             let before = try worker.getFrame(token: commit.token, topology: topology)
-            guard let screen = topology.screen(containing: before) ?? topology.screens.first else {
+            // 有游標半區就用它，預覽與放開才會落在同一半。area 為 nil 時改看視窗重疊的半區；
+            // 沒切分時 logicalScreen 回傳實體螢幕，行為與現況相同。
+            let screen: ScreenTopology.ScreenInfo
+            if let area = commit.area {
+                screen = area
+            } else if let logical = topology.logicalScreen(containing: before) ?? topology.screens.first {
+                screen = logical
+            } else {
                 lastOutcome = .failed("找不到螢幕")
                 return
             }
@@ -1128,7 +1358,7 @@ final class WindowManager {
         let topology = bumpTopology()
         do {
             let current = try worker.getFrame(token: ref.token, topology: topology)
-            guard let screen = topology.screen(containing: current) ?? topology.screens.first else {
+            guard let screen = topology.logicalScreen(containing: current) ?? topology.screens.first else {
                 lastOutcome = .failed("找不到螢幕")
                 return
             }
@@ -1196,7 +1426,11 @@ final class WindowManager {
     }
 
     private func publish(_ report: ArrangementReport) {
+        actionReport = report
         lastReport = report
+        if let groupID = report.groupID {
+            lastArrangementGroupID = groupID
+        }
         let primaryToken = report.items.first?.token
         canRestoreTarget = primaryToken.flatMap { restore.entry(for: $0) } != nil
         canRestoreGroup = (primaryToken
@@ -1206,13 +1440,14 @@ final class WindowManager {
         statusMessage = report.summaryText
     }
 
+    /// 成功時回傳讀回值，供 snap 循環比對下一次的目前位置。寫入失敗回 nil。
     private func applyFrame(
         _ target: LayoutRect,
         ref: AXWindowWorker.WindowRef,
         topology: ScreenTopology,
         screen: ScreenTopology.ScreenInfo,
         before: LayoutRect
-    ) -> Outcome {
+    ) -> LayoutRect? {
         restore.rememberOriginalIfNeeded(
             token: ref.token,
             original: before,
@@ -1220,24 +1455,373 @@ final class WindowManager {
             topologyGeneration: topology.generation
         )
         switch worker.setFrame(token: ref.token, frame: target, topology: topology) {
-        case .applied:
+        case .applied(_, let after):
             lastOutcome = .applied
             statusMessage = nil
             if ref.token == captured?.token { canRestoreTarget = true }
-            return .applied
-        case .constrained:
+            return after
+        case .constrained(_, let after):
             if ref.token == captured?.token { canRestoreTarget = true }
             lastOutcome = .constrained
             statusMessage = String(localized: "此 App 的最小尺寸超過所選區域")
-            return .constrained
+            return after
         case .failed(let error):
             mapError(error)
-            return lastOutcome ?? .unsupported
+            return nil
         }
     }
 
-    private func resolveTarget(source: Source) -> AXWindowWorker.WindowRef? {
-        // 選單捕捉的視窗只給選單用；快捷鍵若沿用它，會排到上次開選單時的那個視窗
+    func beginSceneJournal() -> UUID {
+        let journal = WindowSceneJournal()
+        sceneJournals[journal.id] = journal
+        activeSceneJournalID = journal.id
+        return journal.id
+    }
+
+    func stopSceneJournalRecording() {
+        guard let id = activeSceneJournalID else { return }
+        sceneJournals[id]?.isRecording = false
+        activeSceneJournalID = nil
+    }
+
+    func hasSceneJournal(_ id: UUID) -> Bool {
+        sceneJournals[id] != nil
+    }
+
+    #if DEBUG
+    var debugSceneJournalCount: Int { sceneJournals.count }
+    #endif
+
+    /// 依日誌還原：先取消隱藏本場景隱藏的 App，再還原視窗。
+    func restoreSceneJournal(_ id: UUID, reason: FocusEndReason) -> (restored: Bool, failed: [String]) {
+        guard let journal = sceneJournals.removeValue(forKey: id) else {
+            return (false, [String(localized: "視窗位置與隱藏的 App 無法還原")])
+        }
+        journal.isRecording = false
+        var failed: [String] = []
+        for app in journal.hiddenApps {
+            if !unhideRunningApp(app.pid) {
+                failed.append(String(localized: "\(app.name)：無法取消隱藏"))
+            }
+        }
+
+        let topology = bumpTopology()
+        let start = now()
+        let budgeted = reason == .quit
+        for record in journal.windows.values {
+            if budgeted, now() - start >= Self.batchTimeBudget {
+                failed.append(String(localized: "\(record.appName)：超過還原時間"))
+                continue
+            }
+            let outcome = restoreJournalWindow(record, topology: topology)
+            if let message = outcome {
+                failed.append(message)
+            }
+        }
+        return (failed.isEmpty, failed)
+    }
+
+    private func activeJournal() -> WindowSceneJournal? {
+        guard let id = activeSceneJournalID else { return nil }
+        return sceneJournals[id]
+    }
+
+    private func noteJournalHandling(token: String, appName: String, frame: LayoutRect, topology: ScreenTopology) {
+        guard let journal = activeJournal(), journal.isRecording else { return }
+        let display = topology.screen(containing: frame)?.displayUUID ?? ""
+        journal.noteWindow(
+            token: token,
+            appName: appName,
+            frame: frame,
+            displayUUID: display,
+            entryBeforeScene: restore.entry(for: token),
+            groupBeforeScene: restore.group(containing: token)
+        )
+    }
+
+    private func noteJournalWrite(
+        token: String,
+        result: (status: ArrangementReport.Status, after: LayoutRect?),
+        topology: ScreenTopology
+    ) {
+        if let after = result.after {
+            noteJournalReadBack(token: token, frame: after)
+            return
+        }
+        if let frame = try? worker.getFrame(token: token, topology: topology) {
+            noteJournalReadBack(token: token, frame: frame)
+        } else {
+            noteJournalReadBack(token: token, frame: nil)
+        }
+    }
+
+    private func noteJournalReadBack(token: String, frame: LayoutRect?) {
+        activeJournal()?.noteReadBack(token: token, frame: frame)
+    }
+
+    /// 成功回 nil；失敗回說明。已在場景前位置視為完成。
+    private func restoreJournalWindow(
+        _ record: WindowSceneJournal.WindowRecord,
+        topology: ScreenTopology
+    ) -> String? {
+        let current: LayoutRect
+        do {
+            current = try worker.getFrame(token: record.token, topology: topology)
+        } catch {
+            return String(localized: "\(record.appName)：視窗已關閉或讀不到位置")
+        }
+        if record.positionUnknown || record.lastReadBack == nil {
+            return String(localized: "\(record.appName)：場景後位置未知")
+        }
+        if framesMatch(current, record.sceneStartFrame) {
+            settleRestoreRecord(record, succeeded: true)
+            return nil
+        }
+        if let last = record.lastReadBack, !framesMatch(current, last) {
+            settleRestoreRecord(record, succeeded: false)
+            return String(localized: "\(record.appName)：已被移動，略過")
+        }
+
+        var target = record.sceneStartFrame
+        var screenMissing = false
+        if topology.screen(uuid: record.displayUUID) == nil {
+            screenMissing = true
+            if let screen = topology.screen(containing: current) ?? topology.screens.first {
+                target = clamp(target, to: screen.visibleFrame)
+            }
+        } else if let screen = topology.screen(uuid: record.displayUUID) {
+            target = clamp(target, to: screen.visibleFrame)
+        }
+
+        switch worker.setFrame(token: record.token, frame: target, topology: topology) {
+        case .applied(_, let after), .constrained(_, let after):
+            guard framesMatch(after, target) else {
+                settleRestoreRecord(record, succeeded: false, readBack: after)
+                return String(localized: "\(record.appName)：還原後位置不符")
+            }
+            settleRestoreRecord(record, succeeded: true)
+            if screenMissing {
+                return String(localized: "\(record.appName)：原螢幕已移除，已放到目前螢幕")
+            }
+            return nil
+        case .failed:
+            let readBack = (try? worker.getFrame(token: record.token, topology: topology)) ?? current
+            settleRestoreRecord(record, succeeded: false, readBack: readBack)
+            return String(localized: "\(record.appName)：還原寫入失敗")
+        }
+    }
+
+    private func settleRestoreRecord(
+        _ record: WindowSceneJournal.WindowRecord,
+        succeeded: Bool,
+        readBack: LayoutRect? = nil
+    ) {
+        if let entry = record.entryBeforeScene {
+            if restore.entry(for: record.token) != nil {
+                restore.consume(token: record.token)
+            }
+            restore.rememberOriginalIfNeeded(
+                token: record.token,
+                original: entry.original,
+                displayUUID: entry.displayUUID,
+                topologyGeneration: entry.topologyGeneration,
+                groupID: entry.groupID
+            )
+            restore.noteApplied(token: record.token, after: readBack ?? record.sceneStartFrame)
+            if let group = record.groupBeforeScene {
+                restore.beginGroup(
+                    id: group.id,
+                    tokens: group.tokens,
+                    displayUUID: group.displayUUID,
+                    topologyGeneration: group.topologyGeneration
+                )
+            }
+        } else if let readBack, !succeeded, restore.entry(for: record.token) != nil {
+            restore.noteApplied(token: record.token, after: readBack)
+        } else if succeeded, restore.entry(for: record.token) != nil {
+            restore.consume(token: record.token)
+        }
+    }
+
+    private func beginAction() {
+        actionReport = nil
+        lastOutcome = nil
+    }
+
+    private func finishAction() -> ActionResult {
+        ActionResult(outcome: lastOutcome ?? .failed("排列未完成"), report: actionReport)
+    }
+
+    private struct ArrangementContext {
+        var topology: ScreenTopology
+        var screen: ScreenTopology.ScreenInfo
+        var current: LayoutRect
+        var ref: AXWindowWorker.WindowRef
+    }
+
+    /// 準備排列：可指定主視窗與螢幕。指定螢幕與主視窗不同時，其餘視窗取自指定螢幕。
+    private func prepareArrangement(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?,
+        primary: WindowActionCoding.ArrangePrimary?,
+        excluding: Set<String>
+    ) -> ArrangementContext? {
+        guard settings.windowArrangementEnabled else {
+            lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
+            return nil
+        }
+        guard let ref = resolvePrimary(
+            source: source, primary: primary, display: display, excluding: excluding
+        ) else { return nil }
+        let topology = bumpTopology()
+        do {
+            let current = try worker.getFrame(token: ref.token, topology: topology)
+            guard let screen = resolveDisplay(display, current: current, topology: topology) else {
+                return nil
+            }
+            return ArrangementContext(topology: topology, screen: screen, current: current, ref: ref)
+        } catch let error as AXWindowWorker.WorkerError {
+            mapError(error)
+            return nil
+        } catch {
+            lastOutcome = .failed(error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func resolvePrimary(
+        source: Source,
+        primary: WindowActionCoding.ArrangePrimary?,
+        display: WindowActionCoding.ArrangeDisplay?,
+        excluding: Set<String>
+    ) -> AXWindowWorker.WindowRef? {
+        guard let primary else {
+            return resolveTarget(source: source, display: display, excluding: excluding)
+        }
+        switch primary {
+        case .meeting:
+            lastOutcome = .unsupported
+            statusMessage = "會議主視窗尚未接上"
+            return nil
+        case .bundleID(let bundleID):
+            guard let pid = pidForBundleID(bundleID) else {
+                lastOutcome = .appNotFound
+                statusMessage = "找不到 App：\(bundleID)"
+                return nil
+            }
+            do {
+                let ref = try worker.windowForApplication(pid: pid, excludingBundleIDs: excludedBundleIDs())
+                if source == .menu { targetAppName = ref.appName }
+                return ref
+            } catch let error as AXWindowWorker.WorkerError {
+                mapError(error)
+                return nil
+            } catch {
+                lastOutcome = .appNotFound
+                statusMessage = "找不到 App：\(bundleID)"
+                return nil
+            }
+        }
+    }
+
+    private func resolveDisplay(
+        _ display: WindowActionCoding.ArrangeDisplay?,
+        current: LayoutRect,
+        topology: ScreenTopology
+    ) -> ScreenTopology.ScreenInfo? {
+        guard let display else {
+            if let screen = topology.logicalScreen(containing: current) ?? topology.screens.first {
+                return screen
+            }
+            lastOutcome = .failed("找不到螢幕")
+            statusMessage = "找不到螢幕"
+            return nil
+        }
+        let match: ScreenTopology.ScreenInfo?
+        switch display {
+        case .uuid(let uuid):
+            match = topology.screen(uuid: uuid)
+        case .builtin:
+            match = topology.screens.first { isBuiltinDisplay($0.displayID) }
+        }
+        if let match { return match }
+        lastOutcome = .displayNotFound
+        let available = topology.screens.map { "\($0.name) (\($0.displayUUID))" }.joined(separator: "、")
+        statusMessage = available.isEmpty ? "找不到螢幕" : "找不到螢幕。可用：\(available)"
+        return nil
+    }
+
+    private func originalDisplayUUID(for frame: LayoutRect, topology: ScreenTopology, fallback: String) -> String {
+        topology.screen(containing: frame)?.displayUUID ?? fallback
+    }
+
+    private func automationFallbackGroup(source: Source) -> RestoreGroup? {
+        guard source == .automation, let id = lastArrangementGroupID else { return nil }
+        return restore.group(id: id)
+    }
+
+    /// 隱藏 App。受視窗排列開關限制，但不要求輔助使用權限。
+    @discardableResult
+    func hideApps(_ request: WindowActionCoding.HideApps) -> HideAppsResult {
+        guard settings.windowArrangementEnabled else {
+            lastOutcome = .disabled
+            statusMessage = "視窗排列未啟用"
+            lastHideReport = nil
+            return HideAppsResult(outcome: .disabled, report: nil)
+        }
+        let apps = listRunningApps()
+        let hider = AppHider(
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            ownBundleID: Bundle.main.bundleIdentifier
+        )
+        if case .missingFrontmost = hider.decide(
+            apps: apps,
+            request: request,
+            frontmostBundleID: frontmostBundleID()
+        ) {
+            lastOutcome = .failed("找不到前景 App")
+            statusMessage = "找不到前景 App"
+            lastHideReport = nil
+            return HideAppsResult(outcome: .failed("找不到前景 App"), report: nil)
+        }
+        let report = hider.hide(
+            apps: apps,
+            request: request,
+            frontmostBundleID: frontmostBundleID(),
+            hide: hideRunningApp
+        )
+        lastHideReport = report
+        if let journal = activeJournal() {
+            for item in report.hidden {
+                journal.noteHidden(pid: item.pid, name: item.name)
+            }
+        }
+        if case .listed = request, !report.missingBundleIDs.isEmpty,
+           report.hidden.isEmpty, report.alreadyHidden.isEmpty, report.failed.isEmpty {
+            lastOutcome = .appNotFound
+            statusMessage = "找不到 App：\(report.missingBundleIDs.joined(separator: "、"))"
+            return HideAppsResult(outcome: .appNotFound, report: report)
+        }
+        if !report.failed.isEmpty || !report.missingBundleIDs.isEmpty {
+            let outcome: Outcome = (report.hidden.isEmpty && report.alreadyHidden.isEmpty)
+                ? .failed("隱藏未完成")
+                : .partial
+            lastOutcome = outcome
+            statusMessage = "隱藏未完成"
+            return HideAppsResult(outcome: outcome, report: report)
+        }
+        lastOutcome = .applied
+        statusMessage = "已要求隱藏"
+        return HideAppsResult(outcome: .applied, report: report)
+    }
+
+    private func resolveTarget(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay? = nil,
+        excluding: Set<String> = []
+    ) -> AXWindowWorker.WindowRef? {
+        // 選單捕捉的視窗只給選單用；快捷鍵與自動化若沿用它，會排到上次開選單時的那個視窗
         if source == .menu, let captured {
             targetAppName = captured.appName
             return captured
@@ -1254,6 +1838,10 @@ final class WindowManager {
             if source == .menu { targetAppName = ref.appName }
             return ref
         } catch let error as AXWindowWorker.WorkerError {
+            // 只看本次動作傳入的 excluding。excludedBundleIDs() 永遠含 Chorus，不能拿來開門。
+            if error == .noTarget, !excluding.isEmpty {
+                return substitutePrimaryWindow(source: source, display: display)
+            }
             mapError(error)
             return nil
         } catch {
@@ -1261,6 +1849,55 @@ final class WindowManager {
             statusMessage = "沒有可排列的視窗"
             return nil
         }
+    }
+
+    /// 前景視窗已被本次排除時，改取剩餘視窗裡最前面的一個。先找指定螢幕，再依系統螢幕順序。
+    private func substitutePrimaryWindow(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?
+    ) -> AXWindowWorker.WindowRef? {
+        let topology = topology(generation: topologyGeneration)
+        let screens = substituteScreenOrder(display: display, topology: topology)
+        do {
+            for screen in screens {
+                let found = try worker.frontToBackWindows(
+                    on: screen,
+                    topology: topology,
+                    excludingBundleIDs: excludedBundleIDs(),
+                    excludingTokens: [],
+                    limit: 1
+                )
+                if let ref = found.first {
+                    if source == .menu { targetAppName = ref.appName }
+                    return ref
+                }
+            }
+            mapError(.noTarget)
+            return nil
+        } catch let error as AXWindowWorker.WorkerError {
+            mapError(error)
+            return nil
+        } catch {
+            lastOutcome = .noTarget
+            statusMessage = "沒有可排列的視窗"
+            return nil
+        }
+    }
+
+    private func substituteScreenOrder(
+        display: WindowActionCoding.ArrangeDisplay?,
+        topology: ScreenTopology
+    ) -> [ScreenTopology.ScreenInfo] {
+        guard let display else { return topology.screens }
+        let preferred: ScreenTopology.ScreenInfo?
+        switch display {
+        case .uuid(let uuid):
+            preferred = topology.screen(uuid: uuid)
+        case .builtin:
+            preferred = topology.screens.first { isBuiltinDisplay($0.displayID) }
+        }
+        guard let preferred else { return topology.screens }
+        return [preferred] + topology.screens.filter { $0.displayUUID != preferred.displayUUID }
     }
 
     private func reportNoZoneTemplates() {
@@ -1273,12 +1910,56 @@ final class WindowManager {
         if let own = Bundle.main.bundleIdentifier {
             ids.insert(own)
         }
+        ids.formUnion(actionExcludedBundleIDs)
         return ids
     }
 
     private func bumpTopology() -> ScreenTopology {
         topologyGeneration &+= 1
-        return captureTopology(topologyGeneration)
+        return topology(generation: topologyGeneration)
+    }
+
+    /// 多視窗排列只收同一半的視窗。沒切分時原樣轉給後端。
+    /// shortcut: 切分時會讀整台螢幕上每個 App 的視窗，不能湊滿就停；沒回應的 App 每個最多等 1.5 秒。
+    private func sameHalfWindows(
+        on screen: ScreenTopology.ScreenInfo,
+        topology: ScreenTopology,
+        excludingTokens: Set<String>,
+        limit: Int
+    ) throws -> [AXWindowWorker.WindowRef] {
+        guard screen.half != nil else {
+            return try worker.frontToBackWindows(
+                on: screen,
+                topology: topology,
+                excludingBundleIDs: excludedBundleIDs(),
+                excludingTokens: excludingTokens,
+                limit: limit
+            )
+        }
+        let listed = try worker.frontToBackWindows(
+            on: screen,
+            topology: topology,
+            excludingBundleIDs: excludedBundleIDs(),
+            excludingTokens: excludingTokens,
+            limit: Int.max
+        )
+        var kept: [AXWindowWorker.WindowRef] = []
+        for window in listed {
+            do {
+                let frame = try worker.getFrame(token: window.token, topology: topology)
+                guard let area = topology.logicalScreen(containing: frame),
+                      area.displayUUID == screen.displayUUID,
+                      area.half == screen.half
+                else { continue }
+                kept.append(window)
+                if kept.count == limit { break }
+            } catch AXWindowWorker.WorkerError.permissionRequired {
+                throw AXWindowWorker.WorkerError.permissionRequired
+            } catch {
+                continue
+            }
+        }
+        return kept
     }
 
     private func clamp(_ rect: LayoutRect, to visible: LayoutRect) -> LayoutRect {

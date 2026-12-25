@@ -18,6 +18,17 @@ struct WindowShortcutsTests {
         #expect(WindowCommand.restore.layoutAction == nil)
     }
 
+    @Test("只有四個半屏指令進入 snap 循環")
+    func halfCommandsAreTheCycleEntries() {
+        let halves = WindowCommand.allCases.filter { command in
+            guard let action = command.layoutAction else { return false }
+            return SnapCycle.isHalf(action)
+        }
+        #expect(halves == [.leftHalf, .rightHalf, .topHalf, .bottomHalf])
+        #expect(SnapCycle.action(half: .leftHalf, step: 1) == .leftTwoThirds)
+        #expect(SnapCycle.action(half: .bottomHalf, step: 2) == .bottomThird)
+    }
+
     @Test("restore-group 屬於常用、預設不綁鍵、無對應動作")
     func restoreGroupCommand() {
         #expect(WindowCommand.restoreGroup.rawValue == "restore-group")

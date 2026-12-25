@@ -174,6 +174,8 @@ struct ChorusCLI {
     /// - `runScene`：位置參數＝場景名；目標預設 system
     /// - `listDisplayModes`／`trialDisplayMode`：需要唯一螢幕目標；後者引數＝模式字串
     /// - `confirmDisplayMode`／`cancelDisplayMode`：無引數（確認僅本機可見 UI）
+    /// - `arrangeWindows`／`hideApps`：位置參數＝動作參數；目標預設 system
+    /// - `restoreWindows`：參數可省略（等於 group）；目標預設 system
     private static func parsePerform(arguments: [String]) throws(CLIError) -> ControlRequest {
         guard let raw = arguments.first, let action = ControlAction(rawValue: raw) else {
             throw CLIError(
@@ -245,6 +247,21 @@ struct ChorusCLI {
             }
             value = nil
             resolvedTarget = target ?? .system
+        case .arrangeWindows, .hideApps:
+            guard let argument = positional.first else {
+                throw CLIError("用法：chorus perform \(action.rawValue) <參數>")
+            }
+            if positional.count > 1 {
+                throw CLIError("perform \(action.rawValue) 只需一個參數")
+            }
+            value = argument
+            resolvedTarget = target ?? .system
+        case .restoreWindows:
+            if positional.count > 1 {
+                throw CLIError("perform restoreWindows 只需一個參數（last 或 group）")
+            }
+            value = positional.first
+            resolvedTarget = target ?? .system
         }
 
         return ControlRequest(
@@ -288,7 +305,7 @@ struct ChorusCLI {
             return
         }
         if scenes.isEmpty {
-            print("（尚無場景。可在 Chorus 選單列以目前狀態建立）")
+            print("（尚無場景。可在 Chorus 設定頁以目前狀態建立）")
             return
         }
         for scene in scenes {
@@ -531,6 +548,9 @@ struct ChorusCLI {
         值：0.8、80%、+10%、-0.1、on/off、30m／1h／forever、MCCS 代碼
             逐 App 音量最高 400%（超過 100% 的部分會過 soft limiter）
             顯示模式：1920x1080@60 或 HiDPI 1512x982@120p3024x1964
+            視窗動作：arrangeWindows <排列>[,display=…][,primary=…]
+                      hideApps others[,keep=a+b] 或 hideApps a+b
+                      restoreWindows [last|group]
 
         選項：
           --json    輸出原始 JSON（給腳本用）
@@ -547,6 +567,9 @@ struct ChorusCLI {
           chorus perform listDisplayModes --display-uuid <uuid>
           chorus perform trialDisplayMode 1920x1080@60 --display-uuid <uuid>
           chorus perform cancelDisplayMode
+          chorus perform arrangeWindows leftRight
+          chorus perform hideApps others
+          chorus perform restoreWindows group
           chorus listen
           chorus scene 工作 --for 25m
           chorus scene --end

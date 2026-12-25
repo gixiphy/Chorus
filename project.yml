@@ -71,11 +71,11 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: YES
         # 與 App 的 CFBundleVersion 對齊；package.sh 會同步更新。
-        CURRENT_PROJECT_VERSION: "176"
-        MARKETING_VERSION: "1.18.1"
+        CURRENT_PROJECT_VERSION: "178"
+        MARKETING_VERSION: "1.18.3"
         INFOPLIST_KEY_CFBundleName: ChorusPowerHelper
-        INFOPLIST_KEY_CFBundleVersion: "176"
-        INFOPLIST_KEY_CFBundleShortVersionString: "1.18.1"
+        INFOPLIST_KEY_CFBundleVersion: "178"
+        INFOPLIST_KEY_CFBundleShortVersionString: "1.18.3"
         CODE_SIGN_ENTITLEMENTS: PowerHelper/ChorusPowerHelper.entitlements
         SWIFT_VERSION: "6.0"
     dependencies:
@@ -110,8 +110,8 @@ targets:
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: YES
-        CURRENT_PROJECT_VERSION: "176"
-        MARKETING_VERSION: "1.18.1"
+        CURRENT_PROJECT_VERSION: "178"
+        MARKETING_VERSION: "1.18.3"
         CODE_SIGN_ENTITLEMENTS: FanHelper/ChorusFanHelper.entitlements
         SWIFT_VERSION: "6.0"
     dependencies:
@@ -222,8 +222,8 @@ targets:
       properties:
         CFBundleDisplayName: Chorus
         CFBundleIconFile: Chorus
-        CFBundleShortVersionString: "1.18.1"
-        CFBundleVersion: "176"
+        CFBundleShortVersionString: "1.18.3"
+        CFBundleVersion: "178"
         ChorusBuildTag: "$(CHORUS_BUILD_TAG)"
         LSUIElement: true
         NSLocalNetworkUsageDescription: Chorus 會在區域網路上尋找你的其他 Mac，以同步亮度與音量。
@@ -235,9 +235,9 @@ targets:
         # 新版也認 WhenInUse 那把；兩把都給同一句免得哪版跳空白對話框。
         NSLocationUsageDescription: Chorus 只用你的所在地計算日出日落時間，作為沒有光線感測器時的環境光估計。位置不會離開這台 Mac。
         NSLocationWhenInUseUsageDescription: Chorus 只用你的所在地計算日出日落時間，作為沒有光線感測器時的環境光估計。位置不會離開這台 Mac。
-        # 日期與時間分頁的即將到來行程（EventKit 唯讀）。只有使用者開啟該功能才會請求授權。
-        NSCalendarsUsageDescription: Chorus 只讀取本機行事曆的即將到來行程，顯示在日期與時間面板；不會寫入或修改行程，也不會送到外部。
-        NSCalendarsFullAccessUsageDescription: Chorus 只讀取本機行事曆的即將到來行程，顯示在日期與時間面板；不會寫入或修改行程，也不會送到外部。
+        # 日期與時間分頁的即將到來行程，以及選定行事曆進行中行程套用場景（EventKit 唯讀）。只有使用者開啟相關功能才會請求授權。
+        NSCalendarsUsageDescription: Chorus 只讀取本機行事曆的行程，用來顯示在日期與時間面板，並在你選定的行事曆有行程進行時套用場景；不會寫入或修改行程，也不會送到外部。
+        NSCalendarsFullAccessUsageDescription: Chorus 只讀取本機行事曆的行程，用來顯示在日期與時間面板，並在你選定的行事曆有行程進行時套用場景；不會寫入或修改行程，也不會送到外部。
         NSBonjourServices:
           - _chorus._tcp
           - _chorus-pair._tcp

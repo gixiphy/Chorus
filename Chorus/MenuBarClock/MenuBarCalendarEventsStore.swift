@@ -15,6 +15,8 @@ protocol MenuBarCalendarEventsProviding: AnyObject {
         limit: Int,
         excludedCalendarIDs: Set<String>
     ) -> [MenuBarUpcomingEvent]
+    /// 與 `now` 重疊的行程。未授權或選定行事曆都找不到時回空陣列，不把 nil 當成全部行事曆。
+    func ongoingEvents(now: Date, calendarIDs: Set<String>) -> [MenuBarUpcomingEvent]
 }
 
 @MainActor
@@ -84,6 +86,32 @@ final class EventKitMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
         return events.map(Self.makeEvent(from:))
     }
 
+    func ongoingEvents(now: Date, calendarIDs: Set<String>) -> [MenuBarUpcomingEvent] {
+        guard accessStatus() == .authorized else { return [] }
+        guard !calendarIDs.isEmpty else { return [] }
+        let calendars = store.calendars(for: .event).filter {
+            calendarIDs.contains($0.calendarIdentifier)
+        }
+        // `predicateForEvents` 的 calendars 傳 nil 代表全部行事曆。
+        guard !calendars.isEmpty else { return [] }
+        let end = now.addingTimeInterval(1)
+        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: calendars)
+        return store.events(matching: predicate).map { event in
+            var mapped = Self.makeEvent(from: event)
+            let identifier = event.eventIdentifier ?? event.calendarItemIdentifier
+            let recurringDate: Date? =
+                (event.hasRecurrenceRules || event.isDetached) ? event.occurrenceDate : nil
+            mapped.id = Self.occurrenceKey(identifier: identifier, recurringDate: recurringDate)
+            return mapped
+        }
+    }
+
+    /// 非重複行程只用識別碼；重複行程加上該次的 `occurrenceDate`。
+    static func occurrenceKey(identifier: String, recurringDate: Date?) -> String {
+        guard let recurringDate else { return identifier }
+        return "\(identifier)|\(recurringDate.timeIntervalSince1970)"
+    }
+
     static func makeEvent(from event: EKEvent) -> MenuBarUpcomingEvent {
         let calendar = event.calendar
         // `EKCalendar.source` / `.type` are IUOs that can trap when access is
@@ -136,6 +164,7 @@ final class FakeMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
     var calendars: [MenuBarCalendarSource] = []
     var events: [MenuBarUpcomingEvent] = []
     private(set) var requestAccessCallCount = 0
+    private(set) var ongoingEventsCallCount = 0
     /// When true, `requestAccessIfNeeded` flips status to `authorizedAfterRequest`.
     var authorizeOnRequest = false
     var authorizedAfterRequest: MenuBarCalendarAccess = .authorized
@@ -178,6 +207,13 @@ final class FakeMenuBarCalendarEventsStore: MenuBarCalendarEventsProviding {
                 .sorted { $0.start < $1.start }
                 .prefix(fetchCap)
         )
+    }
+
+    func ongoingEvents(now: Date, calendarIDs: Set<String>) -> [MenuBarUpcomingEvent] {
+        ongoingEventsCallCount += 1
+        guard status == .authorized else { return [] }
+        guard !calendarIDs.isEmpty else { return [] }
+        return events.filter { calendarIDs.contains($0.calendarIdentifier) }
     }
 }
 

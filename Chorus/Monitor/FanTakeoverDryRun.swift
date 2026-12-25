@@ -31,12 +31,11 @@ enum FanTakeoverDryRun {
         var planner = FanTakeoverPlanner()
         var lines: [String] = []
         lines.append("風扇自動接管只讀試跑。沒有寫入 SMC，沒有安裝輔助程序。")
-        lines.append("支援清單=\(FanTakeoverSupport.models.sorted().joined(separator: ","))。判斷使用這份清單與機型表指定的模式鍵。")
+        lines.append("判斷只看風扇數、溫度鍵、模式鍵與 Ftst，不看機型清單。")
 
         let (model, observation) = reader.readCapability()
         let capability = FanMachineCapability.interpret(
             modelIdentifier: model,
-            supportedModels: FanTakeoverSupport.models,
             observation: observation
         )
         lines.append("機型=\(model ?? "讀不到") 能力=\(String(describing: capability)) 原始=\(String(describing: observation))")
@@ -44,6 +43,8 @@ enum FanTakeoverDryRun {
         let fanCount: Int
         switch observation {
         case .fanCount(let count) where count > 0:
+            fanCount = count
+        case .unsupported(let count) where count > 0:
             fanCount = count
         default:
             lines.append("沒有可取樣的風扇，停止。沒有寫入。")
@@ -55,23 +56,25 @@ enum FanTakeoverDryRun {
         lines.append(
             "掃描=\(discovery.scanned)/\(discovery.keyCount.map(String.init) ?? "?") Ftst=\(discovery.ftstPresent) 模式鍵=\(discovery.modeKeyNames.joined(separator: ",")) 目標鍵=\(discovery.targetKeyNames.joined(separator: ","))"
         )
-        if let profile = FanTakeoverSupport.profile(for: model) {
-            lines.append("機型表 溫度鍵=\(profile.temperatureKey) 模式鍵結尾=\(profile.modeSuffix)")
-        } else {
-            lines.append("機型表沒有這台的溫度鍵與模式鍵。")
-        }
+        lines.append(
+            "選到的溫度鍵=\(reader.selectedTemperatureKey ?? "無") 模式鍵結尾=\(reader.selectedModeSuffix ?? "無")"
+        )
         for temp in discovery.temperatures {
             lines.append("溫度鍵 \(temp.key)=\(temp.celsius)")
         }
-        let chipKeys: [SMCKey]
-        if let profile = FanTakeoverSupport.profile(for: model) {
-            chipKeys = [SMCKey(profile.temperatureKey)]
+        // F3: planner may take over only when capability is supported. Recording keys does not write.
+        let modelSupported: Bool
+        if case .supported = capability {
+            modelSupported = true
         } else {
-            chipKeys = []
-            lines.append("機型表沒有指定溫度鍵，不把其他感測器當成溫度。")
+            modelSupported = false
         }
-        let modelSupported = model.map { FanTakeoverSupport.models.contains($0) } ?? false
         write(lines, to: logURL)
+        if !modelSupported {
+            lines.append("能力不是 supported，planner 不接管。已記錄鍵名。沒有寫入。")
+            write(lines, to: logURL)
+            return
+        }
 
         let sleep = SleepFlag()
         await sleep.start()
@@ -80,17 +83,15 @@ enum FanTakeoverDryRun {
         let deadline = ContinuousClock.now.advanced(by: duration)
         while ContinuousClock.now < deadline, !Task.isCancelled {
             let flags = sleep.take()
-            let snapshot = reader.readSnapshot(fanCount: fanCount, temperatureKeys: chipKeys)
+            let snapshot = reader.readSnapshot(fanCount: fanCount)
             let load = await sampler.sample(configuration: loadConfig)
             let thermal = FanThermalLevel(ProcessInfo.processInfo.thermalState)
             let fans = snapshot?.fans ?? []
             let systemControlled = !fans.isEmpty && fans.allSatisfy {
                 $0.modeRead == .value && FanTakeoverPlanner.isSystemControlled(mode: $0.mode)
             }
-            let temperature = FanTakeoverPlanner.modelTemperature(
-                snapshot?.temperatures ?? [],
-                modelIdentifier: model
-            )
+            let temperatureKey = reader.selectedTemperatureKey
+            let temperature = snapshot?.temperatures.first { $0.key == temperatureKey && $0.celsius.isFinite }?.celsius
             let cpu = percent(load.cpu)
             let gpu = percent(load.gpu)
             let decision = planner.ingest(FanTakeoverSample(

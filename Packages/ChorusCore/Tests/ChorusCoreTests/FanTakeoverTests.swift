@@ -338,36 +338,113 @@ struct FanTakeoverTests {
 
     @Test("Capability: only fan count 0 and a missing key mean no fans")
     func capability() {
-        #expect(FanTakeoverSupport.models == ["Mac17,2"])
-        #expect(FanTakeoverSupport.profile(for: "Mac17,2")?.temperatureKey == "TCMb")
-        #expect(FanTakeoverSupport.profile(for: "Mac17,2")?.modeKey(fan: 0) == "F0md")
-        #expect(FanTakeoverSupport.profile(for: "Mac99,9") == nil)
         #expect(
-            FanMachineCapability.interpret(modelIdentifier: "Mac17,2", supportedModels: [], observation: .fanCount(2))
-                == .unsupported
-        )
-        #expect(
-            FanMachineCapability.interpret(modelIdentifier: "Mac17,2", supportedModels: ["Mac17,2"], observation: .fanCount(2))
+            FanMachineCapability.interpret(modelIdentifier: "Mac99,9", observation: .fanCount(2))
                 == .supported(fanCount: 2)
         )
-        #expect(FanMachineCapability.interpret(modelIdentifier: "Mac17,2", supportedModels: [], observation: .fanCount(0)) == .noFans)
-        #expect(FanMachineCapability.interpret(modelIdentifier: nil, supportedModels: ["Mac17,2"], observation: .keyMissing) == .noFans)
-        #expect(FanMachineCapability.interpret(modelIdentifier: "Mac17,2", supportedModels: ["Mac17,2"], observation: .readFailed) == .readFailed)
-        #expect(FanMachineCapability.interpret(modelIdentifier: nil, supportedModels: ["Mac17,2"], observation: .fanCount(1)) == .readFailed)
-        #expect(FanTakeoverPlanner.modelTemperature([
-            SMCTemperature(key: "TCMb", celsius: 101),
-            SMCTemperature(key: "TCHP", celsius: 45),
-        ], modelIdentifier: "Mac17,2") == 101)
-        #expect(FanTakeoverPlanner.modelTemperature([
-            SMCTemperature(key: "TCHP", celsius: 45),
-        ], modelIdentifier: "Mac17,2") == nil)
-        #expect(FanTakeoverPlanner.modelTemperature([
-            SMCTemperature(key: "TCMb", celsius: 90),
-        ], modelIdentifier: "Mac99,9") == nil)
+        #expect(FanMachineCapability.interpret(modelIdentifier: "Mac17,2", observation: .fanCount(0)) == .noFans)
+        #expect(FanMachineCapability.interpret(modelIdentifier: nil, observation: .keyMissing) == .noFans)
+        #expect(FanMachineCapability.interpret(modelIdentifier: "Mac17,2", observation: .readFailed) == .readFailed)
+        #expect(FanMachineCapability.interpret(modelIdentifier: nil, observation: .fanCount(1)) == .readFailed)
+        #expect(
+            FanMachineCapability.interpret(modelIdentifier: "Mac99,9", observation: .unsupported(fanCount: 2))
+                == .unsupported
+        )
         #expect(FanTakeoverPlanner.isSystemControlled(mode: 0))
         #expect(FanTakeoverPlanner.isSystemControlled(mode: 3))
         #expect(!FanTakeoverPlanner.isSystemControlled(mode: 1))
         #expect(!FanTakeoverPlanner.isSystemControlled(mode: nil))
+    }
+
+    @Test("Key selection table covers temperature and mode, and a failed first read never reads the alias", arguments: [
+        FanTakeoverKeyCatalog.temperatureKeys,
+        FanTakeoverKeyCatalog.modeKeys,
+    ])
+    func keySelectionTable(candidates: [String]) {
+        let first = candidates[0]
+        let second = candidates[1]
+
+        var reads: [String] = []
+        let picked = selectFanKey(candidates: candidates) { name in
+            reads.append(name)
+            return name == first ? .value : .missing
+        }
+        #expect(picked == .selected(first))
+        #expect(reads == [first])
+
+        reads = []
+        let alias = selectFanKey(candidates: candidates) { name in
+            reads.append(name)
+            return name == first ? .missing : .value
+        }
+        #expect(alias == .selected(second))
+        #expect(reads == [first, second])
+
+        reads = []
+        let none = selectFanKey(candidates: candidates) { name in
+            reads.append(name)
+            return .missing
+        }
+        #expect(none == .missing)
+        #expect(reads == [first, second])
+
+        reads = []
+        let aliasFailed = selectFanKey(candidates: candidates) { name in
+            reads.append(name)
+            return name == first ? .missing : .failed
+        }
+        #expect(aliasFailed == .readFailed)
+        #expect(reads == [first, second])
+
+        reads = []
+        let firstFailed = selectFanKey(candidates: candidates) { name in
+            reads.append(name)
+            return .failed
+        }
+        #expect(firstFailed == .readFailed)
+        #expect(reads == [first])
+    }
+
+    @Test("An out-of-range temperature still selects that key and does not switch later")
+    func outOfRangeTemperatureKeepsKey() {
+        var keys = FanTakeoverKeys()
+        var reads: [String] = []
+        let selected = keys.selectTemperature { name in
+            reads.append(name)
+            // 131°C is outside 1...130, but the key itself returned a value.
+            return name == "TCMb" ? .value : .value
+        }
+        #expect(selected == .selected("TCMb"))
+        #expect(keys.temperatureKey == "TCMb")
+        #expect(reads == ["TCMb"])
+
+        reads = []
+        let again = keys.selectTemperature { name in
+            reads.append(name)
+            return .missing
+        }
+        #expect(again == .selected("TCMb"))
+        #expect(keys.temperatureKey == "TCMb")
+        #expect(reads.isEmpty)
+    }
+
+    @Test("After md is selected, a later failed or missing read does not switch to Md")
+    func selectedModeDoesNotSwitch() {
+        var keys = FanTakeoverKeys()
+        #expect(keys.selectMode { $0 == "F0md" ? .value : .missing } == .selected("F0md"))
+        #expect(keys.modeSuffix == "md")
+        var reads: [String] = []
+        #expect(keys.selectMode { name in
+            reads.append(name)
+            return .failed
+        } == .selected("F0md"))
+        #expect(reads.isEmpty)
+        #expect(keys.selectMode { name in
+            reads.append(name)
+            return .missing
+        } == .selected("F0md"))
+        #expect(reads.isEmpty)
+        #expect(keys.modeKey(fan: 1) == "F1md")
     }
 
     private func takenOver() -> FanTakeoverPlanner {

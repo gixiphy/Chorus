@@ -230,11 +230,10 @@ final class SystemMonitorPreferences {
             break
         }
         let (model, observation) = await Task.detached(priority: .utility) {
-            FanControlSensorReader().readCapability()
+            FanControlSensorReader.shared.readCapability()
         }.value
         fanTakeoverCapability = FanMachineCapability.interpret(
             modelIdentifier: model,
-            supportedModels: FanTakeoverSupport.models,
             observation: observation
         )
     }

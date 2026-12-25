@@ -107,6 +107,9 @@ final class MenuBarCalendarModel {
 
 struct MenuBarCalendarView: View {
     static let panelWidth: CGFloat = 280
+    static let contentPadding: CGFloat = 12
+    /// Eight columns: the week-number column plus seven weekdays. (280 − 2×12) ÷ 8 = 32.
+    static let columnWidth: CGFloat = (panelWidth - 2 * contentPadding) / 8
     /// Positive seed until the first geometry pass; large enough for sync event-list tests.
     static let seedHeightEventsOff: CGFloat = 300
     static let seedHeightEventsOn: CGFloat = 460
@@ -172,7 +175,7 @@ struct MenuBarCalendarView: View {
                 }
                 footer
             }
-            .padding(12)
+            .padding(Self.contentPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
@@ -278,15 +281,23 @@ struct MenuBarCalendarView: View {
 
     private var weekdayHeader: some View {
         HStack(spacing: 0) {
-            Text("週")
-                .frame(width: 28)
-                .foregroundStyle(.secondary)
-                .font(.caption2)
-            ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                Text(symbol)
-                    .frame(maxWidth: .infinity)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            MenuBarCalendarLabel(
+                text: "週",
+                identifier: "menubar-calendar-weekday-0",
+                width: Self.columnWidth,
+                secondary: true,
+                font: NSFont.preferredFont(forTextStyle: .caption2),
+                textColor: .secondaryLabelColor
+            )
+            ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { index, symbol in
+                MenuBarCalendarLabel(
+                    text: symbol,
+                    identifier: "menubar-calendar-weekday-\(index + 1)",
+                    width: Self.columnWidth,
+                    secondary: true,
+                    font: NSFont.preferredFont(forTextStyle: .caption2),
+                    textColor: .secondaryLabelColor
+                )
             }
         }
     }
@@ -298,7 +309,7 @@ struct MenuBarCalendarView: View {
                     MenuBarCalendarLabel(
                         text: "\(week.weekOfYear)",
                         identifier: "menubar-calendar-week-\(row)",
-                        width: 28,
+                        width: Self.columnWidth,
                         secondary: true
                     )
                     ForEach(week.days, id: \.date) { day in
@@ -321,7 +332,8 @@ struct MenuBarCalendarView: View {
             day: day.day,
             identifier: identifier,
             isToday: day.isToday,
-            isInDisplayedMonth: day.isInDisplayedMonth
+            isInDisplayedMonth: day.isInDisplayedMonth,
+            width: Self.columnWidth
         )
     }
 
@@ -561,12 +573,13 @@ private struct MenuBarCalendarLabel: NSViewRepresentable {
     var identifier: String
     var width: CGFloat
     var secondary: Bool
+    var font: NSFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    var textColor: NSColor? = nil
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(labelWithString: text)
         field.alignment = .center
-        field.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        field.textColor = secondary ? .tertiaryLabelColor : .labelColor
+        applyAppearance(to: field)
         field.setAccessibilityIdentifier(identifier)
         field.setContentHuggingPriority(.required, for: .horizontal)
         field.translatesAutoresizingMaskIntoConstraints = false
@@ -576,7 +589,13 @@ private struct MenuBarCalendarLabel: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
         nsView.stringValue = text
+        applyAppearance(to: nsView)
         nsView.setAccessibilityIdentifier(identifier)
+    }
+
+    private func applyAppearance(to field: NSTextField) {
+        field.font = font
+        field.textColor = textColor ?? (secondary ? .tertiaryLabelColor : .labelColor)
     }
 }
 
@@ -586,9 +605,10 @@ private struct MenuBarCalendarDayCell: NSViewRepresentable {
     var identifier: String
     var isToday: Bool
     var isInDisplayedMonth: Bool
+    var width: CGFloat
 
     func makeNSView(context: Context) -> DayCellView {
-        let view = DayCellView()
+        let view = DayCellView(width: width)
         view.apply(day: day, identifier: identifier, isToday: isToday, isInDisplayedMonth: isInDisplayedMonth)
         return view
     }
@@ -601,8 +621,8 @@ private struct MenuBarCalendarDayCell: NSViewRepresentable {
         private let label = NSTextField(labelWithString: "")
         private var isToday = false
 
-        override init(frame frameRect: NSRect) {
-            super.init(frame: frameRect)
+        init(width: CGFloat) {
+            super.init(frame: .zero)
             wantsLayer = true
             label.alignment = .center
             label.isBezeled = false
@@ -614,9 +634,14 @@ private struct MenuBarCalendarDayCell: NSViewRepresentable {
             NSLayoutConstraint.activate([
                 label.centerXAnchor.constraint(equalTo: centerXAnchor),
                 label.centerYAnchor.constraint(equalTo: centerYAnchor),
-                widthAnchor.constraint(equalToConstant: 28),
+                widthAnchor.constraint(equalToConstant: width),
                 heightAnchor.constraint(equalToConstant: 28),
             ])
+        }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
         }
 
         @available(*, unavailable)

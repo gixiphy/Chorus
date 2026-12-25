@@ -5,10 +5,10 @@ import Testing
 
 @Suite("FanControlSensorReader")
 struct FanControlSensorReaderTests {
-    @Test("Capability reads only FNum, closes, and never writes")
+    @Test("Capability reads FNum, selects keys, checks Ftst, closes, and never writes")
     func capabilityIsReadOnly() {
         let fake = FakeFanSMC()
-        fake.handler = Fixture.fnum(2)
+        fake.handler = Fixture.supportedMachine(fans: 2)
         let reader = FanControlSensorReader(makeTransport: { fake }, modelIdentifier: { "Mac17,2" })
         let result = reader.readCapability()
         #expect(result.model == "Mac17,2")
@@ -17,7 +17,50 @@ struct FanControlSensorReaderTests {
         #expect(fake.commandsUsed().allSatisfy { $0 == 5 || $0 == 9 })
         #expect(!fake.commandsUsed().contains(6))
         #expect(!fake.commandsUsed().contains(8))
-        #expect(fake.keysRequested() == ["FNum", "FNum"])
+        #expect(fake.keysRequested().prefix(2) == ["FNum", "FNum"])
+        #expect(fake.keysRequested().contains("TCMb"))
+        #expect(fake.keysRequested().contains("F0md"))
+        #expect(fake.keysRequested().contains("Ftst"))
+        #expect(!fake.keysRequested().contains("TC0P"))
+        #expect(!fake.keysRequested().contains("F0Md"))
+    }
+
+    @Test("Fan count 0 stops before temperature, mode, or Ftst reads")
+    func zeroFansStopsImmediately() {
+        let fake = FakeFanSMC()
+        fake.handler = Fixture.supportedMachine(fans: 0)
+        let reader = FanControlSensorReader(makeTransport: { fake }, modelIdentifier: { "Mac99,9" })
+        #expect(reader.readCapability().observation == .fanCount(0))
+        #expect(Set(fake.keysRequested()) == ["FNum"])
+    }
+
+    @Test("A failed TCMb read does not request TC0P")
+    func failedTemperatureDoesNotReadAlias() {
+        let fake = FakeFanSMC()
+        fake.handler = Fixture.supportedMachine(fans: 1, temperatureResult: 1)
+        let reader = FanControlSensorReader(makeTransport: { fake }, modelIdentifier: { "Mac99,9" })
+        #expect(reader.readCapability().observation == .readFailed)
+        #expect(fake.keysRequested().contains("TCMb"))
+        #expect(!fake.keysRequested().contains("TC0P"))
+    }
+
+    @Test("A failed F0md read does not request F0Md")
+    func failedModeDoesNotReadAlias() {
+        let fake = FakeFanSMC()
+        fake.handler = Fixture.supportedMachine(fans: 1, modeResult: 1)
+        let reader = FanControlSensorReader(makeTransport: { fake }, modelIdentifier: { "Mac99,9" })
+        #expect(reader.readCapability().observation == .readFailed)
+        #expect(fake.keysRequested().contains("F0md"))
+        #expect(!fake.keysRequested().contains("F0Md"))
+    }
+
+    @Test("Ftst present is unsupported and still reports the fan count")
+    func ftstPresentIsUnsupported() {
+        let fake = FakeFanSMC()
+        fake.handler = Fixture.supportedMachine(fans: 2, ftst: true)
+        let reader = FanControlSensorReader(makeTransport: { fake }, modelIdentifier: { "Mac99,9" })
+        #expect(reader.readCapability().observation == .unsupported(fanCount: 2))
+        #expect(!fake.commandsUsed().contains(6))
     }
 
     @Test("A rejected FNum is a missing key; a failed call is a read failure; both close")
@@ -35,7 +78,6 @@ struct FanControlSensorReaderTests {
             #expect(
                 FanMachineCapability.interpret(
                     modelIdentifier: "Mac17,2",
-                    supportedModels: ["Mac17,2"],
                     observation: rejectedReader.readCapability().observation
                 ) == .readFailed
             )
@@ -57,7 +99,7 @@ struct FanControlSensorReaderTests {
         let snapshot = FakeFanSMC()
         snapshot.handler = Fixture.namedFans
         let reader = FanControlSensorReader(makeTransport: { snapshot }, modelIdentifier: { "Mac17,2" })
-        let reading = reader.readSnapshot(fanCount: 1, temperatureKeys: [SMCKey("TC0P")])
+        let reading = reader.readSnapshot(fanCount: 1)
         #expect(reading?.fans.first?.actualRPM == 2_000)
         #expect(reading?.fans.first?.minRPM == 1_200)
         #expect(reading?.fans.first?.maxRPM == 6_000)
@@ -90,7 +132,7 @@ struct FanControlSensorReaderTests {
         let fake = FakeFanSMC()
         fake.handler = Fixture.modeKeys(lowercase: 0, uppercase: 1, lowercaseResult: 0)
         let reading = FanControlSensorReader(makeTransport: { fake }, modelIdentifier: { "Mac17,2" })
-            .readSnapshot(fanCount: 1, temperatureKeys: [])
+            .readSnapshot(fanCount: 1)
         #expect(reading?.fans.first?.modeKey == "F0md")
         #expect(reading?.fans.first?.mode == 0)
         #expect(reading?.fans.first?.modeRead == .value)
@@ -103,8 +145,8 @@ struct FanControlSensorReaderTests {
         let fake = FakeFanSMC()
         fake.handler = Fixture.modeKeys(lowercase: 0, uppercase: 0, lowercaseResult: 1)
         let reading = FanControlSensorReader(makeTransport: { fake }, modelIdentifier: { "Mac17,2" })
-            .readSnapshot(fanCount: 1, temperatureKeys: [])
-        #expect(reading?.fans.first?.modeKey == "F0md")
+            .readSnapshot(fanCount: 1)
+        #expect(reading?.fans.first?.modeKey == nil)
         #expect(reading?.fans.first?.mode == nil)
         #expect(reading?.fans.first?.modeRead == .failed)
         #expect(!FanTakeoverPlanner.isSystemControlled(mode: reading?.fans.first?.mode))
@@ -114,9 +156,11 @@ struct FanControlSensorReaderTests {
         let missing = FakeFanSMC()
         missing.handler = Fixture.modeKeys(lowercase: 0, uppercase: 0, lowercaseResult: 132)
         let missingReading = FanControlSensorReader(makeTransport: { missing }, modelIdentifier: { "Mac17,2" })
-            .readSnapshot(fanCount: 1, temperatureKeys: [])
-        #expect(missingReading?.fans.first?.modeRead == .missing)
-        #expect(missingReading?.fans.first?.mode == nil)
+            .readSnapshot(fanCount: 1)
+        #expect(missingReading?.fans.first?.modeRead == .value)
+        #expect(missingReading?.fans.first?.modeKey == "F0Md")
+        #expect(missingReading?.fans.first?.mode == 0)
+        #expect(missing.keysRequested().contains("F0Md"))
     }
 
     @Test("Command 6 sent to the read-only connection is blocked")
@@ -204,6 +248,45 @@ private enum Fixture {
         )).string
     }
 
+    /// Answers FNum, TCMb, F0md, and Ftst. Unknown keys return 132.
+    static func supportedMachine(
+        fans: UInt8,
+        temperatureResult: UInt8 = 0,
+        modeResult: UInt8 = 0,
+        ftst: Bool = false
+    ) -> @Sendable ([UInt8]) -> [UInt8]? {
+        { input in
+            guard input.count == 80 else { return nil }
+            let name = key(of: input)
+            switch input[42] {
+            case 9:
+                switch name {
+                case "FNum": return response(dataSize: 1, dataType: SMCKey("ui8 "))
+                case "TCMb": return response(dataSize: 2, dataType: SMCKey("sp78"), result: temperatureResult)
+                case "F0md": return response(dataSize: 1, dataType: SMCKey("ui8 "), result: modeResult)
+                case "Ftst": return ftst ? response(dataSize: 1, dataType: SMCKey("ui8 ")) : response(result: 132)
+                default: return response(result: 132)
+                }
+            case 5:
+                switch name {
+                case "FNum": return response(dataSize: 1, dataType: SMCKey("ui8 "), payload: [fans])
+                case "TCMb":
+                    return response(dataSize: 2, dataType: SMCKey("sp78"), result: temperatureResult, payload: [40, 0])
+                case "F0md":
+                    return response(dataSize: 1, dataType: SMCKey("ui8 "), result: modeResult, payload: [0])
+                case "Ftst":
+                    return ftst
+                        ? response(dataSize: 1, dataType: SMCKey("ui8 "), payload: [1])
+                        : response(result: 132)
+                default:
+                    return response(result: 132)
+                }
+            default:
+                return nil
+            }
+        }
+    }
+
     static func fnum(_ count: UInt8) -> @Sendable ([UInt8]) -> [UInt8]? {
         { input in
             guard input.count == 80 else { return nil }
@@ -221,14 +304,14 @@ private enum Fixture {
         switch input[42] {
         case 9:
             switch name {
-            case "TC0P": return response(dataSize: 2, dataType: SMCKey("sp78"))
+            case "TCMb", "TC0P": return response(dataSize: 2, dataType: SMCKey("sp78"))
             case "F0md": return response(dataSize: 1, dataType: SMCKey("ui8 "))
             case "F0Ac", "F0Mn", "F0Mx", "F0Tg": return response(dataSize: 4, dataType: SMCKey("flt "))
             default: return response(result: 132)
             }
         case 5:
             switch name {
-            case "TC0P": return response(dataSize: 2, dataType: SMCKey("sp78"), payload: [42, 0])
+            case "TCMb", "TC0P": return response(dataSize: 2, dataType: SMCKey("sp78"), payload: [42, 0])
             case "F0md": return response(dataSize: 1, dataType: SMCKey("ui8 "), payload: [0])
             case "F0Ac": return response(dataSize: 4, dataType: SMCKey("flt "), payload: floatBytes(2_000))
             case "F0Mn": return response(dataSize: 4, dataType: SMCKey("flt "), payload: floatBytes(1_200))
@@ -289,6 +372,7 @@ private enum Fixture {
             let known = ["F0md", "F0Md", "F0Mo", "F0Ac", "F0Mn", "F0Mx", "F0Tg"]
             switch input[42] {
             case 9:
+                if name == "TCMb" { return response(dataSize: 2, dataType: SMCKey("sp78")) }
                 if name == "F0md" {
                     return response(dataSize: 1, dataType: SMCKey("ui8 "), result: lowercaseResult)
                 }
@@ -300,6 +384,9 @@ private enum Fixture {
                 }
                 return response(result: 132)
             case 5:
+                if name == "TCMb" {
+                    return response(dataSize: 2, dataType: SMCKey("sp78"), payload: [40, 0])
+                }
                 if name == "F0md" {
                     return response(dataSize: 1, dataType: SMCKey("ui8 "), result: lowercaseResult, payload: [lowercase])
                 }
