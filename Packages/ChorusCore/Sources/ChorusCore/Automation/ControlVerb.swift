@@ -34,4 +34,21 @@ public enum ControlAction: String, Codable, Sendable, CaseIterable, Hashable {
     case confirmDisplayMode
     /// 取消／還原進行中的模式試用。
     case cancelDisplayMode
+    /// 排列視窗。`value`＝`WindowActionCoding` 字串；目標必須是 `system`。
+    case arrangeWindows
+    /// 隱藏 App。`value`＝`others[,keep=…]` 或 bundle id 清單；目標必須是 `system`。
+    case hideApps
+    /// 還原視窗。`value`＝`last`／`group`，省略等於 `group`；目標必須是 `system`。
+    case restoreWindows
+
+    /// 會動到視窗幾何或隱藏狀態的動作。帶 `peer` 時必須在解析 peer 之前拒絕。
+    public var isWindowAction: Bool {
+        switch self {
+        case .arrangeWindows, .hideApps, .restoreWindows:
+            true
+        case .runScene, .restoreAllPower, .refresh, .suggestOffsets, .endScene,
+             .listDisplayModes, .trialDisplayMode, .confirmDisplayMode, .cancelDisplayMode:
+            false
+        }
+    }
 }

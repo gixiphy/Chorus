@@ -679,6 +679,54 @@ struct MenuBarCalendarEventsTests {
         #expect(!text.contains("showNextEventInMenuBar"))
     }
 
+    @Test("calendarUsageMentionsSceneTrigger")
+    func calendarUsageMentionsSceneTrigger() {
+        let keys = [
+            "NSCalendarsUsageDescription",
+            "NSCalendarsFullAccessUsageDescription",
+        ]
+        for key in keys {
+            let value = Bundle.main.object(forInfoDictionaryKey: key) as? String
+            #expect(value?.contains("套用場景") == true, "\(key) missing 套用場景")
+        }
+    }
+
+    @Test("occurrenceKeyUsesIdentifierOrOccurrenceDate")
+    func occurrenceKeyUsesIdentifierOrOccurrenceDate() {
+        let identifier = "event-1"
+        #expect(
+            EventKitMenuBarCalendarEventsStore.occurrenceKey(
+                identifier: identifier, recurringDate: nil
+            ) == identifier
+        )
+        let occurrence = Date(timeIntervalSince1970: 1_795_586_709)
+        let keyed = EventKitMenuBarCalendarEventsStore.occurrenceKey(
+            identifier: identifier, recurringDate: occurrence
+        )
+        #expect(keyed != identifier)
+        #expect(keyed.contains(identifier))
+        #expect(keyed.contains("\(occurrence.timeIntervalSince1970)"))
+    }
+
+    @Test("fakeOngoingEventsEmptyWhenUnauthorized")
+    func fakeOngoingEventsEmptyWhenUnauthorized() {
+        let fake = FakeMenuBarCalendarEventsStore()
+        fake.status = .denied
+        fake.events = [
+            MenuBarUpcomingEvent(
+                id: "e1",
+                title: "Standup",
+                start: sample.addingTimeInterval(-60),
+                end: sample.addingTimeInterval(600),
+                isAllDay: false,
+                calendarTitle: "工作",
+                calendarIdentifier: "work"
+            ),
+        ]
+        #expect(fake.ongoingEvents(now: sample, calendarIDs: ["work"]).isEmpty)
+        #expect(fake.ongoingEventsCallCount == 1)
+    }
+
     @Test("nextEventSymbolsRemovedFromSource")
     func nextEventSymbolsRemovedFromSource() throws {
         let paths = [

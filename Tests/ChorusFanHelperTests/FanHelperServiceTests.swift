@@ -388,4 +388,151 @@ struct FanHelperServiceTests {
         #expect(!h.smc.writes.contains { $0.key == "Ftst" })
         #expect(h.smc.writes.filter { $0.key.hasSuffix("Tg") }.allSatisfy { $0.value <= 2317 + (6550 - 2317) * 0.85 })
     }
+
+    @Test("Unknown model with readable keys can take over; an unreadable model cannot")
+    func unknownModel() {
+        var unknown = HelperHarness()
+        unknown.model = "Mac99,9"
+        let service = unknown.makeService()
+        takeOver(unknown, service)
+        #expect(service.status(connection: app).level == 1)
+        #expect(unknown.store.data != nil)
+
+        var missing = HelperHarness()
+        missing.model = nil
+        let blocked = missing.makeService()
+        connect(blocked)
+        let reply = send(blocked, 1)
+        #expect(reply.1 == FanHelperError.unsupportedModel.rawValue)
+        #expect(missing.smc.writes.isEmpty)
+        #expect(missing.store.data == nil)
+    }
+
+    @Test("Missing fans, keys, or a failed read writes nothing and leaves no record", arguments: [
+        "no fans", "no temperature key", "temperature read failed", "no mode key", "mode read failed",
+    ])
+    func refusedCasesWriteNothing(kind: String) {
+        let h = HelperHarness()
+        switch kind {
+        case "no fans":
+            h.smc.fanCountValue = 0
+        case "no temperature key":
+            h.smc.temperatureKeys = []
+        case "temperature read failed":
+            h.smc.temperatureReadFails = true
+        case "no mode key":
+            h.smc.modeSuffix = ""
+        case "mode read failed":
+            h.smc.modeReadFails = true
+        default:
+            break
+        }
+        let service = h.makeService()
+        connect(service)
+        _ = send(service, 1)
+        #expect(h.smc.writes.isEmpty, "\(kind)")
+        #expect(h.store.data == nil, "\(kind)")
+    }
+
+    @Test("Ftst present refuses takeover and writes nothing")
+    func ftstPresentWritesNothing() {
+        let h = HelperHarness()
+        h.smc.ftst = true
+        let service = h.makeService()
+        connect(service)
+        let reply = send(service, 1)
+        #expect(reply.1 == FanHelperError.ftstPresent.rawValue)
+        #expect(h.smc.writes.isEmpty)
+        #expect(h.store.data == nil)
+    }
+
+    @Test("Ftst read failure writes nothing and stays retryable")
+    func ftstReadFailureIsRetryable() {
+        let h = HelperHarness()
+        h.smc.ftstReadFails = true
+        let service = h.makeService()
+        connect(service)
+        let reply = send(service, 1)
+        #expect(reply.1 == FanHelperError.limitsUnreadable.rawValue)
+        #expect(h.smc.writes.isEmpty)
+        #expect(h.store.data == nil)
+        h.smc.ftstReadFails = false
+        let retry = send(service, 1)
+        #expect(retry.1 == nil)
+        h.run(service, seconds: 5)
+        #expect(service.status(connection: app).level == 1)
+    }
+
+    @Test("A failed mode read on the second fan refuses the whole takeover")
+    func secondFanModeFailure() {
+        let h = HelperHarness(fans: 2)
+        h.smc.modeReadFailsFor = [1]
+        let service = h.makeService()
+        connect(service)
+        _ = send(service, 1)
+        #expect(h.smc.writes.isEmpty)
+        #expect(h.store.data == nil)
+    }
+
+    @Test("After md is selected, a later missing or failed read does not switch to Md")
+    func selectedModeStays() {
+        let h = HelperHarness()
+        let service = h.makeService()
+        takeOver(h, service)
+        #expect(h.smc.keyState.modeSuffix == "md")
+        h.smc.modeSuffix = "Md"
+        h.smc.modeReadFails = true
+        _ = h.smc.readMode(0)
+        #expect(h.smc.keyState.modeSuffix == "md")
+        #expect(!h.smc.keysRead.suffix(4).contains("F0Md"))
+    }
+
+    @Test("An Md machine writes only F<n>Md and F<n>Tg")
+    func uppercaseModeWrites() {
+        var h = HelperHarness(fans: 2)
+        h.model = "Mac99,9"
+        h.smc.modeSuffix = "Md"
+        let service = h.makeService()
+        takeOver(h, service)
+        send(service, 0)
+        h.run(service, seconds: 5)
+        #expect(!h.smc.writes.isEmpty)
+        #expect(h.smc.writes.allSatisfy { $0.key.hasSuffix("Md") || $0.key.hasSuffix("Tg") })
+        #expect(!h.smc.writes.contains { $0.key.hasSuffix("md") || $0.key.hasSuffix("Mo") || $0.key == "Ftst" })
+    }
+
+    @Test("Unknown model hands every fan back to 0 on disconnect, lease expiry, and disable")
+    func unknownModelHandback() {
+        for reason in ["disconnect", "lease", "disable"] {
+            var h = HelperHarness(fans: 2)
+            h.model = "Mac99,9"
+            let service = h.makeService()
+            takeOver(h, service)
+            #expect(h.smc.modes == [1, 1], "\(reason)")
+            switch reason {
+            case "disconnect":
+                service.connectionClosed(app)
+            case "lease":
+                h.run(service, seconds: 16)
+            default:
+                send(service, 0)
+            }
+            h.run(service, seconds: 6)
+            #expect(h.smc.modes == [0, 0], "\(reason)")
+            #expect(h.smc.writes.contains { $0.key == "F0Md" || $0.key == "F0md" && $0.value == 0 }, "\(reason)")
+        }
+    }
+
+    @Test("writeMode selects a key first and refuses without sending a packet when none exists")
+    func writeModeSelectsOrRefuses() {
+        let ready = HelperHarness()
+        #expect(ready.smc.keyState.modeSuffix == nil)
+        #expect(ready.smc.writeMode(0, 0) == .accepted)
+        #expect(ready.smc.writes.last?.key == "F0md")
+
+        let missing = HelperHarness()
+        missing.smc.modeSuffix = ""
+        #expect(missing.smc.writeMode(0, 0) == .disallowedKey)
+        #expect(missing.smc.writes.isEmpty)
+    }
 }

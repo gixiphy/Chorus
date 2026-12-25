@@ -5,8 +5,13 @@ import Foundation
 /// Read-only fan capability and sampling. Separate from the display `SMCSensorSession`.
 /// Opens a connection, reads, and closes. Never sends a write command.
 final class FanControlSensorReader: @unchecked Sendable {
+    /// Capability checks and the controller share this reader so a selected key stays selected.
+    static let shared = FanControlSensorReader()
+
     private let makeTransport: @Sendable () throws -> any SMCTransport
     private let modelIdentifier: @Sendable () -> String?
+    private let selectionLock = NSLock()
+    private var keys = FanTakeoverKeys()
 
     init(
         makeTransport: @escaping @Sendable () throws -> any SMCTransport = { try SMCReadOnlyClient() },
@@ -16,7 +21,20 @@ final class FanControlSensorReader: @unchecked Sendable {
         self.modelIdentifier = modelIdentifier
     }
 
-    /// Model plus fan count only. Does not read temperatures and does not keep the connection.
+    var selectedTemperatureKey: String? {
+        selectionLock.lock()
+        defer { selectionLock.unlock() }
+        return keys.temperatureKey
+    }
+
+    var selectedModeSuffix: String? {
+        selectionLock.lock()
+        defer { selectionLock.unlock() }
+        return keys.modeSuffix
+    }
+
+    /// Reads fan count, both key selections, and `Ftst` on one connection. Never writes.
+    /// A fan count of 0 or a missing `FNum` stops before any other key is read.
     func readCapability() -> (model: String?, observation: FanCapabilityObservation) {
         let model = modelIdentifier()
         let transport: any SMCTransport
@@ -26,48 +44,63 @@ final class FanControlSensorReader: @unchecked Sendable {
             return (model, .readFailed)
         }
         defer { transport.close() }
-        guard let info = call(transport, SMCCodec.encodeReadKeyInfo(SMCKey("FNum"))) else {
+        switch readFanCount(transport) {
+        case .missing:
+            return (model, .keyMissing)
+        case .failed:
             return (model, .readFailed)
-        }
-        if info.result != 0 {
-            if info.result == FanTakeoverSupport.missingKeyResult {
-                return (model, .keyMissing)
+        case .value(let count) where count == 0:
+            return (model, .fanCount(0))
+        case .value(let count) where count < 0:
+            return (model, .readFailed)
+        case .value(let count):
+            selectionLock.lock()
+            defer { selectionLock.unlock() }
+            var readFailed = false
+            let temperature = keys.selectTemperature { name in
+                let status = self.keyStatus(transport, name)
+                if status == .failed { readFailed = true }
+                return status
             }
-            return (model, .readFailed)
-        }
-        guard let bytes = call(transport, SMCCodec.encodeReadBytes(SMCKey("FNum"), info: info.keyInfo)) else {
-            return (model, .readFailed)
-        }
-        if bytes.result != 0 {
-            if bytes.result == FanTakeoverSupport.missingKeyResult {
-                return (model, .keyMissing)
+            let mode = keys.selectMode { name in
+                let status = self.keyStatus(transport, name)
+                if status == .failed { readFailed = true }
+                return status
             }
-            return (model, .readFailed)
+            let ftst = keyStatus(transport, "Ftst")
+            if ftst == .failed { readFailed = true }
+            if readFailed || temperature == .readFailed || mode == .readFailed {
+                return (model, .readFailed)
+            }
+            if temperature == .missing || mode == .missing || ftst == .value {
+                return (model, .unsupported(fanCount: count))
+            }
+            return (model, .fanCount(count))
         }
-        guard bytes.result == 0,
-              let value = SMCCodec.decodeValue(
-                type: info.keyInfo.dataType,
-                bytes: Array(bytes.bytes.prefix(Int(info.keyInfo.dataSize))),
-                size: Int(info.keyInfo.dataSize)
-              )
-        else { return (model, .readFailed) }
-        return (model, .fanCount(Int(value.rounded())))
     }
 
-    /// One read of known keys, then close. Pass keys found by `discover`.
-    func readSnapshot(fanCount: Int, temperatureKeys: [SMCKey]) -> FanControlSnapshot? {
-        guard fanCount > 0 || !temperatureKeys.isEmpty else { return nil }
+    /// One read of the selected temperature and mode keys, then close.
+    func readSnapshot(fanCount: Int) -> FanControlSnapshot? {
+        guard fanCount > 0 else { return nil }
         let transport: any SMCTransport
         do { transport = try makeTransport() } catch { return nil }
         defer { transport.close() }
-        let temperatures = temperatureKeys.compactMap { key -> SMCTemperature? in
-            guard let value = readNumber(transport, key), SMCSensorPolicy.isTemperatureInRange(value) else { return nil }
-            return SMCTemperature(key: key.string, celsius: value)
+        selectionLock.lock()
+        let temperatureSelection = keys.selectTemperature { keyStatus(transport, $0) }
+        let modeSelection = keys.selectMode { keyStatus(transport, $0) }
+        let temperatureKey = keys.temperatureKey
+        let modeSuffix = keys.modeSuffix
+        selectionLock.unlock()
+
+        var temperatures: [SMCTemperature] = []
+        if case .selected = temperatureSelection, let temperatureKey, let key = SMCKey(optional: temperatureKey),
+           let value = readNumber(transport, key), SMCSensorPolicy.isTemperatureInRange(value)
+        {
+            temperatures.append(SMCTemperature(key: temperatureKey, celsius: value))
         }
-        let profile = FanTakeoverSupport.profile(for: modelIdentifier())
         var fans: [FanControlFanSample] = []
         for index in 0..<max(0, fanCount) {
-            let mode = readMode(transport, index: index, profile: profile)
+            let mode = readMode(transport, index: index, suffix: modeSuffix, selection: modeSelection)
             fans.append(FanControlFanSample(
                 index: index,
                 actualRPM: readFan(transport, index: index, suffix: "Ac"),
@@ -137,14 +170,20 @@ final class FanControlSensorReader: @unchecked Sendable {
         )
     }
 
-    /// Reads only the mode key named by the model table. Aliases are never used as a fallback.
+    /// Reads only the mode key already selected. A later failure does not switch to the alias.
     private func readMode(
         _ transport: any SMCTransport,
         index: Int,
-        profile: FanTakeoverModelProfile?
+        suffix: String?,
+        selection: FanKeySelection
     ) -> (key: String?, value: Double?, status: FanModeReadStatus) {
-        guard let profile else { return (nil, nil, .unspecified) }
-        let name = profile.modeKey(fan: index)
+        guard let suffix else {
+            switch selection {
+            case .readFailed: return (nil, nil, .failed)
+            case .missing, .selected: return (nil, nil, .missing)
+            }
+        }
+        let name = FanTakeoverKeyCatalog.modeKey(fan: index, suffix: suffix)
         guard let key = SMCKey(optional: name) else { return (name, nil, .failed) }
         switch readKey(transport, key) {
         case .value(let value):
@@ -153,6 +192,41 @@ final class FanControlSensorReader: @unchecked Sendable {
             return (name, nil, .missing)
         case .failed:
             return (name, nil, .failed)
+        }
+    }
+
+    private enum CountRead {
+        case value(Int)
+        case missing
+        case failed
+    }
+
+    private func readFanCount(_ transport: any SMCTransport) -> CountRead {
+        guard let info = call(transport, SMCCodec.encodeReadKeyInfo(SMCKey("FNum"))) else { return .failed }
+        if info.result != 0 {
+            return info.result == FanTakeoverSupport.missingKeyResult ? .missing : .failed
+        }
+        guard let bytes = call(transport, SMCCodec.encodeReadBytes(SMCKey("FNum"), info: info.keyInfo)) else {
+            return .failed
+        }
+        if bytes.result != 0 {
+            return bytes.result == FanTakeoverSupport.missingKeyResult ? .missing : .failed
+        }
+        guard let value = SMCCodec.decodeValue(
+            type: info.keyInfo.dataType,
+            bytes: Array(bytes.bytes.prefix(Int(info.keyInfo.dataSize))),
+            size: Int(info.keyInfo.dataSize)
+        ) else { return .failed }
+        return .value(Int(value.rounded()))
+    }
+
+    /// A successful decode is `.value` even when the temperature is outside 1...130.
+    private func keyStatus(_ transport: any SMCTransport, _ name: String) -> FanKeyReadStatus {
+        guard let key = SMCKey(optional: name) else { return .failed }
+        switch readKey(transport, key) {
+        case .value: return .value
+        case .missing: return .missing
+        case .failed: return .failed
         }
     }
 

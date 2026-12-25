@@ -101,7 +101,9 @@ final class SettingsStore {
         static let windowArrangementGap = "chorus.windowArrangement.gap"
         static let windowArrangementDragEnabled = "chorus.windowArrangement.dragEnabled"
         static let windowArrangementExcludedBundleIDs = "chorus.windowArrangement.excludedBundleIDs"
+        static let windowArrangementSplitDisplays = "chorus.windowArrangement.splitDisplays"
         static let windowArrangementTemplatesByDisplay = "chorus.windowArrangement.templatesByDisplay"
+        static let windowArrangementSnapCycle = "chorus.windowArrangement.snapCycle"
         static let windowArrangementShortcuts = "chorus.windowArrangement.shortcuts"
         static let windowArrangementShortcutsBuild = "chorus.windowArrangement.shortcutsBuild"
         static let volumeModes = "chorus.audio.volumeModes"
@@ -265,6 +267,11 @@ final class SettingsStore {
         }
     }
 
+    /// 半屏快捷鍵循環 ½→⅔→⅓。預設開啟；關閉後快捷鍵永遠是 ½。
+    var windowArrangementSnapCycleEnabled: Bool {
+        didSet { defaults.set(windowArrangementSnapCycleEnabled, forKey: Key.windowArrangementSnapCycle) }
+    }
+
     /// 選單列整理總開關（預設關）。
     var menuBarTidyEnabled: Bool {
         didSet { defaults.set(menuBarTidyEnabled, forKey: Key.menuBarTidyEnabled) }
@@ -331,6 +338,16 @@ final class SettingsStore {
             defaults.set(
                 Array(windowArrangementExcludedBundleIDs).sorted(),
                 forKey: Key.windowArrangementExcludedBundleIDs
+            )
+        }
+    }
+
+    /// 開啟左右邏輯切分的實體螢幕 UUID。沒存過是空集合。
+    var windowArrangementSplitDisplays: Set<String> {
+        didSet {
+            defaults.set(
+                Array(windowArrangementSplitDisplays).sorted(),
+                forKey: Key.windowArrangementSplitDisplays
             )
         }
     }
@@ -808,6 +825,8 @@ final class SettingsStore {
         windowArrangementEnabled = defaults.bool(forKey: Key.windowArrangementEnabled)
         windowArrangementStatusItemVisible =
             defaults.object(forKey: Key.windowArrangementStatusItemVisible) as? Bool ?? true
+        windowArrangementSnapCycleEnabled =
+            defaults.object(forKey: Key.windowArrangementSnapCycle) as? Bool ?? true
         menuBarTidyEnabled = defaults.bool(forKey: Key.menuBarTidyEnabled)
         menuBarTidyStatusItemVisible =
             defaults.object(forKey: Key.menuBarTidyStatusItemVisible) as? Bool ?? true
@@ -829,6 +848,9 @@ final class SettingsStore {
         windowArrangementDragEnabled = defaults.bool(forKey: Key.windowArrangementDragEnabled)
         windowArrangementExcludedBundleIDs = Set(
             defaults.stringArray(forKey: Key.windowArrangementExcludedBundleIDs) ?? []
+        )
+        windowArrangementSplitDisplays = Set(
+            defaults.stringArray(forKey: Key.windowArrangementSplitDisplays) ?? []
         )
         windowArrangementTemplatesByDisplay =
             (defaults.dictionary(forKey: Key.windowArrangementTemplatesByDisplay) as? [String: String]) ?? [:]

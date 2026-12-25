@@ -23,6 +23,7 @@ struct SettingsVersionRow: View {
                 value: Self.displayText(for: bundle),
                 usesVerbatim: Self.buildTag(for: bundle) != nil
             )
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .foregroundStyle(.secondary)
             .textSelection(.enabled)
         }
@@ -42,6 +43,8 @@ private struct SettingsVersionValueTextField: NSViewRepresentable {
         field.drawsBackground = false
         field.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         field.textColor = .secondaryLabelColor
+        field.alignment = .right
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setAccessibilityIdentifier("settings-version-value")
         field.lineBreakMode = .byTruncatingTail
         field.maximumNumberOfLines = 1

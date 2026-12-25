@@ -42,6 +42,13 @@ struct WindowShortcutSettingsSection: View {
             Text("可以只用選單而不綁快捷鍵。同一組按鍵只能給一個動作；其他 App 自己的快捷鍵無法完整偵測，撞鍵時請換一組。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Toggle("半屏快捷鍵循環", isOn: Binding(
+                get: { appState.settings.windowArrangementSnapCycleEnabled },
+                set: { appState.settings.windowArrangementSnapCycleEnabled = $0 }
+            ))
+            Text("開啟後，同一個視窗在 2 秒內連按同一個半屏快捷鍵，會依序變成三分之二、三分之一，再回到一半。選單不受影響。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
 
         ForEach(visibleGroups, id: \.self) { group in

@@ -30,6 +30,7 @@ struct FakeWrite: Equatable {
 }
 
 /// Fake SMC shared by rebuilt services. Pending mode changes survive service recreation.
+/// Key selection does not: `HelperHarness.makeService` clears it, matching a helper restart.
 final class FakeFanSMC: FanHardware {
     struct Pending {
         var fan: Int
@@ -38,6 +39,7 @@ final class FakeFanSMC: FanHardware {
     }
 
     let clock: FakeClock
+    let keyState = FanKeySelectionState()
     var fanCountValue = 1
     var modes: [Int]
     var targetsRPM: [Double]
@@ -45,7 +47,13 @@ final class FakeFanSMC: FanHardware {
     var minimum: [Double]
     var maximum: [Double]
     var temperature: Double? = 90
+    /// Keys that exist. Defaults match a machine with `TCMb` and `F<n>md`.
+    var temperatureKeys: Set<String> = ["TCMb"]
+    var modeSuffix = "md"
     var ftst = false
+    var ftstReadFails = false
+    var temperatureReadFails = false
+    var fanCountReadFails = false
     var delayModel: FakeDelayModel = .cancel
     var modeDelay: Double = 0
     var pending: [Pending] = []
@@ -54,7 +62,9 @@ final class FakeFanSMC: FanHardware {
     var zeroWriteOutcome: FanSMCWriteOutcome?
     var targetWriteOutcome: FanSMCWriteOutcome?
     var modeReadFails = false
+    var modeReadFailsFor: Set<Int> = []
     var modeType = "ui8 "
+    private(set) var keysRead: [String] = []
 
     init(clock: FakeClock, fans: Int = 1) {
         self.clock = clock
@@ -74,32 +84,53 @@ final class FakeFanSMC: FanHardware {
         }
     }
 
-    func fanCount() -> Int? { fanCountValue }
-
-    private func read(_ values: [Double], _ fan: Int, type: String) -> FanSMCRead {
+    func readKey(_ name: String) -> FanSMCRead {
+        keysRead.append(name)
         applyPending()
-        guard values.indices.contains(fan) else { return FanSMCRead(status: .missing, value: nil) }
-        return FanSMCRead(status: .value, value: values[fan], dataType: type, dataSize: type == "ui8 " ? 1 : 4)
-    }
-
-    func readMode(_ fan: Int) -> FanSMCRead {
-        if modeReadFails {
-            applyPending()
-            return FanSMCRead(status: .failed, value: nil)
+        if name == "FNum" {
+            if fanCountReadFails { return FanSMCRead(status: .failed, value: nil) }
+            return FanSMCRead(status: .value, value: Double(fanCountValue), dataType: "ui8 ", dataSize: 1)
         }
-        return read(modes.map(Double.init), fan, type: "ui8 ")
+        if name == "Ftst" {
+            if ftstReadFails { return FanSMCRead(status: .failed, value: nil) }
+            if ftst { return FanSMCRead(status: .value, value: 1, dataType: "ui8 ", dataSize: 1) }
+            return FanSMCRead(status: .missing, value: nil)
+        }
+        if name == "TCMb" || name == "TC0P" {
+            guard temperatureKeys.contains(name) else { return FanSMCRead(status: .missing, value: nil) }
+            if temperatureReadFails { return FanSMCRead(status: .failed, value: nil) }
+            guard let temperature else { return FanSMCRead(status: .failed, value: nil) }
+            return FanSMCRead(status: .value, value: temperature, dataType: "sp78", dataSize: 2)
+        }
+        if name.count == 4, name.first == "F", let fan = Int(String(name.dropFirst().prefix(1))) {
+            let suffix = String(name.dropFirst(2))
+            if suffix == "md" || suffix == "Md" {
+                guard suffix == modeSuffix, modes.indices.contains(fan) else {
+                    return FanSMCRead(status: .missing, value: nil)
+                }
+                if modeReadFails || modeReadFailsFor.contains(fan) {
+                    return FanSMCRead(status: .failed, value: nil)
+                }
+                return FanSMCRead(status: .value, value: Double(modes[fan]), dataType: "ui8 ", dataSize: 1)
+            }
+            if suffix == "Tg" { return number(targetsRPM, fan, type: "flt ") }
+            if suffix == "Ac" { return number(actual, fan, type: "flt ") }
+            if suffix == "Mn" { return number(minimum, fan, type: "flt ") }
+            if suffix == "Mx" { return number(maximum, fan, type: "flt ") }
+        }
+        return FanSMCRead(status: .missing, value: nil)
     }
 
-    func readTarget(_ fan: Int) -> FanSMCRead { read(targetsRPM, fan, type: "flt ") }
-    func readActual(_ fan: Int) -> FanSMCRead { read(actual, fan, type: "flt ") }
-    func readMinimum(_ fan: Int) -> FanSMCRead { read(minimum, fan, type: "flt ") }
-    func readMaximum(_ fan: Int) -> FanSMCRead { read(maximum, fan, type: "flt ") }
-    func readTemperature() -> Double? { temperature }
-    func ftstPresent() -> Bool? { ftst }
+    private func number(_ values: [Double], _ fan: Int, type: String) -> FanSMCRead {
+        guard values.indices.contains(fan) else { return FanSMCRead(status: .missing, value: nil) }
+        return FanSMCRead(status: .value, value: values[fan], dataType: type, dataSize: 4)
+    }
 
-    func writeMode(_ fan: Int, _ value: UInt8) -> FanSMCWriteOutcome {
+    func writeSelectedMode(fan: Int, suffix: String, value: UInt8) -> FanSMCWriteOutcome {
+        // A write with no selected suffix is refused by the shared `writeMode`. This path records the selected key only.
+        guard suffix == "md" || suffix == "Md", suffix == modeSuffix else { return .disallowedKey }
         applyPending()
-        let key = "F\(fan)md"
+        let key = "F\(fan)\(suffix)"
         writes.append(FakeWrite(time: clock.now, key: key, value: Double(value)))
         if value == 0, let zeroWriteOutcome { return zeroWriteOutcome }
         if value == 1, let outcome = modeWriteOutcome[fan] { return outcome }
@@ -124,7 +155,8 @@ final class FakeFanSMC: FanHardware {
         return .accepted
     }
 
-    func writeTarget(_ fan: Int, _ rpm: Int) -> FanSMCWriteOutcome {
+    func writeSelectedTarget(fan: Int, rpm: Int, modeSuffix: String) -> FanSMCWriteOutcome {
+        guard modeSuffix == "md" || modeSuffix == "Md" else { return .disallowedKey }
         writes.append(FakeWrite(time: clock.now, key: "F\(fan)Tg", value: Double(rpm)))
         if let targetWriteOutcome { return targetWriteOutcome }
         if targetsRPM.indices.contains(fan) {
@@ -134,7 +166,7 @@ final class FakeFanSMC: FanHardware {
         return .accepted
     }
 
-    var modeWrites: [FakeWrite] { writes.filter { $0.key.hasSuffix("md") } }
+    var modeWrites: [FakeWrite] { writes.filter { $0.key.hasSuffix("md") || $0.key.hasSuffix("Md") } }
 }
 
 final class MemoryRecoveryStore: FanRecoveryStoring {
@@ -179,6 +211,7 @@ struct HelperHarness {
     let smc: FakeFanSMC
     let store = MemoryRecoveryStore()
     var boot: String? = "boot-A"
+    var model: String? = "Mac17,2"
     var tickets = 0
 
     init(fans: Int = 1) {
@@ -186,13 +219,15 @@ struct HelperHarness {
     }
 
     func makeService() -> FanHelperService {
+        // A restarted helper has not selected keys yet. The fake SMC object itself survives.
+        smc.keyState.reset()
         var counter = 0
         let service = FanHelperService(
             hardware: smc,
             store: store,
             clock: clock,
             thermal: thermal,
-            environment: FanHelperEnvironment(model: "Mac17,2", bootSession: boot, supportedModels: ["Mac17,2"]),
+            environment: FanHelperEnvironment(model: model, bootSession: boot),
             makeTicket: {
                 counter += 1
                 return "ticket-\(counter)-\(UUID().uuidString)"

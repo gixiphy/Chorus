@@ -12,6 +12,8 @@ final class WindowShortcutController {
     private let center: HotKeyCenter
     private let onCommand: (WindowCommand) -> Void
     private var registeredWithCenter = false
+    /// 這次按住已經觸發過的快捷鍵 id。放開、重新註冊或停止才清除。
+    private var heldIDs: Set<UInt32> = []
 
     init(center: HotKeyCenter, onCommand: @escaping (WindowCommand) -> Void) {
         self.center = center
@@ -24,6 +26,7 @@ final class WindowShortcutController {
     @discardableResult
     func register(_ bindings: ShortcutBindings) -> Set<WindowCommand> {
         unregisterHotKeys()
+        heldIDs.removeAll()
         ensureCenterClient()
 
         var failed: Set<WindowCommand> = []
@@ -53,6 +56,7 @@ final class WindowShortcutController {
     }
 
     func stop() {
+        heldIDs.removeAll()
         unregisterHotKeys()
         if registeredWithCenter {
             center.unregisterClient(signature: Self.signature)
@@ -69,6 +73,10 @@ final class WindowShortcutController {
     private func ensureCenterClient() {
         guard !registeredWithCenter else { return }
         center.registerClient(signature: Self.signature) { [weak self] id in
+            if id.eventKind == UInt32(kEventHotKeyReleased) {
+                self?.heldIDs.remove(id.id)
+                return
+            }
             guard id.eventKind == UInt32(kEventHotKeyPressed) else { return }
             self?.fire(id: id.id)
         }
@@ -77,6 +85,8 @@ final class WindowShortcutController {
 
     private func fire(id: UInt32) {
         guard let command = commandsByID[id] else { return }
+        // 同一按住期間的重複按下無條件忽略，放開之前不再前進。
+        guard heldIDs.insert(id).inserted else { return }
         onCommand(command)
     }
 

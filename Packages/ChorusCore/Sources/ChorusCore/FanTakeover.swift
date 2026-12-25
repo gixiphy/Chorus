@@ -247,16 +247,6 @@ public struct FanTakeoverPlanner: Sendable {
         return Swift.min(actual.rounded(), hardCap)
     }
 
-    /// Temperature from the key named by the model table. A missing or failed read stays missing.
-    /// Other keys, including cooler ones such as `TCHP`, are never substituted.
-    public static func modelTemperature(
-        _ temperatures: [SMCTemperature],
-        modelIdentifier: String?
-    ) -> Double? {
-        guard let key = FanTakeoverSupport.profile(for: modelIdentifier)?.temperatureKey else { return nil }
-        return temperatures.first { $0.key == key && $0.celsius.isFinite }?.celsius
-    }
-
     /// System control reads back 0 or 3. Anything else, including a missing mode, is not system control.
     public static func isSystemControlled(mode: Double?) -> Bool {
         guard let mode, mode.isFinite else { return false }
@@ -536,47 +526,106 @@ public enum FanTakeoverDecision: Sendable, Equatable {
     case handBack(FanTakeoverHandBack)
 }
 
-/// Keys a supported model uses for temperature and fan mode.
-public struct FanTakeoverModelProfile: Sendable, Equatable {
-    public var model: String
-    public var temperatureKey: String
-    /// Suffix of the fan mode key, for example `md` means `F0md`.
-    public var modeSuffix: String
+/// Outcome of reading one SMC key while selecting a temperature or mode key.
+public enum FanKeyReadStatus: Sendable, Equatable {
+    case value
+    case missing
+    case failed
+}
 
-    public init(model: String, temperatureKey: String, modeSuffix: String) {
-        self.model = model
-        self.temperatureKey = temperatureKey
-        self.modeSuffix = modeSuffix
+public enum FanKeySelection: Sendable, Equatable {
+    case selected(String)
+    case missing
+    case readFailed
+}
+
+/// Candidate keys. Temperature tries `TCMb` then `TC0P`. Mode tries `F0md` then `F0Md`.
+public enum FanTakeoverKeyCatalog {
+    public static let temperatureKeys = ["TCMb", "TC0P"]
+    public static let modeKeys = ["F0md", "F0Md"]
+
+    public static func modeSuffix(for key: String) -> String? {
+        switch key {
+        case "F0md": "md"
+        case "F0Md": "Md"
+        default: nil
+        }
     }
 
-    public func modeKey(fan index: Int) -> String {
-        "F\(index)\(modeSuffix)"
-    }
-
-    public func targetKey(fan index: Int) -> String {
-        "F\(index)Tg"
+    public static func modeKey(fan index: Int, suffix: String) -> String {
+        "F\(index)\(suffix)"
     }
 }
 
-/// Debug and Release both support Mac17,2.
-public enum FanTakeoverSupport {
-    public static let profiles: [FanTakeoverModelProfile] = [
-        FanTakeoverModelProfile(model: "Mac17,2", temperatureKey: "TCMb", modeSuffix: "md"),
-    ]
+/// Shared key selection. A value selects that key. A missing key continues. A failed read stops and does not try the alias.
+public func selectFanKey(
+    candidates: [String],
+    read: (String) -> FanKeyReadStatus
+) -> FanKeySelection {
+    for candidate in candidates {
+        switch read(candidate) {
+        case .value:
+            return .selected(candidate)
+        case .missing:
+            continue
+        case .failed:
+            return .readFailed
+        }
+    }
+    return .missing
+}
 
-    public static let models: Set<String> = ["Mac17,2"]
+/// Remembers the selected temperature key and mode suffix for one process.
+/// A selected key is never replaced. An unselected key is tried again on the next need.
+public struct FanTakeoverKeys: Sendable, Equatable {
+    public private(set) var temperatureKey: String?
+    public private(set) var modeSuffix: String?
 
-    public static func profile(for modelIdentifier: String?) -> FanTakeoverModelProfile? {
-        guard let modelIdentifier else { return nil }
-        return profiles.first { $0.model == modelIdentifier }
+    public init() {}
+
+    public mutating func reset() {
+        temperatureKey = nil
+        modeSuffix = nil
     }
 
-    /// SMC result 132 (0x84) is the only result that means the key does not exist.
+    @discardableResult
+    public mutating func selectTemperature(read: (String) -> FanKeyReadStatus) -> FanKeySelection {
+        if let temperatureKey { return .selected(temperatureKey) }
+        let result = selectFanKey(candidates: FanTakeoverKeyCatalog.temperatureKeys, read: read)
+        if case .selected(let key) = result {
+            temperatureKey = key
+        }
+        return result
+    }
+
+    @discardableResult
+    public mutating func selectMode(read: (String) -> FanKeyReadStatus) -> FanKeySelection {
+        if let modeSuffix {
+            let key = modeSuffix == "Md" ? "F0Md" : "F0md"
+            return .selected(key)
+        }
+        let result = selectFanKey(candidates: FanTakeoverKeyCatalog.modeKeys, read: read)
+        if case .selected(let key) = result {
+            modeSuffix = FanTakeoverKeyCatalog.modeSuffix(for: key)
+        }
+        return result
+    }
+
+    public func modeKey(fan index: Int) -> String? {
+        guard let modeSuffix else { return nil }
+        return FanTakeoverKeyCatalog.modeKey(fan: index, suffix: modeSuffix)
+    }
+}
+
+/// SMC result 132 is the only result that means the key does not exist.
+public enum FanTakeoverSupport {
     public static let missingKeyResult: UInt8 = 132
 }
 
 public enum FanCapabilityObservation: Sendable, Equatable {
     case fanCount(Int)
+    /// Fans exist, but a required key is missing or `Ftst` is present. The count is kept for a read-only scan.
+    case unsupported(fanCount: Int)
     case keyMissing
     case readFailed
 }
@@ -588,9 +637,9 @@ public enum FanMachineCapability: Sendable, Equatable {
     case readFailed
 
     /// Fan count 0 and a missing key are the only "no fans" answers. A failed read is never "no fans".
+    /// The model identifier only has to be readable. It does not decide support.
     public static func interpret(
         modelIdentifier: String?,
-        supportedModels: Set<String>,
         observation: FanCapabilityObservation
     ) -> FanMachineCapability {
         switch observation {
@@ -598,11 +647,12 @@ public enum FanMachineCapability: Sendable, Equatable {
             return .readFailed
         case .keyMissing:
             return .noFans
+        case .unsupported:
+            return .unsupported
         case .fanCount(let count) where count == 0:
             return .noFans
         case .fanCount(let count) where count > 0:
-            guard let modelIdentifier else { return .readFailed }
-            guard supportedModels.contains(modelIdentifier) else { return .unsupported }
+            guard modelIdentifier != nil else { return .readFailed }
             return .supported(fanCount: count)
         case .fanCount:
             return .readFailed

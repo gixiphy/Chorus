@@ -88,7 +88,7 @@ struct WindowArrangementMenuSection: View {
                     .foregroundStyle(.orange)
             }
 
-            let screens = ScreenTopology.capture(generation: 0).screens
+            let screens = manager.topology(generation: 0).screens
 
             commandGrid(Self.quickActions, screenCount: screens.count)
 
@@ -137,8 +137,8 @@ struct WindowArrangementMenuSection: View {
                 advancedSection(screen)
             }
 
-            let destinations = screens.filter { $0.displayUUID != manager.targetDisplayUUID }
-            if screens.count > 1, !destinations.isEmpty {
+            let destinations = Self.moveDestinations(in: screens, excluding: manager.targetDisplayUUID)
+            if !destinations.isEmpty {
                 Divider()
                 ForEach(destinations, id: \.displayUUID) { screen in
                     Button {
@@ -342,12 +342,22 @@ struct WindowArrangementMenuSection: View {
             .flatMap { appState.settings.windowArrangementShortcuts[$0]?.displayString } ?? ""
     }
 
+    /// 實體螢幕只有一台時不提供目的地；切分不會讓同一 UUID 出現兩次。
+    static func moveDestinations(
+        in screens: [ScreenTopology.ScreenInfo],
+        excluding uuid: String?
+    ) -> [ScreenTopology.ScreenInfo] {
+        guard screens.count > 1 else { return [] }
+        return screens.filter { $0.displayUUID != uuid }
+    }
+
     private func currentScreen() -> ScreenTopology.ScreenInfo? {
-        let topology = ScreenTopology.capture(generation: 0)
+        let topology = manager.topology(generation: 0)
         let p = NSEvent.mouseLocation
-        return topology.screens.first(where: {
+        guard let physical = topology.screens.first(where: {
             $0.frame.contains(Double(p.x), Double(p.y))
-        }) ?? topology.screens.first
+        }) ?? topology.screens.first else { return nil }
+        return topology.logicalScreen(of: physical, atX: Double(p.x))
     }
 
     private func tile(_ title: String, _ action: LayoutAction) -> some View {
