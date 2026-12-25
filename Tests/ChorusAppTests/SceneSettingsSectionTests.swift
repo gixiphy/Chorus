@@ -49,6 +49,91 @@ struct SceneSettingsSectionTests {
         #expect(reopened.scenes == before)
     }
 
+    @Test("主 App 與內建或外接螢幕能寫進場景，重開後仍能解回")
+    func primaryAndDisplayRoundTrip() throws {
+        let name = "scene-settings-\(UUID().uuidString)"
+        let instance = InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        let state = AppState(instance: instance)
+        let captured = state.automation.captureCurrentScene(named: "閱讀")
+        let builtin = SceneCreation.scene(
+            named: "閱讀",
+            captured: captured,
+            arrangement: .arrangement(.leftRight),
+            hideOthers: false,
+            primaryBundleID: "com.example.editor",
+            display: .builtin
+        )
+        state.sceneStore.save(builtin)
+
+        let external = SceneCreation.scene(
+            named: "外接",
+            captured: state.automation.captureCurrentScene(named: "外接"),
+            arrangement: .auto,
+            hideOthers: false,
+            primaryBundleID: "com.example.browser",
+            display: .uuid("DISPLAY-1")
+        )
+        state.sceneStore.save(external)
+
+        let reopened = SceneStore(defaults: instance.defaults)
+        let savedBuiltin = try #require(reopened.scene(named: "閱讀")?.requests.first { $0.action == .arrangeWindows }?.value)
+        let parsedBuiltin = try WindowActionCoding.parseArrange(savedBuiltin)
+        #expect(parsedBuiltin.primary == .bundleID("com.example.editor"))
+        #expect(parsedBuiltin.display == .builtin)
+
+        let savedExternal = try #require(reopened.scene(named: "外接")?.requests.first { $0.action == .arrangeWindows }?.value)
+        let parsedExternal = try WindowActionCoding.parseArrange(savedExternal)
+        #expect(parsedExternal.layout == .auto)
+        #expect(parsedExternal.primary == .bundleID("com.example.browser"))
+        #expect(parsedExternal.display == .uuid("DISPLAY-1"))
+    }
+
+    @Test("排列加隱藏清單時兩個動作都在，且隱藏在前")
+    func hideListPrecedesArrangement() {
+        let scene = SceneCreation.scene(
+            named: "工作",
+            captured: ControlScene(name: "工作", requests: []),
+            arrangement: .arrangement(.leftRight),
+            hideOthers: false,
+            hiddenBundleIDs: ["com.example.chat", "com.example.mail"]
+        )
+        let actions = scene.requests.compactMap(\.action)
+        #expect(actions == [.hideApps, .arrangeWindows])
+        #expect(scene.requests.first?.value == "com.example.chat+com.example.mail")
+    }
+
+    @Test("主 App 在隱藏清單時回錯誤，不寫入")
+    func primaryCannotAlsoBeHidden() {
+        let problem = SceneCreation.selectionError(
+            arrangement: .arrangement(.leftRight),
+            primaryBundleID: "com.example.editor",
+            hiddenBundleIDs: ["com.example.editor"]
+        )
+        #expect(problem == "主 App 不能同時隱藏")
+        #expect(SceneCreation.selectionError(
+            arrangement: .arrangement(.leftRight),
+            primaryBundleID: "com.example.editor",
+            hiddenBundleIDs: ["com.example.chat"]
+        ) == nil)
+    }
+
+    @Test("沒選排列時，主 App 與螢幕不寫入")
+    func primaryAndDisplayOmittedWithoutArrangement() {
+        let scene = SceneCreation.scene(
+            named: "只隱藏",
+            captured: ControlScene(name: "只隱藏", requests: []),
+            arrangement: .none,
+            hideOthers: false,
+            primaryBundleID: "com.example.editor",
+            display: .builtin,
+            hiddenBundleIDs: ["com.example.chat"]
+        )
+        #expect(!scene.requests.contains { $0.action == .arrangeWindows })
+        #expect(scene.requests.contains { $0.action == .hideApps && $0.value == "com.example.chat" })
+        #expect(!scene.requests.contains { ($0.value ?? "").contains("primary=") })
+        #expect(!scene.requests.contains { ($0.value ?? "").contains("display=") })
+    }
+
     @Test("排列與隱藏其他 App 互斥，不會同時寫進場景")
     func arrangementAndHideAreExclusive() {
         let captured = ControlScene(name: "會議", requests: [])

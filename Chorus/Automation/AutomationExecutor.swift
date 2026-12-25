@@ -28,6 +28,8 @@ final class AutomationExecutor {
     weak var focus: FocusSessionController?
     /// 視窗排列。App 組裝後指派；測試可換成假後端。
     weak var windowManager: WindowManager?
+    /// 目前場景裡、排在排列之前的本機明列隱藏。場景結束清空。
+    private var sceneExcludedBundleIDs: Set<String> = []
     #if DEBUG
     /// 測試用：覆寫 peer 是否已連線。Release 不含此開關。
     var debugPeerConnectedOverride: [String: Bool] = [:]
@@ -395,8 +397,11 @@ final class AutomationExecutor {
                 : String(localized: "目前的場景：") + scenes.scenes.map(\.name).joined(separator: String(localized: "、")))
         }
         try preflightScene(scene)
+        sceneExcludedBundleIDs = []
+        defer { sceneExcludedBundleIDs = [] }
         var results: [ControlResult] = []
         for request in scene.requests {
+            noteSceneHideExclusion(request)
             // 場景可含 trialDisplayMode（預檢後套用）；其餘 perform 仍拒絕，
             // 避免 runScene 包 runScene。確認必須走可見 UI，不在場景內代按。
             if request.verb == .perform {
@@ -995,16 +1000,29 @@ final class AutomationExecutor {
         let result: WindowManager.ActionResult
         switch parsed.layout {
         case .auto:
-            result = manager.arrangeAuto(source: .automation, display: parsed.display, primary: parsed.primary)
+            result = manager.arrangeAuto(
+                source: .automation,
+                display: parsed.display,
+                primary: parsed.primary,
+                excluding: sceneExcludedBundleIDs
+            )
         case .arrangement(let arrangement):
             result = manager.arrange(
                 arrangement,
                 source: .automation,
                 display: parsed.display,
-                primary: parsed.primary
+                primary: parsed.primary,
+                excluding: sceneExcludedBundleIDs
             )
         }
         return try windowActionResults(action: "arrangeWindows", result: result, manager: manager)
+    }
+
+    /// 只累加本機、明列的隱藏清單。`others`、解析失敗與跨機動作都不提供排除。
+    private func noteSceneHideExclusion(_ request: ControlRequest) {
+        guard request.peer == nil, request.verb == .perform, request.action == .hideApps else { return }
+        guard case .listed(let ids) = try? WindowActionCoding.parseHide(request.value) else { return }
+        sceneExcludedBundleIDs.formUnion(ids)
     }
 
     private func performHideApps(_ request: ValidatedControlRequest) throws(ControlError) -> [ControlResult] {

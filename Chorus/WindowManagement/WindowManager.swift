@@ -115,6 +115,8 @@ final class WindowManager {
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
     @ObservationIgnored private var screenParametersObserver: NSObjectProtocol?
     @ObservationIgnored private var lastExternalPID: pid_t?
+    /// 本次排列要排除的 bundle id。只有呼叫端傳入的 `excluding` 會寫入，結束時清空。
+    @ObservationIgnored private var actionExcludedBundleIDs: Set<String> = []
     @ObservationIgnored private var lastArrangementGroupID: UUID?
     @ObservationIgnored private var sceneJournals: [UUID: WindowSceneJournal] = [:]
     @ObservationIgnored private var activeSceneJournalID: UUID?
@@ -383,19 +385,25 @@ final class WindowManager {
     func arrangeAuto(
         source: Source = .menu,
         display: WindowActionCoding.ArrangeDisplay? = nil,
-        primary: WindowActionCoding.ArrangePrimary? = nil
+        primary: WindowActionCoding.ArrangePrimary? = nil,
+        excluding: Set<String> = []
     ) -> ActionResult {
         beginAction()
-        arrangeAutoBody(source: source, display: display, primary: primary)
+        actionExcludedBundleIDs = excluding
+        defer { actionExcludedBundleIDs = [] }
+        arrangeAutoBody(source: source, display: display, primary: primary, excluding: excluding)
         return finishAction()
     }
 
     private func arrangeAutoBody(
         source: Source,
         display: WindowActionCoding.ArrangeDisplay?,
-        primary: WindowActionCoding.ArrangePrimary?
+        primary: WindowActionCoding.ArrangePrimary?,
+        excluding: Set<String>
     ) {
-        guard let context = prepareArrangement(source: source, display: display, primary: primary) else { return }
+        guard let context = prepareArrangement(
+            source: source, display: display, primary: primary, excluding: excluding
+        ) else { return }
         let topology = context.topology
         let screen = context.screen
         let current = context.current
@@ -464,7 +472,7 @@ final class WindowManager {
                 statusMessage = "沒有合適的排列"
                 return
             }
-            arrangeBody(arrangement, source: source, display: display, primary: primary)
+            arrangeBody(arrangement, source: source, display: display, primary: primary, excluding: excluding)
             if let report = actionReport {
                 let title = WindowCommand.allCases.first { $0.arrangement == arrangement }?.title
                     ?? arrangement.rawValue
@@ -508,10 +516,13 @@ final class WindowManager {
         _ arrangement: WindowArrangement,
         source: Source = .menu,
         display: WindowActionCoding.ArrangeDisplay? = nil,
-        primary: WindowActionCoding.ArrangePrimary? = nil
+        primary: WindowActionCoding.ArrangePrimary? = nil,
+        excluding: Set<String> = []
     ) -> ActionResult {
         beginAction()
-        arrangeBody(arrangement, source: source, display: display, primary: primary)
+        actionExcludedBundleIDs = excluding
+        defer { actionExcludedBundleIDs = [] }
+        arrangeBody(arrangement, source: source, display: display, primary: primary, excluding: excluding)
         return finishAction()
     }
 
@@ -519,9 +530,12 @@ final class WindowManager {
         _ arrangement: WindowArrangement,
         source: Source,
         display: WindowActionCoding.ArrangeDisplay?,
-        primary: WindowActionCoding.ArrangePrimary?
+        primary: WindowActionCoding.ArrangePrimary?,
+        excluding: Set<String>
     ) {
-        guard let context = prepareArrangement(source: source, display: display, primary: primary) else { return }
+        guard let context = prepareArrangement(
+            source: source, display: display, primary: primary, excluding: excluding
+        ) else { return }
         let topology = context.topology
         let screen = context.screen
         let current = context.current
@@ -1649,14 +1663,17 @@ final class WindowManager {
     private func prepareArrangement(
         source: Source,
         display: WindowActionCoding.ArrangeDisplay?,
-        primary: WindowActionCoding.ArrangePrimary?
+        primary: WindowActionCoding.ArrangePrimary?,
+        excluding: Set<String>
     ) -> ArrangementContext? {
         guard settings.windowArrangementEnabled else {
             lastOutcome = .disabled
             statusMessage = "視窗排列未啟用"
             return nil
         }
-        guard let ref = resolvePrimary(source: source, primary: primary) else { return nil }
+        guard let ref = resolvePrimary(
+            source: source, primary: primary, display: display, excluding: excluding
+        ) else { return nil }
         let topology = bumpTopology()
         do {
             let current = try worker.getFrame(token: ref.token, topology: topology)
@@ -1675,9 +1692,13 @@ final class WindowManager {
 
     private func resolvePrimary(
         source: Source,
-        primary: WindowActionCoding.ArrangePrimary?
+        primary: WindowActionCoding.ArrangePrimary?,
+        display: WindowActionCoding.ArrangeDisplay?,
+        excluding: Set<String>
     ) -> AXWindowWorker.WindowRef? {
-        guard let primary else { return resolveTarget(source: source) }
+        guard let primary else {
+            return resolveTarget(source: source, display: display, excluding: excluding)
+        }
         switch primary {
         case .meeting:
             lastOutcome = .unsupported
@@ -1795,7 +1816,11 @@ final class WindowManager {
         return HideAppsResult(outcome: .applied, report: report)
     }
 
-    private func resolveTarget(source: Source) -> AXWindowWorker.WindowRef? {
+    private func resolveTarget(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay? = nil,
+        excluding: Set<String> = []
+    ) -> AXWindowWorker.WindowRef? {
         // 選單捕捉的視窗只給選單用；快捷鍵與自動化若沿用它，會排到上次開選單時的那個視窗
         if source == .menu, let captured {
             targetAppName = captured.appName
@@ -1813,6 +1838,10 @@ final class WindowManager {
             if source == .menu { targetAppName = ref.appName }
             return ref
         } catch let error as AXWindowWorker.WorkerError {
+            // 只看本次動作傳入的 excluding。excludedBundleIDs() 永遠含 Chorus，不能拿來開門。
+            if error == .noTarget, !excluding.isEmpty {
+                return substitutePrimaryWindow(source: source, display: display)
+            }
             mapError(error)
             return nil
         } catch {
@@ -1820,6 +1849,55 @@ final class WindowManager {
             statusMessage = "沒有可排列的視窗"
             return nil
         }
+    }
+
+    /// 前景視窗已被本次排除時，改取剩餘視窗裡最前面的一個。先找指定螢幕，再依系統螢幕順序。
+    private func substitutePrimaryWindow(
+        source: Source,
+        display: WindowActionCoding.ArrangeDisplay?
+    ) -> AXWindowWorker.WindowRef? {
+        let topology = topology(generation: topologyGeneration)
+        let screens = substituteScreenOrder(display: display, topology: topology)
+        do {
+            for screen in screens {
+                let found = try worker.frontToBackWindows(
+                    on: screen,
+                    topology: topology,
+                    excludingBundleIDs: excludedBundleIDs(),
+                    excludingTokens: [],
+                    limit: 1
+                )
+                if let ref = found.first {
+                    if source == .menu { targetAppName = ref.appName }
+                    return ref
+                }
+            }
+            mapError(.noTarget)
+            return nil
+        } catch let error as AXWindowWorker.WorkerError {
+            mapError(error)
+            return nil
+        } catch {
+            lastOutcome = .noTarget
+            statusMessage = "沒有可排列的視窗"
+            return nil
+        }
+    }
+
+    private func substituteScreenOrder(
+        display: WindowActionCoding.ArrangeDisplay?,
+        topology: ScreenTopology
+    ) -> [ScreenTopology.ScreenInfo] {
+        guard let display else { return topology.screens }
+        let preferred: ScreenTopology.ScreenInfo?
+        switch display {
+        case .uuid(let uuid):
+            preferred = topology.screen(uuid: uuid)
+        case .builtin:
+            preferred = topology.screens.first { isBuiltinDisplay($0.displayID) }
+        }
+        guard let preferred else { return topology.screens }
+        return [preferred] + topology.screens.filter { $0.displayUUID != preferred.displayUUID }
     }
 
     private func reportNoZoneTemplates() {
@@ -1832,6 +1910,7 @@ final class WindowManager {
         if let own = Bundle.main.bundleIdentifier {
             ids.insert(own)
         }
+        ids.formUnion(actionExcludedBundleIDs)
         return ids
     }
 

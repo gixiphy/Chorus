@@ -50,6 +50,30 @@ struct WindowSceneJournalTests {
         #expect(fixture.state.focus.lastOutcome?.failed.contains { $0.contains("已被移動") } == true)
     }
 
+    @Test("限時場景隱藏加排列結束後，視窗回原位，且只取消隱藏本場景隱藏的 App")
+    func hideAndArrangeRestoresOnlySceneHiddenApps() async {
+        let fixture = makeFixture(alreadyHidden: true, listedWindowApps: true)
+        let originalW1 = fixture.fake.windows["w1"]!.frame
+        let originalW2 = fixture.fake.windows["w2"]!.frame
+        fixture.state.sceneStore.save(ControlScene(name: "隱藏排列", requests: [
+            ControlRequest(verb: .perform, target: .system, value: "com.example.w2", action: .hideApps),
+            ControlRequest(verb: .perform, target: .system, value: "leftRight", action: .arrangeWindows),
+        ]))
+        let started = await fixture.state.automation.executeAsync(
+            ControlRequest(verb: .perform, target: .system, value: "隱藏排列", action: .runScene, duration: "30s")
+        )
+        #expect(started.ok)
+        #expect(fixture.hidden == [102])
+        #expect(fixture.fake.windows["w1"]?.frame != originalW1)
+        #expect(fixture.fake.windows["w2"]?.frame == originalW2)
+
+        fixture.state.focus.end(reason: .manual)
+        #expect(fixture.fake.windows["w1"]?.frame == originalW1)
+        #expect(fixture.fake.windows["w2"]?.frame == originalW2)
+        #expect(fixture.unhidden == [102])
+        #expect(!fixture.unhidden.contains(20))
+    }
+
     @Test("原本就隱藏的 App 不會被取消隱藏")
     func alreadyHiddenStaysHidden() async {
         let fixture = makeFixture(alreadyHidden: true)
@@ -311,6 +335,7 @@ struct WindowSceneJournalTests {
 
     private func makeFixture(
         alreadyHidden: Bool = false,
+        listedWindowApps: Bool = false,
         now: @escaping () -> TimeInterval = { 100 }
     ) -> JournalFixture {
         let name = "journal-\(UUID().uuidString)"
@@ -356,11 +381,17 @@ struct WindowSceneJournalTests {
             captureTopology: capture,
             now: now,
             listRunningApps: {
-                [
+                var apps: [AppHider.App] = [
                     .init(pid: 10, bundleID: "com.example.front", name: "Front", isHidden: false, isRegular: true),
                     .init(pid: 20, bundleID: "com.example.wasHidden", name: "WasHidden", isHidden: alreadyHidden, isRegular: true),
                     .init(pid: 30, bundleID: "com.example.other", name: "Other", isHidden: false, isRegular: true),
                 ]
+                if listedWindowApps {
+                    apps.append(.init(
+                        pid: 102, bundleID: "com.example.w2", name: "Finder", isHidden: false, isRegular: true
+                    ))
+                }
+                return apps
             },
             hideRunningApp: { pid in
                 hidden.pids.append(pid)

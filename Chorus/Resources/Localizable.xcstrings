@@ -4170,6 +4170,38 @@
         }
       }
     },
+    "主 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primary App"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主 App"
+          }
+        }
+      }
+    },
+    "主 App 不能同時隱藏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The primary app cannot also be hidden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主 App 不能同时隐藏"
+          }
+        }
+      }
+    },
     "主區＋雙側窗並排" : {
       "localizations" : {
         "en" : {
@@ -4230,6 +4262,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "主接口"
+          }
+        }
+      }
+    },
+    "主視窗所在螢幕" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display of the Primary Window"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "主窗口所在屏幕"
           }
         }
       }
@@ -14664,6 +14712,22 @@
         }
       }
     },
+    "目前的視窗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current Window"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前的窗口"
+          }
+        }
+      }
+    },
     "目前的輸出裝置：" : {
       "localizations" : {
         "en" : {
@@ -20646,6 +20710,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Failed to hide"
+          }
+        }
+      }
+    },
+    "隱藏指定 App" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Specified Apps"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐藏指定 App"
           }
         }
       }
