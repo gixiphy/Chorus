@@ -1,0 +1,18 @@
+{"build":"26C62","kind":"meta","macos":"27.3.0","screenCount":1,"screens":[{"h":982,"w":1512,"x":0,"y":0}],"t":1798199726.5196609}
+{"kind":"q2","reason":"沒有外接螢幕","screenCount":1,"status":"unconfirmed","t":1798199726.5261831}
+{"app":"test","kind":"q1","maxMove":0,"pass":true,"reason":"ok","samples":[{"exposed":40,"t":0,"x":-320,"y":610},{"exposed":40,"t":1,"x":-320,"y":610},{"exposed":40,"t":5,"x":-320,"y":610},{"exposed":40,"t":30,"x":-320,"y":610}],"side":"left","t":1798199756.648469}
+{"app":"test","kind":"q1","maxMove":0,"pass":true,"reason":"ok","samples":[{"exposed":40,"t":0,"x":1472,"y":610},{"exposed":40,"t":1,"x":1472,"y":610},{"exposed":40,"t":5,"x":1472,"y":610},{"exposed":40,"t":30,"x":1472,"y":610}],"side":"right","t":1798199786.654403}
+{"app":"textedit","kind":"q1","maxMove":709,"pass":false,"reason":"bounds or drift","samples":[{"exposed":40,"t":0,"x":-616,"y":73},{"exposed":40,"t":1,"x":-616,"y":73},{"exposed":40,"t":5,"x":-616,"y":73},{"exposed":749,"t":30,"x":93,"y":152}],"side":"left","t":1798199817.1682091}
+{"app":"textedit","kind":"q1","maxMove":0,"pass":true,"reason":"ok","samples":[{"exposed":40,"t":0,"x":1472,"y":73},{"exposed":40,"t":1,"x":1472,"y":73},{"exposed":40,"t":5,"x":1472,"y":73},{"exposed":40,"t":30,"x":1472,"y":73}],"side":"right","t":1798199847.219213}
+{"entered":true,"fullscreen":false,"kind":"q3","leftFullscreen":true,"onscreenDuring":true,"phase":"fullscreen","reason":"全螢幕公開屬性未能完成","status":"unconfirmed","t":1798199849.8447661}
+{"kind":"q3","phase":"spaces","reason":"需要 Fi 在兩個普通 Space 間來回 3 次","status":"unconfirmed","t":1798199849.8452358}
+{"app":"test","kind":"q4","maxMs":11.762022972106934,"medianMs":0.33700466156005859,"mode":"serial","p95Ms":3.0488967895507812,"rounds":30,"status":"recorded","t":1798199850.0775919}
+{"app":"test","kind":"q4","mode":"parallel","reason":"測試行程用單一連線收指令，沒有做成依視窗並行寫入","status":"unconfirmed","t":1798199850.0778542}
+{"app":"textedit","kind":"q4","maxMs":0.37693977355957031,"medianMs":0.10597705841064453,"mode":"serial","p95Ms":0.32198429107666016,"rounds":30,"status":"recorded","t":1798199850.5389671}
+{"app":"textedit","kind":"q4","maxMs":0.23496150970458984,"medianMs":0.10704994201660156,"mode":"parallel","p95Ms":0.12803077697753906,"rounds":30,"status":"recorded","t":1798199850.5427041}
+{"app":"cursor","kind":"q4","reason":"Electron 需 Fi 在場","status":"unconfirmed","t":1798199850.542984}
+{"app":"test","create":"9\/10","createDelayMs":[3089.9530649185181,3092.2410488128662,3087.8159999847412,3103.7039756774902,3098.9459753036499,3098.2010364532471,210.20591259002686,215.4240608215332,211.92002296447754],"destroy":"4\/10","destroyDelayMs":[0.72598457336425781,0.50699710845947266,0.74696540832519531,0.76007843017578125],"kind":"q5","observerStarted":true,"pollCreate":"10\/10","pollDestroy":"4\/10","pollMs":100,"status":"fail","t":1798199870.1860762}
+{"app":"textedit","kind":"q5","reason":"不開關使用者的 TextEdit 文件；本輪只測自己的測試視窗","status":"unconfirmed","t":1798199870.241437}
+{"app":"cursor","kind":"q5","reason":"Electron 需 Fi 在場","status":"unconfirmed","t":1798199870.2419651}
+{"kind":"q6","phase":"fi-drag","reason":"需要 Fi 用滑鼠把左右窄邊各拖回一次","status":"unconfirmed","t":1798199871.448662}
+{"kind":"note","t":1798199871.4489479,"text":"Fi items left unrecorded: q3 spaces, q6 drag, cursor q4\/q5"}
