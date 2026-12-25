@@ -8,15 +8,16 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var state = appState
         TabView(selection: $state.settingsSelectedTab) {
-            // ForEach keeps TabContentBuilder under the 10-child limit (11 tabs with Date & Time).
+            // ForEach keeps TabContentBuilder under the 10-child limit.
             ForEach(SettingsTab.allCases, id: \.self) { tab in
                 Tab(tab.title, systemImage: tab.systemImage, value: tab) {
                     tab.rootView
                 }
             }
         }
-        // 十個分頁；過窄會把後段擠進 » 溢出選單
-        .frame(width: 740, height: 520)
+        .tabViewStyle(.sidebarAdaptable)
+        // 左邊選單、右邊內容。側欄約 200，右邊保留原本表單寬度。
+        .frame(width: 960, height: 560)
         .environment(appState)
         .onAppear {
             consumeDockSettingsRequest()
@@ -75,7 +76,7 @@ struct SettingsView: View {
 
 enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
     case general, dateTime, display, audio, systemMonitor, dock
-    case windowArrangement, sync, advisor, backup, diagnostics
+    case windowArrangement, scenes, sync, advisor, backup, diagnostics
 
     var id: Self { self }
 
@@ -88,6 +89,7 @@ enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .systemMonitor: String(localized: "系統狀態")
         case .dock: "Dock"
         case .windowArrangement: String(localized: "視窗排列")
+        case .scenes: String(localized: "場景")
         case .sync: String(localized: "同步")
         case .advisor: String(localized: "AI 引擎")
         case .backup: String(localized: "備份")
@@ -104,6 +106,7 @@ enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .systemMonitor: "cpu"
         case .dock: "rectangle.and.hand.point.up.left"
         case .windowArrangement: "rectangle.split.3x1"
+        case .scenes: "square.stack.3d.up"
         case .sync: "arrow.triangle.2.circlepath"
         case .advisor: "brain"
         case .backup: "icloud"
@@ -122,6 +125,7 @@ enum SettingsTab: String, Hashable, CaseIterable, Identifiable {
         case .systemMonitor: SystemMonitorSettingsTab()
         case .dock: DockSettingsView()
         case .windowArrangement: WindowArrangementSettingsView()
+        case .scenes: ScenesSettingsTab()
         case .sync: SyncSettingsTab()
         case .advisor: AdvisorSettingsTab()
         case .backup: BackupSettingsTab()
@@ -179,10 +183,6 @@ struct GeneralSettingsTab: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             InterfaceLanguageSection()
-            SceneSettingsSection()
-            if let triggers = AppStateRegistry.sceneTriggers {
-                TriggerSettingsSection(triggers: triggers)
-            }
             Section("鍵盤媒體鍵") {
                 Toggle("接管亮度／音量鍵", isOn: Binding(
                     get: { appState.settings.mediaKeyCaptureEnabled },
@@ -243,6 +243,18 @@ struct GeneralSettingsTab: View {
     private func deviceName(for uid: String) -> String {
         appState.audioManager.devices.first { $0.uid == uid }?.name
             ?? String(localized: "未連接的裝置（\(uid.suffix(8))）")
+    }
+}
+
+struct ScenesSettingsTab: View {
+    var body: some View {
+        Form {
+            SceneSettingsSection()
+            if let triggers = AppStateRegistry.sceneTriggers {
+                TriggerSettingsSection(triggers: triggers)
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

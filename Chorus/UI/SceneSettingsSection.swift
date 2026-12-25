@@ -2,7 +2,7 @@ import AppKit
 import ChorusCore
 import SwiftUI
 
-/// 設定頁「一般」分頁的精簡場景區塊。Release 也能建立與保存場景。
+/// 設定頁「場景」分頁的精簡場景區塊。Release 也能建立與保存場景。
 struct SceneSettingsSection: View {
     @Environment(AppState.self) private var appState
     @State private var name = ""

@@ -195,12 +195,16 @@ struct SettingsDeepLinkTests {
         #expect(defaults.string(forKey: "chorus.monitor.widgetFrame") == legacyFrame)
     }
 
-    @Test("場景建立入口在一般分頁，選單沒有恢復建立列")
-    func sceneCreationEntryStaysOnGeneralTab() throws {
+    @Test("場景建立入口在場景分頁，選單沒有恢復建立列")
+    func sceneCreationEntryStaysOnScenesTab() throws {
         let settings = try SourceText.load(repoRelative: "Chorus/UI/SettingsView.swift")
         let general = settings.components(separatedBy: "struct GeneralSettingsTab").dropFirst().first ?? ""
         let generalBody = general.components(separatedBy: "\nstruct ").first ?? general
-        #expect(generalBody.contains("SceneSettingsSection()"))
+        #expect(!generalBody.contains("SceneSettingsSection()"))
+        let scenes = settings.components(separatedBy: "struct ScenesSettingsTab").dropFirst().first ?? ""
+        let scenesBody = scenes.components(separatedBy: "\nstruct ").first ?? scenes
+        #expect(scenesBody.contains("SceneSettingsSection()"))
+        #expect(settings.contains("case .scenes: ScenesSettingsTab()"))
 
         let menu = try SourceText.load(repoRelative: "Chorus/UI/MenuBarView.swift")
         #expect(!menu.contains("ScenesRow"))
