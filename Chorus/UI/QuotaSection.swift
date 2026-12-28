@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 額度圖示點開的獨立詳情頁。
 struct QuotaDetailView: View {
-    nonisolated static let panelWidth: CGFloat = 340
+    nonisolated static let panelWidth: CGFloat = 360
     static let symbolName = "gauge.with.dots.needle.50percent"
 
     let store: QuotaStore
@@ -94,32 +94,88 @@ private struct QuotaServiceRow: View {
     let now: Date
 
     var body: some View {
+        let accounts = QuotaText.accountCount(readings)
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
+                QuotaServiceIcon(service: service)
                 Text(verbatim: QuotaText.name(service))
                     .font(.callout)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
-                if let page = QuotaText.usagePage(service, failure: failure) {
-                    Button("開啟用量頁") { NSWorkspace.shared.open(page) }
-                        .buttonStyle(.link)
-                        .font(.caption2)
-                }
-            }
-            if readings.isEmpty {
-                Text(verbatim: QuotaText.missing(failure))
+                if accounts > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "person")
+                        Text(verbatim: "\(accounts)")
+                            .monospacedDigit()
+                    }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(readings) { reading in
-                    QuotaReadingView(reading: reading, now: now)
-                }
-                if let failure {
-                    Text("這次更新失敗：\(QuotaText.reason(failure))")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
+                    .foregroundStyle(ChorusPanelChrome.secondaryText)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("\(accounts) 個帳號"))
+                    .accessibilityIdentifier("quota-accounts-\(service.rawValue)")
                 }
             }
+            VStack(alignment: .leading, spacing: 3) {
+                if readings.isEmpty {
+                    HStack(spacing: 6) {
+                        Text(verbatim: QuotaText.missing(failure))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        usageLink
+                    }
+                } else {
+                    ForEach(readings) { reading in
+                        QuotaReadingView(reading: reading, now: now)
+                    }
+                    if let failure {
+                        HStack(spacing: 6) {
+                            Text("這次更新失敗：\(QuotaText.reason(failure))")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                            usageLink
+                        }
+                    }
+                }
+            }
+            .padding(.leading, QuotaServiceIcon.size + 6)
         }
+    }
+
+    @ViewBuilder
+    private var usageLink: some View {
+        if let page = QuotaText.usagePage(service, failure: failure) {
+            Button("開啟用量頁") { NSWorkspace.shared.open(page) }
+                .buttonStyle(.link)
+                .font(.caption2)
+        }
+    }
+}
+
+/// 圖示取自 Orca（https://github.com/stablyai/orca，MIT），已內建在 QuotaIcons.xcassets；完整聲明見 ThirdPartyNotices.md。
+struct QuotaServiceIcon: View {
+    static let size: CGFloat = 16
+    let service: QuotaService
+
+    static func assetName(_ service: QuotaService) -> String {
+        switch service {
+        case .heavy: "QuotaIconGrok"
+        case .cursor: "QuotaIconCursor"
+        case .claude: "QuotaIconClaude"
+        case .codex: "QuotaIconCodex"
+        case .antigravity: "QuotaIconAntigravity"
+        case .opencode: "QuotaIconOpenCode"
+        }
+    }
+
+    var body: some View {
+        Image(Self.assetName(service))
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: Self.size, height: Self.size)
+            // grok.png 是不透明白底，裁成圓角方塊。
+            .clipShape(RoundedRectangle(cornerRadius: service == .heavy ? 3.5 : 0, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 
@@ -175,6 +231,10 @@ enum QuotaText {
         case .antigravity: "Antigravity"
         case .opencode: "OpenCode Go"
         }
+    }
+
+    static func accountCount(_ readings: [QuotaReading]) -> Int {
+        Set(readings.compactMap { $0.account?.id }).count
     }
 
     static func usagePage(_ service: QuotaService, failure: QuotaFailure?) -> URL? {

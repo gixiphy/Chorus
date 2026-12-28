@@ -90,6 +90,32 @@ struct QuotaStoreTests {
         }
     }
 
+    @Test("每個服務都有內建圖示")
+    func everyServiceHasBundledIcon() throws {
+        let bundle = Bundle(for: QuotaStatusItemController.self)
+        var names = Set<String>()
+        for service in QuotaService.allCases {
+            let name = QuotaServiceIcon.assetName(service)
+            names.insert(name)
+            let image = try #require(bundle.image(forResource: name), "\(name)")
+            #expect(image.size.width > 0 && image.size.height > 0)
+            #expect(image.isTemplate == (service == .codex || service == .opencode))
+        }
+        #expect(names.count == QuotaService.allCases.count)
+        #expect(try SourceText.load(repoRelative: "ThirdPartyNotices.md").contains("stablyai/orca"))
+    }
+
+    @Test("帳號數只算抓得到的不同帳號")
+    func accountCountCountsKnownAccounts() {
+        func reading(_ account: String?) -> QuotaReading {
+            QuotaReading(service: .codex, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 40)],
+                         account: account.map { QuotaAccount(id: $0) }, isLocal: true)
+        }
+        #expect(QuotaText.accountCount([]) == 0)
+        #expect(QuotaText.accountCount([reading(nil)]) == 0)
+        #expect(QuotaText.accountCount([reading("a"), reading("a"), reading("b"), reading(nil)]) == 2)
+    }
+
     private func settle(_ view: NSView) async {
         for _ in 0..<20 {
             view.layoutSubtreeIfNeeded()
