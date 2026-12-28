@@ -46,6 +46,10 @@ struct MenuBarView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     AppVolumeSection()
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if appState.settings.quotaEnabled {
+                        QuotaSection(store: appState.quota)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 2)

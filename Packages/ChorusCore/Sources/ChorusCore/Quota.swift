@@ -1,0 +1,545 @@
+import Foundation
+
+/// 額度區的六個服務。rawValue 是同步檔裡的服務代號。
+public enum QuotaService: String, CaseIterable, Codable, Sendable {
+    case heavy, cursor, claude, codex, antigravity, opencode
+
+    /// 有 CLI 可查的服務。SuperGrok Heavy 沒有可用的 CLI，永遠不查也不收同步讀數。
+    public static let fetchable: [QuotaService] = [.cursor, .claude, .codex, .antigravity, .opencode]
+
+    /// 這次抓取可能帶回帳號資訊的服務。
+    public var carriesAccount: Bool { self == .codex || self == .opencode }
+}
+
+public enum QuotaWindowKind: String, CaseIterable, Codable, Sendable {
+    case fiveHours = "5h"
+    case day = "1d"
+    case week = "7d"
+    case month = "30d"
+
+    public var duration: Int64 {
+        switch self {
+        case .fiveHours: 5 * 3_600
+        case .day: 86_400
+        case .week: 7 * 86_400
+        case .month: 30 * 86_400
+        }
+    }
+
+    var order: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+public struct QuotaWindow: Equatable, Codable, Sendable {
+    public var kind: QuotaWindowKind
+    /// 已用百分比，0–100。
+    public var used: Double
+    /// 重置時間（Unix 秒）。
+    public var resets: Int64?
+
+    public init(kind: QuotaWindowKind, used: Double, resets: Int64? = nil) {
+        self.kind = kind
+        self.used = used
+        self.resets = resets
+    }
+
+    /// 有重置時間看重置時間；沒有就看擷取後是否已超過視窗長度。
+    public func isExpired(capturedAt: Int64, now: Date) -> Bool {
+        let deadline = resets ?? capturedAt + kind.duration
+        return now.timeIntervalSince1970 >= Double(deadline)
+    }
+}
+
+/// 帳號明文。只存在記憶體，不直接編碼進任何檔案。
+public struct QuotaAccount: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let id: String
+    public let name: String?
+
+    public init(id: String, name: String? = nil) {
+        self.id = id
+        self.name = name
+    }
+
+    public var description: String { "QuotaAccount(<redacted>)" }
+    public var debugDescription: String { description }
+}
+
+public enum QuotaFailure: String, Error, Equatable, Sendable {
+    case notInstalled, disabled, timedOut, notLoggedIn, commandFailed, unreadable, unrecognizedPlan, unsupported
+}
+
+/// 一次成功抓取的結果。
+public struct QuotaSample: Equatable, Sendable {
+    public var windows: [QuotaWindow]
+    public var account: QuotaAccount?
+
+    public init(windows: [QuotaWindow], account: QuotaAccount? = nil) {
+        self.windows = windows
+        self.account = account
+    }
+}
+
+// MARK: - 解析
+
+public enum QuotaParser {
+    public static let codexRequestID = 2
+
+    public static let codexRequest = """
+        {"id":1,"method":"initialize","params":{"clientInfo":{"name":"chorus","version":"1"}}}
+        {"method":"initialized"}
+        {"id":2,"method":"account/rateLimits/read"}
+
+        """
+
+    public static func parse(_ service: QuotaService, stdout: String, now: Date) -> Result<QuotaSample, QuotaFailure> {
+        switch service {
+        case .heavy: .failure(.unsupported)
+        case .codex: codex(stdout)
+        case .claude: claude(stdout, now: now)
+        case .antigravity: antigravity(stdout)
+        case .cursor: grok(stdout)
+        case .opencode: opencode(stdout)
+        }
+    }
+
+    /// 只看已經以換行結束的完整行。
+    public static func codexResponseComplete(_ stdout: String) -> Bool {
+        codexResponse(stdout, requireNewline: true) != nil
+    }
+
+    private static func codexResponse(_ stdout: String, requireNewline: Bool) -> [String: Any]? {
+        var lines = stdout.split(separator: "\n", omittingEmptySubsequences: false)
+        if requireNewline { lines.removeLast() }
+        for line in lines {
+            guard let object = JSON.object(String(line)), object["method"] == nil,
+                  JSON.number(object["id"]) == Double(codexRequestID),
+                  object["result"] != nil || object["error"] != nil
+            else { continue }
+            return object
+        }
+        return nil
+    }
+
+    static func codex(_ stdout: String) -> Result<QuotaSample, QuotaFailure> {
+        guard let response = codexResponse(stdout, requireNewline: false) else { return .failure(.unreadable) }
+        if response["error"] != nil { return .failure(.commandFailed) }
+        guard let result = response["result"] as? [String: Any],
+              let limits = result["rateLimits"] as? [String: Any]
+        else { return .failure(.unreadable) }
+        var windows: [QuotaWindow] = []
+        for key in ["primary", "secondary"] {
+            guard let window = limits[key] as? [String: Any],
+                  let used = JSON.percent(window["usedPercent"]),
+                  let minutes = JSON.number(window["windowDurationMins"]),
+                  let kind = codexKind(minutes)
+            else { continue }
+            windows.append(QuotaWindow(kind: kind, used: used, resets: JSON.seconds(window["resetsAt"])))
+        }
+        let account = JSON.text(result["accountId"]).map { QuotaAccount(id: $0) }
+        return sample(windows, account: account)
+    }
+
+    private static func codexKind(_ minutes: Double) -> QuotaWindowKind? {
+        switch minutes {
+        case 300: .fiveHours
+        case 1_440: .day
+        case 10_080: .week
+        case 40_320...44_640: .month
+        default: nil
+        }
+    }
+
+    static func claude(_ stdout: String, now: Date) -> Result<QuotaSample, QuotaFailure> {
+        guard let object = JSON.object(stdout),
+              let turns = JSON.number(object["num_turns"]), turns == 0,
+              JSON.bool(object["is_error"]) != true,
+              let text = object["result"] as? String
+        else { return .failure(.unreadable) }
+        var windows: [QuotaWindow] = []
+        let prefixes: [(String, QuotaWindowKind)] = [
+            ("Current session:", .fiveHours),
+            ("Current week (all models):", .week),
+        ]
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard let (prefix, kind) = prefixes.first(where: { line.hasPrefix($0.0) }),
+                  !windows.contains(where: { $0.kind == kind })
+            else { continue }
+            let rest = String(line.dropFirst(prefix.count))
+            guard let match = rest.firstMatch(of: /^\s*(\d+(?:\.\d+)?)%\s+used\b/),
+                  let used = Double(match.1), (0...100).contains(used)
+            else { continue }
+            windows.append(QuotaWindow(kind: kind, used: used, resets: claudeReset(rest, now: now)))
+        }
+        return sample(windows)
+    }
+
+    private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+
+    static func claudeReset(_ text: String, now: Date) -> Int64? {
+        let pattern = /resets\s+([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2})(?:,\s*(\d{4}))?,?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?/.ignoresCase()
+        guard let match = text.firstMatch(of: pattern),
+              let monthIndex = months.firstIndex(of: match.1.lowercased()),
+              let day = Int(match.2), (1...31).contains(day),
+              let hour12 = Int(match.4), (1...12).contains(hour12)
+        else { return nil }
+        let minute = match.5.flatMap { Int($0) } ?? 0
+        guard (0...59).contains(minute) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        if let zone = match.7 {
+            guard let timeZone = TimeZone(identifier: String(zone)) else { return nil }
+            calendar.timeZone = timeZone
+        }
+        let hour = hour12 % 12 + (match.6.lowercased() == "pm" ? 12 : 0)
+        func date(_ year: Int) -> Date? {
+            let parts = DateComponents(year: year, month: monthIndex + 1, day: day, hour: hour, minute: minute)
+            guard let date = calendar.date(from: parts),
+                  calendar.component(.day, from: date) == day
+            else { return nil }
+            return date
+        }
+        let resolved: Date?
+        if let year = match.3.flatMap({ Int($0) }) {
+            resolved = date(year)
+        } else {
+            let year = calendar.component(.year, from: now)
+            // 沒寫年份時取最接近擷取時間的那一年，跨年才不會落到去年。
+            resolved = [year - 1, year, year + 1].compactMap(date)
+                .min { abs($0.timeIntervalSince(now)) < abs($1.timeIntervalSince(now)) }
+        }
+        return resolved.map { Int64($0.timeIntervalSince1970) }
+    }
+
+    static func antigravity(_ stdout: String) -> Result<QuotaSample, QuotaFailure> {
+        guard let object = JSON.object(stdout) else { return .failure(.unreadable) }
+        if let status = object["status"] as? String, status != "SUCCESS" { return .failure(.commandFailed) }
+        guard let command = object["command"] as? [String: Any],
+              let data = command["data"] as? [String: Any],
+              let groups = data["groups"] as? [[String: Any]],
+              let group = groups.first(where: { $0["name"] as? String == "Gemini Models" }),
+              let buckets = group["buckets"] as? [[String: Any]]
+        else { return .failure(.unreadable) }
+        var windows: [QuotaWindow] = []
+        for bucket in buckets {
+            let kind: QuotaWindowKind
+            switch bucket["window"] as? String {
+            case "5h": kind = .fiveHours
+            case "weekly": kind = .week
+            default: continue
+            }
+            guard let remaining = JSON.number(bucket["remaining_fraction"]), (0...1).contains(remaining)
+            else { continue }
+            let used = ((1 - remaining) * 10_000).rounded() / 100
+            windows.append(QuotaWindow(kind: kind, used: used, resets: JSON.iso(bucket["reset_time"])))
+        }
+        return sample(windows)
+    }
+
+    /// 只有 Ultra 月額度歸 Cursor Ultra；其他組合一律不歸類。
+    static func grok(_ stdout: String) -> Result<QuotaSample, QuotaFailure> {
+        guard let object = JSON.object(stdout) else { return .failure(.unreadable) }
+        guard object["status"] as? String == "ok",
+              object["plan"] as? String == "Ultra",
+              object["period"] as? String == "monthly",
+              let used = JSON.percent(object["usedPercent"])
+        else { return .failure(.unrecognizedPlan) }
+        return sample([QuotaWindow(kind: .month, used: used, resets: JSON.iso(object["resetsAt"]))])
+    }
+
+    static func opencode(_ stdout: String) -> Result<QuotaSample, QuotaFailure> {
+        guard let object = JSON.object(stdout),
+              let data = object["data"] as? [String: Any],
+              let go = data["go"] as? [String: Any]
+        else { return .failure(.unreadable) }
+        let keys: [(String, QuotaWindowKind)] = [("rolling", .fiveHours), ("weekly", .week), ("monthly", .month)]
+        let windows = keys.compactMap { key, kind -> QuotaWindow? in
+            guard let window = go[key] as? [String: Any], let used = JSON.percent(window["percent"]) else { return nil }
+            return QuotaWindow(kind: kind, used: used, resets: JSON.seconds(window["resetsAt"], scale: 1_000))
+        }
+        let workspace = data["workspace"] as? [String: Any]
+        let account = JSON.text(workspace?["id"]).map { QuotaAccount(id: $0, name: JSON.text(workspace?["name"])) }
+        return sample(windows, account: account)
+    }
+
+    private static func sample(_ windows: [QuotaWindow], account: QuotaAccount? = nil) -> Result<QuotaSample, QuotaFailure> {
+        let unique = QuotaSyncFile.normalized(windows)
+        return unique.isEmpty ? .failure(.unreadable) : .success(QuotaSample(windows: unique, account: account))
+    }
+}
+
+enum JSON {
+    static func object(_ text: String) -> [String: Any]? {
+        try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+    }
+
+    static func number(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, !isBoolean(number) else { return nil }
+        let double = number.doubleValue
+        return double.isFinite ? double : nil
+    }
+
+    static func bool(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, isBoolean(number) else { return nil }
+        return number.boolValue
+    }
+
+    private static func isBoolean(_ number: NSNumber) -> Bool {
+        #if canImport(Darwin)
+        CFGetTypeID(number) == CFBooleanGetTypeID()
+        #else
+        String(cString: number.objCType) == "c"
+        #endif
+    }
+
+    static func percent(_ value: Any?) -> Double? {
+        guard let double = number(value), (0...100).contains(double) else { return nil }
+        return double
+    }
+
+    static func seconds(_ value: Any?, scale: Double = 1) -> Int64? {
+        guard let double = number(value) else { return nil }
+        return timestamp(double / scale)
+    }
+
+    static func timestamp(_ seconds: Double) -> Int64? {
+        // 限制在合理範圍，避免之後的加法溢位。
+        guard seconds.isFinite, seconds > 0, seconds < 100_000_000_000 else { return nil }
+        return Int64(seconds)
+    }
+
+    static func iso(_ value: Any?) -> Int64? {
+        guard let text = value as? String else { return nil }
+        let formatter = ISO8601DateFormatter()
+        var date = formatter.date(from: text)
+        if date == nil {
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            date = formatter.date(from: text)
+        }
+        return date.flatMap { timestamp($0.timeIntervalSince1970) }
+    }
+
+    static func text(_ value: Any?) -> String? {
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
+        else { return nil }
+        return text
+    }
+}
+
+// MARK: - 同步檔
+
+public struct QuotaSyncEntry: Equatable, Codable, Sendable {
+    public var at: Int64
+    public var windows: [QuotaWindow]
+    /// 收件裝置 ID → 密文 base64。沒有帳號時為 nil，不寫出這個鍵。
+    public var account: [String: String]?
+
+    public init(at: Int64, windows: [QuotaWindow], account: [String: String]? = nil) {
+        self.at = at
+        self.windows = windows
+        self.account = account?.isEmpty == true ? nil : account
+    }
+}
+
+public struct QuotaSyncFile: Equatable, Codable, Sendable {
+    public static let version = 1
+    public static let maxBytes = 64 * 1_024
+    public static let maxRecipients = 16
+    public static let maxFutureSkew: Int64 = 300
+
+    public var v: Int
+    /// 本機公鑰 base64。
+    public var key: String?
+    public var services: [String: QuotaSyncEntry]
+
+    public init(key: String? = nil, services: [String: QuotaSyncEntry] = [:]) {
+        v = Self.version
+        self.key = key
+        self.services = services
+    }
+
+    public subscript(service: QuotaService) -> QuotaSyncEntry? {
+        get { services[service.rawValue] }
+        set { services[service.rawValue] = newValue }
+    }
+
+    public var publicKey: Data? {
+        guard let key, let data = Data(base64Encoded: key), QuotaAccountCrypto.isValidPublicKey(data) else { return nil }
+        return data
+    }
+
+    public static func deviceID(_ text: String) -> String? {
+        UUID(uuidString: text)?.uuidString
+    }
+
+    public static func deviceID(fileName: String) -> String? {
+        guard fileName.hasSuffix(".json") else { return nil }
+        return deviceID(String(fileName.dropLast(5)))
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(self)
+    }
+
+    /// 逐項驗證；壞掉的服務或視窗只丟該項。
+    public static func decode(_ data: Data, now: Date) -> QuotaSyncFile? {
+        guard data.count <= maxBytes,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              JSON.number(object["v"]) == Double(version),
+              let services = object["services"] as? [String: Any]
+        else { return nil }
+        var file = QuotaSyncFile(key: object["key"] as? String)
+        if file.publicKey == nil { file.key = nil }
+        let latest = Int64(now.timeIntervalSince1970) + maxFutureSkew
+        for service in QuotaService.fetchable {
+            guard let raw = services[service.rawValue] as? [String: Any],
+                  let at = JSON.seconds(raw["at"]), at <= latest,
+                  let rawWindows = raw["windows"] as? [Any]
+            else { continue }
+            let windows = normalized(rawWindows.compactMap { item -> QuotaWindow? in
+                guard let window = item as? [String: Any],
+                      let kind = (window["kind"] as? String).flatMap(QuotaWindowKind.init(rawValue:)),
+                      let used = JSON.percent(window["used"])
+                else { return nil }
+                return QuotaWindow(kind: kind, used: used, resets: JSON.seconds(window["resets"]))
+            })
+            guard !windows.isEmpty else { continue }
+            var account: [String: String] = [:]
+            if service.carriesAccount, let map = raw["account"] as? [String: Any] {
+                for (recipient, value) in map.sorted(by: { $0.key < $1.key }) where account.count < maxRecipients {
+                    guard let id = deviceID(recipient), let box = value as? String,
+                          let bytes = Data(base64Encoded: box), QuotaAccountCrypto.isPlausibleBox(bytes)
+                    else { continue }
+                    account[id] = box
+                }
+            }
+            file[service] = QuotaSyncEntry(at: at, windows: windows, account: account)
+        }
+        return file
+    }
+
+    static func normalized(_ windows: [QuotaWindow]) -> [QuotaWindow] {
+        var seen = Set<QuotaWindowKind>()
+        return windows.filter { seen.insert($0.kind).inserted }.sorted { $0.kind.order < $1.kind.order }
+    }
+}
+
+/// 某台 Mac 的額度檔。
+public struct QuotaPeerFile: Equatable, Sendable {
+    public var deviceID: String
+    public var file: QuotaSyncFile
+    public var modified: Date
+
+    public init(deviceID: String, file: QuotaSyncFile, modified: Date = .distantPast) {
+        self.deviceID = deviceID
+        self.file = file
+        self.modified = modified
+    }
+}
+
+// MARK: - 合併
+
+public struct QuotaReading: Equatable, Sendable, Identifiable {
+    public var service: QuotaService
+    public var capturedAt: Int64
+    public var windows: [QuotaWindow]
+    public var account: QuotaAccount?
+    public var isLocal: Bool
+
+    public init(service: QuotaService, capturedAt: Int64, windows: [QuotaWindow], account: QuotaAccount? = nil, isLocal: Bool) {
+        self.service = service
+        self.capturedAt = capturedAt
+        self.windows = windows
+        self.account = account
+        self.isLocal = isLocal
+    }
+
+    public var id: String { "\(service.rawValue)|\(account?.id ?? "")" }
+    public var capturedDate: Date { Date(timeIntervalSince1970: Double(capturedAt)) }
+}
+
+public enum QuotaMerge {
+    /// 同一服務同一帳號只留最新；不同帳號分列；帳號未確認的只有在沒有已知帳號或比所有已知帳號都新時才顯示。
+    public static func merge(_ readings: [QuotaReading]) -> [QuotaService: [QuotaReading]] {
+        var result: [QuotaService: [QuotaReading]] = [:]
+        for service in QuotaService.fetchable {
+            let candidates = readings.filter { $0.service == service }
+            var known: [String: QuotaReading] = [:]
+            var unknown: QuotaReading?
+            for reading in candidates {
+                if let id = reading.account?.id {
+                    if known[id].map({ isNewer(reading, than: $0) }) ?? true { known[id] = reading }
+                } else if unknown.map({ isNewer(reading, than: $0) }) ?? true {
+                    unknown = reading
+                }
+            }
+            var rows = known.values.sorted {
+                if $0.isLocal != $1.isLocal { return $0.isLocal }
+                if $0.capturedAt != $1.capturedAt { return $0.capturedAt > $1.capturedAt }
+                return ($0.account?.id ?? "") < ($1.account?.id ?? "")
+            }
+            if let unknown, rows.allSatisfy({ unknown.capturedAt > $0.capturedAt }) {
+                rows.append(unknown)
+            }
+            if !rows.isEmpty { result[service] = rows }
+        }
+        return result
+    }
+
+    private static func isNewer(_ lhs: QuotaReading, than rhs: QuotaReading) -> Bool {
+        lhs.capturedAt != rhs.capturedAt ? lhs.capturedAt > rhs.capturedAt : lhs.isLocal && !rhs.isLocal
+    }
+
+    /// 收件者：自己一定在，其餘依額度檔更新時間由新到舊。
+    public static func recipients(localID: String, localKey: Data, peers: [QuotaPeerFile]) -> [(id: String, key: Data)] {
+        let others = peers
+            .filter { $0.deviceID != localID }
+            .sorted { $0.modified != $1.modified ? $0.modified > $1.modified : $0.deviceID < $1.deviceID }
+            .compactMap { peer in peer.file.publicKey.map { (id: peer.deviceID, key: $0) } }
+        return Array(([(id: localID, key: localKey)] + others).prefix(QuotaSyncFile.maxRecipients))
+    }
+
+    /// 把這次的抓取結果併進本機檔。失敗的服務沿用舊讀數、舊時間與舊密文。
+    public static func update(
+        _ previous: QuotaSyncFile,
+        with results: [QuotaService: Result<QuotaSample, QuotaFailure>],
+        at: Int64,
+        localID: String,
+        localKey: Data?,
+        peers: [QuotaPeerFile]
+    ) -> QuotaSyncFile {
+        var next = previous
+        next.key = localKey?.base64EncodedString()
+        let recipients = localKey.map { Self.recipients(localID: localID, localKey: $0, peers: peers) } ?? []
+        for service in QuotaService.fetchable {
+            guard case let .success(sample)? = results[service] else { continue }
+            var boxes: [String: String] = [:]
+            if service.carriesAccount, let account = sample.account {
+                for recipient in recipients {
+                    let binding = QuotaAccountBinding(sender: localID, recipient: recipient.id, service: service, capturedAt: at)
+                    if let box = QuotaAccountCrypto.seal(account, to: recipient.key, binding: binding) {
+                        boxes[recipient.id] = box.base64EncodedString()
+                    }
+                }
+            }
+            next[service] = QuotaSyncEntry(at: at, windows: sample.windows, account: boxes)
+        }
+        return next
+    }
+
+    /// 展開各台的讀數，能解的帳號一併解開。
+    public static func readings(from files: [QuotaPeerFile], localID: String, privateKey: Data?) -> [QuotaReading] {
+        files.flatMap { peer in
+            QuotaService.fetchable.compactMap { service -> QuotaReading? in
+                guard let entry = peer.file[service] else { return nil }
+                var account: QuotaAccount?
+                if let privateKey, let box = entry.account?[localID].flatMap({ Data(base64Encoded: $0) }) {
+                    let binding = QuotaAccountBinding(sender: peer.deviceID, recipient: localID, service: service, capturedAt: entry.at)
+                    account = QuotaAccountCrypto.open(box, with: privateKey, binding: binding)
+                }
+                return QuotaReading(service: service, capturedAt: entry.at, windows: entry.windows,
+                                    account: account, isLocal: peer.deviceID == localID)
+            }
+        }
+    }
+}

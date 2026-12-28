@@ -183,6 +183,7 @@ struct GeneralSettingsTab: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             InterfaceLanguageSection()
+            QuotaSettingsSection(store: appState.quota, settings: appState.settings)
             Section("鍵盤媒體鍵") {
                 Toggle("接管亮度／音量鍵", isOn: Binding(
                     get: { appState.settings.mediaKeyCaptureEnabled },

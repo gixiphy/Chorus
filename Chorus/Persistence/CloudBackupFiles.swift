@@ -188,6 +188,54 @@ final class CloudBackupFiles: @unchecked Sendable {
             .sorted { $0.savedAt > $1.savedAt }
     }
 
+    // MARK: - 額度
+
+    /// `Chorus/quota/`，與設定備份的 `devices/` 並列。
+    var quotaDirectory: URL? { root?.appending(path: "quota") }
+
+    /// 只寫這台自己的額度檔。iCloud Drive 不可用時不建立目錄。
+    func writeQuota(_ data: Data) throws {
+        guard probeAvailability(), let quotaDirectory, let id = QuotaSyncFile.deviceID(deviceID) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        try metrics.measure("cloud.quota.write") {
+            try faults.injectBlocking(.cloudWrite)
+            try FileManager.default.createDirectory(at: quotaDirectory, withIntermediateDirectories: true)
+            try data.write(to: quotaDirectory.appending(path: "\(id).json"), options: .atomic)
+        }
+    }
+
+    /// `quota/` 底下每一份合格的額度檔。
+    func scanQuota(now: Date) -> [QuotaPeerFile] {
+        guard let quotaDirectory else { return [] }
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        let listing = metrics.measure("cloud.quota.scan") { () -> [URL]? in
+            guard (try? faults.injectBlocking(.cloudScan)) != nil else { return nil }
+            return try? FileManager.default.contentsOfDirectory(at: quotaDirectory, includingPropertiesForKeys: keys)
+        }
+        return (listing ?? []).compactMap { url in
+            let name = url.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                let real = String(name.dropFirst().dropLast(".icloud".count))
+                if QuotaSyncFile.deviceID(fileName: real) != nil {
+                    try? FileManager.default.startDownloadingUbiquitousItem(at: quotaDirectory.appending(path: real))
+                }
+                return nil
+            }
+            guard let id = QuotaSyncFile.deviceID(fileName: name),
+                  let values = try? url.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true,
+                  (values.fileSize ?? .max) <= QuotaSyncFile.maxBytes
+            else { return nil }
+            let data = metrics.measure("cloud.quota.read") { () -> Data? in
+                guard (try? faults.injectBlocking(.cloudRead)) != nil else { return nil }
+                return try? Data(contentsOf: url)
+            }
+            guard let data, let file = QuotaSyncFile.decode(data, now: now) else { return nil }
+            return QuotaPeerFile(deviceID: id, file: file, modified: values.contentModificationDate ?? .distantPast)
+        }
+    }
+
     /// 「在 Finder 顯示」要打開哪裡。存在檢查也是 CloudDocs I/O，worker 上呼叫。
     func revealTarget() -> RevealTarget? {
         guard let root else { return nil }
