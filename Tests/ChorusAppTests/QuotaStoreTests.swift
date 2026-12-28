@@ -293,6 +293,499 @@ struct QuotaStoreTests {
         #expect(hosting.handles.isEmpty)
     }
 
+    // MARK: 雙圈圖示
+
+    private static let fixedNow = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private static func reading(
+        _ service: QuotaService = .claude,
+        _ windows: [QuotaWindow],
+        account: String? = nil
+    ) -> QuotaReading {
+        QuotaReading(service: service, capturedAt: Int64(fixedNow.timeIntervalSince1970), windows: windows,
+                     account: account.map { QuotaAccount(id: $0) }, isLocal: true)
+    }
+
+    @MainActor
+    private final class Clock {
+        var now = Date()
+        func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
+    }
+
+    private func ringController(_ device: Device, _ clock: Clock) -> QuotaStatusItemController {
+        let controller = QuotaStatusItemController(hosting: RecordingStatusHosting(label: "quota") { _ in }) { clock.now }
+        controller.attach(store: device.store, settings: device.settings)
+        return controller
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test("外圈取同一列已用最高的視窗")
+    func ringPicksHighestWindowInRow() throws {
+        let now = Self.fixedNow
+        let claude = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 3), QuotaWindow(kind: .week, used: 100)])
+        let value = try #require(QuotaRingSelection.value(for: .claude, readings: [claude], now: now))
+        #expect(value.kind == .week)
+        #expect(value.used == 100)
+        #expect(value.rowIndex == 0)
+
+        let tie = Self.reading(.codex, [QuotaWindow(kind: .month, used: 50), QuotaWindow(kind: .day, used: 50),
+                                        QuotaWindow(kind: .week, used: 50)])
+        #expect(QuotaRingSelection.value(for: .codex, readings: [tie], now: now)?.kind == .day)
+
+        for used in [0.0, 25, 100] {
+            let row = Self.reading(.cursor, [QuotaWindow(kind: .month, used: used)])
+            #expect(QuotaRingSelection.value(for: .cursor, readings: [row], now: now)?.used == used)
+        }
+
+        let invalid = Self.reading(.codex, [QuotaWindow(kind: .fiveHours, used: .nan), QuotaWindow(kind: .day, used: 101),
+                                            QuotaWindow(kind: .week, used: -1), QuotaWindow(kind: .month, used: 12)])
+        #expect(QuotaRingSelection.value(for: .codex, readings: [invalid], now: now)?.kind == .month)
+        #expect(QuotaRingSelection.value(for: .codex, readings: [], now: now) == nil)
+
+        let first = Self.reading(.codex, [QuotaWindow(kind: .fiveHours, used: 10)], account: "a")
+        let second = Self.reading(.codex, [QuotaWindow(kind: .week, used: 90)], account: "b")
+        let picked = try #require(QuotaRingSelection.value(for: .codex, readings: [first, second], now: now))
+        #expect(picked.rowIndex == 0 && picked.used == 10)
+
+        let label = QuotaText.ringLabel([QuotaRing(service: .claude, value: value)])
+        #expect(label.hasPrefix(String(localized: "AI 額度")))
+        #expect(label.contains("Claude"))
+        #expect(label.contains(QuotaText.window(.week)))
+        #expect(label.contains(String(localized: "已用 \(QuotaText.percent(100))")))
+    }
+
+    @Test("過期視窗不參與外圈選值")
+    func ringSkipsExpiredWindows() throws {
+        let now = Self.fixedNow
+        let at = Int64(now.timeIntervalSince1970)
+        let row = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 90, resets: at + 60),
+                                         QuotaWindow(kind: .week, used: 40, resets: at + 600)])
+        let before = try #require(QuotaRingSelection.value(for: .claude, readings: [row], now: now))
+        #expect(before.kind == .fiveHours)
+        #expect(before.expiresAt == Date(timeIntervalSince1970: Double(at + 60)))
+        #expect(QuotaRingSelection.value(for: .claude, readings: [row], now: before.expiresAt)?.kind == .week)
+        #expect(QuotaRingSelection.value(for: .claude, readings: [row], now: now.addingTimeInterval(600)) == nil)
+
+        let next = Self.reading(.claude, [QuotaWindow(kind: .month, used: 5)], account: "b")
+        let fallback = try #require(QuotaRingSelection.value(for: .claude, readings: [row, next], now: now.addingTimeInterval(600)))
+        #expect(fallback.rowIndex == 1 && fallback.kind == .month)
+
+        let undated = Self.reading(.codex, [QuotaWindow(kind: .day, used: 20)])
+        #expect(QuotaRingSelection.value(for: .codex, readings: [undated], now: now)?.expiresAt
+            == Date(timeIntervalSince1970: Double(at + QuotaWindowKind.day.duration)))
+    }
+
+    @Test("Heavy 不拿 Cursor Ultra 的數字")
+    func heavyNeverBorrowsCursor() {
+        let cursor = Self.reading(.cursor, [QuotaWindow(kind: .month, used: 70)])
+        let readings: [QuotaService: [QuotaReading]] = [.cursor: [cursor]]
+        let available = QuotaRingSelection.available(readings: readings, failures: [:], now: Self.fixedNow)
+        #expect(available.map(\.service) == [.cursor])
+        #expect(QuotaRingSelection.value(for: .heavy, readings: [cursor], now: Self.fixedNow) == nil)
+        #expect(QuotaRingSelection.value(for: .heavy, readings: [Self.reading(.heavy, cursor.windows)], now: Self.fixedNow) == nil)
+        #expect(QuotaRingSelection.value(for: .claude, readings: [cursor], now: Self.fixedNow) == nil)
+    }
+
+    @Test("輪顯每 5 秒換一個服務")
+    func rotationAdvancesEveryFiveSeconds() {
+        var rotation = QuotaRotation()
+        let services: [QuotaService] = [.cursor, .claude, .codex]
+        var now = Self.fixedNow
+        #expect(rotation.update(services: services, now: now, paused: false) == .cursor)
+        #expect(rotation.nextChange == now.addingTimeInterval(5))
+        #expect(rotation.update(services: services, now: now.addingTimeInterval(4.9), paused: false) == .cursor)
+        now = now.addingTimeInterval(5)
+        #expect(rotation.update(services: services, now: now, paused: false) == .claude)
+        now = now.addingTimeInterval(5)
+        #expect(rotation.update(services: services, now: now, paused: false) == .codex)
+        now = now.addingTimeInterval(5)
+        #expect(rotation.update(services: services, now: now, paused: false) == .cursor)
+
+        now = now.addingTimeInterval(2)
+        #expect(rotation.update(services: [.claude, .codex], now: now, paused: false) == .claude)
+        #expect(rotation.nextChange == now.addingTimeInterval(5))
+        #expect(rotation.update(services: [.cursor, .claude], now: now, paused: true) == .claude)
+        #expect(rotation.nextChange == nil)
+        #expect(rotation.update(services: [.cursor, .codex], now: now, paused: false) == .codex)
+        #expect(rotation.update(services: [.cursor, .claude], now: now, paused: false) == .cursor)
+        #expect(rotation.update(services: [.claude], now: now, paused: false) == .claude)
+        #expect(rotation.nextChange == nil)
+        #expect(rotation.update(services: [], now: now, paused: false) == nil)
+    }
+
+    @Test("選單列依顯示方式輪顯、並列或固定")
+    func controllerFollowsDisplayMode() async throws {
+        let a = device(nil)
+        defer { a.cleanUp() }
+        await a.enable()
+        let clock = Clock()
+        let controller = ringController(a, clock)
+        defer {
+            a.settings.quotaEnabled = false
+            controller.preferencesChanged()
+        }
+        let handle = try #require(controller.statusHandleForTesting)
+        #expect(controller.ringsForTesting == [.placeholder])
+        #expect(!handle.title.contains("%"))
+        #expect(controller.nextUpdateForTesting == nil)
+
+        await a.store.refresh()
+        await waitUntil { controller.ringsForTesting.first?.service == .claude }
+        #expect(controller.ringsForTesting.map(\.service) == [.claude])
+        let next = try #require(controller.nextUpdateForTesting)
+        #expect(next == clock.now.addingTimeInterval(5))
+
+        clock.advance(3)
+        a.source.results[.claude] = Self.sample(11)
+        await a.store.refresh()
+        await waitUntil { controller.ringsForTesting.first?.value?.used == 11 }
+        #expect(controller.ringsForTesting.first?.value?.used == 11)
+        #expect(controller.nextUpdateForTesting == next)
+        let calls = a.source.calls
+
+        clock.advance(2)
+        controller.tickForTesting()
+        #expect(controller.ringsForTesting.map(\.service) == [.codex])
+
+        handle.performClick()
+        let paused = try #require(controller.nextUpdateForTesting)
+        #expect(paused > clock.now.addingTimeInterval(5))
+        clock.advance(10)
+        controller.tickForTesting()
+        #expect(controller.ringsForTesting.map(\.service) == [.codex])
+        handle.performClick()
+        #expect(controller.nextUpdateForTesting == clock.now.addingTimeInterval(5))
+
+        controller.setScreensAsleepForTesting(true)
+        #expect(controller.nextUpdateForTesting == nil)
+        controller.setScreensAsleepForTesting(false)
+        #expect(controller.nextUpdateForTesting == clock.now.addingTimeInterval(5))
+
+        a.settings.quotaDisplayMode = .sideBySide
+        await waitUntil { controller.ringsForTesting.count == 3 }
+        #expect(controller.ringsForTesting.map(\.service) == [.claude, .codex, .opencode])
+        #expect(controller.statusHandleForTesting === handle)
+        let lines = handle.title.split(separator: "\n")
+        #expect(lines.count == 4)
+        #expect(lines.dropFirst().map { $0.split(separator: " ").first.map(String.init) } == ["Claude", "Codex", "OpenCode"])
+        for secret in [Self.accountID, Self.workspaceID, Self.workspaceName] {
+            #expect(!handle.title.contains(secret))
+        }
+        #expect(try #require(controller.nextUpdateForTesting) > clock.now.addingTimeInterval(5))
+
+        a.settings.quotaDisplayMode = .service(.heavy)
+        controller.preferencesChanged()
+        #expect(controller.ringsForTesting == [QuotaRing(service: .heavy, value: nil)])
+        #expect(handle.title.contains("SuperGrok Heavy"))
+        #expect(handle.title.contains(String(localized: "沒有可用讀數")))
+        #expect(!handle.title.contains("%"))
+        #expect(controller.nextUpdateForTesting == nil)
+        #expect(a.source.calls == calls)
+
+        a.settings.quotaDisplayMode = .rotate
+        controller.preferencesChanged()
+        #expect(controller.nextUpdateForTesting != nil)
+        a.settings.quotaEnabled = false
+        controller.preferencesChanged()
+        #expect(controller.statusHandleForTesting == nil)
+        #expect(controller.nextUpdateForTesting == nil)
+        #expect(controller.ringsForTesting.isEmpty)
+        #expect(a.settings.quotaDisplayMode == .rotate)
+    }
+
+    @Test("到期後改用剩下的視窗，更新失敗時保留讀數")
+    func controllerHandlesExpiryAndFailure() async throws {
+        let clock = Clock()
+        let at = Int64(clock.now.timeIntervalSince1970)
+        let a = device(nil, results: [.claude: .success(QuotaSample(windows: [
+            QuotaWindow(kind: .fiveHours, used: 80, resets: at + 100),
+            QuotaWindow(kind: .week, used: 30, resets: at + 200),
+        ]))])
+        defer { a.cleanUp() }
+        await a.enable()
+        await a.store.refresh()
+        a.source.results[.claude] = .failure(.timedOut)
+        await a.store.refresh()
+        let controller = ringController(a, clock)
+        defer {
+            a.settings.quotaEnabled = false
+            controller.preferencesChanged()
+        }
+        let handle = try #require(controller.statusHandleForTesting)
+        #expect(controller.ringsForTesting.first?.value?.kind == .fiveHours)
+        #expect(handle.title.contains(String(localized: "這次更新失敗：\(QuotaText.reason(.timedOut))")))
+        let deadline = try #require(controller.nextUpdateForTesting)
+        #expect(deadline == Date(timeIntervalSince1970: Double(at + 100)))
+
+        clock.now = deadline
+        controller.tickForTesting()
+        #expect(controller.ringsForTesting.first?.value?.kind == .week)
+        clock.now = try #require(controller.nextUpdateForTesting)
+        controller.tickForTesting()
+        #expect(controller.ringsForTesting == [.placeholder])
+        #expect(controller.nextUpdateForTesting == nil)
+        #expect(a.source.calls == 2)
+    }
+
+    @Test("顯示方式預設輪顯，只存在本機")
+    func displayModePreferencePersists() throws {
+        let a = device(nil), b = device(nil)
+        defer { a.cleanUp(); b.cleanUp() }
+        #expect(a.settings.quotaDisplayMode == .rotate)
+        #expect(a.defaults.object(forKey: "chorus.quota.displayMode") == nil)
+        for mode in [QuotaDisplayMode.sideBySide, .service(.codex), .rotate] {
+            a.settings.quotaDisplayMode = mode
+            #expect(SettingsStore(defaults: a.defaults).quotaDisplayMode == mode)
+        }
+        a.settings.quotaDisplayMode = .service(.opencode)
+        #expect(SettingsStore(defaults: b.defaults).quotaDisplayMode == .rotate)
+        for raw in ["", "unknown", "service:", "service:nope"] {
+            a.defaults.set(raw, forKey: "chorus.quota.displayMode")
+            #expect(SettingsStore(defaults: a.defaults).quotaDisplayMode == .rotate)
+        }
+        let backup = SourceText.withoutComments(try SourceText.load(repoRelative: "Chorus/Persistence/CloudBackup.swift"))
+        #expect(!backup.contains("quotaDisplayMode"))
+    }
+
+    private func snapshot(_ view: some View, size: CGSize) async throws -> Data {
+        let host = NSHostingView(rootView: AnyView(view))
+        let window = AccessibilityRenderProbe.attachToWindow(host, size: size)
+        window.appearance = NSAppearance(named: .aqua)
+        defer { window.close() }
+        await settle(host)
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return try #require(rep.representation(using: .png, properties: [:]))
+    }
+
+    @Test("設定區的顯示方式選單跟著偏好")
+    func displayModePickerShowsPreference() async throws {
+        let source = SourceText.withoutComments(try SourceText.load(repoRelative: "Chorus/UI/QuotaSection.swift"))
+        let section = try #require(source.components(separatedBy: "struct QuotaSettingsSection").last)
+        let picker = try #require(section.components(separatedBy: "Picker(\"圖示顯示方式\"").dropFirst().first?
+            .components(separatedBy: "quota-display-mode-picker").first)
+        #expect(picker.contains("settings.quotaDisplayMode = mode"))
+        #expect(picker.contains("onChange()"))
+        #expect(!picker.contains("updateActivation"))
+        #expect(picker.contains("QuotaDisplayMode.rotate"))
+        #expect(picker.contains("QuotaDisplayMode.sideBySide"))
+        #expect(picker.contains("QuotaDisplayMode.service(service)"))
+        #expect(picker.contains(".disabled(!settings.quotaEnabled)"))
+
+        let a = device(nil)
+        defer { a.cleanUp() }
+        a.settings.quotaEnabled = true
+        let form = Form { QuotaSettingsSection(store: a.store, settings: a.settings) {} }.formStyle(.grouped)
+        let size = CGSize(width: 640, height: 360)
+        let rotate = try await snapshot(form, size: size)
+        a.settings.quotaDisplayMode = .service(.opencode)
+        let fixed = try await snapshot(form, size: size)
+        #expect(rotate != fixed)
+        a.settings.quotaEnabled = false
+    }
+
+    private struct Pixels {
+        let width: Int
+        let height: Int
+        let data: [UInt8]
+        let scale: CGFloat
+
+        init(_ image: NSImage, scale: CGFloat) throws {
+            let cg = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            width = cg.width
+            height = cg.height
+            self.scale = scale
+            let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                                 bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let base = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            data = Array(UnsafeBufferPointer(start: base, count: width * height * 4))
+        }
+
+        /// 以左上為原點的點座標。
+        func at(_ x: CGFloat, _ y: CGFloat) -> (r: Int, g: Int, b: Int, a: Int) {
+            let px = min(width - 1, Int(x * scale)), py = min(height - 1, Int(y * scale))
+            let i = (py * width + px) * 4
+            return (Int(data[i]), Int(data[i + 1]), Int(data[i + 2]), Int(data[i + 3]))
+        }
+
+        func arc(_ progress: Double) -> (r: Int, g: Int, b: Int, a: Int) {
+            let point = QuotaRingGlyph.arcPoint(progress)
+            return at(point.x, point.y)
+        }
+
+        var inner: Int {
+            at(QuotaRingGlyph.center.x + QuotaRingGlyph.innerRadius, QuotaRingGlyph.center.y).a
+        }
+
+        func hasInk(from x0: CGFloat, to x1: CGFloat) -> Bool {
+            stride(from: x0, to: x1, by: 0.5).contains { x in
+                stride(from: 0.0, to: 22, by: 0.5).contains { y in at(x, y).a > 128 }
+            }
+        }
+    }
+
+    private func render(_ rings: [QuotaRingGlyph.Content], dark: Bool = false, scale: CGFloat = 2) throws -> NSImage {
+        let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
+        return try #require(StatusItemRasterizer.image(of: QuotaRingStrip(rings: rings), scale: scale, appearance: appearance))
+    }
+
+    @Test("雙圈在淺色、深色與兩種縮放下都能畫出")
+    func ringRendersInBothAppearances() throws {
+        let single = 22 + QuotaRingStrip.valueSpacing + QuotaRingStrip.valueWidth
+        for dark in [false, true] {
+            for scale: CGFloat in [1, 2] {
+                for service in QuotaService.allCases {
+                    let image = try render([.init(service: service, used: 50)], dark: dark, scale: scale)
+                    #expect(image.size == NSSize(width: single, height: 22))
+                    let pixels = try Pixels(image, scale: scale)
+                    #expect(pixels.width == Int(single * scale))
+                    #expect(pixels.arc(0.25).a > pixels.arc(0.75).a)
+                    #expect(pixels.hasInk(from: 24, to: single))
+                }
+            }
+        }
+        for service in [QuotaService.codex, .opencode] {
+            for dark in [false, true] {
+                let pixels = try Pixels(render([.init(service: service, used: 50)], dark: dark), scale: 2)
+                var strongest = (r: 0, g: 0, b: 0, a: 0)
+                for x in stride(from: 7.0, to: 15, by: 0.5) {
+                    for y in stride(from: 7.5, to: 15, by: 0.5) {
+                        let pixel = pixels.at(x, y)
+                        if pixel.a > strongest.a { strongest = pixel }
+                    }
+                }
+                #expect(strongest.a > 128)
+                #expect(dark ? strongest.r > 128 : strongest.r < 64)
+            }
+        }
+    }
+
+    @Test("外圈進度跟著用量，內圈不變，無讀數畫虛線")
+    func ringProgressMatchesUsage() throws {
+        func pixels(_ used: Double?) throws -> Pixels {
+            try Pixels(render([.init(service: .claude, used: used)]), scale: 2)
+        }
+        let zero = try pixels(0), quarter = try pixels(25), full = try pixels(100), missing = try pixels(nil)
+        #expect(zero.arc(0.1).a > 0 && zero.arc(0.1).a < 128)
+        #expect(quarter.arc(0.1).a > 200 && quarter.arc(0.5).a < 128)
+        #expect(full.arc(0.1).a > 200 && full.arc(0.9).a > 200)
+        // 底部缺口。
+        #expect(full.at(QuotaRingGlyph.center.x, QuotaRingGlyph.center.y + QuotaRingGlyph.outerRadius).a == 0)
+        let dashes = stride(from: 0.05, to: 0.95, by: 0.01).map { missing.arc($0).a }
+        #expect(dashes.max()! > 80)
+        #expect(dashes.max()! < 160)
+        #expect(dashes.min()! < 20)
+        #expect(zero.inner > 0)
+        for sample in [quarter, full, missing] {
+            #expect(sample.inner == zero.inner)
+        }
+        #expect(missing.width == 44)
+    }
+
+    @Test("外圈依用量變色")
+    func ringColorFollowsUsage() throws {
+        #expect(QuotaRingGlyph.tint(for: 0) == .normal)
+        #expect(QuotaRingGlyph.tint(for: 79) == .normal)
+        #expect(QuotaRingGlyph.tint(for: 80) == .caution)
+        #expect(QuotaRingGlyph.tint(for: 90) == .caution)
+        #expect(QuotaRingGlyph.tint(for: 91) == .critical)
+        for dark in [false, true] {
+            let low = try Pixels(render([.init(service: .claude, used: 40)], dark: dark), scale: 2).arc(0.2)
+            let high = try Pixels(render([.init(service: .claude, used: 95)], dark: dark), scale: 2).arc(0.2)
+            #expect(low.g > low.r + 40)
+            #expect(high.r > high.g + 80)
+        }
+    }
+
+    @Test("並列寬度隨服務數增加")
+    func sideBySideWidth() throws {
+        let rings = QuotaService.fetchable.map { QuotaRingGlyph.Content(service: $0, used: 40) }
+        let item = 22 + QuotaRingStrip.valueSpacing + QuotaRingStrip.valueWidth
+        #expect(try render(Array(rings.prefix(2))).size == NSSize(width: item * 2 + 6, height: 22))
+        #expect(try render(rings).size == NSSize(width: item * 5 + 24, height: 22))
+        #expect(try render([.init(.placeholder)]).size == NSSize(width: 22, height: 22))
+        #expect(try render([.init(service: .claude, used: 5)]).size == render([.init(service: .codex, used: 100)]).size)
+    }
+
+    @Test("真正的選單列按鈕換上雙圈影像")
+    func realStatusItemShowsRings() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let a = device(nil)
+        defer { a.cleanUp() }
+        await a.enable()
+        await a.store.refresh()
+        let controller = MenuBarExtrasInstaller(sharedSystemBar: true).quotaController
+        controller.attach(store: a.store, settings: a.settings)
+        defer {
+            a.settings.quotaEnabled = false
+            controller.preferencesChanged()
+        }
+        let item = try #require((controller.statusHandleForTesting as? NSStatusItemHandle)?.item)
+        let button = try #require(item.button)
+        let single = QuotaRingStrip.width(of: [.init(service: .claude, used: 10)])
+        #expect(button.image?.size == NSSize(width: single, height: 22))
+        #expect(item.length == single + 6)
+        #expect(button.toolTip?.contains("Claude") == true)
+        #expect(button.accessibilityLabel() == button.toolTip)
+
+        button.appearance = NSAppearance(named: .aqua)
+        await waitUntil { button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
+        try await Task.sleep(for: .milliseconds(50))
+        let light = button.image
+        button.appearance = NSAppearance(named: .darkAqua)
+        await waitUntil { button.image !== light }
+        #expect(button.image !== light)
+        button.appearance = nil
+
+        a.settings.quotaDisplayMode = .sideBySide
+        controller.preferencesChanged()
+        #expect(button.image?.size.width == single * 3 + 12)
+        #expect(item.length == single * 3 + 18)
+        a.settings.quotaDisplayMode = .rotate
+        controller.preferencesChanged()
+        #expect(item.length == single + 6)
+    }
+
+    @Test("詳情頁標出外圈採用的視窗")
+    func detailMarksRingWindow() async throws {
+        let now = Self.fixedNow
+        let row = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 3), QuotaWindow(kind: .week, used: 100)])
+        let marked = try #require(QuotaPanel.markedRing(service: .claude, readings: [row], mode: .rotate, now: now))
+        #expect(marked == QuotaRingSelection.available(readings: [.claude: [row]], failures: [:], now: now).first)
+        #expect(marked.kind == .week)
+        #expect(QuotaPanel.markedRing(service: .claude, readings: [row], mode: .service(.codex), now: now) == nil)
+        func panel(_ mode: QuotaDisplayMode) -> some View {
+            QuotaPanel(readings: [.claude: [row]], failures: [:], isRefreshing: false, isSynced: true,
+                       now: now, displayMode: mode, refresh: {})
+                .background(Color.white)
+        }
+        let size = CGSize(width: 360, height: 600)
+        let shown = try await snapshot(panel(.rotate), size: size)
+        #expect(shown == (try await snapshot(panel(.service(.claude)), size: size)))
+        #expect(shown != (try await snapshot(panel(.service(.codex)), size: size)))
+    }
+
+    @Test("雙圈新字串有 en 與 zh-Hans")
+    func ringStringsAreTranslated() throws {
+        let source = try SourceText.load(repoRelative: "Chorus/Resources/Localizable.xcstrings")
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(source.utf8)) as? [String: Any])
+        let strings = try #require(root["strings"] as? [String: Any])
+        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "選單列外圈顯示這個視窗"] {
+            let localizations = try #require((strings[key] as? [String: Any])?["localizations"] as? [String: Any], "\(key)")
+            for language in ["en", "zh-Hans"] {
+                let unit = (localizations[language] as? [String: Any])?["stringUnit"] as? [String: Any]
+                #expect(unit?["state"] as? String == "translated")
+                #expect((unit?["value"] as? String)?.isEmpty == false)
+            }
+        }
+    }
+
     @Test("預設關閉，關閉時不查也不寫")
     func disabledByDefault() async {
         let root = makeRoot()

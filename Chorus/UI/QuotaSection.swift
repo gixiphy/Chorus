@@ -9,6 +9,7 @@ struct QuotaDetailView: View {
 
     let store: QuotaStore
     var maxHeight: CGFloat = 900
+    var displayMode: QuotaDisplayMode = .rotate
     var onHeightChange: (CGFloat) -> Void = { _ in }
 
     var body: some View {
@@ -21,6 +22,7 @@ struct QuotaDetailView: View {
                         isRefreshing: store.isRefreshing,
                         isSynced: store.isSynced,
                         now: max(context.date, Date()),
+                        displayMode: displayMode,
                         refresh: { Task { await store.refresh() } }
                     )
                 }
@@ -56,7 +58,14 @@ struct QuotaPanel: View {
     let isRefreshing: Bool
     let isSynced: Bool?
     let now: Date
+    var displayMode: QuotaDisplayMode = .rotate
     let refresh: () -> Void
+
+    /// 詳情頁標出的外圈視窗，與選單列用同一套選值。
+    static func markedRing(service: QuotaService, readings: [QuotaReading], mode: QuotaDisplayMode, now: Date) -> QuotaRingValue? {
+        guard mode.shows(service) else { return nil }
+        return QuotaRingSelection.value(for: service, readings: readings, now: now)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -80,7 +89,8 @@ struct QuotaPanel: View {
                     service: service,
                     readings: readings[service] ?? [],
                     failure: service == .heavy ? .unsupported : failures[service],
-                    now: now
+                    now: now,
+                    displayMode: displayMode
                 )
             }
         }
@@ -92,15 +102,31 @@ private struct QuotaServiceRow: View {
     let readings: [QuotaReading]
     let failure: QuotaFailure?
     let now: Date
+    let displayMode: QuotaDisplayMode
 
     var body: some View {
         let accounts = QuotaText.accountCount(readings)
+        let ring = QuotaPanel.markedRing(service: service, readings: readings, mode: displayMode, now: now)
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 QuotaServiceIcon(service: service)
                 Text(verbatim: QuotaText.name(service))
                     .font(.callout)
                     .lineLimit(1)
+                if let ring {
+                    HStack(spacing: 2) {
+                        Image(systemName: "circle.circle")
+                        Text(verbatim: QuotaText.window(ring.kind))
+                            .lineLimit(1)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(ChorusPanelChrome.secondaryText)
+                    .help(Text("選單列外圈顯示這個視窗"))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: QuotaText.window(ring.kind)))
+                    .accessibilityHint(Text("選單列外圈顯示這個視窗"))
+                    .accessibilityIdentifier("quota-ring-window-\(service.rawValue)")
+                }
                 Spacer(minLength: 4)
                 if accounts > 0 {
                     HStack(spacing: 3) {
@@ -124,8 +150,12 @@ private struct QuotaServiceRow: View {
                         usageLink
                     }
                 } else {
-                    ForEach(readings) { reading in
-                        QuotaReadingView(reading: reading, now: now)
+                    ForEach(Array(readings.enumerated()), id: \.element.id) { index, reading in
+                        QuotaReadingView(
+                            reading: reading,
+                            now: now,
+                            ringWindow: ring?.rowIndex == index ? ring?.kind : nil
+                        )
                     }
                     if let failure {
                         HStack(spacing: 6) {
@@ -155,6 +185,7 @@ private struct QuotaServiceRow: View {
 struct QuotaServiceIcon: View {
     static let size: CGFloat = 16
     let service: QuotaService
+    var side: CGFloat = QuotaServiceIcon.size
 
     static func assetName(_ service: QuotaService) -> String {
         switch service {
@@ -172,16 +203,150 @@ struct QuotaServiceIcon: View {
             .resizable()
             .interpolation(.high)
             .scaledToFit()
-            .frame(width: Self.size, height: Self.size)
+            .frame(width: side, height: side)
             // grok.png 是不透明白底，裁成圓角方塊。
-            .clipShape(RoundedRectangle(cornerRadius: service == .heavy ? 3.5 : 0, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: service == .heavy ? 3.5 * side / Self.size : 0, style: .continuous))
             .accessibilityHidden(true)
+    }
+}
+
+/// 選單列的一枚雙圈：外圈是已用比例，內圈只是襯線，中間是服務圖示。
+/// 外圈沿用系統監控的缺口圓弧與狀態色。
+struct QuotaRingGlyph: View {
+    struct Content: Hashable, Sendable {
+        var service: QuotaService?
+        /// nil 表示沒有有效讀數。
+        var used: Double?
+
+        init(service: QuotaService?, used: Double?) {
+            self.service = service
+            self.used = used
+        }
+
+        init(_ ring: QuotaRing) {
+            self.init(service: ring.service, used: ring.value?.used)
+        }
+    }
+
+    nonisolated static let side: CGFloat = 22
+    private nonisolated static let unit = side / CGFloat(StatusIconGeometry.canvas)
+    nonisolated static let center = CGPoint(
+        x: CGFloat(StatusIconGeometry.ringCenterX) * unit,
+        y: CGFloat(StatusIconGeometry.ringCenterY) * unit
+    )
+    nonisolated static let outerRadius = CGFloat(StatusIconGeometry.ringRadius) * unit
+    nonisolated static let outerWidth = CGFloat(StatusIconGeometry.ringLineWidth) * unit
+    nonisolated static let innerRadius: CGFloat = 7.3
+    nonisolated static let innerWidth: CGFloat = 0.9
+    nonisolated static let iconSide: CGFloat = 9.5
+
+    /// 額度是消耗型容量，沿用系統監控磁碟用量的門檻。
+    nonisolated static func tint(for used: Double) -> SystemMonitorStatusItemTint {
+        SystemMonitorStatusThresholdSet.default.disk.classify(used)?.tint ?? .unavailable
+    }
+
+    /// 外圈弧上的點，`progress` 為 0…1。
+    nonisolated static func arcPoint(_ progress: Double) -> CGPoint {
+        let angle = StatusIconGeometry.mainArcStart + StatusIconGeometry.mainArcSweep * progress
+        return CGPoint(x: center.x + outerRadius * cos(angle), y: center.y + outerRadius * sin(angle))
+    }
+
+    let content: Content
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let ink: Color = colorScheme == .dark ? .white : .black
+        ZStack {
+            if let used = content.used {
+                arc(1, ink.opacity(StatusIcon.inactiveTrackAlpha), StrokeStyle(lineWidth: Self.outerWidth, lineCap: .round))
+                if used > 0 {
+                    arc(used / 100, Self.color(Self.tint(for: used), dark: colorScheme == .dark),
+                        StrokeStyle(lineWidth: Self.outerWidth, lineCap: .round))
+                }
+            } else {
+                arc(1, ink.opacity(0.45), StrokeStyle(lineWidth: Self.outerWidth, dash: [2, 2]))
+            }
+            Circle()
+                .stroke(ink.opacity(0.35), lineWidth: Self.innerWidth)
+                .frame(width: Self.innerRadius * 2, height: Self.innerRadius * 2)
+            if let service = content.service {
+                QuotaServiceIcon(service: service, side: Self.iconSide)
+                    .foregroundStyle(ink)
+            } else {
+                Image(systemName: QuotaDetailView.symbolName)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: Self.iconSide, height: Self.iconSide)
+                    .foregroundStyle(ink)
+            }
+        }
+        .frame(width: Self.side, height: Self.side)
+        .offset(x: Self.center.x - Self.side / 2, y: Self.center.y - Self.side / 2)
+    }
+
+    private func arc(_ progress: Double, _ color: Color, _ style: StrokeStyle) -> some View {
+        let fraction = StatusIconGeometry.mainArcSweep / (2 * .pi) * min(max(progress, 0), 1)
+        return Circle()
+            .trim(from: 0, to: fraction)
+            .stroke(color, style: style)
+            .rotationEffect(.radians(StatusIconGeometry.mainArcStart))
+            .frame(width: Self.outerRadius * 2, height: Self.outerRadius * 2)
+    }
+
+    private static func color(_ tint: SystemMonitorStatusItemTint, dark: Bool) -> Color {
+        let dynamic = SystemMonitorStatusPalette.menuBar(tint, colorMode: .status, isText: false)
+        var resolved = dynamic
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            resolved = dynamic.usingColorSpace(.sRGB) ?? dynamic
+        }
+        return Color(nsColor: resolved)
+    }
+}
+
+/// 一枚或並列多枚雙圈，有讀數時右側附已用百分比。
+struct QuotaRingStrip: View {
+    static let spacing: CGFloat = 6
+    static let valueSpacing: CGFloat = 2
+    static let valueFontSize = StatusValueMetrics.singleLineFontSize
+    /// 固定寬度，輪顯換服務時選單列不會跳動。
+    static let valueWidth = StatusValueMetrics.singlePercentWidth
+
+    let rings: [QuotaRingGlyph.Content]
+    @Environment(\.colorScheme) private var colorScheme
+
+    static func width(of rings: [QuotaRingGlyph.Content]) -> CGFloat {
+        guard !rings.isEmpty else { return 0 }
+        let items = rings.reduce(CGFloat(0)) { total, ring in
+            total + QuotaRingGlyph.side + (ring.used == nil ? 0 : valueSpacing + valueWidth)
+        }
+        return items + CGFloat(rings.count - 1) * spacing
+    }
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            ForEach(rings.indices, id: \.self) { index in
+                HStack(spacing: Self.valueSpacing) {
+                    QuotaRingGlyph(content: rings[index])
+                    if let used = rings[index].used {
+                        Text(verbatim: QuotaText.percent(used))
+                            .font(.system(size: Self.valueFontSize, weight: .medium).monospacedDigit())
+                            .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .frame(width: Self.valueWidth, alignment: .leading)
+                            .statusTextCentred(fontSize: Self.valueFontSize, weight: .medium, height: QuotaRingGlyph.side)
+                    }
+                }
+            }
+        }
+        .frame(width: Self.width(of: rings), height: QuotaRingGlyph.side)
     }
 }
 
 private struct QuotaReadingView: View {
     let reading: QuotaReading
     let now: Date
+    let ringWindow: QuotaWindowKind?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -192,9 +357,19 @@ private struct QuotaReadingView: View {
                 .truncationMode(.middle)
             ForEach(reading.windows, id: \.kind) { window in
                 HStack(spacing: 6) {
-                    Text(verbatim: QuotaText.window(window.kind))
-                        .lineLimit(1)
-                        .frame(width: 44, alignment: .leading)
+                    if window.kind == ringWindow {
+                        Text(verbatim: QuotaText.window(window.kind))
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(width: 44, alignment: .leading)
+                            .help(Text("選單列外圈顯示這個視窗"))
+                            .accessibilityHint(Text("選單列外圈顯示這個視窗"))
+                    } else {
+                        Text(verbatim: QuotaText.window(window.kind))
+                            .lineLimit(1)
+                            .frame(width: 44, alignment: .leading)
+                    }
                     if window.isExpired(capturedAt: reading.capturedAt, now: now) {
                         Text("已過重置時間，待更新")
                             .foregroundStyle(.secondary)
@@ -296,6 +471,24 @@ enum QuotaText {
         let source = reading.isLocal ? String(localized: "這台") : String(localized: "其他 Mac")
         return String(localized: "\(source) · \(time(reading.capturedAt)) 擷取")
     }
+
+    /// 選單列提示與 VoiceOver 共用，不含帳號資訊。
+    static func ringLabel(_ rings: [QuotaRing]) -> String {
+        let lines = rings.map { ring -> String in
+            var parts = ring.service.map { [name($0)] } ?? []
+            if let value = ring.value {
+                parts.append(window(value.kind))
+                parts.append(String(localized: "已用 \(percent(value.used))"))
+                if let failure = value.failure {
+                    parts.append(String(localized: "這次更新失敗：\(reason(failure))"))
+                }
+            } else {
+                parts.append(String(localized: "沒有可用讀數"))
+            }
+            return parts.joined(separator: " · ")
+        }
+        return ([String(localized: "AI 額度")] + lines).joined(separator: "\n")
+    }
 }
 
 struct QuotaSettingsSection: View {
@@ -314,6 +507,23 @@ struct QuotaSettingsSection: View {
                 }
             ))
             .accessibilityIdentifier("quota-status-item-toggle")
+            Picker("圖示顯示方式", selection: Binding(
+                get: { settings.quotaDisplayMode },
+                set: { mode in
+                    settings.quotaDisplayMode = mode
+                    onChange()
+                }
+            )) {
+                Text("輪顯（多模型）").tag(QuotaDisplayMode.rotate)
+                Text("並列（多模型）").tag(QuotaDisplayMode.sideBySide)
+                Divider()
+                ForEach(QuotaService.allCases, id: \.self) { service in
+                    Text(verbatim: QuotaText.name(service)).tag(QuotaDisplayMode.service(service))
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(!settings.quotaEnabled)
+            .accessibilityIdentifier("quota-display-mode-picker")
             VStack(alignment: .leading, spacing: 6) {
                 Text("只有按「更新額度」時才會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
                 Text("Claude、Antigravity 與 Cursor Ultra 不提供帳號資訊，各台登入不同帳號時無法分辨。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
