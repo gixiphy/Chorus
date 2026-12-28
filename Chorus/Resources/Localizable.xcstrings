@@ -561,6 +561,22 @@
         }
       }
     },
+    "時間已過 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ of time elapsed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时间已过 %@"
+          }
+        }
+      }
+    },
     "在選單列顯示 AI 額度圖示" : {
       "localizations" : {
         "en" : {

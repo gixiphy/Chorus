@@ -517,13 +517,16 @@ struct QuotaStoreTests {
         let handle = try #require(controller.statusHandleForTesting)
         #expect(controller.ringsForTesting.first?.value?.kind == .fiveHours)
         #expect(handle.title.contains(String(localized: "這次更新失敗：\(QuotaText.reason(.timedOut))")))
-        let deadline = try #require(controller.nextUpdateForTesting)
-        #expect(deadline == Date(timeIntervalSince1970: Double(at + 100)))
+        let deadline = Date(timeIntervalSince1970: Double(at + 100))
+        let scheduled = try #require(controller.nextUpdateForTesting)
+        #expect(scheduled <= deadline)
+        #expect(scheduled == controller.ringsForTesting.first?.value?.nextElapsedChange)
 
         clock.now = deadline
         controller.tickForTesting()
         #expect(controller.ringsForTesting.first?.value?.kind == .week)
-        clock.now = try #require(controller.nextUpdateForTesting)
+        #expect(try #require(controller.nextUpdateForTesting) <= Date(timeIntervalSince1970: Double(at + 200)))
+        clock.now = Date(timeIntervalSince1970: Double(at + 200))
         controller.tickForTesting()
         #expect(controller.ringsForTesting == [.placeholder])
         #expect(controller.nextUpdateForTesting == nil)
@@ -613,48 +616,45 @@ struct QuotaStoreTests {
             return (Int(data[i]), Int(data[i + 1]), Int(data[i + 2]), Int(data[i + 3]))
         }
 
-        func arc(_ progress: Double) -> (r: Int, g: Int, b: Int, a: Int) {
-            let point = QuotaRingGlyph.arcPoint(progress)
+        func main(_ progress: Double) -> (r: Int, g: Int, b: Int, a: Int) {
+            let point = QuotaRingGlyph.mainPoint(progress)
             return at(point.x, point.y)
         }
 
-        var inner: Int {
-            at(QuotaRingGlyph.center.x + QuotaRingGlyph.innerRadius, QuotaRingGlyph.center.y).a
-        }
-
-        func hasInk(from x0: CGFloat, to x1: CGFloat) -> Bool {
-            stride(from: x0, to: x1, by: 0.5).contains { x in
-                stride(from: 0.0, to: 22, by: 0.5).contains { y in at(x, y).a > 128 }
-            }
+        func bottom(_ progress: Double) -> Int {
+            let point = QuotaRingGlyph.bottomPoint(progress)
+            return at(point.x, point.y).a
         }
     }
 
-    private func render(_ rings: [QuotaRingGlyph.Content], dark: Bool = false, scale: CGFloat = 2) throws -> NSImage {
+    private func render(_ view: some View, dark: Bool = false, scale: CGFloat = 2) throws -> NSImage {
         let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
-        return try #require(StatusItemRasterizer.image(of: QuotaRingStrip(rings: rings), scale: scale, appearance: appearance))
+        return try #require(StatusItemRasterizer.image(of: view, scale: scale, appearance: appearance))
+    }
+
+    private func glyph(_ content: QuotaRingGlyph.Content, dark: Bool = false, scale: CGFloat = 2) throws -> Pixels {
+        let image = try render(QuotaRingGlyph(content: content), dark: dark, scale: scale)
+        #expect(image.size == NSSize(width: 22, height: 22))
+        return try Pixels(image, scale: scale)
     }
 
     @Test("雙圈在淺色、深色與兩種縮放下都能畫出")
     func ringRendersInBothAppearances() throws {
-        let single = 22 + QuotaRingStrip.valueSpacing + QuotaRingStrip.valueWidth
         for dark in [false, true] {
             for scale: CGFloat in [1, 2] {
                 for service in QuotaService.allCases {
-                    let image = try render([.init(service: service, used: 50)], dark: dark, scale: scale)
-                    #expect(image.size == NSSize(width: single, height: 22))
-                    let pixels = try Pixels(image, scale: scale)
-                    #expect(pixels.width == Int(single * scale))
-                    #expect(pixels.arc(0.25).a > pixels.arc(0.75).a)
-                    #expect(pixels.hasInk(from: 24, to: single))
+                    let pixels = try glyph(.init(service: service, used: 50, elapsed: 50), dark: dark, scale: scale)
+                    #expect(pixels.width == Int(22 * scale))
+                    #expect(pixels.main(0.25).a > pixels.main(0.75).a)
                 }
             }
         }
         for service in [QuotaService.codex, .opencode] {
             for dark in [false, true] {
-                let pixels = try Pixels(render([.init(service: service, used: 50)], dark: dark), scale: 2)
+                let pixels = try glyph(.init(service: service, used: 50), dark: dark)
                 var strongest = (r: 0, g: 0, b: 0, a: 0)
-                for x in stride(from: 7.0, to: 15, by: 0.5) {
-                    for y in stride(from: 7.5, to: 15, by: 0.5) {
+                for x in stride(from: 6.5, to: 15.5, by: 0.5) {
+                    for y in stride(from: 7.0, to: 15.5, by: 0.5) {
                         let pixel = pixels.at(x, y)
                         if pixel.a > strongest.a { strongest = pixel }
                     }
@@ -665,29 +665,25 @@ struct QuotaStoreTests {
         }
     }
 
-    @Test("外圈進度跟著用量，內圈不變，無讀數畫虛線")
+    @Test("主弧跟著用量，底弧跟著已過時間，無讀數畫虛線")
     func ringProgressMatchesUsage() throws {
-        func pixels(_ used: Double?) throws -> Pixels {
-            try Pixels(render([.init(service: .claude, used: used)]), scale: 2)
+        func pixels(_ used: Double?, _ elapsed: Int? = nil) throws -> Pixels {
+            try glyph(.init(service: .claude, used: used, elapsed: elapsed))
         }
-        let zero = try pixels(0), quarter = try pixels(25), full = try pixels(100), missing = try pixels(nil)
-        #expect(zero.arc(0.1).a > 0 && zero.arc(0.1).a < 128)
-        #expect(quarter.arc(0.1).a > 200 && quarter.arc(0.5).a < 128)
-        #expect(full.arc(0.1).a > 200 && full.arc(0.9).a > 200)
-        // 底部缺口。
-        #expect(full.at(QuotaRingGlyph.center.x, QuotaRingGlyph.center.y + QuotaRingGlyph.outerRadius).a == 0)
-        let dashes = stride(from: 0.05, to: 0.95, by: 0.01).map { missing.arc($0).a }
+        let zero = try pixels(0), quarter = try pixels(25, 50), full = try pixels(100, 100), missing = try pixels(nil)
+        #expect(zero.main(0.1).a > 0 && zero.main(0.1).a < 128)
+        #expect(zero.bottom(0.5) > 0 && zero.bottom(0.5) < 128)
+        #expect(quarter.main(0.1).a > 200 && quarter.main(0.5).a < 128)
+        #expect(quarter.bottom(0.2) > 180 && quarter.bottom(0.85) < 128)
+        #expect(full.main(0.1).a > 200 && full.main(0.9).a > 200)
+        #expect(full.bottom(0.85) > 180)
+        let dashes = stride(from: 0.05, to: 0.95, by: 0.01).map { missing.main($0).a }
         #expect(dashes.max()! > 80)
         #expect(dashes.max()! < 160)
         #expect(dashes.min()! < 20)
-        #expect(zero.inner > 0)
-        for sample in [quarter, full, missing] {
-            #expect(sample.inner == zero.inner)
-        }
-        #expect(missing.width == 44)
     }
 
-    @Test("外圈依用量變色")
+    @Test("主弧依用量變色")
     func ringColorFollowsUsage() throws {
         #expect(QuotaRingGlyph.tint(for: 0) == .normal)
         #expect(QuotaRingGlyph.tint(for: 79) == .normal)
@@ -695,21 +691,42 @@ struct QuotaStoreTests {
         #expect(QuotaRingGlyph.tint(for: 90) == .caution)
         #expect(QuotaRingGlyph.tint(for: 91) == .critical)
         for dark in [false, true] {
-            let low = try Pixels(render([.init(service: .claude, used: 40)], dark: dark), scale: 2).arc(0.2)
-            let high = try Pixels(render([.init(service: .claude, used: 95)], dark: dark), scale: 2).arc(0.2)
+            let low = try glyph(.init(service: .claude, used: 40), dark: dark).main(0.2)
+            let high = try glyph(.init(service: .claude, used: 95), dark: dark).main(0.2)
             #expect(low.g > low.r + 40)
             #expect(high.r > high.g + 80)
         }
     }
 
-    @Test("並列寬度隨服務數增加")
+    @Test("底弧是同一視窗已過的時間比例")
+    func elapsedTimeFollowsWindow() throws {
+        let now = Self.fixedNow
+        let at = Int64(now.timeIntervalSince1970)
+        let half = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 30, resets: at + 9_000)])
+        let value = try #require(QuotaRingSelection.value(for: .claude, readings: [half], now: now))
+        #expect(value.elapsed == 50)
+        let next = try #require(value.nextElapsedChange)
+        let later = try #require(QuotaRingSelection.value(for: .claude, readings: [half], now: next))
+        #expect(QuotaRingGlyph.Content(QuotaRing(service: .claude, value: later)).elapsed == 51)
+        #expect(QuotaText.ringLabel([QuotaRing(service: .claude, value: value)])
+            .contains(String(localized: "時間已過 \(QuotaText.percent(50))")))
+
+        let far = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 30, resets: at + 90_000)])
+        #expect(QuotaRingSelection.value(for: .claude, readings: [far], now: now)?.elapsed == 0)
+        let unknown = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 30)])
+        let undated = try #require(QuotaRingSelection.value(for: .claude, readings: [unknown], now: now))
+        #expect(undated.elapsed == nil && undated.nextElapsedChange == nil)
+    }
+
+    @Test("版面尺寸沿用系統監控，並列寬度隨服務數增加")
     func sideBySideWidth() throws {
-        let rings = QuotaService.fetchable.map { QuotaRingGlyph.Content(service: $0, used: 40) }
-        let item = 22 + QuotaRingStrip.valueSpacing + QuotaRingStrip.valueWidth
-        #expect(try render(Array(rings.prefix(2))).size == NSSize(width: item * 2 + 6, height: 22))
-        #expect(try render(rings).size == NSSize(width: item * 5 + 24, height: 22))
-        #expect(try render([.init(.placeholder)]).size == NSSize(width: 22, height: 22))
-        #expect(try render([.init(service: .claude, used: 5)]).size == render([.init(service: .codex, used: 100)]).size)
+        let rings = QuotaService.fetchable.map { QuotaRingGlyph.Content(service: $0, used: 40, elapsed: 20) }
+        let item = 22 + 3 + StatusValueMetrics.percentWidth
+        #expect(try render(QuotaRingStrip(rings: Array(rings.prefix(2)))).size == NSSize(width: item * 2 + 14, height: 22))
+        #expect(try render(QuotaRingStrip(rings: rings)).size == NSSize(width: item * 5 + 32, height: 22))
+        let single = NSSize(width: item + 8, height: 22)
+        #expect(try render(QuotaRingStrip(rings: [.init(.placeholder)])).size == single)
+        #expect(try render(QuotaRingStrip(rings: [.init(service: .codex, used: 100, elapsed: 100)])).size == single)
     }
 
     @Test("真正的選單列按鈕換上雙圈影像")
@@ -728,9 +745,9 @@ struct QuotaStoreTests {
         }
         let item = try #require((controller.statusHandleForTesting as? NSStatusItemHandle)?.item)
         let button = try #require(item.button)
-        let single = QuotaRingStrip.width(of: [.init(service: .claude, used: 10)])
+        let single = QuotaRingStrip.width(count: 1)
         #expect(button.image?.size == NSSize(width: single, height: 22))
-        #expect(item.length == single + 6)
+        #expect(item.length == single + 8)
         #expect(button.toolTip?.contains("Claude") == true)
         #expect(button.accessibilityLabel() == button.toolTip)
 
@@ -745,11 +762,11 @@ struct QuotaStoreTests {
 
         a.settings.quotaDisplayMode = .sideBySide
         controller.preferencesChanged()
-        #expect(button.image?.size.width == single * 3 + 12)
-        #expect(item.length == single * 3 + 18)
+        #expect(button.image?.size.width == QuotaRingStrip.width(count: 3))
+        #expect(item.length == QuotaRingStrip.width(count: 3) + 8)
         a.settings.quotaDisplayMode = .rotate
         controller.preferencesChanged()
-        #expect(item.length == single + 6)
+        #expect(item.length == single + 8)
     }
 
     @Test("詳情頁標出外圈採用的視窗")
@@ -776,7 +793,7 @@ struct QuotaStoreTests {
         let source = try SourceText.load(repoRelative: "Chorus/Resources/Localizable.xcstrings")
         let root = try #require(try JSONSerialization.jsonObject(with: Data(source.utf8)) as? [String: Any])
         let strings = try #require(root["strings"] as? [String: Any])
-        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "選單列外圈顯示這個視窗"] {
+        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "時間已過 %@", "選單列外圈顯示這個視窗"] {
             let localizations = try #require((strings[key] as? [String: Any])?["localizations"] as? [String: Any], "\(key)")
             for language in ["en", "zh-Hans"] {
                 let unit = (localizations[language] as? [String: Any])?["stringUnit"] as? [String: Any]

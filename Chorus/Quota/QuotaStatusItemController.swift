@@ -49,6 +49,17 @@ struct QuotaRingValue: Hashable, Sendable {
     var used: Double
     var expiresAt: Date
     var failure: QuotaFailure?
+    /// 這個視窗已經過的時間比例（0–100）。沒有重置時間時為 nil。
+    var elapsed: Double?
+
+    /// 已過時間的整數百分比下一次改變的時間。
+    var nextElapsedChange: Date? {
+        guard let elapsed else { return nil }
+        let duration = Double(kind.duration)
+        let start = expiresAt.addingTimeInterval(-duration)
+        let next = (elapsed.rounded() + 0.5) / 100
+        return start.addingTimeInterval(next * duration + 0.01)
+    }
 }
 
 /// 一枚雙圈圖示的內容。`service` 為 nil 時是沒有任何讀數的入口圖示。
@@ -78,13 +89,19 @@ enum QuotaRingSelection {
                 lhs.used != rhs.used ? lhs.used < rhs.used : lhs.kind.duration > rhs.kind.duration
             }) else { continue }
             let deadline = best.resets ?? reading.capturedAt + best.kind.duration
+            let expiresAt = Date(timeIntervalSince1970: Double(deadline))
+            let elapsed = best.resets.map { _ -> Double in
+                let fraction = 1 - expiresAt.timeIntervalSince(now) / Double(best.kind.duration)
+                return min(max(fraction, 0), 1) * 100
+            }
             return QuotaRingValue(
                 service: service,
                 rowIndex: index,
                 kind: best.kind,
                 used: best.used,
-                expiresAt: Date(timeIntervalSince1970: Double(deadline)),
-                failure: failure
+                expiresAt: expiresAt,
+                failure: failure,
+                elapsed: elapsed
             )
         }
         return nil
@@ -299,7 +316,9 @@ final class QuotaStatusItemController: NSObject, NSPopoverDelegate {
         }
 
         apply(to: handle)
-        let deadlines = expiring.map(\.expiresAt) + (rotation.nextChange.map { [$0] } ?? [])
+        let deadlines = expiring.map(\.expiresAt)
+            + rings.compactMap { $0.value?.nextElapsedChange }
+            + (rotation.nextChange.map { [$0] } ?? [])
         schedule(screensAsleep ? nil : deadlines.min(), from: date)
     }
 
@@ -358,7 +377,7 @@ final class QuotaStatusItemController: NSObject, NSPopoverDelegate {
             return
         }
         button.image = image
-        let length = ceil(image.size.width) + 6
+        let length = ceil(image.size.width) + 8
         if item.length != length { item.length = length }
     }
 

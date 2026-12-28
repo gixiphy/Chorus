@@ -210,21 +210,25 @@ struct QuotaServiceIcon: View {
     }
 }
 
-/// 選單列的一枚雙圈：外圈是已用比例，內圈只是襯線，中間是服務圖示。
-/// 外圈沿用系統監控的缺口圓弧與狀態色。
+/// 選單列的額度圖示，沿用系統監控的主弧加底弧。
+/// 主弧是已用比例，底弧是同一視窗已過的時間比例，中間是服務圖示。
 struct QuotaRingGlyph: View {
     struct Content: Hashable, Sendable {
         var service: QuotaService?
         /// nil 表示沒有有效讀數。
         var used: Double?
+        /// 已過時間的整數百分比。
+        var elapsed: Int?
 
-        init(service: QuotaService?, used: Double?) {
+        init(service: QuotaService?, used: Double?, elapsed: Int? = nil) {
             self.service = service
             self.used = used
+            self.elapsed = elapsed
         }
 
         init(_ ring: QuotaRing) {
-            self.init(service: ring.service, used: ring.value?.used)
+            self.init(service: ring.service, used: ring.value?.used,
+                      elapsed: ring.value?.elapsed.map { Int($0.rounded()) })
         }
     }
 
@@ -234,112 +238,146 @@ struct QuotaRingGlyph: View {
         x: CGFloat(StatusIconGeometry.ringCenterX) * unit,
         y: CGFloat(StatusIconGeometry.ringCenterY) * unit
     )
-    nonisolated static let outerRadius = CGFloat(StatusIconGeometry.ringRadius) * unit
-    nonisolated static let outerWidth = CGFloat(StatusIconGeometry.ringLineWidth) * unit
-    nonisolated static let innerRadius: CGFloat = 7.3
-    nonisolated static let innerWidth: CGFloat = 0.9
-    nonisolated static let iconSide: CGFloat = 9.5
+    nonisolated static let radius = CGFloat(StatusIconGeometry.ringRadius) * unit
+    nonisolated static let lineWidth = CGFloat(StatusIconGeometry.ringLineWidth) * unit
+    nonisolated static let iconSide: CGFloat = 10
 
     /// 額度是消耗型容量，沿用系統監控磁碟用量的門檻。
     nonisolated static func tint(for used: Double) -> SystemMonitorStatusItemTint {
         SystemMonitorStatusThresholdSet.default.disk.classify(used)?.tint ?? .unavailable
     }
 
-    /// 外圈弧上的點，`progress` 為 0…1。
-    nonisolated static func arcPoint(_ progress: Double) -> CGPoint {
-        let angle = StatusIconGeometry.mainArcStart + StatusIconGeometry.mainArcSweep * progress
-        return CGPoint(x: center.x + outerRadius * cos(angle), y: center.y + outerRadius * sin(angle))
+    private nonisolated static func mainAngle(_ progress: Double) -> Double {
+        StatusIconGeometry.mainArcStart + StatusIconGeometry.mainArcSweep * min(max(progress, 0), 1)
+    }
+
+    private nonisolated static func bottomAngle(_ progress: Double) -> Double {
+        let start = StatusIconGeometry.bottomArcStart
+        return start - (start - StatusIconGeometry.bottomArcEnd) * min(max(progress, 0), 1)
+    }
+
+    private nonisolated static func point(_ angle: Double) -> CGPoint {
+        CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
+    }
+
+    /// 主弧與底弧上的點，`progress` 為 0…1。
+    nonisolated static func mainPoint(_ progress: Double) -> CGPoint { point(mainAngle(progress)) }
+    nonisolated static func bottomPoint(_ progress: Double) -> CGPoint { point(bottomAngle(progress)) }
+
+    private static func path(from start: Double, to end: Double) -> Path {
+        let steps = max(2, Int(abs(end - start) * 24))
+        var path = Path()
+        path.move(to: point(start))
+        for step in 1...steps {
+            path.addLine(to: point(start + (end - start) * Double(step) / Double(steps)))
+        }
+        return path
+    }
+
+    static func resolved(_ color: NSColor, dark: Bool) -> Color {
+        var result = color
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            result = color.usingColorSpace(.sRGB) ?? color
+        }
+        return Color(nsColor: result)
+    }
+
+    static func ink(dark: Bool) -> Color {
+        dark ? .white : resolved(.labelColor, dark: false)
     }
 
     let content: Content
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let ink: Color = colorScheme == .dark ? .white : .black
+        let dark = colorScheme == .dark
+        let ink = Self.ink(dark: dark)
         ZStack {
-            if let used = content.used {
-                arc(1, ink.opacity(StatusIcon.inactiveTrackAlpha), StrokeStyle(lineWidth: Self.outerWidth, lineCap: .round))
-                if used > 0 {
-                    arc(used / 100, Self.color(Self.tint(for: used), dark: colorScheme == .dark),
-                        StrokeStyle(lineWidth: Self.outerWidth, lineCap: .round))
+            Canvas { context, _ in
+                let solid = StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round, lineJoin: .round)
+                let main = Self.path(from: Self.mainAngle(0), to: Self.mainAngle(1))
+                let bottom = Self.path(from: Self.bottomAngle(0), to: Self.bottomAngle(1))
+                guard let used = content.used else {
+                    let dashed = StrokeStyle(lineWidth: Self.lineWidth, dash: [2, 2])
+                    context.stroke(main, with: .color(ink.opacity(0.45)), style: dashed)
+                    context.stroke(bottom, with: .color(ink.opacity(0.45)), style: dashed)
+                    return
                 }
-            } else {
-                arc(1, ink.opacity(0.45), StrokeStyle(lineWidth: Self.outerWidth, dash: [2, 2]))
+                let track = GraphicsContext.Shading.color(ink.opacity(StatusIcon.inactiveTrackAlpha))
+                context.stroke(main, with: track, style: solid)
+                context.stroke(bottom, with: track, style: solid)
+                if used > 0 {
+                    let tint = SystemMonitorStatusPalette.menuBar(Self.tint(for: used), colorMode: .status, isText: false)
+                    context.stroke(Self.path(from: Self.mainAngle(0), to: Self.mainAngle(used / 100)),
+                                   with: .color(Self.resolved(tint, dark: dark)), style: solid)
+                }
+                if let elapsed = content.elapsed, elapsed > 0 {
+                    context.stroke(Self.path(from: Self.bottomAngle(0), to: Self.bottomAngle(Double(elapsed) / 100)),
+                                   with: .color(ink), style: solid)
+                }
             }
-            Circle()
-                .stroke(ink.opacity(0.35), lineWidth: Self.innerWidth)
-                .frame(width: Self.innerRadius * 2, height: Self.innerRadius * 2)
-            if let service = content.service {
-                QuotaServiceIcon(service: service, side: Self.iconSide)
-                    .foregroundStyle(ink)
-            } else {
-                Image(systemName: QuotaDetailView.symbolName)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: Self.iconSide, height: Self.iconSide)
-                    .foregroundStyle(ink)
+            Group {
+                if let service = content.service {
+                    QuotaServiceIcon(service: service, side: Self.iconSide)
+                } else {
+                    Image(systemName: QuotaDetailView.symbolName)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: Self.iconSide, height: Self.iconSide)
+                }
             }
+            .foregroundStyle(ink)
+            .position(Self.center)
         }
         .frame(width: Self.side, height: Self.side)
-        .offset(x: Self.center.x - Self.side / 2, y: Self.center.y - Self.side / 2)
-    }
-
-    private func arc(_ progress: Double, _ color: Color, _ style: StrokeStyle) -> some View {
-        let fraction = StatusIconGeometry.mainArcSweep / (2 * .pi) * min(max(progress, 0), 1)
-        return Circle()
-            .trim(from: 0, to: fraction)
-            .stroke(color, style: style)
-            .rotationEffect(.radians(StatusIconGeometry.mainArcStart))
-            .frame(width: Self.outerRadius * 2, height: Self.outerRadius * 2)
-    }
-
-    private static func color(_ tint: SystemMonitorStatusItemTint, dark: Bool) -> Color {
-        let dynamic = SystemMonitorStatusPalette.menuBar(tint, colorMode: .status, isText: false)
-        var resolved = dynamic
-        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            resolved = dynamic.usingColorSpace(.sRGB) ?? dynamic
-        }
-        return Color(nsColor: resolved)
     }
 }
 
-/// 一枚或並列多枚雙圈，有讀數時右側附已用百分比。
+/// 一組或並列多組額度，版面與系統監控的雙行欄位一致。
 struct QuotaRingStrip: View {
     static let spacing: CGFloat = 6
-    static let valueSpacing: CGFloat = 2
-    static let valueFontSize = StatusValueMetrics.singleLineFontSize
+    static let padding: CGFloat = 4
+    static let valueSpacing: CGFloat = 3
+    static let valueFontSize = NetPairMetrics.fontSize
     /// 固定寬度，輪顯換服務時選單列不會跳動。
-    static let valueWidth = StatusValueMetrics.singlePercentWidth
+    static let valueWidth = StatusValueMetrics.percentWidth
+    static let itemWidth = QuotaRingGlyph.side + valueSpacing + valueWidth
 
     let rings: [QuotaRingGlyph.Content]
     @Environment(\.colorScheme) private var colorScheme
 
-    static func width(of rings: [QuotaRingGlyph.Content]) -> CGFloat {
-        guard !rings.isEmpty else { return 0 }
-        let items = rings.reduce(CGFloat(0)) { total, ring in
-            total + QuotaRingGlyph.side + (ring.used == nil ? 0 : valueSpacing + valueWidth)
-        }
-        return items + CGFloat(rings.count - 1) * spacing
+    static func width(count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * itemWidth + CGFloat(count - 1) * spacing + padding * 2
     }
 
     var body: some View {
+        let text = QuotaRingGlyph.resolved(.labelColor, dark: colorScheme == .dark)
         HStack(spacing: Self.spacing) {
             ForEach(rings.indices, id: \.self) { index in
+                let ring = rings[index]
                 HStack(spacing: Self.valueSpacing) {
-                    QuotaRingGlyph(content: rings[index])
-                    if let used = rings[index].used {
-                        Text(verbatim: QuotaText.percent(used))
-                            .font(.system(size: Self.valueFontSize, weight: .medium).monospacedDigit())
-                            .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .frame(width: Self.valueWidth, alignment: .leading)
-                            .statusTextCentred(fontSize: Self.valueFontSize, weight: .medium, height: QuotaRingGlyph.side)
+                    QuotaRingGlyph(content: ring)
+                    VStack(alignment: .leading, spacing: 0) {
+                        value(ring.used.map(QuotaText.percent), text)
+                        value(ring.elapsed.map { QuotaText.percent(Double($0)) }, text)
                     }
                 }
             }
         }
-        .frame(width: Self.width(of: rings), height: QuotaRingGlyph.side)
+        .padding(.horizontal, Self.padding)
+        .frame(width: Self.width(count: rings.count), height: QuotaRingGlyph.side)
+    }
+
+    private func value(_ text: String?, _ color: Color) -> some View {
+        let height = QuotaRingGlyph.side / 2
+        return Text(verbatim: text ?? "—")
+            .font(.system(size: Self.valueFontSize, weight: .medium).monospacedDigit())
+            .foregroundStyle(color)
+            .frame(width: Self.valueWidth, alignment: .trailing)
+            .lineLimit(1)
+            .statusTextCentred(fontSize: Self.valueFontSize, weight: .medium, height: height)
+            .frame(height: height)
     }
 }
 
@@ -479,6 +517,9 @@ enum QuotaText {
             if let value = ring.value {
                 parts.append(window(value.kind))
                 parts.append(String(localized: "已用 \(percent(value.used))"))
+                if let elapsed = value.elapsed {
+                    parts.append(String(localized: "時間已過 \(percent(elapsed))"))
+                }
                 if let failure = value.failure {
                     parts.append(String(localized: "這次更新失敗：\(reason(failure))"))
                 }
