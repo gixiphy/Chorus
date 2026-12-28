@@ -756,7 +756,7 @@ final class SettingsStore {
         didSet { defaults.set(cloudBackupEnabled, forKey: Key.cloudBackup) }
     }
 
-    /// 選單的 AI 額度區。預設關，且不進 `DeviceBackup`：會寫出本機，每台自己開。
+    /// 選單列的 AI 額度圖示。預設關，且不進 `DeviceBackup`：會寫出本機，每台自己開。
     var quotaEnabled: Bool {
         didSet { defaults.set(quotaEnabled, forKey: Key.quotaEnabled) }
     }

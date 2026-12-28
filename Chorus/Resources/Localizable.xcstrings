@@ -449,18 +449,18 @@
         }
       }
     },
-    "在選單顯示 AI 額度" : {
+    "在選單列顯示 AI 額度圖示" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show AI quota in the menu"
+            "value" : "Show AI quota icon in the menu bar"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在菜单显示 AI 额度"
+            "value" : "在菜单栏显示 AI 额度图标"
           }
         }
       }

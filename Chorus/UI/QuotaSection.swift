@@ -2,21 +2,51 @@ import AppKit
 import ChorusCore
 import SwiftUI
 
-struct QuotaSection: View {
+/// 額度圖示點開的獨立詳情頁。
+struct QuotaDetailView: View {
+    nonisolated static let panelWidth: CGFloat = 340
+    static let symbolName = "gauge.with.dots.needle.50percent"
+
     let store: QuotaStore
+    var maxHeight: CGFloat = 900
+    var onHeightChange: (CGFloat) -> Void = { _ in }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            QuotaPanel(
-                readings: store.readings,
-                failures: store.failures,
-                isRefreshing: store.isRefreshing,
-                isSynced: store.isSynced,
-                now: max(context.date, Date()),
-                refresh: { Task { await store.refresh() } }
-            )
+        QuotaPanelLayout(maxHeight: maxHeight) {
+            ScrollView(.vertical) {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    QuotaPanel(
+                        readings: store.readings,
+                        failures: store.failures,
+                        isRefreshing: store.isRefreshing,
+                        isSynced: store.isSynced,
+                        now: max(context.date, Date()),
+                        refresh: { Task { await store.refresh() } }
+                    )
+                }
+                .padding(12)
+                .frame(width: Self.panelWidth, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
+        .chorusPanelSurface()
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeightChange($0) }
         .onAppear { Task { await store.reload() } }
+    }
+}
+
+/// 高度跟著內容，超過螢幕可用高度才捲動。
+private struct QuotaPanelLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = QuotaDetailView.panelWidth
+        let ideal = subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)).height ?? 0
+        return CGSize(width: width, height: min(ceil(ideal), maxHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -30,11 +60,9 @@ struct QuotaPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Divider()
             HStack {
-                Text("AI 額度")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Label("AI 額度", systemImage: QuotaDetailView.symbolName)
+                    .font(.headline)
                 if isSynced == false {
                     Text("未同步")
                         .font(.caption2)
@@ -47,6 +75,7 @@ struct QuotaPanel: View {
                     .accessibilityIdentifier("quota-refresh")
             }
             ForEach(QuotaService.allCases, id: \.self) { service in
+                Divider()
                 QuotaServiceRow(
                     service: service,
                     readings: readings[service] ?? [],
@@ -212,16 +241,19 @@ enum QuotaText {
 struct QuotaSettingsSection: View {
     let store: QuotaStore
     let settings: SettingsStore
+    let onChange: () -> Void
 
     var body: some View {
         Section("AI 額度") {
-            Toggle("在選單顯示 AI 額度", isOn: Binding(
+            Toggle("在選單列顯示 AI 額度圖示", isOn: Binding(
                 get: { settings.quotaEnabled },
                 set: { enabled in
                     settings.quotaEnabled = enabled
                     store.updateActivation()
+                    onChange()
                 }
             ))
+            .accessibilityIdentifier("quota-status-item-toggle")
             VStack(alignment: .leading, spacing: 6) {
                 Text("只有按「更新額度」時才會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
                 Text("Claude、Antigravity 與 Cursor Ultra 不提供帳號資訊，各台登入不同帳號時無法分辨。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
@@ -253,5 +285,6 @@ struct QuotaSettingsSection: View {
         refresh: {}
     )
     .padding(12)
-    .frame(width: 300)
+    .frame(width: QuotaDetailView.panelWidth)
+    .chorusPanelSurface()
 }

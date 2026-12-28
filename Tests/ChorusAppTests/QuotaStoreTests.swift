@@ -1,6 +1,8 @@
+import AppKit
 import ChorusCore
 import Foundation
 import Security
+import SwiftUI
 import Testing
 @testable import Chorus
 
@@ -86,6 +88,183 @@ struct QuotaStoreTests {
             #expect(data.range(of: Data(secret.utf8)) == nil)
             #expect(data.range(of: Data(Data(secret.utf8).base64EncodedString().utf8)) == nil)
         }
+    }
+
+    private func settle(_ view: NSView) async {
+        for _ in 0..<20 {
+            view.layoutSubtreeIfNeeded()
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @Test("額度有自己的選單列圖示，關閉時不留圖示")
+    func statusItemFollowsSetting() async throws {
+        let installer = MenuBarExtrasInstaller()
+        let hosting = try #require(installer.recordingQuotaHosting)
+        #expect(MenuBarExtrasInstaller(sharedSystemBar: true).recordingQuotaHosting == nil)
+        let a = device(makeRoot())
+        defer { a.cleanUp() }
+        let controller = installer.quotaController
+        controller.attach(store: a.store, settings: a.settings)
+        #expect(hosting.created == 0)
+
+        // Observation alone, without an explicit preferencesChanged call.
+        a.settings.quotaEnabled = true
+        for _ in 0..<50 where hosting.created == 0 { await Task.yield() }
+        #expect(hosting.handles.count == 1)
+        #expect(hosting.handles.first?.autosaveName == QuotaStatusItemController.autosaveName)
+        #expect(installer.makeOrder == ["quota"])
+
+        hosting.handles.first?.performClick()
+        #expect(controller.popoverForTesting != nil)
+        a.settings.quotaEnabled = false
+        installer.reevaluateAll()
+        #expect(hosting.handles.isEmpty)
+        #expect(controller.statusHandleForTesting == nil)
+        #expect(controller.popoverForTesting == nil)
+    }
+
+    private func scrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    }
+
+    @Test("點圖示開詳情頁，高度跟著額度內容")
+    func statusItemOpensDetail() async throws {
+        let a = device(makeRoot())
+        defer { a.cleanUp() }
+        await a.enable()
+        let controller = QuotaStatusItemController(hosting: RecordingStatusHosting(label: "quota") { _ in })
+        controller.attach(store: a.store, settings: a.settings)
+        defer {
+            a.settings.quotaEnabled = false
+            controller.preferencesChanged()
+        }
+        let handle = try #require(controller.statusHandleForTesting)
+        handle.performClick()
+        let popover = try #require(controller.popoverForTesting)
+        let content = try #require(popover.contentViewController as? NSHostingController<QuotaDetailView>)
+        #expect(content.rootView.store === a.store)
+        let before = popover.contentSize.height
+        #expect(popover.contentSize.width == QuotaDetailView.panelWidth)
+        #expect(before > 200)
+
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: popover.contentSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.contentView = content.view
+        window.orderFrontRegardless()
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        await settle(content.view)
+        #expect(a.source.calls == 0)
+        let scroll = try #require(scrollView(in: content.view))
+        let document = try #require(scroll.documentView)
+        #expect(abs(document.frame.height - before) <= 2)
+
+        await a.store.refresh()
+        #expect(a.reading(.codex) != nil)
+        await settle(content.view)
+        #expect(popover.contentSize.height > before)
+        #expect(abs(document.frame.height - popover.contentSize.height) <= 2)
+
+        window.contentView = nil
+        handle.performClick()
+        #expect(controller.popoverForTesting == nil)
+    }
+
+    @Test("詳情頁超過可用高度時改為捲動")
+    func detailCapsHeight() async {
+        let a = device(makeRoot())
+        defer { a.cleanUp() }
+        let host = NSHostingController(rootView: QuotaDetailView(store: a.store, maxHeight: 150))
+        #expect(host.sizeThatFits(in: NSSize(width: QuotaDetailView.panelWidth, height: 1000)).height == 150)
+    }
+
+    @Test("真正的選單列圖示會打開詳情頁")
+    func realStatusItemOpensDetail() async throws {
+        await StatusBarTestGate.acquire()
+        defer { StatusBarTestGate.release() }
+        let a = device(makeRoot())
+        defer { a.cleanUp() }
+        a.settings.quotaEnabled = true
+        let controller = MenuBarExtrasInstaller(sharedSystemBar: true).quotaController
+        controller.attach(store: a.store, settings: a.settings)
+        defer {
+            a.settings.quotaEnabled = false
+            controller.preferencesChanged()
+        }
+        let handle = try #require(controller.statusHandleForTesting as? NSStatusItemHandle)
+        let button = try #require(handle.item.button)
+        for _ in 0..<80 where button.window == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(button.image != nil)
+        #expect(button.accessibilityIdentifier() == "status-item-quota")
+        for _ in 0..<4 where controller.popoverForTesting?.isShown != true {
+            button.window?.orderFrontRegardless()
+            NSApp.activate(ignoringOtherApps: true)
+            button.performClick(nil)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let popover = try #require(controller.popoverForTesting)
+        #expect(popover.isShown)
+        let content = try #require(popover.contentViewController as? NSHostingController<QuotaDetailView>)
+        await settle(content.view)
+        #expect(content.view.bounds.height > 200)
+        a.settings.quotaEnabled = false
+        controller.preferencesChanged()
+        #expect(!popover.isShown)
+        #expect(controller.statusHandleForTesting == nil)
+    }
+
+    @Test("開關在 AI 引擎頁，主選單沒有額度區")
+    func toggleLivesOnAdvisorTab() async throws {
+        let settingsSource = SourceText.withoutComments(try SourceText.load(repoRelative: "Chorus/UI/SettingsView.swift"))
+        #expect(settingsSource.components(separatedBy: "QuotaSettingsSection(").count == 2)
+        let advisorTab = try #require(settingsSource.components(separatedBy: "struct AdvisorSettingsTab").dropFirst().first?
+            .components(separatedBy: "struct AudioSettingsTab").first)
+        #expect(advisorTab.contains("QuotaSettingsSection("))
+        let menuSource = SourceText.withoutComments(try SourceText.load(repoRelative: "Chorus/UI/MenuBarView.swift"))
+        #expect(!menuSource.localizedCaseInsensitiveContains("quota"))
+
+        let name = "quota-ui-\(UUID().uuidString)"
+        let instance = InstanceConfig(arguments: ["/Chorus", "--instance", name, "--fake-taps"])
+        let state = AppState(instance: instance)
+        defer {
+            state.settings.quotaEnabled = false
+            state.menuBarExtrasInstaller.reevaluateAll()
+            instance.defaults.removePersistentDomain(
+                forName: "\(Bundle.main.bundleIdentifier ?? "com.hermes.Chorus").instance-\(name)")
+        }
+        let hosting = try #require(state.menuBarExtrasInstaller.recordingQuotaHosting)
+        #expect(!state.settings.quotaEnabled)
+        #expect(hosting.handles.isEmpty)
+
+        let host = NSHostingView(rootView: SettingsTab.advisor.rootView.environment(state))
+        let window = AccessibilityRenderProbe.attachToWindow(host, size: CGSize(width: 760, height: 560))
+        defer { window.close() }
+        await settle(host)
+        func switches(in view: NSView) -> [NSSwitch] {
+            (view as? NSSwitch).map { [$0] } ?? view.subviews.flatMap { switches(in: $0) }
+        }
+        // The quota section is the first one on the page.
+        let toggle = try #require(switches(in: host).min {
+            $0.convert($0.bounds, to: host).minY < $1.convert($1.bounds, to: host).minY
+        })
+        #expect(toggle.state == .off)
+        toggle.performClick(nil)
+        await settle(host)
+        #expect(state.settings.quotaEnabled)
+        #expect(hosting.handles.count == 1)
+        toggle.performClick(nil)
+        await settle(host)
+        #expect(!state.settings.quotaEnabled)
+        #expect(hosting.handles.isEmpty)
     }
 
     @Test("預設關閉，關閉時不查也不寫")
