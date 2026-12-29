@@ -9,11 +9,13 @@ final class MenuBarExtrasInstaller {
     private let windowArrangementHosting: StatusItemHosting
     private let dockHosting: StatusItemHosting
     private let menuBarTidyHosting: StatusItemHosting
+    private let quotaHosting: StatusItemHosting
     private(set) var monitorController: SystemMonitorStatusItemController
     private(set) var clockController: MenuBarClockStatusItemController
     private(set) var windowArrangementController: WindowArrangementStatusItemController
     private(set) var dockController: DockStatusItemController
     private(set) var menuBarTidyController: MenuBarTidyStatusItemController
+    private(set) var quotaController: QuotaStatusItemController
     private(set) var makeOrder: [String] = []
 
     /// Recording hosts used under the test runner — nil in production (real status bar).
@@ -32,13 +34,17 @@ final class MenuBarExtrasInstaller {
     var recordingMenuBarTidyHosting: RecordingStatusHosting? {
         menuBarTidyHosting as? RecordingStatusHosting
     }
+    var recordingQuotaHosting: RecordingStatusHosting? {
+        quotaHosting as? RecordingStatusHosting
+    }
 
     init(
         monitorHosting: StatusItemHosting? = nil,
         clockHosting: StatusItemHosting? = nil,
         windowArrangementHosting: StatusItemHosting? = nil,
         dockHosting: StatusItemHosting? = nil,
-        menuBarTidyHosting: StatusItemHosting? = nil
+        menuBarTidyHosting: StatusItemHosting? = nil,
+        quotaHosting: StatusItemHosting? = nil
     ) {
         let monitorHost = monitorHosting ?? RecordingStatusHosting(label: "monitor") { _ in }
         let clockHost = clockHosting ?? RecordingStatusHosting(label: "clock") { _ in }
@@ -46,16 +52,19 @@ final class MenuBarExtrasInstaller {
             ?? RecordingStatusHosting(label: "windowArrangement") { _ in }
         let dockHost = dockHosting ?? RecordingStatusHosting(label: "dock") { _ in }
         let tidyHost = menuBarTidyHosting ?? RecordingStatusHosting(label: "menuBarTidy") { _ in }
+        let quotaHost = quotaHosting ?? RecordingStatusHosting(label: "quota") { _ in }
         self.monitorHosting = monitorHost
         self.clockHosting = clockHost
         self.windowArrangementHosting = windowHost
         self.dockHosting = dockHost
         self.menuBarTidyHosting = tidyHost
+        self.quotaHosting = quotaHost
         self.monitorController = SystemMonitorStatusItemController(hosting: monitorHost)
         self.clockController = MenuBarClockStatusItemController(hosting: clockHost)
         self.windowArrangementController = WindowArrangementStatusItemController(hosting: windowHost)
         self.dockController = DockStatusItemController(hosting: dockHost)
         self.menuBarTidyController = MenuBarTidyStatusItemController(hosting: tidyHost)
+        self.quotaController = QuotaStatusItemController(hosting: quotaHost)
 
         if let recording = monitorHost as? RecordingStatusHosting {
             recording.onMake = { [weak self] label in
@@ -82,6 +91,11 @@ final class MenuBarExtrasInstaller {
                 self?.makeOrder.append(label)
             }
         }
+        if let recording = quotaHost as? RecordingStatusHosting {
+            recording.onMake = { [weak self] label in
+                self?.makeOrder.append(label)
+            }
+        }
     }
 
     /// Production path: shared system status bar, monitor then clock then window then dock then tidy.
@@ -92,12 +106,14 @@ final class MenuBarExtrasInstaller {
         let windowHost = NSStatusBarHosting()
         let dockHost = NSStatusBarHosting()
         let tidyHost = NSStatusBarHosting()
+        let quotaHost = NSStatusBarHosting()
         self.init(
             monitorHosting: monitorHost,
             clockHosting: clockHost,
             windowArrangementHosting: windowHost,
             dockHosting: dockHost,
-            menuBarTidyHosting: tidyHost
+            menuBarTidyHosting: tidyHost,
+            quotaHosting: quotaHost
         )
     }
 
@@ -134,6 +150,7 @@ final class MenuBarExtrasInstaller {
             controller: appState.menuBarTidy,
             isPrimaryInstance: appState.dockCoordinator.isPrimaryInstance
         )
+        quotaController.attach(store: appState.quota, settings: settings)
     }
 
     /// Synchronous re-evaluation for settings bindings and tests.
@@ -143,6 +160,7 @@ final class MenuBarExtrasInstaller {
         windowArrangementController.preferencesChanged()
         dockController.preferencesChanged()
         menuBarTidyController.preferencesChanged()
+        quotaController.preferencesChanged()
     }
 }
 

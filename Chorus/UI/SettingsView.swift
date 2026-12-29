@@ -797,6 +797,9 @@ private struct AdvisorSettingsTab: View {
 
     var body: some View {
         Form {
+            QuotaSettingsSection(store: appState.quota, settings: appState.settings) {
+                appState.menuBarExtrasInstaller.quotaController.preferencesChanged()
+            }
             Section {
                 if registry.available.isEmpty {
                     emptyState

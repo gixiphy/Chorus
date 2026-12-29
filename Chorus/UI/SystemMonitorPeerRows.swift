@@ -41,11 +41,13 @@ struct SystemMonitorPeerRows: View {
                     .foregroundStyle(SystemMonitorPanelDesign.Palette.secondaryText)
                     .monospacedDigit()
             }
-            HStack(alignment: .center, spacing: SystemMonitorPanelDesign.Space.m) {
-                ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+            HStack(alignment: .center, spacing: 0) {
+                ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
+                    if index > 0 {
+                        Spacer(minLength: SystemMonitorPanelDesign.Space.m)
+                    }
                     peerCombinedColumn(column)
                 }
-                Spacer(minLength: 0)
             }
             .accessibilityElement(children: .contain)
         }

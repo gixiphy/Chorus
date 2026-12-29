@@ -37,6 +37,8 @@ final class AppState {
     let focusNotifier: any FocusNotifying
     /// 設定備份到 iCloud Drive（B8）。只寫不讀；預設關。
     let cloudBackup: CloudBackup
+    /// 選單列的 AI 額度。預設關，只手動更新。
+    let quota: QuotaStore
     let tapEngine: TapEngine
     let autoEq: AutoEqCatalog
     /// 可用的 AU effect 清單（AU-3；只掃描不實例化，永遠安全）。
@@ -517,6 +519,19 @@ final class AppState {
             scenes: sceneStore
         )
         AppStateRegistry.cloudBackup = cloudBackup
+        let quotaRegistry = advisor.registry
+        quota = QuotaStore(
+            settings: settings,
+            defaults: instance.defaults,
+            keys: QuotaKeyStorage(keychain: KeychainStore(service: instance.keychainService)),
+            files: CloudBackupFiles(
+                location: instance.cloudRoot.map { .fixed(URL(fileURLWithPath: $0)) } ?? .iCloudDrive,
+                deviceName: instance.deviceDisplayName,
+                deviceID: instance.peerID
+            ),
+            active: !underTestHost,
+            fetch: { await QuotaFetcher().fetchAll(QuotaFetcher.targets(from: quotaRegistry)) }
+        )
 
         timeline.mark("cloudBackup")
         automationEvents = AutomationEventHub()
@@ -615,6 +630,7 @@ final class AppState {
         // → tick → snapshot) and can abort the host mid-suite. Same skip as tap/automation.
         if !underTestHost {
             cloudBackup.updateActivation()
+            quota.updateActivation()
         }
         timeline.mark("cloudBackup.start")
 

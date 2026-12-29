@@ -119,6 +119,9 @@ enum CLIProcessRunner {
     /// `isComplete` 給的是「這段 stdout 已經是完整答案了」的判斷。成立時就不再等
     /// 行程結束——印完答案賴著不走的 CLI（agy）不該把整批翻譯拖到逾時。
     /// 沒有結束標記的輸出格式（codex 的 plainStdout）傳 nil，維持等到行程結束。
+    ///
+    /// `keepStdinOpen` 給雙向 JSON-RPC（codex app-server）：stdin 一關它就收工，
+    /// 所以等 `isComplete` 成立才關。
     static func run(
         executable: URL,
         arguments: [String],
@@ -126,7 +129,8 @@ enum CLIProcessRunner {
         timeout: Duration,
         extraEnvironment: [String: String] = [:],
         session: AIMemoryMarker.Session? = nil,
-        isComplete: (@Sendable (String) -> Bool)? = nil
+        isComplete: (@Sendable (String) -> Bool)? = nil,
+        keepStdinOpen: Bool = false
     ) async throws -> Output {
         let process = Process()
         process.executableURL = executable
@@ -185,7 +189,16 @@ enum CLIProcessRunner {
                     }
                 }
 
-                if let stdinText {
+                if keepStdinOpen {
+                    let handle = stdinPipe.fileHandleForWriting
+                    Thread.detachNewThread {
+                        if let stdinText { try? handle.write(contentsOf: Data(stdinText.utf8)) }
+                        while process.isRunning, !flags.isOutputComplete {
+                            Thread.sleep(forTimeInterval: 0.02)
+                        }
+                        try? handle.close()
+                    }
+                } else if let stdinText {
                     let handle = stdinPipe.fileHandleForWriting
                     Thread.detachNewThread {
                         try? handle.write(contentsOf: Data(stdinText.utf8))
@@ -211,6 +224,15 @@ enum CLIProcessRunner {
             }
         } onCancel: {
             stop(process)
+        }
+
+        // keepStdinOpen 的子行程在回傳前確定收掉。
+        if keepStdinOpen, process.isRunning {
+            stop(process)
+            let deadline = Date().addingTimeInterval(killGrace + 1)
+            while process.isRunning, Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
         }
 
         // 行程正常結束才等收尾（有上限：孫行程可能還抓著管線不放）
@@ -270,6 +292,11 @@ enum CLIProcessRunner {
             if outputComplete { return false }
             outputComplete = true
             return true
+        }
+
+        var isOutputComplete: Bool {
+            lock.lock(); defer { lock.unlock() }
+            return outputComplete
         }
 
         func markCompletedEarly() {

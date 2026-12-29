@@ -87,6 +87,8 @@ final class SettingsStore {
         static let focusNotifyOnEnd = "chorus.focus.notifyOnEnd"
         static let focusPendingRestores = "chorus.focus.pendingPeerRestores"
         static let cloudBackup = "chorus.cloud.backupEnabled"
+        static let quotaEnabled = "chorus.quota.enabled"
+        static let quotaDisplayMode = "chorus.quota.displayMode"
         static let uiTranslationLanguage = "chorus.ui.translationLanguage"
         static let builtinLanguage = "chorus.ui.builtinLanguage"
         static let windowArrangementEnabled = "chorus.windowArrangement.enabled"
@@ -755,6 +757,16 @@ final class SettingsStore {
         didSet { defaults.set(cloudBackupEnabled, forKey: Key.cloudBackup) }
     }
 
+    /// 選單列的 AI 額度圖示。預設關，且不進 `DeviceBackup`：會寫出本機，每台自己開。
+    var quotaEnabled: Bool {
+        didSet { defaults.set(quotaEnabled, forKey: Key.quotaEnabled) }
+    }
+
+    /// AI 額度圖示的顯示方式。預設輪顯，只存在本機，不進 `DeviceBackup` 也不同步。
+    var quotaDisplayMode: QuotaDisplayMode {
+        didSet { defaults.set(quotaDisplayMode.storageValue, forKey: Key.quotaDisplayMode) }
+    }
+
     /// Dock 快捷鍵 overlay（本機 only；不進 CloudBackup）。
     var dock: DockSettings {
         didSet { DockSettingsCoding.save(dock, to: defaults) }
@@ -957,6 +969,8 @@ final class SettingsStore {
         remoteEndpointNames = defaults.dictionary(forKey: Key.remoteEndpointNames) as? [String: String] ?? [:]
         remoteDisplayOffsets = defaults.dictionary(forKey: Key.remoteDisplayOffsets) as? [String: Double] ?? [:]
         cloudBackupEnabled = defaults.bool(forKey: Key.cloudBackup)
+        quotaEnabled = defaults.bool(forKey: Key.quotaEnabled)
+        quotaDisplayMode = QuotaDisplayMode(storageValue: defaults.string(forKey: Key.quotaDisplayMode))
         DockSettingsCoding.clearLegacyKeyboardFallbackKeys(from: defaults)
         DockSettingsCoding.clearLegacyOverlayMediaKeys(from: defaults)
         DockSettingsCoding.clearLegacyTouchBarKeys(from: defaults)
