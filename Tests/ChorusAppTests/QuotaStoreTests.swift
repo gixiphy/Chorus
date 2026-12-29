@@ -1513,6 +1513,7 @@ struct QuotaStoreTests {
         #expect(await chrome.quota(rejected).fetch() == .failure(.notLoggedIn))
     }
 
+
     // MARK: Antigravity 多列
 
     private static let panelNow = Date(timeIntervalSince1970: 1_800_000_000)
@@ -1746,6 +1747,185 @@ private enum QuotaPanelOCR {
                 band.items.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "|").filter { !$0.isWhitespace }
             }.filter { $0.contains("%") }
         }.value
+
+    @Test("六列相同只有一處說明；兩台遠端同一秒與同分鐘不同秒都分得開")
+    func captureCaptionsStayDistinct() {
+        let at: Int64 = 1_798_000_020
+        func row(_ service: QuotaService, local: Bool, device: String, captured: Int64) -> QuotaReading {
+            QuotaReading(
+                service: service, capturedAt: captured,
+                windows: [QuotaWindow(kind: .week, used: 10)],
+                isLocal: local, deviceID: device
+            )
+        }
+        let same = QuotaService.allCases.map { row($0, local: true, device: "local", captured: at) }
+        let shared = QuotaText.captureCaptions(same)
+        #expect(shared.shared != nil)
+        #expect(shared.rows.isEmpty)
+        #expect(same.allSatisfy { shared.rowCaption(for: $0) == nil })
+
+        let remoteA = row(.claude, local: false, device: "mac-b", captured: at)
+        let remoteB = row(.codex, local: false, device: "mac-c", captured: at)
+        let remotes = QuotaText.captureCaptions([remoteA, remoteB])
+        let captionA = remotes.rowCaption(for: remoteA) ?? remotes.shared
+        let captionB = remotes.rowCaption(for: remoteB) ?? remotes.shared
+        #expect(captionA != nil && captionB != nil && captionA != captionB)
+
+        let earlier = row(.claude, local: true, device: "local", captured: at)
+        let later = row(.codex, local: true, device: "local", captured: at + 46)
+        let seconds = QuotaText.captureCaptions([earlier, later])
+        let laterCaption = seconds.rowCaption(for: later) ?? seconds.shared
+        let earlierCaption = seconds.rowCaption(for: earlier) ?? seconds.shared
+        #expect(earlierCaption != laterCaption)
+        #expect(QuotaText.time(at) == QuotaText.time(at + 46))
+        #expect((earlierCaption ?? "").contains(QuotaText.timeWithSeconds(at)))
+    }
+
+    @Test("設定頁與字串目錄沒有帳號未確認，新字串有英文與簡中")
+    func settingsCopyDropsUnconfirmedAccount() throws {
+        let section = try SourceText.load(repoRelative: "Chorus/UI/QuotaSection.swift")
+        let catalog = try SourceText.load(repoRelative: "Chorus/Resources/Localizable.xcstrings")
+        for text in [section, catalog] {
+            #expect(!text.contains("帳號未確認"))
+            #expect(!text.contains("Account unconfirmed"))
+            #expect(!text.contains("账号未确认"))
+        }
+        #expect(section.contains("更新額度"))
+        #expect(catalog.contains("\"其他 Mac %lld\""))
+        #expect(catalog.contains("Other Mac %lld"))
+        #expect(catalog.contains("沒有帳號資訊且較舊的讀數不會顯示"))
+        #expect(catalog.contains("Older readings without account information are hidden"))
+        #expect(catalog.contains("没有账号信息且较旧的读数不会显示"))
+        #expect(catalog.contains("when you click Refresh and after CLI work finishes"))
+        #expect(catalog.contains("以及检测到 CLI 工作结束后"))
+    }
+
+    @Test("防睡眠關閉時工作結束才更新一次；途中收工會補一次；切模式與清租約不更新；閒置不查")
+    func refreshOnceAfterWorkEnds() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let logs = root.appending(path: "sessions")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+
+        final class Clock: @unchecked Sendable {
+            var uptime = 1_000.0
+            var now = Date()
+        }
+        let clock = Clock()
+        let leases = KeepAwakeLeaseSource(
+            wallNow: { clock.now },
+            uptimeNow: { clock.uptime }
+        )
+        let hub = KeepAwakeSourceHub(
+            agentActivity: AgentActivityMonitor(
+                sources: [ResolvedAgentLogSource(engine: "Codex", root: logs)],
+                processSampler: nil,
+                now: { clock.now }
+            ),
+            orca: OrcaActivitySource(
+                runner: KeepAwakeSourceHubTests.FakeRunner(),
+                workspaceCenter: NotificationCenter(),
+                presence: KeepAwakeSourceHubTests.FakePresence(),
+                now: { clock.now }
+            ),
+            leases: leases,
+            tickInterval: .seconds(3_600),
+            now: { clock.now }
+        )
+        hub.agentActivity.chromiumThrottleWarningOverride = false
+        hub.configure(KeepAwakeSourceSettings(orcaEnabled: false, desktopAgentsEnabled: false, grokBotEnabled: false))
+
+        let suite = "quota-follow-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let settings = SettingsStore(defaults: defaults)
+        let keychain = KeychainStore(service: "QuotaStoreTests.\(UUID().uuidString)")
+        let files = CloudBackupFiles(location: .fixed(root), deviceName: "Test Mac", deviceID: UUID().uuidString)
+        let source = Source(Self.full)
+        let store = QuotaStore(
+            settings: settings, defaults: defaults, keys: QuotaKeyStorage(keychain: keychain),
+            files: files, now: { clock.now }
+        ) {
+            source.calls += 1
+            if source.hold { await withCheckedContinuation { source.gate = $0 } }
+            return source.results
+        }
+        defer {
+            keychain.delete(account: QuotaKeyStorage.account)
+            defaults.removePersistentDomain(forName: suite)
+            hub.setWorkObserved(false)
+        }
+
+        store.follow(hub)
+        settings.quotaEnabled = true
+        await store.updateActivation()?.value
+        #expect(hub.agentActivity.isPolling)
+        #expect(!hub.isRunning)
+
+        func writeLog(_ date: Date) throws {
+            let url = logs.appending(path: "rollout.jsonl")
+            try Data("{}\n".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        func waitCalls(_ count: Int) async {
+            for _ in 0..<80 {
+                if source.calls >= count, !store.isRefreshing { return }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 0)
+
+        clock.now = clock.now.addingTimeInterval(1)
+        let start = clock.now
+        try writeLog(start)
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 0)
+        clock.now = start.addingTimeInterval(180)
+        await hub.agentActivity.refresh()
+        await waitCalls(1)
+        #expect(source.calls == 1)
+
+        // 更新途中收工：手動更新卡住時寫入並收工，結束後再掃一次要補更新。
+        source.hold = true
+        let manual = Task { await store.refresh() }
+        for _ in 0..<50 where source.gate == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let second = clock.now.addingTimeInterval(10)
+        clock.now = second
+        try writeLog(second)
+        await hub.agentActivity.refresh()
+        clock.now = second.addingTimeInterval(180)
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 2)
+        source.hold = false
+        source.gate?.resume()
+        source.gate = nil
+        await manual.value
+        await hub.agentActivity.refresh()
+        await waitCalls(3)
+        #expect(source.calls == 3)
+
+        // 清租約與切模式不是收工。
+        hub.start()
+        leases.start()
+        _ = leases.hold(id: "job", ttl: 600)
+        leases.clearImmediately()
+        clock.now = clock.now.addingTimeInterval(200)
+        await hub.agentActivity.refresh()
+        await waitCalls(3)
+        #expect(source.calls == 3)
+        hub.stop()
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 3)
+        clock.uptime += 600
+        clock.now = clock.now.addingTimeInterval(1)
+        await hub.agentActivity.refresh()
+        await waitCalls(4)
+        #expect(source.calls == 4)
+
     }
 }
 

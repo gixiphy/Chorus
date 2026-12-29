@@ -71,6 +71,13 @@ struct AgentProcessMatcherTests {
         #expect(!matcher.isCandidate(comm: "Chrome"))
         #expect(!matcher.isCandidate(comm: "pythonista"))
         #expect(!matcher.isCandidate(comm: ""))
+        #expect(matcher.isCandidate(comm: "2.1.358"))
+        #expect(matcher.isCandidate(comm: "agent-host-2.0.3"))
+        #expect(matcher.match(arguments: ["/Users/x/.local/bin/claude"])?.engine == "Claude Code")
+        #expect(matcher.match(arguments: ["grok"])?.engine == "Grok")
+        #expect(matcher.match(arguments: ["/tmp/not-an-agent"]) == nil)
+        #expect(matcher.match(arguments: ["2.1.358"]) == nil)
+        #expect(matcher.match(processName: "2.1.358") == nil)
 
         // 自訂名超過 16 字時，只會在 p_comm 看到前 16 字。
         let long = AgentProcessMatcher(customProcessNames: ["my-very-long-agent-runner"])

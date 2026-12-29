@@ -71,6 +71,8 @@ struct QuotaPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            let flat = QuotaService.allCases.flatMap { readings[$0] ?? [] }
+            let captions = QuotaText.captureCaptions(flat)
             HStack {
                 Label("AI 額度", systemImage: QuotaDetailView.symbolName)
                     .font(.headline)
@@ -85,6 +87,12 @@ struct QuotaPanel: View {
                     .disabled(isRefreshing)
                     .accessibilityIdentifier("quota-refresh")
             }
+            if let shared = captions.shared {
+                Text(verbatim: shared)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityIdentifier("quota-capture-shared")
+            }
             ForEach(QuotaService.allCases, id: \.self) { service in
                 Divider()
                 QuotaServiceRow(
@@ -93,7 +101,8 @@ struct QuotaPanel: View {
                     localID: localAccounts[service],
                     failure: failures[service],
                     now: now,
-                    displayMode: displayMode
+                    displayMode: displayMode,
+                    captions: captions
                 )
             }
         }
@@ -107,6 +116,7 @@ private struct QuotaServiceRow: View {
     let failure: QuotaFailure?
     let now: Date
     let displayMode: QuotaDisplayMode
+    let captions: QuotaText.CaptureCaptions
 
     var body: some View {
         let accounts = QuotaText.accountCount(readings)
@@ -168,7 +178,8 @@ private struct QuotaServiceRow: View {
                         QuotaReadingView(
                             reading: reading,
                             now: now,
-                            ringWindow: ring?.rowIndex == index ? ring?.kind : nil
+                            ringWindow: ring?.rowIndex == index ? ring?.kind : nil,
+                            caption: captions.rowCaption(for: reading)
                         )
                     }
                     if let failure, failure != .unsupported {
@@ -388,6 +399,7 @@ private struct QuotaReadingView: View {
     let reading: QuotaReading
     let now: Date
     let ringWindow: QuotaWindowKind?
+    var caption: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -431,9 +443,11 @@ private struct QuotaReadingView: View {
                 }
                 .font(.caption2)
             }
-            Text(verbatim: QuotaText.captured(reading))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            if let caption {
+                Text(verbatim: caption)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 }
@@ -530,8 +544,76 @@ enum QuotaText {
     }
 
     static func captured(_ reading: QuotaReading) -> String {
-        let source = reading.isLocal ? String(localized: "這台") : String(localized: "其他 Mac")
-        return String(localized: "\(source) · \(time(reading.capturedAt)) 擷取")
+        captureCaptions([reading]).shared ?? ""
+    }
+
+    /// 面板的擷取說明。比較來源與實際擷取秒數，不比較格式化後的分鐘文字。
+    struct CaptureCaptions: Equatable {
+        var shared: String?
+        var rows: [String: String]
+
+        func rowCaption(for reading: QuotaReading) -> String? {
+            rows[QuotaText.captureKey(reading)]
+        }
+    }
+
+    static func captureKey(_ reading: QuotaReading) -> String {
+        "\(reading.service.rawValue)|\(reading.deviceID)|\(reading.capturedAt)|\(reading.account?.id ?? "")|\(reading.isLocal)"
+    }
+
+    static func captureCaptions(_ readings: [QuotaReading]) -> CaptureCaptions {
+        guard !readings.isEmpty else { return CaptureCaptions(shared: nil, rows: [:]) }
+
+        struct Identity: Hashable {
+            var isLocal: Bool
+            var deviceID: String
+            var capturedAt: Int64
+        }
+
+        let remoteIDs = Array(Set(readings.filter { !$0.isLocal }.map(\.deviceID))).sorted()
+        func source(_ reading: QuotaReading) -> String {
+            if reading.isLocal { return String(localized: "這台") }
+            if remoteIDs.count >= 2, let index = remoteIDs.firstIndex(of: reading.deviceID) {
+                return String(localized: "其他 Mac \(index + 1)")
+            }
+            return String(localized: "其他 Mac")
+        }
+        func identity(_ reading: QuotaReading) -> Identity {
+            Identity(isLocal: reading.isLocal, deviceID: reading.isLocal ? "" : reading.deviceID, capturedAt: reading.capturedAt)
+        }
+        func caption(_ reading: QuotaReading, seconds: Bool) -> String {
+            let stamp = seconds ? timeWithSeconds(reading.capturedAt) : time(reading.capturedAt)
+            return String(localized: "\(source(reading)) · \(stamp) 擷取")
+        }
+
+        var counts: [Identity: Int] = [:]
+        var representatives: [Identity: QuotaReading] = [:]
+        for reading in readings {
+            let key = identity(reading)
+            counts[key, default: 0] += 1
+            if representatives[key] == nil { representatives[key] = reading }
+        }
+        let sharedIdentity = counts.max { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value < rhs.value }
+            if lhs.key.capturedAt != rhs.key.capturedAt { return lhs.key.capturedAt < rhs.key.capturedAt }
+            return !lhs.key.isLocal && rhs.key.isLocal
+        }!.key
+
+        let minuteTexts = representatives.values.map { caption($0, seconds: false) }
+        let showSeconds = Set(minuteTexts).count < representatives.count
+        var rows: [String: String] = [:]
+        for reading in readings where identity(reading) != sharedIdentity {
+            rows[captureKey(reading)] = caption(reading, seconds: showSeconds)
+        }
+        let sharedReading = representatives[sharedIdentity]!
+        return CaptureCaptions(shared: caption(sharedReading, seconds: showSeconds), rows: rows)
+    }
+
+    static func timeWithSeconds(_ seconds: Int64) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "M/d HH:mm:ss"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(seconds)))
     }
 
     /// 選單列提示與 VoiceOver 共用，不含帳號資訊。
@@ -590,7 +672,7 @@ struct QuotaSettingsSection: View {
             .disabled(!settings.quotaEnabled)
             .accessibilityIdentifier("quota-display-mode-picker")
             VStack(alignment: .leading, spacing: 6) {
-                Text("只有按「更新額度」時才會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
+                Text("按「更新額度」時，以及偵測到 CLI 工作結束後，會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
                 Text("Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
                 Text("關閉後不再讀取、寫入或查詢，已放在 iCloud Drive 的額度檔不會刪除。")
             }

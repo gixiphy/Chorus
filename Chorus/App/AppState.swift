@@ -37,7 +37,7 @@ final class AppState {
     let focusNotifier: any FocusNotifying
     /// 設定備份到 iCloud Drive（B8）。只寫不讀；預設關。
     let cloudBackup: CloudBackup
-    /// 選單列的 AI 額度。預設關，只手動更新。
+    /// 選單列的 AI 額度。預設關；開啟後可手動更新，CLI 收工後也會更新一次。
     let quota: QuotaStore
     let tapEngine: TapEngine
     let autoEq: AutoEqCatalog
@@ -630,6 +630,7 @@ final class AppState {
         // → tick → snapshot) and can abort the host mid-suite. Same skip as tap/automation.
         if !underTestHost {
             cloudBackup.updateActivation()
+            quota.follow(keepAwake.sourceHub)
             quota.updateActivation()
         }
         timeline.mark("cloudBackup.start")

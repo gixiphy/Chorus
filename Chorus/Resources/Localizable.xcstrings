@@ -225,22 +225,6 @@
         }
       }
     },
-    "帳號未確認" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Account unconfirmed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "账号未确认"
-          }
-        }
-      }
-    },
     "已過重置時間，待更新" : {
       "localizations" : {
         "en" : {
@@ -385,6 +369,22 @@
         }
       }
     },
+    "其他 Mac %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other Mac %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他 Mac %lld"
+          }
+        }
+      }
+    },
     "%@ · %@ 擷取" : {
       "localizations" : {
         "en" : {
@@ -417,18 +417,18 @@
         }
       }
     },
-    "只有按「更新額度」時才會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。" : {
+    "按「更新額度」時，以及偵測到 CLI 工作結束後，會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quota is checked with this Mac’s signed-in official CLIs only when you click Refresh. Used percentages and capture times sync to other Macs through iCloud Drive. Any account information in the results is encrypted first."
+            "value" : "Quota is checked with this Mac’s signed-in official CLIs when you click Refresh and after CLI work finishes. Used percentages and capture times sync to other Macs through iCloud Drive. Any account information in the results is encrypted first."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有按“更新额度”时才会用这台已登录的官方 CLI 查询。已用百分比与获取时间会通过 iCloud Drive 同步给其他 Mac；查询结果附带的账号信息会先加密。"
+            "value" : "按“更新额度”时，以及检测到 CLI 工作结束后，会用这台已登录的官方 CLI 查询。已用百分比与获取时间会通过 iCloud Drive 同步给其他 Mac；查询结果附带的账号信息会先加密。"
           }
         }
       }

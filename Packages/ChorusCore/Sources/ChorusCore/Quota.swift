@@ -638,10 +638,12 @@ public struct QuotaReading: Equatable, Sendable, Identifiable {
     public var isLocal: Bool
     /// Antigravity 的 Claude 組，與 Gemini 分開記時間。
     public var isAntigravityClaude: Bool
+    /// 讀數來自哪一台。預設空字串，既有呼叫端不用改。
+    public var deviceID: String
 
     public init(
         service: QuotaService, capturedAt: Int64, windows: [QuotaWindow], account: QuotaAccount? = nil, isLocal: Bool,
-        isAntigravityClaude: Bool = false
+        isAntigravityClaude: Bool = false, deviceID: String = ""
     ) {
         self.service = service
         self.capturedAt = capturedAt
@@ -649,6 +651,7 @@ public struct QuotaReading: Equatable, Sendable, Identifiable {
         self.account = account
         self.isLocal = isLocal
         self.isAntigravityClaude = isAntigravityClaude
+        self.deviceID = deviceID
     }
 
     public var id: String { "\(service.rawValue)|\(account?.id ?? "")\(isAntigravityClaude ? "|claude" : "")" }
@@ -748,11 +751,12 @@ public enum QuotaMerge {
                     account = QuotaAccountCrypto.open(box, with: privateKey, binding: binding)
                 }
                 return QuotaReading(service: service, capturedAt: entry.at, windows: entry.windows,
-                                    account: account, isLocal: peer.deviceID == localID)
+                                    account: account, isLocal: peer.deviceID == localID, deviceID: peer.deviceID)
             }
             if let entry = peer.file.services[QuotaSyncFile.antigravityClaudeKey] {
                 rows.append(QuotaReading(service: .antigravity, capturedAt: entry.at, windows: entry.windows,
-                                         isLocal: peer.deviceID == localID, isAntigravityClaude: true))
+                                         isLocal: peer.deviceID == localID, isAntigravityClaude: true,
+                                         deviceID: peer.deviceID))
             }
             return rows
         }

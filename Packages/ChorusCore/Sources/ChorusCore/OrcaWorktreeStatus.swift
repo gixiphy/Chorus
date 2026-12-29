@@ -106,6 +106,8 @@ public struct OrcaWorktreePsResponse: Decodable, Sendable, Equatable {
         public var status: OrcaWorktreeStatusValue
         public var lastActivityAt: Date?
         public var liveTerminalCount: Int?
+        /// 這列裡狀態為 working 的 `agentType`。缺少或格式不符時是空的，不影響原本判定。
+        public var workingAgentTypes: [String]
 
         public init(
             id: String? = nil,
@@ -113,7 +115,8 @@ public struct OrcaWorktreePsResponse: Decodable, Sendable, Equatable {
             path: String? = nil,
             status: OrcaWorktreeStatusValue,
             lastActivityAt: Date? = nil,
-            liveTerminalCount: Int? = nil
+            liveTerminalCount: Int? = nil,
+            workingAgentTypes: [String] = []
         ) {
             self.id = id
             self.name = name
@@ -121,10 +124,16 @@ public struct OrcaWorktreePsResponse: Decodable, Sendable, Equatable {
             self.status = status
             self.lastActivityAt = lastActivityAt
             self.liveTerminalCount = liveTerminalCount
+            self.workingAgentTypes = workingAgentTypes
         }
 
         private enum CodingKeys: String, CodingKey {
-            case worktreeId, id, path, displayName, name, status, lastActivityAt, liveTerminalCount
+            case worktreeId, id, path, displayName, name, status, lastActivityAt, liveTerminalCount, agents
+        }
+
+        private struct AgentHint: Decodable {
+            var state: String?
+            var agentType: String?
         }
 
         public init(from decoder: any Decoder) throws {
@@ -144,6 +153,18 @@ public struct OrcaWorktreePsResponse: Decodable, Sendable, Equatable {
             }
             self.lastActivityAt = Self.decodeLastActivity(from: container)
             self.liveTerminalCount = try container.decodeIfPresent(Int.self, forKey: .liveTerminalCount)
+            self.workingAgentTypes = Self.decodeWorkingAgentTypes(from: container)
+        }
+
+        /// 欄位缺少、不是陣列、或項目格式不符時當成沒有，不讓整列解碼失敗。
+        private static func decodeWorkingAgentTypes(
+            from container: KeyedDecodingContainer<CodingKeys>
+        ) -> [String] {
+            guard let agents = try? container.decodeIfPresent([AgentHint].self, forKey: .agents) else { return [] }
+            return agents.compactMap { agent in
+                guard agent.state == "working", let type = agent.agentType, !type.isEmpty else { return nil }
+                return type
+            }
         }
 
         private static func decodeLastActivity(

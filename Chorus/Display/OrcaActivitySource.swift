@@ -320,6 +320,27 @@ final class OrcaActivitySource: KeepAwakeSource {
     private(set) var report: [KeepAwakeSourceReport] = []
     var onChange: (() -> Void)?
 
+    /// 測試觀察：來源是否在跑。
+    var isRunning: Bool { running }
+
+    /// Orca 此刻回報工作中的 CLI 顯示名。查詢逾時、失敗或已關閉時是空的。
+    var workingEngines: Set<String> {
+        guard report.contains(where: \.isWorkingNow),
+              case let .working(rows, _) = lastClassification
+        else { return [] }
+        var engines = Set<String>()
+        for row in rows {
+            for type in row.workingAgentTypes {
+                if let engine = AgentRegistry.all.first(where: { $0.id == type })?.engine {
+                    engines.insert(engine)
+                }
+            }
+        }
+        return engines
+    }
+
+    var isWorkingNow: Bool { report.contains(where: \.isWorkingNow) }
+
     /// C7-7：由 hub 依行程偵測開關同步；預設 unverified（不虛報已退路）。
     var fallbackCapability: OrcaFallbackCapability = .unverified
 

@@ -311,6 +311,58 @@ struct OrcaWorktreeStatusTests {
         #expect(warning == nil)
     }
 
+    @Test("解出工作中的 agentType；沒有 agents 或格式不符時原判定不變")
+    func workingAgentTypes() {
+        let working = """
+        {"ok":true,"result":{"worktrees":[{
+          "worktreeId":"w1","status":"working",
+          "agents":[
+            {"agentType":"claude","state":"working"},
+            {"agentType":"codex","state":"idle"},
+            {"agentType":"","state":"working"},
+            {"state":"working"}
+          ]
+        }],"truncated":false}}
+        """
+        let decoded = OrcaActivityPlanner.decodeResponse(from: working)
+        #expect(decoded?.result?.worktrees.first?.workingAgentTypes == ["claude"])
+        guard case .working = OrcaActivityPlanner.classifyJSON(working, countPermissionAsWorking: true) else {
+            Issue.record("working agents must keep the working classification")
+            return
+        }
+
+        let missing = mixedJSON(statuses: ["working"])
+        let missingRow = OrcaActivityPlanner.decodeResponse(from: missing)?.result?.worktrees.first
+        #expect(missingRow?.workingAgentTypes == [])
+        guard case .working = OrcaActivityPlanner.classifyJSON(missing, countPermissionAsWorking: true) else {
+            Issue.record("missing agents must not change working")
+            return
+        }
+
+        let malformed = """
+        {"ok":true,"result":{"worktrees":[{
+          "worktreeId":"w1","status":"idle-not-a-status",
+          "agents":"nope"
+        },{
+          "worktreeId":"w2","status":"working",
+          "agents":[{"agentType":"grok","state":"working"}, "bad"]
+        }],"truncated":false}}
+        """
+        let malformedRows = OrcaActivityPlanner.decodeResponse(from: malformed)?.result?.worktrees
+        #expect(malformedRows?.count == 2)
+        #expect(malformedRows?[0].workingAgentTypes == [])
+        #expect(malformedRows?[1].status == .working)
+        // 陣列裡有一項格式不符時整段 agents 當成沒有，列的 working 判定仍在。
+        #expect(malformedRows?[1].workingAgentTypes == [])
+        let classified = OrcaActivityPlanner.classifyJSON(malformed, countPermissionAsWorking: true)
+        guard case let .working(rows, warning) = classified else {
+            Issue.record("malformed agents must not drop working evidence, got \(classified)")
+            return
+        }
+        #expect(rows.contains { $0.id == "w2" })
+        #expect(warning == OrcaActivityPlanner.unknownStatusWarning)
+    }
+
     @Test("R01 constants: bundle id and CLI candidates")
     func knownConstants() {
         #expect(OrcaWorktreeStatus.knownBundleIDs.contains("com.stablyai.orca"))

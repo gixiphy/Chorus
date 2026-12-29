@@ -549,6 +549,25 @@ struct QuotaTests {
         let readings = QuotaMerge.readings(from: [QuotaPeerFile(deviceID: deviceA, file: second)], localID: deviceA, privateKey: privateKey)
         #expect(readings.first?.capturedAt == at)
         #expect(readings.first?.account == account)
+        #expect(readings.first?.deviceID == deviceA)
+    }
+
+    @Test("兩台遠端 Mac 的讀數保留各自的 deviceID")
+    func readingsKeepRemoteDeviceIDs() {
+        let window = [QuotaWindow(kind: .week, used: 10)]
+        let fileB = QuotaSyncFile(services: ["claude": QuotaSyncEntry(at: at, windows: window)])
+        let fileC = QuotaSyncFile(services: ["claude": QuotaSyncEntry(at: at, windows: window)])
+        let readings = QuotaMerge.readings(
+            from: [
+                QuotaPeerFile(deviceID: deviceB, file: fileB),
+                QuotaPeerFile(deviceID: deviceC, file: fileC),
+            ],
+            localID: deviceA,
+            privateKey: nil
+        )
+        #expect(Set(readings.map(\.deviceID)) == [deviceB, deviceC])
+        #expect(readings.allSatisfy { !$0.isLocal })
+        #expect(readings.map(\.capturedAt) == [at, at])
     }
 
     @Test("收件上限 16 台，自己優先，其餘由新到舊")

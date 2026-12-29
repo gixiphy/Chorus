@@ -122,6 +122,15 @@ public struct AgentProcessMatcher: Sendable, Equatable {
         return String(name.prefix(commLimit))
     }
 
+    /// 純版本號行程名，例如 `2.1.358`。至少兩段數字，避免把單一數字當候選。
+    public static func isVersionProcessName(_ normalized: String) -> Bool {
+        let parts = normalized.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+    }
+
     /// `python`、`python3.12`、`node`… 這類要再看 argv 的行程名。
     public static func isInterpreterName(_ normalized: String) -> Bool {
         if AgentRegistry.interpreterNames.contains(normalized) { return true }
@@ -145,6 +154,8 @@ public struct AgentProcessMatcher: Sendable, Equatable {
         guard !name.isEmpty else { return false }
         if candidateNames.contains(name) { return true }
         if Self.isInterpreterName(name) { return true }
+        // 原生安裝的 Claude 行程名是版本號，Grok 是 agent-host-…；第一關放行，身分仍由啟動參數確認。
+        if Self.isVersionProcessName(name) { return true }
         return prefixRules.contains { name.hasPrefix($0.prefix) }
     }
 

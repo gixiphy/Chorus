@@ -455,7 +455,7 @@ public enum AgentRegistry {
             id: "grok",
             engine: "Grok",
             processNames: ["grok"],
-            processPrefixes: ["grok-"],
+            processPrefixes: ["grok-", "agent-host-"],
             logSources: [
                 AgentLogSource(defaultPath: ".grok/sessions", extensions: ["json", "jsonl"], maxDepth: 2)
             ]

@@ -213,4 +213,42 @@ struct KeepAwakeLeaseSourceTests {
         #expect(source.report.contains { $0.id == "lease:new" && $0.isWorkingNow })
         source.stop()
     }
+
+    @Test("32 筆滿載後清除再取得新租約：新租約被接受，也有被記錄")
+    func quotaLeaseSurvivesClear() {
+        var continuous = 0.0
+        let source = KeepAwakeLeaseSource(
+            wallNow: { Date(timeIntervalSince1970: continuous) },
+            uptimeNow: { continuous }
+        )
+        source.start()
+        for index in 0..<32 {
+            guard case .held = source.hold(id: "old-\(index)", ttl: 300) else {
+                Issue.record("seed \(index)")
+                return
+            }
+        }
+        #expect(source.hasOpenWork)
+        source.clearImmediately()
+        #expect(source.report.isEmpty)
+        #expect(source.hasOpenWork)
+        guard case .held = source.hold(id: "new", ttl: 1200) else {
+            Issue.record("new lease rejected after clear")
+            return
+        }
+        #expect(source.recordedLeaseIDs.contains("new"))
+        #expect(source.hasOpenWork)
+
+        guard case .held = source.hold(id: "new", ttl: 1200) else {
+            Issue.record("renew rejected")
+            return
+        }
+        #expect(source.hasOpenWork)
+        #expect(source.release(id: "new"))
+        #expect(!source.recordedLeaseIDs.contains("new"))
+
+        continuous = 301
+        #expect(!source.hasOpenWork)
+        source.stop()
+    }
 }
