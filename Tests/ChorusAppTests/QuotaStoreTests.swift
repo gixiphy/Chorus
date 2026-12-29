@@ -1,8 +1,11 @@
 import AppKit
 import ChorusCore
+import CommonCrypto
+import CryptoKit
 import Foundation
 import Security
 import SwiftUI
+import Synchronization
 import Testing
 @testable import Chorus
 
@@ -534,9 +537,12 @@ struct QuotaStoreTests {
         }
         registry.injectDetected([engine("codex", codex), engine("agy", agy), engine("claude", claude), engine("grok", claude)])
         registry.setEnabled(false, engineID: "grok")
+        let heavy = Source([.heavy: .success(QuotaSample(windows: [QuotaWindow(kind: .week, used: 25, resets: 4_102_444_800)]))])
         let store = QuotaStore(settings: settings, defaults: defaults, keys: QuotaKeyStorage(keychain: keychain),
                                files: CloudBackupFiles(location: .fixed(root), deviceName: "Test", deviceID: UUID().uuidString)) {
-            await QuotaFetcher(timeout: .seconds(10)).fetchAll(QuotaFetcher.targets(from: registry))
+            let sample = heavy.results[.heavy] ?? .failure(.commandFailed)
+            let fetcher = QuotaFetcher(timeout: .seconds(10), fetchHeavy: { sample })
+            return await fetcher.fetchAll(QuotaFetcher.targets(from: registry))
         }
         settings.quotaEnabled = true
         await store.updateActivation()?.value
@@ -550,7 +556,13 @@ struct QuotaStoreTests {
         #expect(store.failures[.claude] == .commandFailed)
         #expect(store.failures[.cursor] == .disabled)
         #expect(store.failures[.opencode] == .notInstalled)
-        #expect(store.readings[.heavy] == nil)
+        let heavyReading = try #require(store.readings[.heavy]?.first)
+        #expect(heavyReading.windows.first?.used == 25)
+        #expect(heavyReading.capturedAt >= started)
+        heavy.results[.heavy] = .failure(.timedOut)
+        await store.refresh()
+        #expect(store.readings[.heavy]?.first == heavyReading)
+        #expect(store.failures[.heavy] == .timedOut)
         let pid = try #require(pid_t(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(kill(pid, 0) != 0)
     }
@@ -584,5 +596,420 @@ struct QuotaStoreTests {
         #expect(claude.contains(#"{"disableAllHooks":true}"#))
         #expect(claude.contains("--no-session-persistence"))
         #expect(await QuotaFetcher().fetch(.heavy, target: .executable(URL(fileURLWithPath: "/bin/echo"))) == .failure(.unsupported))
+    }
+
+    // MARK: SuperGrok Heavy
+
+    @Test("Heavy 逐一嘗試設定檔，只採用確認是 Heavy 的那個")
+    func heavyProfiles() async throws {
+        let chrome = try FakeChrome()
+        defer { chrome.remove() }
+        try chrome.profile("Default", cookies: [.init(value: "synthetic-regular")])
+        let server = FakeGrok { request in
+            let cookie = request.value(forHTTPHeaderField: "Cookie") ?? ""
+            let isHeavy = cookie.contains("synthetic-heavy")
+            return request.url == GrokWebQuota.subscriptionsURL
+                ? .init(body: FakeGrok.plan(heavy: isHeavy))
+                : .init(body: FakeGrok.credits(isHeavy ? 20 : 55))
+        }
+        #expect(await chrome.quota(server).fetch() == .failure(.unrecognizedPlan))
+
+        try chrome.profile("Profile 10", cookies: [.init(value: "synthetic-later")])
+        try chrome.profile("Profile 2", cookies: [.init(value: "synthetic-heavy")])
+        let result = try await chrome.quota(server).fetch().get()
+        #expect(result.windows.first?.used == 20)
+        #expect(result.account == nil)
+        let cookies = server.requests.compactMap { $0.value(forHTTPHeaderField: "Cookie") }
+        #expect(cookies.count == 6)
+        #expect(cookies.filter { $0 == "sso=synthetic-regular" }.count == 4)
+        #expect(cookies.filter { $0 == "sso=synthetic-heavy" }.count == 2)
+        #expect(!cookies.contains("sso=synthetic-later"))
+    }
+
+    @Test("讀 Cookies 不擋寫入，有寫入跡象就丟棄")
+    func chromeCookieLiveRead() async throws {
+        let chrome = try FakeChrome()
+        defer { chrome.remove() }
+        let old = try FakeChrome.encrypt("OLD"), new = try FakeChrome.encrypt("NEW")
+        let newHex = FakeChrome.hex(new)
+        func fresh(_ name: String) throws -> String {
+            let path = try chrome.profile(name, cookies: [.init(value: "OLD")])
+            try FakeChrome.sqlite(path, """
+                WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 300)
+                INSERT INTO cookies SELECT '.example.com', 'x' || i, randomblob(2800), 1, 14000000000000000, '' FROM c;
+                """)
+            return path
+        }
+        let update = "BEGIN; UPDATE cookies SET encrypted_value = X'\(newHex)' WHERE name = 'sso'; "
+            + "UPDATE cookies SET encrypted_value = randomblob(2800) WHERE host_key = '.example.com'; "
+        let pragma = "PRAGMA journal_mode=TRUNCATE; PRAGMA busy_timeout=0; PRAGMA cache_size=10; PRAGMA cache_spill=1; "
+
+        for stage in GrokWebQuota.SnapshotStage.allCases {
+            for commit in [true, false] {
+                let path = try fresh("\(stage)-\(commit)")
+                var attempts = 0
+                var writer: Int32?
+                let store = try GrokWebQuota.cookieStore(at: path, now: Date(), retryDelay: 1_000) { current in
+                    if current == .opened { attempts += 1 }
+                    guard current == stage, attempts == 1 else { return }
+                    writer = FakeChrome.run(path, pragma + update + (commit ? "COMMIT;" : "ROLLBACK;"))
+                }
+                #expect(writer == 0)
+                #expect(attempts == 2)
+                #expect(store.cookies.map(\.encrypted) == [commit ? new : old])
+            }
+        }
+
+        let held = try fresh("held")
+        let holder = try FakeChrome.hold(held, pragma + update)
+        let raw = [UInt8](try Data(contentsOf: URL(fileURLWithPath: held)))
+        #expect(Data(raw).range(of: new) != nil)
+        #expect(throws: GrokWebQuota.SnapshotError.journal) { try GrokWebQuota.snapshot(held) }
+        #expect(holder.finish("ROLLBACK;") == 0)
+        #expect(try GrokWebQuota.cookieStore(at: held, now: Date()).cookies.map(\.encrypted) == [old])
+
+        let crashed = try fresh("crashed")
+        try FakeChrome.hold(crashed, pragma + update).kill()
+        #expect(throws: GrokWebQuota.SnapshotError.journal) {
+            try GrokWebQuota.cookieStore(at: crashed, now: Date(), retryDelay: 1_000)
+        }
+
+        let wal = try fresh("wal")
+        try FakeChrome.sqlite(wal, "PRAGMA journal_mode=WAL;")
+        #expect(throws: GrokWebQuota.SnapshotError.format) { try GrokWebQuota.cookieStore(at: wal, now: Date()) }
+
+        let broken = try fresh("broken")
+        var bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: broken)))
+        for index in 100..<bytes.count { bytes[index] = 0xFF }
+        try Data(bytes).write(to: URL(fileURLWithPath: broken))
+        #expect(throws: GrokWebQuota.SnapshotError.format) { try GrokWebQuota.cookieStore(at: broken, now: Date()) }
+
+        #expect(throws: GrokWebQuota.SnapshotError.volume) { try GrokWebQuota.snapshot("/dev/null") }
+    }
+
+    @Test("只解開未過期的 grok.com 登入")
+    func chromeCookieDecrypt() async throws {
+        let chrome = try FakeChrome()
+        defer { chrome.remove() }
+        let path = try chrome.profile("Default", cookies: [
+            .init(value: "synthetic-sso"),
+            .init(name: "sso-rw", value: "synthetic-rw"),
+            .init(name: "sso-rw", value: "synthetic-expired", expires: Date(timeIntervalSinceNow: -60)),
+            .init(host: ".example.com", value: "synthetic-other"),
+            .init(host: "evilgrok.com", value: "synthetic-lookalike"),
+            .init(name: "other", value: "synthetic-unrelated"),
+            .init(value: "synthetic-partitioned", partition: "https://example.com"),
+        ])
+        let key = try #require(GrokWebQuota.deriveKey(FakeChrome.password))
+        let store = try GrokWebQuota.cookieStore(at: path, now: Date())
+        #expect(store.version == 24)
+        #expect(store.cookies.count == 2)
+        #expect(GrokWebQuota.cookieHeader(store, key: key) == "sso=synthetic-sso; sso-rw=synthetic-rw")
+
+        var moved = try #require(store.cookies.first)
+        moved.host = "grok.com"
+        #expect(GrokWebQuota.decrypt(moved, version: 24, key: key) == nil)
+        #expect(GrokWebQuota.cookieHeader(.init(version: 24, cookies: [moved]), key: key) == nil)
+
+        let empty = try FakeChrome()
+        defer { empty.remove() }
+        try empty.profile("Default", cookies: [.init(value: "synthetic-expired", expires: Date(timeIntervalSinceNow: -60))])
+        let reads = Counter()
+        var quota = empty.quota(FakeGrok { _ in .init() })
+        quota.readPassword = { reads.increment(); return FakeChrome.password }
+        #expect(await quota.fetch() == .failure(.notLoggedIn))
+        #expect(reads.value == 0)
+
+        var denied = chrome.quota(FakeGrok { _ in .init() })
+        denied.readPassword = { nil }
+        #expect(await denied.fetch() == .failure(.commandFailed))
+    }
+
+    @Test("鑰匙圈卡住時其他服務照常，且不重複讀金鑰")
+    func heavyKeychainStall() async throws {
+        let chrome = try FakeChrome()
+        defer { chrome.remove() }
+        try chrome.profile("Default", cookies: [.init(value: "synthetic-sso")])
+        let claude = try stub(chrome.root, "claude", """
+            echo '{"num_turns":0,"is_error":false,"result":"Current session: 10% used"}'
+            """)
+        let reads = Counter()
+        let release = DispatchSemaphore(value: 0)
+        var quota = chrome.quota(FakeGrok { _ in .init() })
+        quota.worker = GrokWebQuota.worker
+        quota.readDeadline = .milliseconds(300)
+        quota.readPassword = {
+            reads.increment()
+            release.wait()
+            return nil
+        }
+        defer { release.signal() }
+        let stalled = quota
+        for _ in 0..<2 {
+            let fetcher = QuotaFetcher(timeout: .seconds(10), fetchHeavy: { await stalled.fetch() })
+            let results = await fetcher.fetchAll([.claude: .executable(claude)])
+            #expect(results[.heavy] == .failure(.timedOut))
+            #expect(try results[.claude]?.get().windows.first?.used == 10)
+        }
+        #expect(reads.value == 1)
+        release.signal()
+        for _ in 0..<200 where !GrokWebQuota.worker.isIdle { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(GrokWebQuota.worker.isIdle)
+    }
+
+    @Test("Heavy 只連兩個指定網址、拒絕重新導向、同步檔不含 cookie")
+    func heavyRequests() async throws {
+        let chrome = try FakeChrome()
+        defer { chrome.remove() }
+        let secret = "synthetic-cookie-secret"
+        try chrome.profile("Default", cookies: [.init(value: secret)])
+        let server = FakeGrok { request in
+            .init(body: request.url == GrokWebQuota.subscriptionsURL ? FakeGrok.plan(heavy: true) : FakeGrok.credits(30))
+        }
+        let result = await chrome.quota(server).fetch()
+        #expect(Set(server.requests.compactMap(\.url)) == [GrokWebQuota.subscriptionsURL, GrokWebQuota.creditsURL])
+        #expect(server.requests.count == 2)
+        let credits = try #require(server.requests.first { $0.url == GrokWebQuota.creditsURL })
+        #expect(credits.httpMethod == "POST")
+        #expect(credits.value(forHTTPHeaderField: "Content-Type") == "application/grpc-web+proto")
+        #expect(credits.value(forHTTPHeaderField: "x-grpc-web") == "1")
+
+        let root = makeRoot()
+        let a = device(root, results: [.heavy: result])
+        defer { a.cleanUp(); try? FileManager.default.removeItem(at: root) }
+        await a.enable()
+        await a.store.refresh()
+        let raw = try Data(contentsOf: a.file)
+        try checkWhitelist(raw)
+        #expect(raw.range(of: Data(secret.utf8)) == nil)
+        #expect(a.defaults.data(forKey: QuotaStore.snapshotKey)?.range(of: Data(secret.utf8)) == nil)
+        #expect(a.reading(.heavy)?.windows.first?.used == 30)
+
+        let redirect = FakeGrok { _ in .init(status: 302, location: "https://example.com/elsewhere") }
+        #expect(await chrome.quota(redirect).fetch() == .failure(.commandFailed))
+        #expect(redirect.requests.count == 2)
+        #expect(redirect.requests.allSatisfy { $0.url?.host == "grok.com" })
+
+        let unauthorized = FakeGrok { _ in .init(status: 401) }
+        #expect(await chrome.quota(unauthorized).fetch() == .failure(.notLoggedIn))
+        let rejected = FakeGrok { request in
+            request.url == GrokWebQuota.subscriptionsURL ? .init(body: FakeGrok.plan(heavy: true)) : .init(grpcStatus: "16")
+        }
+        #expect(await chrome.quota(rejected).fetch() == .failure(.notLoggedIn))
+    }
+}
+
+private final class Counter: Sendable {
+    private let count = Mutex(0)
+    var value: Int { count.withLock { $0 } }
+    func increment() { count.withLock { $0 += 1 } }
+}
+
+/// 合成的 Chrome 設定檔，放在 APFS 的系統暫存目錄。
+private struct FakeChrome {
+    static let password = Data("synthetic-safe-storage".utf8)
+
+    struct Cookie {
+        var host = ".grok.com"
+        var name = "sso"
+        var value: String
+        var expires = Date(timeIntervalSinceNow: 86_400)
+        var partition = ""
+    }
+
+    let root: URL
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "chorus-fake-chrome-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var fs = statfs()
+        try #require(statfs(root.path, &fs) == 0)
+        let type = withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        try #require(type == "apfs")
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+
+    func quota(_ server: FakeGrok) -> GrokWebQuota {
+        var quota = GrokWebQuota()
+        quota.chromeRoot = root
+        quota.readPassword = { Self.password }
+        quota.worker = BackupIOWorker(files: CloudBackupFiles(location: .fixed(nil), deviceName: "Test", deviceID: "test"))
+        quota.retryDelay = 1_000
+        quota.configureSession = server.install
+        return quota
+    }
+
+    @discardableResult
+    func profile(_ name: String, cookies: [Cookie]) throws -> String {
+        let directory = root.appending(path: name)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appending(path: "Cookies").path
+        var sql = """
+            PRAGMA journal_mode=TRUNCATE;
+            CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO meta VALUES ('version', '24');
+            CREATE TABLE cookies(host_key TEXT, name TEXT, encrypted_value BLOB, has_expires INTEGER, expires_utc INTEGER, top_frame_site_key TEXT);
+            """
+        for cookie in cookies {
+            let blob = Self.hex(try Self.encrypt(cookie.value, host: cookie.host))
+            let expires = Int64((cookie.expires.timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
+            sql += "INSERT INTO cookies VALUES ('\(cookie.host)', '\(cookie.name)', X'\(blob)', 1, \(expires), '\(cookie.partition)');"
+        }
+        try Self.sqlite(path, sql)
+        return path
+    }
+
+    static func hex(_ data: Data) -> String { data.map { String(format: "%02X", $0) }.joined() }
+
+    static func encrypt(_ value: String, host: String = ".grok.com") throws -> Data {
+        let key = try #require(GrokWebQuota.deriveKey(password))
+        let plain = Data(SHA256.hash(data: Data(host.utf8))) + Data(value.utf8)
+        let iv = [UInt8](repeating: 0x20, count: 16)
+        var output = [UInt8](repeating: 0, count: plain.count + 16)
+        let capacity = output.count
+        var written = 0
+        let status = key.withUnsafeBytes { keyBytes in
+            plain.withUnsafeBytes { input in
+                CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                        keyBytes.baseAddress, keyBytes.count, iv, input.baseAddress, input.count, &output, capacity, &written)
+            }
+        }
+        try #require(status == kCCSuccess)
+        return Data("v10".utf8) + Data(output[..<written])
+    }
+
+    /// 寫入一律交給另一個行程。
+    static func run(_ path: String, _ sql: String) -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = ["-bail", path, sql]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return -1 }
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    static func sqlite(_ path: String, _ sql: String) throws {
+        try #require(run(path, sql) == 0)
+    }
+
+    struct Holder {
+        let process: Process
+        let input: FileHandle
+
+        func finish(_ sql: String) -> Int32 {
+            input.write(Data((sql + "\n").utf8))
+            try? input.close()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+
+        func kill() {
+            Darwin.kill(process.processIdentifier, SIGKILL)
+            process.waitUntilExit()
+        }
+    }
+
+    static func hold(_ path: String, _ sql: String) throws -> Holder {
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = ["-bail", path]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        input.fileHandleForWriting.write(Data((sql + "\n.print held\n").utf8))
+        var seen = ""
+        while !seen.contains("held") {
+            let chunk = output.fileHandleForReading.availableData
+            try #require(!chunk.isEmpty)
+            seen += String(decoding: chunk, as: UTF8.self)
+        }
+        return Holder(process: process, input: input.fileHandleForWriting)
+    }
+}
+
+/// 攔截 URLSession 請求的假 grok.com。
+private final class FakeGrok: Sendable {
+    struct Reply: Sendable {
+        var status = 200
+        var body = Data()
+        var location: String?
+        var grpcStatus: String?
+    }
+
+    private let id = UUID().uuidString
+    private let reply: @Sendable (URLRequest) -> Reply
+    private let seen = Mutex<[URLRequest]>([])
+    var requests: [URLRequest] { seen.withLock { $0 } }
+
+    init(_ reply: @escaping @Sendable (URLRequest) -> Reply) {
+        self.reply = reply
+        FakeGrokProtocol.servers.withLock { $0[id] = self }
+    }
+
+    var install: @Sendable (URLSessionConfiguration) -> Void {
+        let id = id
+        return { configuration in
+            configuration.protocolClasses = [FakeGrokProtocol.self]
+            configuration.httpAdditionalHeaders = [FakeGrokProtocol.header: id]
+        }
+    }
+
+    func handle(_ request: URLRequest) -> Reply {
+        seen.withLock { $0.append(request) }
+        return reply(request)
+    }
+
+    static func plan(heavy: Bool) -> Data {
+        let tier = heavy ? "SUBSCRIPTION_TIER_SUPER_GROK_PRO" : "SUBSCRIPTION_TIER_GROK_PRO"
+        return Data(#"{"subscriptions":[{"tier":"\#(tier)","status":"SUBSCRIPTION_STATUS_ACTIVE","billingSystem":"BILLING_SYSTEM_LEGACY"}]}"#.utf8)
+    }
+
+    static func credits(_ used: Float) -> Data {
+        func varint(_ value: UInt64) -> [UInt8] {
+            var rest = value, out: [UInt8] = []
+            while rest >= 0x80 { out.append(UInt8(rest & 0x7F) | 0x80); rest >>= 7 }
+            return out + [UInt8(rest)]
+        }
+        func message(_ field: UInt8, _ body: [UInt8]) -> [UInt8] { [field << 3 | 2] + varint(UInt64(body.count)) + body }
+        let start = UInt64(Date().timeIntervalSince1970) - 86_400
+        let period = message(2, [0x08] + varint(start)) + message(3, [0x08] + varint(start + 7 * 86_400))
+        let float = [0x0D] + (0..<4).map { UInt8(truncatingIfNeeded: used.bitPattern >> ($0 * 8)) }
+        let body = message(1, float + message(8, period))
+        return Data([0, 0, 0, 0, UInt8(body.count)] + body)
+    }
+}
+
+private final class FakeGrokProtocol: URLProtocol {
+    static let header = "X-Fake-Grok"
+    static let servers = Mutex<[String: FakeGrok]>([:])
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let id = request.value(forHTTPHeaderField: Self.header),
+              let server = Self.servers.withLock({ $0[id] }), let url = request.url
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let reply = server.handle(request)
+        var headers: [String: String] = [:]
+        headers["Location"] = reply.location
+        headers["grpc-status"] = reply.grpcStatus
+        let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        if let location = reply.location.flatMap(URL.init(string:)) {
+            var next = request
+            next.url = location
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: reply.body)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

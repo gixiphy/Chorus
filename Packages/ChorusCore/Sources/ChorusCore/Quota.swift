@@ -4,8 +4,8 @@ import Foundation
 public enum QuotaService: String, CaseIterable, Codable, Sendable {
     case heavy, cursor, claude, codex, antigravity, opencode
 
-    /// 有 CLI 可查的服務。SuperGrok Heavy 沒有可用的 CLI，永遠不查也不收同步讀數。
-    public static let fetchable: [QuotaService] = [.cursor, .claude, .codex, .antigravity, .opencode]
+    /// 這次會查、會合併也會同步的服務。Heavy 由本機 Chrome 登入查詢，其餘用官方 CLI。
+    public static let fetchable: [QuotaService] = [.heavy, .cursor, .claude, .codex, .antigravity, .opencode]
 
     /// 這次抓取可能帶回帳號資訊的服務。
     public var carriesAccount: Bool { self == .codex || self == .opencode }
@@ -99,6 +99,98 @@ public enum QuotaParser {
         case .cursor: grok(stdout)
         case .opencode: opencode(stdout)
         }
+    }
+
+    /// Heavy 讀數的唯一來源。兩份回應必須來自同一個 grok.com 登入。
+    /// `grpcStatus` 是額度回應標頭裡的 `grpc-status`；尾端框架裡的由這裡自己讀。
+    public static func superGrok(
+        subscriptions: Data, credits: Data, now: Date, grpcStatus: String? = nil
+    ) -> Result<QuotaSample, QuotaFailure> {
+        guard subscriptions.count <= maxGrokBytes, credits.count <= maxGrokBytes,
+              let object = try? JSONSerialization.jsonObject(with: subscriptions) as? [String: Any],
+              let entries = object["subscriptions"] as? [[String: Any]]
+        else { return .failure(.unreadable) }
+        let heavy = entries.filter {
+            $0["status"] as? String == "SUBSCRIPTION_STATUS_ACTIVE"
+                && $0["tier"] as? String == "SUBSCRIPTION_TIER_SUPER_GROK_PRO"
+        }
+        // 新的 X Subscription Ultra 也用同一個 tier，只有 billingSystem 不同。
+        guard !heavy.isEmpty, heavy.allSatisfy({ $0["billingSystem"] as? String == "BILLING_SYSTEM_LEGACY" })
+        else { return .failure(.unrecognizedPlan) }
+        if let grpcStatus, let failure = grpcFailure(grpcStatus) { return .failure(failure) }
+        do {
+            return try grokCredits(try grpcPayload(Array(credits)), now: now)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static let maxGrokBytes = 1 << 20
+
+    private static func grpcFailure(_ raw: String) -> QuotaFailure? {
+        switch Int(raw.trimmingCharacters(in: .whitespaces)) {
+        case 0: nil
+        case 7, 16: .notLoggedIn
+        case nil: .unreadable
+        default: .commandFailed
+        }
+    }
+
+    /// 一個未壓縮的資料框架（可接一個尾端框架），或沒有外框的 protobuf。
+    private static func grpcPayload(_ bytes: [UInt8]) throws(QuotaFailure) -> ArraySlice<UInt8> {
+        guard let first = bytes.first else { throw .unreadable }
+        // protobuf 的欄位編號不會是 0，所以 0、1、0x80、0x81 開頭只會是框架。
+        guard [0x00, 0x01, 0x80, 0x81].contains(first) else { return bytes[...] }
+        var index = 0
+        var payload: ArraySlice<UInt8>?
+        while index < bytes.count {
+            guard bytes.count - index >= 5 else { throw .unreadable }
+            let flags = bytes[index]
+            let length = bytes[(index + 1)..<(index + 5)].reduce(0) { $0 << 8 | Int($1) }
+            let start = index + 5
+            guard length <= bytes.count - start else { throw .unreadable }
+            let body = bytes[start..<(start + length)]
+            index = start + length
+            switch flags {
+            case 0x00:
+                guard payload == nil else { throw .unreadable }
+                payload = body
+            case 0x80:
+                guard index == bytes.count, let text = String(bytes: body, encoding: .utf8) else { throw .unreadable }
+                var seen = false
+                for line in text.split(whereSeparator: \.isNewline) {
+                    guard let colon = line.firstIndex(of: ":") else { throw .unreadable }
+                    guard line[..<colon].trimmingCharacters(in: .whitespaces).lowercased() == "grpc-status" else { continue }
+                    guard !seen else { throw .unreadable }
+                    seen = true
+                    if let failure = grpcFailure(String(line[line.index(after: colon)...])) { throw failure }
+                }
+            default:
+                throw .unreadable
+            }
+        }
+        guard let payload else { throw .unreadable }
+        return payload
+    }
+
+    private static func grokCredits(_ payload: ArraySlice<UInt8>, now: Date) throws(QuotaFailure) -> Result<QuotaSample, QuotaFailure> {
+        let root = try ProtobufMessage(payload, singular: [1])
+        let config = try ProtobufMessage(try root.message(1), singular: [1, 8])
+        let period = try ProtobufMessage(try config.message(8), singular: [2, 3])
+        let start = try ProtobufMessage(try period.message(2), singular: [1]).timestamp(1)
+        let end = try ProtobufMessage(try period.message(3), singular: [1]).timestamp(1)
+        let current = now.timeIntervalSince1970
+        guard Double(start) <= current, current < Double(end) else { throw .unreadable }
+        let kind: QuotaWindowKind
+        switch end - start {
+        case (4 * 86_400)...(12 * 86_400): kind = .week
+        case (20 * 86_400)...(45 * 86_400): kind = .month
+        default: throw .unrecognizedPlan
+        }
+        // proto3 會省略 0。
+        let used = try config.float(1).map(Double.init) ?? 0
+        guard used.isFinite, (0...100).contains(used) else { throw .unreadable }
+        return sample([QuotaWindow(kind: kind, used: used, resets: end)])
     }
 
     /// 只看已經以換行結束的完整行。
@@ -263,6 +355,72 @@ public enum QuotaParser {
     private static func sample(_ windows: [QuotaWindow], account: QuotaAccount? = nil) -> Result<QuotaSample, QuotaFailure> {
         let unique = QuotaSyncFile.normalized(windows)
         return unique.isEmpty ? .failure(.unreadable) : .success(QuotaSample(windows: unique, account: account))
+    }
+}
+
+/// 只保留指定的單值欄位；其餘欄位檢查邊界後略過，因為它們可能是可重複的清單。
+private struct ProtobufMessage {
+    private enum Value {
+        case varint(UInt64)
+        case fixed64
+        case bytes(ArraySlice<UInt8>)
+        case fixed32(UInt32)
+    }
+
+    private var fields: [UInt64: Value] = [:]
+
+    init(_ bytes: ArraySlice<UInt8>, singular: Set<UInt64>) throws(QuotaFailure) {
+        var index = bytes.startIndex
+        func varint() throws(QuotaFailure) -> UInt64 {
+            var result: UInt64 = 0
+            for shift in stride(from: 0, to: 64, by: 7) {
+                guard index < bytes.endIndex else { throw .unreadable }
+                let byte = bytes[index]
+                index += 1
+                guard shift < 63 || byte <= 1 else { throw .unreadable }
+                result |= UInt64(byte & 0x7F) << UInt64(shift)
+                if byte & 0x80 == 0 { return result }
+            }
+            throw .unreadable
+        }
+        func take(_ count: UInt64) throws(QuotaFailure) -> ArraySlice<UInt8> {
+            guard count <= UInt64(bytes.endIndex - index) else { throw .unreadable }
+            defer { index += Int(count) }
+            return bytes[index..<(index + Int(count))]
+        }
+        while index < bytes.endIndex {
+            let key = try varint()
+            let number = key >> 3
+            guard number > 0, number < 1 << 29 else { throw .unreadable }
+            let value: Value
+            switch key & 7 {
+            case 0: value = .varint(try varint())
+            case 1: _ = try take(8); value = .fixed64
+            case 2: value = .bytes(try take(try varint()))
+            case 5: value = .fixed32(try take(4).reversed().reduce(0) { $0 << 8 | UInt32($1) })
+            default: throw .unreadable
+            }
+            guard singular.contains(number) else { continue }
+            guard fields.updateValue(value, forKey: number) == nil else { throw .unreadable }
+        }
+    }
+
+    func message(_ number: UInt64) throws(QuotaFailure) -> ArraySlice<UInt8> {
+        guard case let .bytes(value)? = fields[number] else { throw .unreadable }
+        return value
+    }
+
+    func timestamp(_ number: UInt64) throws(QuotaFailure) -> Int64 {
+        guard case let .varint(value)? = fields[number], let seconds = JSON.timestamp(Double(value)) else { throw .unreadable }
+        return seconds
+    }
+
+    func float(_ number: UInt64) throws(QuotaFailure) -> Float? {
+        switch fields[number] {
+        case nil: return nil
+        case let .fixed32(bits)?: return Float(bitPattern: bits)
+        default: throw .unreadable
+        }
     }
 }
 
@@ -513,6 +671,10 @@ public enum QuotaMerge {
         let recipients = localKey.map { Self.recipients(localID: localID, localKey: $0, peers: peers) } ?? []
         for service in QuotaService.fetchable {
             guard case let .success(sample)? = results[service] else { continue }
+            // Heavy 在抓取後、寫入前跨過重置時間就不採用。
+            if service == .heavy, sample.windows.isEmpty || sample.windows.contains(where: { ($0.resets ?? 0) <= at }) {
+                continue
+            }
             var boxes: [String: String] = [:]
             if service.carriesAccount, let account = sample.account {
                 for recipient in recipients {

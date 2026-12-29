@@ -133,6 +133,165 @@ struct QuotaTests {
         for text in others + [ultra] { #expect(parse(.heavy, text) == .failure(.unsupported)) }
     }
 
+    // MARK: SuperGrok Heavy
+
+    private func subscription(
+        _ tier: String = "SUBSCRIPTION_TIER_SUPER_GROK_PRO",
+        status: String = "SUBSCRIPTION_STATUS_ACTIVE",
+        billing: String? = "BILLING_SYSTEM_LEGACY"
+    ) -> String {
+        let system = billing.map { #","billingSystem":"\#($0)""# } ?? ""
+        return #"{"tier":"\#(tier)","status":"\#(status)"\#(system)}"#
+    }
+
+    private func subscriptions(_ entries: String...) -> Data {
+        Data(#"{"subscriptions":[\#(entries.joined(separator: ","))]}"#.utf8)
+    }
+
+    private func varint(_ value: UInt64) -> [UInt8] {
+        var rest = value
+        var out: [UInt8] = []
+        while rest >= 0x80 {
+            out.append(UInt8(rest & 0x7F) | 0x80)
+            rest >>= 7
+        }
+        return out + [UInt8(rest)]
+    }
+
+    private func message(_ field: UInt64, _ body: [UInt8]) -> [UInt8] {
+        varint(field << 3 | 2) + varint(UInt64(body.count)) + body
+    }
+
+    private func float(_ value: Float) -> [UInt8] {
+        [0x0D] + (0..<4).map { UInt8(truncatingIfNeeded: value.bitPattern >> ($0 * 8)) }
+    }
+
+    private func period(_ start: Int64?, _ end: Int64?) -> [UInt8] {
+        var body: [UInt8] = [0x08, 0x02]
+        if let start { body += message(2, [0x08] + varint(UInt64(start))) }
+        if let end { body += message(3, [0x08] + varint(UInt64(end))) }
+        return message(8, body)
+    }
+
+    private func credits(_ used: Float?, start: Int64? = nil, end: Int64? = nil) -> [UInt8] {
+        let start = start ?? at - 86_400
+        let end = end ?? start + 7 * 86_400
+        // 夾一個可重複的其他欄位，確認不會被當成重複。
+        let products = message(7, [0x08, 0x02]) + message(7, [0x08, 0x03])
+        return message(1, (used.map(float) ?? []) + products + period(start, end))
+    }
+
+    private func frame(_ body: [UInt8], flags: UInt8 = 0) -> [UInt8] {
+        [flags] + (0..<4).reversed().map { UInt8(truncatingIfNeeded: body.count >> ($0 * 8)) } + body
+    }
+
+    private func trailer(_ status: Int) -> [UInt8] {
+        frame(Array("grpc-status: \(status)\r\ngrpc-message: synthetic\r\n".utf8), flags: 0x80)
+    }
+
+    private func heavy(_ body: [UInt8], plan: Data? = nil, now: Date? = nil, status: String? = nil) -> Result<QuotaSample, QuotaFailure> {
+        QuotaParser.superGrok(subscriptions: plan ?? subscriptions(subscription()), credits: Data(body),
+                              now: now ?? self.now, grpcStatus: status)
+    }
+
+    @Test("Heavy：只有有效的 PRO 加 LEGACY 才發布")
+    func superGrokPlan() throws {
+        let body = frame(credits(55)) + trailer(0)
+        let sample = try heavy(body).get()
+        #expect(sample.windows == [QuotaWindow(kind: .week, used: 55, resets: at + 6 * 86_400)])
+        #expect(sample.account == nil)
+        let rejected = [
+            subscriptions(subscription("SUBSCRIPTION_TIER_GROK_PRO")),
+            subscriptions(subscription(billing: "BILLING_SYSTEM_COMMERCE")),
+            subscriptions(subscription(), subscription(billing: "BILLING_SYSTEM_COMMERCE")),
+            subscriptions(subscription(status: "SUBSCRIPTION_STATUS_INACTIVE")),
+            subscriptions(subscription(billing: nil)),
+            subscriptions(subscription(billing: "BILLING_SYSTEM_OTHER")),
+            subscriptions(),
+        ]
+        for plan in rejected { #expect(heavy(body, plan: plan) == .failure(.unrecognizedPlan)) }
+        for text in ["<html>", "{}", #"{"subscriptions":null}"#] {
+            #expect(heavy(body, plan: Data(text.utf8)) == .failure(.unreadable))
+        }
+    }
+
+    @Test("Heavy：週期必須涵蓋現在")
+    func superGrokPeriod() throws {
+        let today = Date(timeIntervalSince1970: Double(utc("2026-12-28T00:00:00Z")))
+        let start = utc("2026-12-20T00:00:00Z"), end = utc("2026-12-27T00:00:00Z")
+        for used: Float? in [55, nil] {
+            let body = frame(credits(used, start: start, end: end))
+            #expect(heavy(body, now: today) == .failure(.unreadable))
+            #expect(heavy(body, now: Date(timeIntervalSince1970: Double(start - 1))) == .failure(.unreadable))
+            #expect(heavy(body, now: Date(timeIntervalSince1970: Double(end))) == .failure(.unreadable))
+            let sample = try heavy(body, now: Date(timeIntervalSince1970: Double(start))).get()
+            #expect(sample.windows == [QuotaWindow(kind: .week, used: Double(used ?? 0), resets: end)])
+        }
+    }
+
+    @Test("Heavy：額度回應格式")
+    func superGrokWire() throws {
+        let weekly = credits(55)
+        let expected = [QuotaWindow(kind: .week, used: 55, resets: at + 6 * 86_400)]
+        #expect(try heavy(weekly).get().windows == expected)
+        #expect(try heavy(frame(weekly)).get().windows == expected)
+        #expect(try heavy(frame(weekly) + trailer(0), status: "0").get().windows == expected)
+
+        let monthEnd = at + 29 * 86_400
+        #expect(try heavy(credits(12.5, end: monthEnd)).get().windows == [QuotaWindow(kind: .month, used: 12.5, resets: monthEnd)])
+        #expect(try heavy(credits(0)).get().windows.first?.used == 0)
+        #expect(try heavy(credits(nil)).get().windows.first?.used == 0)
+
+        #expect(heavy(credits(55, end: at + 14 * 86_400)) == .failure(.unrecognizedPlan))
+        #expect(heavy(credits(55, start: at, end: at + 86_400)) == .failure(.unrecognizedPlan))
+
+        let start = at - 86_400, end = at + 86_400 * 6
+        let unreadable: [[UInt8]] = [
+            [],
+            message(1, float(55)),
+            message(1, float(55) + period(start, nil)),
+            message(1, float(55) + period(nil, end)),
+            credits(101),
+            credits(-1),
+            credits(.nan),
+            Array(frame(weekly).dropLast()),
+            Array(weekly.dropLast()),
+            frame(weekly, flags: 1),
+            frame(weekly) + frame(weekly),
+            frame(weekly) + [0x00, 0x00],
+            trailer(0),
+            message(1, float(55) + float(10) + period(start, end)),
+            message(1, [0x08, 0x01] + period(start, end)),
+            weekly + weekly,
+        ]
+        for body in unreadable { #expect(heavy(body) == .failure(.unreadable)) }
+
+        #expect(heavy(trailer(16)) == .failure(.notLoggedIn))
+        #expect(heavy(frame(weekly) + trailer(7)) == .failure(.notLoggedIn))
+        #expect(heavy(frame(weekly) + trailer(13)) == .failure(.commandFailed))
+        #expect(heavy([], status: "16") == .failure(.notLoggedIn))
+        #expect(heavy(weekly, status: "7") == .failure(.notLoggedIn))
+        #expect(heavy(weekly, status: "14") == .failure(.commandFailed))
+    }
+
+    @Test("Heavy：過期結果不蓋掉舊讀數")
+    func heavyKeepsOld() throws {
+        let end = utc("2026-12-31T00:00:00Z")
+        let body = frame(credits(40, start: end - 7 * 86_400, end: end))
+        let captured = end - 3_600
+        let first = heavy(body, now: Date(timeIntervalSince1970: Double(captured)))
+        let previous = QuotaMerge.update(QuotaSyncFile(), with: [.heavy: first], at: captured, localID: deviceA, localKey: nil, peers: [])
+        #expect(previous[.heavy] == QuotaSyncEntry(at: captured, windows: [QuotaWindow(kind: .week, used: 40, resets: end)]))
+
+        let expired = heavy(body, now: Date(timeIntervalSince1970: Double(end + 60)))
+        #expect(expired == .failure(.unreadable))
+        #expect(QuotaMerge.update(previous, with: [.heavy: expired], at: end + 60, localID: deviceA, localKey: nil, peers: []) == previous)
+
+        let crossed = heavy(frame(credits(90, start: end - 7 * 86_400, end: end)), now: Date(timeIntervalSince1970: Double(end - 1)))
+        #expect(try crossed.get().windows.first?.used == 90)
+        #expect(QuotaMerge.update(previous, with: [.heavy: crossed], at: end, localID: deviceA, localKey: nil, peers: []) == previous)
+    }
+
     // MARK: OpenCode
 
     @Test("OpenCode：毫秒換算、workspace、go 為 null")
@@ -176,8 +335,9 @@ struct QuotaTests {
         """
         let file = try #require(QuotaSyncFile.decode(Data(json.utf8), now: now))
         #expect(file.key == nil)
-        #expect(Array(file.services.keys) == ["codex"])
+        #expect(Set(file.services.keys) == Set(["codex", "heavy"]))
         #expect(file[.codex]?.windows == [QuotaWindow(kind: .fiveHours, used: 40)])
+        #expect(file[.heavy]?.windows == [QuotaWindow(kind: .week, used: 10)])
         #expect(QuotaSyncFile.decode(Data(#"{"v":2,"services":{}}"#.utf8), now: now) == nil)
         #expect(QuotaSyncFile.decode(Data(repeating: 0x20, count: QuotaSyncFile.maxBytes + 1), now: now) == nil)
         #expect(QuotaSyncFile.deviceID(fileName: "\(deviceA).json") == deviceA)
