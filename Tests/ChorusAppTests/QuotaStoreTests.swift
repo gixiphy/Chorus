@@ -119,6 +119,33 @@ struct QuotaStoreTests {
         #expect(QuotaText.accountCount([reading("a"), reading("a"), reading("b"), reading(nil)]) == 2)
     }
 
+    @Test("沒有帳號不顯示，有帳號顯示完整 id")
+    func accountLineShowsFullIdOrNothing() {
+        let missing = QuotaReading(
+            service: .claude, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 1)], isLocal: true
+        )
+        #expect(QuotaText.account(missing) == nil)
+        let id = "user-abc-f753"
+        let known = QuotaReading(
+            service: .codex, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 1)],
+            account: QuotaAccount(id: id), isLocal: true
+        )
+        #expect(QuotaText.account(known) == id)
+        let named = QuotaReading(
+            service: .opencode, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 1)],
+            account: QuotaAccount(id: id, name: "Default"), isLocal: true
+        )
+        #expect(QuotaText.account(named) == "Default")
+    }
+
+    @Test("每一列標題都有用量頁")
+    func everyServiceOpensUsagePage() {
+        for service in QuotaService.allCases {
+            #expect(QuotaText.usagePage(service) != nil)
+        }
+        #expect(QuotaText.usagePage(.heavy)?.host == "grok.com")
+    }
+
     private func settle(_ view: NSView) async {
         for _ in 0..<20 {
             view.layoutSubtreeIfNeeded()

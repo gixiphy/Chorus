@@ -88,7 +88,7 @@ struct QuotaPanel: View {
                 QuotaServiceRow(
                     service: service,
                     readings: readings[service] ?? [],
-                    failure: service == .heavy ? .unsupported : failures[service],
+                    failure: failures[service],
                     now: now,
                     displayMode: displayMode
                 )
@@ -109,10 +109,23 @@ private struct QuotaServiceRow: View {
         let ring = QuotaPanel.markedRing(service: service, readings: readings, mode: displayMode, now: now)
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                QuotaServiceIcon(service: service)
-                Text(verbatim: QuotaText.name(service))
-                    .font(.callout)
-                    .lineLimit(1)
+                Button {
+                    if let page = QuotaText.usagePage(service) {
+                        NSWorkspace.shared.open(page)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        QuotaServiceIcon(service: service)
+                        Text(verbatim: QuotaText.name(service))
+                            .font(.callout)
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .help(Text("開啟用量頁"))
+                .accessibilityHint(Text("開啟用量頁"))
+                .accessibilityIdentifier("quota-usage-\(service.rawValue)")
                 if let ring {
                     HStack(spacing: 2) {
                         Image(systemName: "circle.circle")
@@ -143,12 +156,9 @@ private struct QuotaServiceRow: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 if readings.isEmpty {
-                    HStack(spacing: 6) {
-                        Text(verbatim: QuotaText.missing(failure))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        usageLink
-                    }
+                    Text(verbatim: QuotaText.missing(failure))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 } else {
                     ForEach(Array(readings.enumerated()), id: \.element.id) { index, reading in
                         QuotaReadingView(
@@ -157,13 +167,10 @@ private struct QuotaServiceRow: View {
                             ringWindow: ring?.rowIndex == index ? ring?.kind : nil
                         )
                     }
-                    if let failure {
-                        HStack(spacing: 6) {
-                            Text("這次更新失敗：\(QuotaText.reason(failure))")
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
-                            usageLink
-                        }
+                    if let failure, failure != .unsupported {
+                        Text("這次更新失敗：\(QuotaText.reason(failure))")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
                     }
                 }
             }
@@ -171,14 +178,6 @@ private struct QuotaServiceRow: View {
         }
     }
 
-    @ViewBuilder
-    private var usageLink: some View {
-        if let page = QuotaText.usagePage(service, failure: failure) {
-            Button("開啟用量頁") { NSWorkspace.shared.open(page) }
-                .buttonStyle(.link)
-                .font(.caption2)
-        }
-    }
 }
 
 /// 圖示取自 Orca（https://github.com/stablyai/orca，MIT），已內建在 QuotaIcons.xcassets；完整聲明見 ThirdPartyNotices.md。
@@ -388,11 +387,12 @@ private struct QuotaReadingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: QuotaText.account(reading))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let account = QuotaText.account(reading) {
+                Text(verbatim: account)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(reading.windows, id: \.kind) { window in
                 HStack(spacing: 6) {
                     if window.kind == ringWindow {
@@ -450,11 +450,14 @@ enum QuotaText {
         Set(readings.compactMap { $0.account?.id }).count
     }
 
-    static func usagePage(_ service: QuotaService, failure: QuotaFailure?) -> URL? {
+    static func usagePage(_ service: QuotaService) -> URL? {
         switch service {
         case .heavy: URL(string: "https://grok.com/?_s=usage")
-        case .cursor where failure == .unrecognizedPlan: URL(string: "https://cursor.com/dashboard/usage")
-        default: nil
+        case .cursor: URL(string: "https://cursor.com/dashboard/usage")
+        case .claude: URL(string: "https://claude.ai/settings/usage")
+        case .codex: URL(string: "https://chatgpt.com/codex/settings/usage")
+        case .antigravity: URL(string: "https://antigravity.google.com")
+        case .opencode: URL(string: "https://opencode.ai/console/go")
         }
     }
 
@@ -499,10 +502,10 @@ enum QuotaText {
         return String(localized: "\(time(resets)) 重置")
     }
 
-    static func account(_ reading: QuotaReading) -> String {
-        guard let account = reading.account else { return String(localized: "帳號未確認") }
+    static func account(_ reading: QuotaReading) -> String? {
+        guard let account = reading.account else { return nil }
         if reading.service == .opencode, let name = account.name { return name }
-        return String(localized: "帳號 …\(String(account.id.suffix(4)))")
+        return account.id
     }
 
     static func captured(_ reading: QuotaReading) -> String {
