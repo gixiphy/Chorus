@@ -304,8 +304,62 @@ struct QuotaTests {
         let anonymous = try parse(.opencode, #"{"data":{"go":{"weekly":{"percent":0}}}}"#).get()
         #expect(anonymous.account == nil)
         #expect(anonymous.windows == [QuotaWindow(kind: .week, used: 0)])
+        let emptyID = try parse(.opencode, #"{"data":{"workspace":{"id":"","name":"Default"},"go":{"weekly":{"percent":0}}}}"#).get()
+        #expect(emptyID.account == nil)
         #expect(parse(.opencode, #"{"data":{"go":null}}"#) == .failure(.unreadable))
         #expect(parse(.opencode, #"{"data":{"go":{"rolling":{"resetsAt":1798450000000}}}}"#) == .failure(.unreadable))
+    }
+
+    @Test("Claude 與 Cursor 帳號指令只取合格 id")
+    func identity() {
+        let org = "00000000-0000-4000-8000-0000000000AA"
+        for plan in ["pro", "max"] {
+            #expect(QuotaParser.identity(.claude, stdout: #"{"loggedIn":true,"authMethod":"claude.ai","orgId":"\#(org)","subscriptionType":"\#(plan)"}"#) == org)
+        }
+        for stdout in [
+            #"{"loggedIn":true,"authMethod":"claude.ai","orgId":"\#(org)","subscriptionType":"team"}"#,
+            #"{"loggedIn":false,"authMethod":"claude.ai","orgId":"\#(org)","subscriptionType":"pro"}"#,
+            #"{"loggedIn":true,"authMethod":"api_key","orgId":"\#(org)","subscriptionType":"pro"}"#,
+            #"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}"#,
+            "x",
+        ] {
+            #expect(QuotaParser.identity(.claude, stdout: stdout) == nil)
+        }
+        #expect(QuotaParser.identity(.cursor, stdout: #"{"isAuthenticated":true,"userInfo":{"userId":123456}}"#) == "123456")
+        for value in ["0", "-1", "1.5", "true", "\"1\"", "1e30"] {
+            #expect(QuotaParser.identity(.cursor, stdout: #"{"isAuthenticated":true,"userInfo":{"userId":\#(value)}}"#) == nil)
+        }
+        #expect(QuotaParser.identity(.cursor, stdout: #"{"isAuthenticated":false,"userInfo":{"userId":1}}"#) == nil)
+        #expect(QuotaParser.identity(.antigravity, stdout: #"{"isAuthenticated":true,"userInfo":{"userId":1}}"#) == nil)
+    }
+
+    @Test("新帶帳號的服務加密後可還原，Antigravity 不帶帳號")
+    func carriesNewAccounts() throws {
+        #expect(QuotaService.claude.carriesAccount)
+        #expect(QuotaService.cursor.carriesAccount)
+        #expect(!QuotaService.antigravity.carriesAccount)
+        #expect(!QuotaService.heavy.carriesAccount)
+        let privateKey = QuotaAccountCrypto.makePrivateKey()
+        let key = try #require(QuotaAccountCrypto.publicKey(for: privateKey))
+        for service in [QuotaService.claude, .cursor] {
+            let account = QuotaAccount(id: service == .claude ? "00000000-0000-4000-8000-0000000000AA" : "123456")
+            let file = QuotaMerge.update(
+                QuotaSyncFile(),
+                with: [service: .success(QuotaSample(windows: [QuotaWindow(kind: .week, used: 10)], account: account))],
+                at: at, localID: deviceA, localKey: key, peers: []
+            )
+            let readings = QuotaMerge.readings(from: [QuotaPeerFile(deviceID: deviceA, file: file)], localID: deviceA, privateKey: privateKey)
+            #expect(readings.first?.account == account)
+            let encoded = try file.encoded()
+            #expect(encoded.range(of: Data(account.id.utf8)) == nil)
+        }
+        let ignored = QuotaMerge.update(
+            QuotaSyncFile(),
+            with: [.antigravity: .success(QuotaSample(windows: [QuotaWindow(kind: .week, used: 10)], account: QuotaAccount(id: "should-not-sync")))],
+            at: at, localID: deviceA, localKey: key, peers: []
+        )
+        #expect(ignored[.antigravity]?.account == nil)
+        #expect(QuotaMerge.readings(from: [QuotaPeerFile(deviceID: deviceA, file: ignored)], localID: deviceA, privateKey: privateKey).first?.account == nil)
     }
 
     // MARK: 過期

@@ -433,18 +433,18 @@
         }
       }
     },
-    "Claude、Antigravity 與 Cursor Ultra 不提供帳號資訊，各台登入不同帳號時無法分辨。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。" : {
+    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude, Antigravity, and Cursor Ultra don’t provide account information, so different accounts on different Macs can’t be told apart. Older readings with an unconfirmed account are hidden, even if they might belong to another account."
+            "value" : "Antigravity doesn’t provide account information, and other services may not return it either. Without it, different accounts on different Macs can’t be told apart. Older readings with an unconfirmed account are hidden, even if they might belong to another account."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude、Antigravity 与 Cursor Ultra 不提供账号信息，各台登录不同账号时无法分辨。账号未确认且较旧的读数不会显示，即使它可能属于另一个账号。"
+            "value" : "Antigravity 不提供账号信息，其他服务也可能查不到；查不到时无法分辨各台登录的不同账号。账号未确认且较旧的读数不会显示，即使它可能属于另一个账号。"
           }
         }
       }
@@ -12586,6 +12586,7 @@
       }
     },
     "最高" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12598,10 +12599,17 @@
             "state" : "translated",
             "value" : "最高"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最高"
+          }
         }
       }
     },
     "最高 %@" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12610,6 +12618,12 @@
           }
         },
         "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最高 %@"
+          }
+        },
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "最高 %@"
@@ -13605,6 +13619,7 @@
       }
     },
     "此 Mac 無法讀取，已停用" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13616,6 +13631,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此 Mac 无法读取，已停用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 無法讀取，已停用"
           }
         }
       }
@@ -14174,6 +14195,7 @@
       }
     },
     "溫度" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -14185,6 +14207,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "温度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "溫度"
           }
         }
       }

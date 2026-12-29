@@ -61,6 +61,8 @@ final class QuotaStore {
     static let snapshotKey = "chorus.quota.snapshot"
 
     private(set) var readings: [QuotaService: [QuotaReading]] = [:]
+    /// 合併前本機各服務的帳號 id。用量頁只用這裡的值，不拿其他 Mac 的 id。
+    private(set) var localAccounts: [QuotaService: String] = [:]
     private(set) var failures: [QuotaService: QuotaFailure] = [:]
     private(set) var isRefreshing = false
     /// nil 表示還沒確認。
@@ -125,6 +127,7 @@ final class QuotaStore {
             privateKey = nil
             snapshot = QuotaSyncFile()
             readings = [:]
+            localAccounts = [:]
             return nil
         }
         privateKey = keys.loadOrCreate()
@@ -240,6 +243,15 @@ final class QuotaStore {
     }
 
     private func publish() {
+        let local = QuotaMerge.readings(
+            from: [QuotaPeerFile(deviceID: deviceID, file: snapshot)],
+            localID: deviceID, privateKey: privateKey
+        )
+        var accounts: [QuotaService: String] = [:]
+        for reading in local {
+            if let id = reading.account?.id { accounts[reading.service] = id }
+        }
+        localAccounts = accounts
         let files = [QuotaPeerFile(deviceID: deviceID, file: snapshot)] + peers
         readings = QuotaMerge.merge(QuotaMerge.readings(from: files, localID: deviceID, privateKey: privateKey))
     }

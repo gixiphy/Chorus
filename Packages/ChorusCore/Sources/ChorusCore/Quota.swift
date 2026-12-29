@@ -7,8 +7,8 @@ public enum QuotaService: String, CaseIterable, Codable, Sendable {
     /// 這次會查、會合併也會同步的服務。Heavy 由本機 Chrome 登入查詢，其餘用官方 CLI。
     public static let fetchable: [QuotaService] = [.heavy, .cursor, .claude, .codex, .antigravity, .opencode]
 
-    /// 這次抓取可能帶回帳號資訊的服務。
-    public var carriesAccount: Bool { self == .codex || self == .opencode }
+    /// 這次抓取可能帶回帳號資訊的服務。Antigravity 與尚未確認帳號的 Heavy 不帶。
+    public var carriesAccount: Bool { self != .antigravity && self != .heavy }
 }
 
 public enum QuotaWindowKind: String, CaseIterable, Codable, Sendable {
@@ -98,6 +98,22 @@ public enum QuotaParser {
         case .antigravity: antigravity(stdout)
         case .cursor: grok(stdout)
         case .opencode: opencode(stdout)
+        }
+    }
+
+    /// 官方 CLI 帳號指令的輸出。只取 id；email 與姓名不取用。
+    public static func identity(_ service: QuotaService, stdout: String) -> String? {
+        guard let object = JSON.object(stdout) else { return nil }
+        switch service {
+        case .claude:
+            guard JSON.bool(object["loggedIn"]) == true, object["authMethod"] as? String == "claude.ai",
+                  ["pro", "max"].contains(object["subscriptionType"] as? String ?? "") else { return nil }
+            return JSON.text(object["orgId"]).flatMap { UUID(uuidString: $0) == nil ? nil : $0 }
+        case .cursor:
+            guard JSON.bool(object["isAuthenticated"]) == true,
+                  let id = JSON.number((object["userInfo"] as? [String: Any])?["userId"]) else { return nil }
+            return Int64(exactly: id).flatMap { $0 > 0 ? String($0) : nil }
+        default: return nil
         }
     }
 
@@ -348,6 +364,7 @@ public enum QuotaParser {
             return QuotaWindow(kind: kind, used: used, resets: JSON.seconds(window["resetsAt"], scale: 1_000))
         }
         let workspace = data["workspace"] as? [String: Any]
+        // `data.workspace.id` 是 OpenCode workspace id；沒有或空白就不帶帳號。
         let account = JSON.text(workspace?["id"]).map { QuotaAccount(id: $0, name: JSON.text(workspace?["name"])) }
         return sample(windows, account: account)
     }

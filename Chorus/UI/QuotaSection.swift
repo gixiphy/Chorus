@@ -18,6 +18,7 @@ struct QuotaDetailView: View {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     QuotaPanel(
                         readings: store.readings,
+                        localAccounts: store.localAccounts,
                         failures: store.failures,
                         isRefreshing: store.isRefreshing,
                         isSynced: store.isSynced,
@@ -54,6 +55,7 @@ private struct QuotaPanelLayout: Layout {
 
 struct QuotaPanel: View {
     let readings: [QuotaService: [QuotaReading]]
+    let localAccounts: [QuotaService: String]
     let failures: [QuotaService: QuotaFailure]
     let isRefreshing: Bool
     let isSynced: Bool?
@@ -88,6 +90,7 @@ struct QuotaPanel: View {
                 QuotaServiceRow(
                     service: service,
                     readings: readings[service] ?? [],
+                    localID: localAccounts[service],
                     failure: failures[service],
                     now: now,
                     displayMode: displayMode
@@ -100,6 +103,7 @@ struct QuotaPanel: View {
 private struct QuotaServiceRow: View {
     let service: QuotaService
     let readings: [QuotaReading]
+    let localID: String?
     let failure: QuotaFailure?
     let now: Date
     let displayMode: QuotaDisplayMode
@@ -110,7 +114,7 @@ private struct QuotaServiceRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Button {
-                    if let page = QuotaText.usagePage(service) {
+                    if let page = QuotaText.usagePage(service, localID: localID) {
                         NSWorkspace.shared.open(page)
                     }
                 } label: {
@@ -450,14 +454,27 @@ enum QuotaText {
         Set(readings.compactMap { $0.account?.id }).count
     }
 
-    static func usagePage(_ service: QuotaService) -> URL? {
+    static func usagePage(_ service: QuotaService, localID: String?) -> URL? {
         switch service {
         case .heavy: URL(string: "https://grok.com/?_s=usage")
         case .cursor: URL(string: "https://cursor.com/dashboard/usage")
         case .claude: URL(string: "https://claude.ai/settings/usage")
         case .codex: URL(string: "https://chatgpt.com/codex/settings/usage")
         case .antigravity: URL(string: "https://antigravity.google.com")
-        case .opencode: URL(string: "https://opencode.ai/console/go")
+        case .opencode:
+            if let localID, Self.isOpenCodeWorkspaceID(localID) {
+                URL(string: "https://opencode.ai/console/\(localID)/usage/me")
+            } else {
+                URL(string: "https://opencode.ai/console/go")
+            }
+        }
+    }
+
+    /// 只接受 ASCII 英數字、`-`、`_`，避免把不合格字串組進網址。
+    static func isOpenCodeWorkspaceID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { byte in
+            (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+                || byte == 45 || byte == 95
         }
     }
 
@@ -503,9 +520,7 @@ enum QuotaText {
     }
 
     static func account(_ reading: QuotaReading) -> String? {
-        guard let account = reading.account else { return nil }
-        if reading.service == .opencode, let name = account.name { return name }
-        return account.id
+        reading.account?.id
     }
 
     static func captured(_ reading: QuotaReading) -> String {
@@ -570,7 +585,7 @@ struct QuotaSettingsSection: View {
             .accessibilityIdentifier("quota-display-mode-picker")
             VStack(alignment: .leading, spacing: 6) {
                 Text("只有按「更新額度」時才會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
-                Text("Claude、Antigravity 與 Cursor Ultra 不提供帳號資訊，各台登入不同帳號時無法分辨。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
+                Text("Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
                 Text("關閉後不再讀取、寫入或查詢，已放在 iCloud Drive 的額度檔不會刪除。")
             }
             .font(.caption)
@@ -592,6 +607,7 @@ struct QuotaSettingsSection: View {
                 QuotaWindow(kind: .fiveHours, used: 80, resets: at + 60),
             ], isLocal: false)],
         ],
+        localAccounts: [.codex: "sample-1234"],
         failures: [.cursor: .unrecognizedPlan, .claude: .timedOut],
         isRefreshing: false,
         isSynced: true,

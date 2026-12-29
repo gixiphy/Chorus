@@ -135,15 +135,105 @@ struct QuotaStoreTests {
             service: .opencode, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 1)],
             account: QuotaAccount(id: id, name: "Default"), isLocal: true
         )
-        #expect(QuotaText.account(named) == "Default")
+        #expect(QuotaText.account(named) == id)
+        let missingOpenCode = QuotaReading(
+            service: .opencode, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 1)], isLocal: true
+        )
+        #expect(QuotaText.account(missingOpenCode) == nil)
     }
 
     @Test("每一列標題都有用量頁")
     func everyServiceOpensUsagePage() {
+        let generic = "https://opencode.ai/console/go"
         for service in QuotaService.allCases {
-            #expect(QuotaText.usagePage(service) != nil)
+            #expect(QuotaText.usagePage(service, localID: nil) != nil)
         }
-        #expect(QuotaText.usagePage(.heavy)?.host == "grok.com")
+        #expect(QuotaText.usagePage(.heavy, localID: nil)?.absoluteString == "https://grok.com/?_s=usage")
+        #expect(QuotaText.usagePage(.cursor, localID: "ignored")?.absoluteString == "https://cursor.com/dashboard/usage")
+        #expect(QuotaText.usagePage(.claude, localID: "ignored")?.absoluteString == "https://claude.ai/settings/usage")
+        #expect(QuotaText.usagePage(.codex, localID: "ignored")?.absoluteString == "https://chatgpt.com/codex/settings/usage")
+        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com")
+        #expect(QuotaText.usagePage(.opencode, localID: nil)?.absoluteString == generic)
+        #expect(QuotaText.usagePage(.opencode, localID: "synthetic-ws-1")?.absoluteString == "https://opencode.ai/console/synthetic-ws-1/usage/me")
+        #expect(QuotaText.usagePage(.opencode, localID: "bad/id")?.absoluteString == generic)
+        #expect(QuotaText.usagePage(.opencode, localID: "")?.absoluteString == generic)
+    }
+
+    @Test("用量頁只看本機 OpenCode id")
+    func usagePageUsesLocalOpenCodeId() async throws {
+        let generic = "https://opencode.ai/console/go"
+        func page(_ store: QuotaStore) -> String? {
+            QuotaText.usagePage(.opencode, localID: store.localAccounts[.opencode])?.absoluteString
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10)])
+            let remote = device(root, results: [.opencode: Self.sample(20, QuotaAccount(id: "synthetic-ws-remote"))], offset: 60)
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await local.store.refresh()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.store.localAccounts[.opencode] == nil)
+            #expect(page(local.store) == generic)
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10, QuotaAccount(id: "synthetic-ws-a"))])
+            let remote = device(root, results: [.opencode: Self.sample(20, QuotaAccount(id: "synthetic-ws-b"))], offset: 60)
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await local.store.refresh()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.store.localAccounts[.opencode] == "synthetic-ws-a")
+            #expect(page(local.store) == "https://opencode.ai/console/synthetic-ws-a/usage/me")
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10, QuotaAccount(id: "synthetic-ws-same"))])
+            let remote = device(root, results: [.opencode: Self.sample(30, QuotaAccount(id: "synthetic-ws-same"))], offset: 60)
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await local.store.refresh()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.reading(.opencode)?.isLocal == false)
+            #expect(local.store.localAccounts[.opencode] == "synthetic-ws-same")
+            #expect(page(local.store) == "https://opencode.ai/console/synthetic-ws-same/usage/me")
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [:])
+            let remote = device(root, results: [.opencode: Self.sample(20, QuotaAccount(id: "synthetic-ws-only-remote"))])
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.store.localAccounts[.opencode] == nil)
+            #expect(page(local.store) == generic)
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10, QuotaAccount(id: "synthetic-ws-clear"))])
+            defer { local.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await local.store.refresh()
+            #expect(local.store.localAccounts[.opencode] == "synthetic-ws-clear")
+            local.settings.quotaEnabled = false
+            local.store.updateActivation()
+            #expect(local.store.localAccounts.isEmpty)
+            #expect(page(local.store) == generic)
+        }
     }
 
     private func settle(_ view: NSView) async {
@@ -808,7 +898,7 @@ struct QuotaStoreTests {
         #expect(marked.kind == .week)
         #expect(QuotaPanel.markedRing(service: .claude, readings: [row], mode: .service(.codex), now: now) == nil)
         func panel(_ mode: QuotaDisplayMode) -> some View {
-            QuotaPanel(readings: [.claude: [row]], failures: [:], isRefreshing: false, isSynced: true,
+            QuotaPanel(readings: [.claude: [row]], localAccounts: [:], failures: [:], isRefreshing: false, isSynced: true,
                        now: now, displayMode: mode, refresh: {})
                 .background(Color.white)
         }
@@ -823,7 +913,8 @@ struct QuotaStoreTests {
         let source = try SourceText.load(repoRelative: "Chorus/Resources/Localizable.xcstrings")
         let root = try #require(try JSONSerialization.jsonObject(with: Data(source.utf8)) as? [String: Any])
         let strings = try #require(root["strings"] as? [String: Any])
-        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "時間已過 %@", "選單列外圈顯示這個視窗"] {
+        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "時間已過 %@", "選單列外圈顯示這個視窗",
+                    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。"] {
             let localizations = try #require((strings[key] as? [String: Any])?["localizations"] as? [String: Any], "\(key)")
             for language in ["en", "zh-Hans"] {
                 let unit = (localizations[language] as? [String: Any])?["stringUnit"] as? [String: Any]
@@ -1133,6 +1224,92 @@ struct QuotaStoreTests {
         #expect(claude.contains(#"{"disableAllHooks":true}"#))
         #expect(claude.contains("--no-session-persistence"))
         #expect(await QuotaFetcher().fetch(.heavy, target: .executable(URL(fileURLWithPath: "/bin/echo"))) == .failure(.unsupported))
+        #expect(QuotaFetcher.identityArguments(for: .claude) == ["auth", "status", "--json"])
+        #expect(QuotaFetcher.identityArguments(for: .cursor) == ["whoami", "--format", "json"])
+        #expect(QuotaFetcher.identityArguments(for: .opencode) == nil)
+    }
+
+    @Test("假 CLI 帶回 Claude 與 Cursor 帳號，失敗時額度仍成功")
+    func fakeCLIIdentity() async throws {
+        let directory = try stubDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let org = "00000000-0000-4000-8000-0000000000AA"
+        let other = "00000000-0000-4000-8000-0000000000BB"
+        let claudeQuota = #"{"num_turns":0,"is_error":false,"result":"Current week (all models): 10% used"}"#
+        let cursorQuota = #"{"status":"ok","plan":"Ultra","period":"monthly","usedPercent":12,"resetsAt":"2030-01-01T00:00:00Z"}"#
+
+        let claude = try stub(directory, "claude", """
+            if [ "$1" = "auth" ]; then
+              echo '{"loggedIn":true,"authMethod":"claude.ai","orgId":"\(org)","subscriptionType":"pro"}'
+              exit 0
+            fi
+            echo '\(claudeQuota)'
+            """)
+        let grok = try stub(directory, "grok", """
+            if [ "$1" = "whoami" ]; then
+              echo '{"isAuthenticated":true,"userInfo":{"userId":123456}}'
+              exit 0
+            fi
+            echo '\(cursorQuota)'
+            """)
+        let fetcher = QuotaFetcher(timeout: .seconds(10), fetchHeavy: { .failure(.unsupported) })
+        let claudeSample = try await fetcher.fetch(.claude, target: .executable(claude)).get()
+        #expect(claudeSample.account?.id == org)
+        #expect(claudeSample.windows.first?.used == 10)
+        let cursorSample = try await fetcher.fetch(.cursor, target: .executable(grok)).get()
+        #expect(cursorSample.account?.id == "123456")
+        #expect(cursorSample.windows.first?.used == 12)
+
+        let mismatchCount = directory.appending(path: "claude-id-count").path
+        let claudeMismatch = try stub(directory, "claude-mismatch", """
+            if [ "$1" = "auth" ]; then
+              n=0
+              [ -f '\(mismatchCount)' ] && n=$(cat '\(mismatchCount)')
+              echo $((n+1)) > '\(mismatchCount)'
+              if [ "$n" = "0" ]; then
+                echo '{"loggedIn":true,"authMethod":"claude.ai","orgId":"\(org)","subscriptionType":"pro"}'
+              else
+                echo '{"loggedIn":true,"authMethod":"claude.ai","orgId":"\(other)","subscriptionType":"pro"}'
+              fi
+              exit 0
+            fi
+            echo '\(claudeQuota)'
+            """)
+        let mismatched = try await fetcher.fetch(.claude, target: .executable(claudeMismatch)).get()
+        #expect(mismatched.windows.first?.used == 10)
+        #expect(mismatched.account == nil)
+
+        let failCount = directory.appending(path: "claude-fail-count").path
+        let claudeFail = try stub(directory, "claude-fail", """
+            if [ "$1" = "auth" ]; then
+              n=0
+              [ -f '\(failCount)' ] && n=$(cat '\(failCount)')
+              echo $((n+1)) > '\(failCount)'
+              exit 1
+            fi
+            echo '\(claudeQuota)'
+            """)
+        let failedIdentity = try await fetcher.fetch(.claude, target: .executable(claudeFail)).get()
+        #expect(failedIdentity.windows.first?.used == 10)
+        #expect(failedIdentity.account == nil)
+        #expect(try String(contentsOfFile: failCount, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+
+        let hangCount = directory.appending(path: "grok-hang-count").path
+        let grokHang = try stub(directory, "grok-hang", """
+            if [ "$1" = "whoami" ]; then
+              n=0
+              [ -f '\(hangCount)' ] && n=$(cat '\(hangCount)')
+              echo $((n+1)) > '\(hangCount)'
+              sleep 8
+              echo '{"isAuthenticated":true,"userInfo":{"userId":123456}}'
+              exit 0
+            fi
+            echo '\(cursorQuota)'
+            """)
+        let hung = try await fetcher.fetch(.cursor, target: .executable(grokHang)).get()
+        #expect(hung.windows.first?.used == 12)
+        #expect(hung.account == nil)
+        #expect(try String(contentsOfFile: hangCount, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "1")
     }
 
     // MARK: SuperGrok Heavy

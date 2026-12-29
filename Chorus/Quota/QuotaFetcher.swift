@@ -78,6 +78,8 @@ struct QuotaFetcher: Sendable {
 
         let invocation = Self.invocation(for: service)
         let isCodex = service == .codex
+        // 帳號指令失敗只是不顯示帳號；第一次失敗就不跑第二次。
+        let beforeID = await identity(service, executable: executable, directory: directory, environment: invocation.environment)
         do {
             let output = try await CLIProcessRunner.run(
                 executable: executable,
@@ -89,14 +91,65 @@ struct QuotaFetcher: Sendable {
                 isComplete: { isCodex ? QuotaParser.codexResponseComplete($0) : AdviceOutputCodec.looksLikeCompleteJSONObject($0) },
                 keepStdinOpen: isCodex
             )
-            let parsed = QuotaParser.parse(service, stdout: output.stdout, now: Date())
-            if isCodex, QuotaParser.codexResponseComplete(output.stdout) { return parsed }
+            var parsed = QuotaParser.parse(service, stdout: output.stdout, now: Date())
+            if isCodex, QuotaParser.codexResponseComplete(output.stdout) {
+                return await attachIdentity(parsed, beforeID: beforeID, service: service, executable: executable,
+                                            directory: directory, environment: invocation.environment)
+            }
             if output.status != 0 { return .failure(Self.failure(for: output)) }
+            parsed = await attachIdentity(parsed, beforeID: beforeID, service: service, executable: executable,
+                                          directory: directory, environment: invocation.environment)
             return parsed
         } catch AdviceError.timedOut {
             return .failure(.timedOut)
         } catch {
             return .failure(.commandFailed)
+        }
+    }
+
+    /// 查額度前後各取一次 id，兩次相同才採用。
+    private func attachIdentity(
+        _ parsed: Result<QuotaSample, QuotaFailure>,
+        beforeID: String?,
+        service: QuotaService,
+        executable: URL,
+        directory: URL,
+        environment: [String: String]
+    ) async -> Result<QuotaSample, QuotaFailure> {
+        guard case var .success(sample) = parsed, let beforeID else { return parsed }
+        guard let afterID = await identity(service, executable: executable, directory: directory, environment: environment),
+              afterID == beforeID
+        else { return parsed }
+        sample.account = QuotaAccount(id: beforeID)
+        return .success(sample)
+    }
+
+    private func identity(
+        _ service: QuotaService, executable: URL, directory: URL, environment: [String: String]
+    ) async -> String? {
+        guard let arguments = Self.identityArguments(for: service) else { return nil }
+        do {
+            let output = try await CLIProcessRunner.run(
+                executable: executable,
+                arguments: arguments,
+                stdin: nil,
+                timeout: .seconds(5),
+                extraEnvironment: environment,
+                session: AIMemoryMarker.Session(directory: directory, project: "chorus-quota"),
+                isComplete: { AdviceOutputCodec.looksLikeCompleteJSONObject($0) }
+            )
+            guard output.status == 0 else { return nil }
+            return QuotaParser.identity(service, stdout: output.stdout)
+        } catch {
+            return nil
+        }
+    }
+
+    static func identityArguments(for service: QuotaService) -> [String]? {
+        switch service {
+        case .claude: ["auth", "status", "--json"]
+        case .cursor: ["whoami", "--format", "json"]
+        default: nil
         }
     }
 
