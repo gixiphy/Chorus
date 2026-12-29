@@ -45,7 +45,7 @@ struct CursorQuotaAppTests {
         )
         #expect(QuotaText.rows(week).map(\.label) == ["每週"])
         #expect(QuotaText.rowLabel(service: .claude, kind: .month, lane: nil) == QuotaText.window(.month))
-        #expect(QuotaText.usagePage(.cursor, localID: nil)?.absoluteString == "https://cursor.com/dashboard/usage")
+        #expect(QuotaText.usagePage(.cursor, localID: nil)?.absoluteString == "https://cursor.com/dashboard/billing")
     }
 
     @Test("月額度有無 extras 時外圈選值相同")
