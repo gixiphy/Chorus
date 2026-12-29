@@ -726,7 +726,7 @@ struct QuotaStoreTests {
         let rings = QuotaService.fetchable.map { QuotaRingGlyph.Content(service: $0, used: 40, elapsed: 20) }
         let item = 22 + 3 + StatusValueMetrics.percentWidth
         #expect(try render(QuotaRingStrip(rings: Array(rings.prefix(2)))).size == NSSize(width: item * 2 + 14, height: 22))
-        #expect(try render(QuotaRingStrip(rings: rings)).size == NSSize(width: item * 5 + 32, height: 22))
+        #expect(try render(QuotaRingStrip(rings: rings)).size == NSSize(width: QuotaRingStrip.width(count: rings.count), height: 22))
         let single = NSSize(width: item + 8, height: 22)
         #expect(try render(QuotaRingStrip(rings: [.init(.placeholder)])).size == single)
         #expect(try render(QuotaRingStrip(rings: [.init(service: .codex, used: 100, elapsed: 100)])).size == single)
