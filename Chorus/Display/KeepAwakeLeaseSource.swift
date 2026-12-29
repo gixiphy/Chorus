@@ -117,7 +117,8 @@ final class KeepAwakeLeaseSource: KeepAwakeSource {
             return false
         }
         let released = table.release(id: id, now: now)
-        if released { acceptedLeases.removeValue(forKey: id) }
+        // 防睡眠表被 clearImmediately 清掉後，release 會回 false；額度紀錄仍要拿掉，否則會一直當成還在工作。
+        acceptedLeases.removeValue(forKey: id)
         refreshReports(notify: true)
         return released
     }

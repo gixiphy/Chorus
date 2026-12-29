@@ -251,4 +251,25 @@ struct KeepAwakeLeaseSourceTests {
         #expect(!source.hasOpenWork)
         source.stop()
     }
+
+    @Test("先 hold 再 clearImmediately 再 release：額度不再當成還在工作")
+    func quotaLeaseReleaseAfterClearEndsWork() {
+        var continuous = 0.0
+        let source = KeepAwakeLeaseSource(
+            wallNow: { Date(timeIntervalSince1970: continuous) },
+            uptimeNow: { continuous }
+        )
+        source.start()
+        guard case .held = source.hold(id: "job", ttl: 3600) else {
+            Issue.record("hold rejected")
+            return
+        }
+        #expect(source.hasOpenWork)
+        source.clearImmediately()
+        #expect(source.hasOpenWork)
+        #expect(!source.release(id: "job"))
+        #expect(!source.hasOpenWork)
+        #expect(!source.recordedLeaseIDs.contains("job"))
+        source.stop()
+    }
 }
