@@ -203,6 +203,10 @@ final class QuotaStore {
         for (service, result) in results {
             if case let .failure(reason) = result { nextFailures[service] = reason }
         }
+        // 只拿到 Claude 時，Gemini 舊數字仍在，但要讓使用者看得出這次沒更新。
+        if case let .success(sample)? = results[.antigravity], sample.windows.isEmpty, !sample.claudeWindows.isEmpty {
+            nextFailures[.antigravity] = .geminiUnreadable
+        }
         failures = nextFailures
         snapshot = QuotaMerge.update(
             snapshot, with: results, at: Int64(now().timeIntervalSince1970),

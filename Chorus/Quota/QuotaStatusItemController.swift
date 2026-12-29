@@ -80,7 +80,7 @@ enum QuotaRingSelection {
     ) -> QuotaRingValue? {
         // Heavy 沒有可用來源，也不借用其他服務的數字。
         guard service != .heavy else { return nil }
-        for (index, reading) in readings.enumerated() where reading.service == service {
+        for (index, reading) in readings.enumerated() where reading.service == service && !reading.isAntigravityClaude {
             let valid = reading.windows.filter { window in
                 window.used.isFinite && (0...100).contains(window.used)
                     && !window.isExpired(capturedAt: reading.capturedAt, now: now)

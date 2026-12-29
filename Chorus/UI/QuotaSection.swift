@@ -133,14 +133,14 @@ private struct QuotaServiceRow: View {
                 if let ring {
                     HStack(spacing: 2) {
                         Image(systemName: "circle.circle")
-                        Text(verbatim: QuotaText.window(ring.kind))
+                        Text(verbatim: QuotaText.window(ring.kind, service: service))
                             .lineLimit(1)
                     }
                     .font(.caption2)
                     .foregroundStyle(ChorusPanelChrome.secondaryText)
                     .help(Text("選單列外圈顯示這個視窗"))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: QuotaText.window(ring.kind)))
+                    .accessibilityLabel(Text(verbatim: QuotaText.window(ring.kind, service: service)))
                     .accessibilityHint(Text("選單列外圈顯示這個視窗"))
                     .accessibilityIdentifier("quota-ring-window-\(service.rawValue)")
                 }
@@ -400,17 +400,17 @@ private struct QuotaReadingView: View {
             ForEach(reading.windows, id: \.kind) { window in
                 HStack(spacing: 6) {
                     if window.kind == ringWindow {
-                        Text(verbatim: QuotaText.window(window.kind))
+                        Text(verbatim: QuotaText.window(window.kind, service: reading.service, claude: reading.isAntigravityClaude))
                             .fontWeight(.semibold)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: reading.service == .antigravity ? 78 : 44, alignment: .leading)
                             .help(Text("選單列外圈顯示這個視窗"))
                             .accessibilityHint(Text("選單列外圈顯示這個視窗"))
                     } else {
-                        Text(verbatim: QuotaText.window(window.kind))
+                        Text(verbatim: QuotaText.window(window.kind, service: reading.service, claude: reading.isAntigravityClaude))
                             .lineLimit(1)
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: reading.service == .antigravity ? 78 : 44, alignment: .leading)
                     }
                     if window.isExpired(capturedAt: reading.capturedAt, now: now) {
                         Text("已過重置時間，待更新")
@@ -488,6 +488,7 @@ enum QuotaText {
         case .unreadable: String(localized: "沒有可讀的額度")
         case .unrecognizedPlan: String(localized: "方案無法辨識")
         case .unsupported: String(localized: "沒有可用的 CLI")
+        case .geminiUnreadable: "Gemini · " + reason(.unreadable)
         }
     }
 
@@ -503,6 +504,11 @@ enum QuotaText {
         case .week: String(localized: "每週")
         case .month: String(localized: "每月")
         }
+    }
+
+    /// Antigravity 的兩組共用視窗長度，要帶組名才分得出來。
+    static func window(_ kind: QuotaWindowKind, service: QuotaService, claude: Bool = false) -> String {
+        service == .antigravity ? (claude ? "Claude " : "Gemini ") + window(kind) : window(kind)
     }
 
     static func percent(_ used: Double) -> String { "\(Int(used.rounded()))%" }
@@ -533,7 +539,7 @@ enum QuotaText {
         let lines = rings.map { ring -> String in
             var parts = ring.service.map { [name($0)] } ?? []
             if let value = ring.value {
-                parts.append(window(value.kind))
+                parts.append(window(value.kind, service: value.service))
                 parts.append(String(localized: "已用 \(percent(value.used))"))
                 if let elapsed = value.elapsed {
                     parts.append(String(localized: "時間已過 \(percent(elapsed))"))
@@ -606,6 +612,16 @@ struct QuotaSettingsSection: View {
             .claude: [QuotaReading(service: .claude, capturedAt: at, windows: [
                 QuotaWindow(kind: .fiveHours, used: 80, resets: at + 60),
             ], isLocal: false)],
+            .antigravity: [
+                QuotaReading(service: .antigravity, capturedAt: at, windows: [
+                    QuotaWindow(kind: .fiveHours, used: 11, resets: at + 9_000),
+                    QuotaWindow(kind: .week, used: 22, resets: at + 300_000),
+                ], isLocal: true),
+                QuotaReading(service: .antigravity, capturedAt: at, windows: [
+                    QuotaWindow(kind: .fiveHours, used: 33),
+                    QuotaWindow(kind: .week, used: 44, resets: at + 400_000),
+                ], isLocal: true, isAntigravityClaude: true),
+            ],
         ],
         localAccounts: [.codex: "sample-1234"],
         failures: [.cursor: .unrecognizedPlan, .claude: .timedOut],

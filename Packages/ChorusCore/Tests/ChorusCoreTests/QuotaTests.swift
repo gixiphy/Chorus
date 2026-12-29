@@ -116,6 +116,135 @@ struct QuotaTests {
         #expect(parse(.antigravity, #"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h"}]}]}}}"#) == .failure(.unreadable))
     }
 
+    private typealias AntigravityBucket = (window: String, left: Any?, reset: Int64?)
+
+    private func antigravityJSON(_ gemini: [AntigravityBucket]?, _ claude: [AntigravityBucket]?, extra: [Any] = []) -> String {
+        func bucket(_ item: AntigravityBucket) -> [String: Any] {
+            var object: [String: Any] = ["window": item.window]
+            if let left = item.left { object["remaining_fraction"] = left }
+            if let reset = item.reset {
+                object["reset_time"] = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(reset)))
+            }
+            return object
+        }
+        var groups = extra
+        if let gemini { groups.append(["name": "Gemini Models", "buckets": gemini.map(bucket)]) }
+        if let claude { groups.append(["name": "Claude and GPT models", "buckets": claude.map(bucket)]) }
+        let object: [String: Any] = ["status": "SUCCESS", "command": ["data": ["groups": groups]]]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    }
+
+    private func antigravityRows(_ file: QuotaSyncFile, peers: [QuotaPeerFile] = []) -> [QuotaReading] {
+        let local = QuotaPeerFile(deviceID: deviceA, file: QuotaSyncFile.decode(try! file.encoded(), now: now)!)
+        return QuotaMerge.merge(QuotaMerge.readings(from: [local] + peers, localID: deviceA, privateKey: nil))[.antigravity] ?? []
+    }
+
+    private func applyAntigravity(_ previous: QuotaSyncFile, _ text: String, at time: Int64) -> QuotaSyncFile {
+        QuotaMerge.update(previous, with: [.antigravity: parse(.antigravity, text)], at: time, localID: deviceA, localKey: nil, peers: [])
+    }
+
+    @Test("C1：Antigravity 兩組各兩列，沒有重置時間就留空")
+    func antigravityFourWindows() throws {
+        let g5: AntigravityBucket = ("5h", 0.89, at + 9_000)
+        let gw: AntigravityBucket = ("weekly", 0.78, at + 300_000)
+        let c5: AntigravityBucket = ("5h", 0.67, nil)
+        let cw: AntigravityBucket = ("weekly", 0.56, at + 400_000)
+        let sample = try parse(.antigravity, antigravityJSON([gw, g5], [cw, c5])).get()
+        #expect(sample.windows == [
+            QuotaWindow(kind: .fiveHours, used: 11, resets: g5.reset),
+            QuotaWindow(kind: .week, used: 22, resets: gw.reset),
+        ])
+        #expect(sample.claudeWindows == [
+            QuotaWindow(kind: .fiveHours, used: 33, resets: nil),
+            QuotaWindow(kind: .week, used: 44, resets: cw.reset),
+        ])
+        let rows = antigravityRows(applyAntigravity(QuotaSyncFile(), antigravityJSON([g5, gw], [c5, cw]), at: at))
+        #expect(rows.map(\.isAntigravityClaude) == [false, true])
+        #expect(rows[0].windows.map(\.used) == [11, 22])
+        #expect(rows[1].windows.map(\.resets) == [nil, cw.reset])
+    }
+
+    @Test("C2：缺一列或一組只少那一列，兩組都沒有才失敗")
+    func antigravityMissingRows() throws {
+        let g5: AntigravityBucket = ("5h", 0.89, at + 9_000)
+        let gw: AntigravityBucket = ("weekly", 0.78, at + 300_000)
+        let c5: AntigravityBucket = ("5h", 0.67, nil)
+        let cw: AntigravityBucket = ("weekly", 0.56, at + 400_000)
+        let cases: [(String, [Int])] = [
+            (antigravityJSON([gw], [c5, cw]), [1, 2, 3]),
+            (antigravityJSON([g5], [c5, cw]), [0, 2, 3]),
+            (antigravityJSON([g5, gw], [cw]), [0, 1, 3]),
+            (antigravityJSON([g5, gw], [c5]), [0, 1, 2]),
+            (antigravityJSON(nil, [c5, cw]), [2, 3]),
+            (antigravityJSON([g5, gw], nil), [0, 1]),
+            (antigravityJSON([g5, gw], [("5h", nil, nil), cw]), [0, 1, 3]),
+            (antigravityJSON([("5h", 1.5, nil), gw], [c5, cw]), [1, 2, 3]),
+            (antigravityJSON([g5, gw], [c5, cw], extra: ["bad", ["name": "Other", "buckets": [["window": "5h", "remaining_fraction": 0]]]]), [0, 1, 2, 3]),
+        ]
+        let full = ["g5", "gw", "c5", "cw"]
+        for (text, keep) in cases {
+            let rows = antigravityRows(applyAntigravity(QuotaSyncFile(), text, at: at))
+            let got = rows.flatMap { reading in reading.windows.map { window in
+                (reading.isAntigravityClaude ? "c" : "g") + (window.kind == .fiveHours ? "5" : "w")
+            }}
+            #expect(got == keep.map { full[$0] }, "\(got)")
+        }
+        #expect(parse(.antigravity, antigravityJSON(nil, nil)) == .failure(.unreadable))
+        #expect(parse(.antigravity, antigravityJSON([], [("5h", nil, nil)])) == .failure(.unreadable))
+    }
+
+    @Test("C3：只回一組時，另一組的值與時間不變")
+    func antigravityKeepsOtherGroup() throws {
+        let full = applyAntigravity(
+            QuotaSyncFile(),
+            antigravityJSON([("5h", 0.89, at + 9_000), ("weekly", 0.78, at + 300_000)],
+                            [("5h", 0.67, nil), ("weekly", 0.56, at + 400_000)]),
+            at: at
+        )
+        let onlyClaude = antigravityRows(applyAntigravity(full, antigravityJSON(nil, [("5h", 0.1, nil)]), at: at + 60))
+        #expect(onlyClaude.map(\.capturedAt) == [at, at + 60])
+        #expect(onlyClaude[0].windows.map(\.used) == [11, 22])
+        #expect(onlyClaude[1].windows == [QuotaWindow(kind: .fiveHours, used: 90)])
+        let onlyGemini = antigravityRows(applyAntigravity(full, antigravityJSON([("5h", 0.2, nil)], nil), at: at + 60))
+        #expect(onlyGemini.map(\.capturedAt) == [at + 60, at])
+        #expect(onlyGemini[0].windows == [QuotaWindow(kind: .fiveHours, used: 80)])
+        #expect(onlyGemini[1].windows.map(\.used) == [33, 44])
+        #expect(applyAntigravity(full, antigravityJSON(nil, nil), at: at + 60) == full)
+    }
+
+    @Test("C4：Claude 寫在獨立鍵，往返後 Gemini 鍵只有 Gemini")
+    func antigravitySyncKeys() throws {
+        let full = applyAntigravity(
+            QuotaSyncFile(),
+            antigravityJSON([("5h", 0.89, nil), ("weekly", 0.78, nil)], [("5h", 0.67, nil), ("weekly", 0.56, nil)]),
+            at: at
+        )
+        #expect(QuotaSyncFile.decode(try full.encoded(), now: now) == full)
+        let weekly = applyAntigravity(
+            QuotaSyncFile(),
+            antigravityJSON([("weekly", 0.78, nil)], [("5h", 0.67, nil), ("weekly", 0.56, nil)]),
+            at: at
+        )
+        #expect(weekly.services["antigravity"]?.windows.map(\.kind) == [.week])
+        #expect(weekly.services[QuotaSyncFile.antigravityClaudeKey]?.windows.map(\.kind) == [.fiveHours, .week])
+        #expect(weekly.services["antigravity"]?.windows.contains(where: { $0.kind == .fiveHours }) == false)
+    }
+
+    @Test("C5：舊版較晚只更新 Gemini 時，Claude 兩列仍在")
+    func antigravityMergeKeepsClaude() throws {
+        let full = applyAntigravity(
+            QuotaSyncFile(),
+            antigravityJSON([("5h", 0.89, nil), ("weekly", 0.78, nil)], [("5h", 0.67, nil), ("weekly", 0.56, nil)]),
+            at: at
+        )
+        let older = QuotaSyncFile(services: ["antigravity": QuotaSyncEntry(at: at + 120, windows: [QuotaWindow(kind: .fiveHours, used: 5)])])
+        let merged = antigravityRows(full, peers: [QuotaPeerFile(deviceID: deviceB, file: older)])
+        #expect(merged.map(\.isLocal) == [false, true])
+        #expect(merged[0].windows == [QuotaWindow(kind: .fiveHours, used: 5)])
+        #expect(merged[1].windows.map(\.used) == [33, 44])
+        #expect(Set(merged.map(\.id)).count == 2)
+    }
+
     // MARK: grok
 
     @Test("grok：只有 Ultra 月額度歸 Cursor，任何輸入都不填 Heavy")

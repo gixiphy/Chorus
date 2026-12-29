@@ -65,15 +65,20 @@ public struct QuotaAccount: Equatable, Sendable, CustomStringConvertible, Custom
 
 public enum QuotaFailure: String, Error, Equatable, Sendable {
     case notInstalled, disabled, timedOut, notLoggedIn, commandFailed, unreadable, unrecognizedPlan, unsupported
+    /// Antigravity 這次只讀到 Claude 組，Gemini 沒有可讀額度。
+    case geminiUnreadable
 }
 
 /// 一次成功抓取的結果。
 public struct QuotaSample: Equatable, Sendable {
     public var windows: [QuotaWindow]
+    /// Antigravity 的 Claude 組；其他服務為空。
+    public var claudeWindows: [QuotaWindow]
     public var account: QuotaAccount?
 
-    public init(windows: [QuotaWindow], account: QuotaAccount? = nil) {
+    public init(windows: [QuotaWindow], claudeWindows: [QuotaWindow] = [], account: QuotaAccount? = nil) {
         self.windows = windows
+        self.claudeWindows = claudeWindows
         self.account = account
     }
 }
@@ -322,24 +327,32 @@ public enum QuotaParser {
         if let status = object["status"] as? String, status != "SUCCESS" { return .failure(.commandFailed) }
         guard let command = object["command"] as? [String: Any],
               let data = command["data"] as? [String: Any],
-              let groups = data["groups"] as? [[String: Any]],
-              let group = groups.first(where: { $0["name"] as? String == "Gemini Models" }),
-              let buckets = group["buckets"] as? [[String: Any]]
+              let groups = data["groups"] as? [Any]
         else { return .failure(.unreadable) }
-        var windows: [QuotaWindow] = []
-        for bucket in buckets {
+        let gemini = antigravityWindows(groups, name: "Gemini Models")
+        let claude = antigravityWindows(groups, name: "Claude and GPT models")
+        // 任一組有讀數就算成功；另一組缺資料不丟掉已取得的列。
+        guard !(gemini.isEmpty && claude.isEmpty) else { return .failure(.unreadable) }
+        return .success(QuotaSample(windows: gemini, claudeWindows: claude))
+    }
+
+    /// 壞掉的組或 bucket 只略過自己。缺比例、比例超出 0 到 1、視窗不認得，都不產生那一列。
+    private static func antigravityWindows(_ groups: [Any], name: String) -> [QuotaWindow] {
+        let group = groups.lazy.compactMap { $0 as? [String: Any] }.first { $0["name"] as? String == name }
+        let buckets = group?["buckets"] as? [Any] ?? []
+        return QuotaSyncFile.normalized(buckets.compactMap { item -> QuotaWindow? in
+            guard let bucket = item as? [String: Any] else { return nil }
             let kind: QuotaWindowKind
             switch bucket["window"] as? String {
             case "5h": kind = .fiveHours
             case "weekly": kind = .week
-            default: continue
+            default: return nil
             }
             guard let remaining = JSON.number(bucket["remaining_fraction"]), (0...1).contains(remaining)
-            else { continue }
+            else { return nil }
             let used = ((1 - remaining) * 10_000).rounded() / 100
-            windows.append(QuotaWindow(kind: kind, used: used, resets: JSON.iso(bucket["reset_time"])))
-        }
-        return sample(windows)
+            return QuotaWindow(kind: kind, used: used, resets: JSON.iso(bucket["reset_time"]))
+        })
     }
 
     /// 只有 Ultra 月額度歸 Cursor Ultra；其他組合一律不歸類。
@@ -519,6 +532,8 @@ public struct QuotaSyncFile: Equatable, Codable, Sendable {
     public static let maxBytes = 64 * 1_024
     public static let maxRecipients = 16
     public static let maxFutureSkew: Int64 = 300
+    /// 舊版不讀這個鍵，所以不會把 Claude 當成 Gemini。
+    public static let antigravityClaudeKey = "antigravity-claude"
 
     public var v: Int
     /// 本機公鑰 base64。
@@ -566,8 +581,9 @@ public struct QuotaSyncFile: Equatable, Codable, Sendable {
         var file = QuotaSyncFile(key: object["key"] as? String)
         if file.publicKey == nil { file.key = nil }
         let latest = Int64(now.timeIntervalSince1970) + maxFutureSkew
-        for service in QuotaService.fetchable {
-            guard let raw = services[service.rawValue] as? [String: Any],
+        let keys = QuotaService.fetchable.map { ($0.rawValue, $0.carriesAccount) } + [(antigravityClaudeKey, false)]
+        for (key, carriesAccount) in keys {
+            guard let raw = services[key] as? [String: Any],
                   let at = JSON.seconds(raw["at"]), at <= latest,
                   let rawWindows = raw["windows"] as? [Any]
             else { continue }
@@ -580,7 +596,7 @@ public struct QuotaSyncFile: Equatable, Codable, Sendable {
             })
             guard !windows.isEmpty else { continue }
             var account: [String: String] = [:]
-            if service.carriesAccount, let map = raw["account"] as? [String: Any] {
+            if carriesAccount, let map = raw["account"] as? [String: Any] {
                 for (recipient, value) in map.sorted(by: { $0.key < $1.key }) where account.count < maxRecipients {
                     guard let id = deviceID(recipient), let box = value as? String,
                           let bytes = Data(base64Encoded: box), QuotaAccountCrypto.isPlausibleBox(bytes)
@@ -588,7 +604,7 @@ public struct QuotaSyncFile: Equatable, Codable, Sendable {
                     account[id] = box
                 }
             }
-            file[service] = QuotaSyncEntry(at: at, windows: windows, account: account)
+            file.services[key] = QuotaSyncEntry(at: at, windows: windows, account: account)
         }
         return file
     }
@@ -620,16 +636,22 @@ public struct QuotaReading: Equatable, Sendable, Identifiable {
     public var windows: [QuotaWindow]
     public var account: QuotaAccount?
     public var isLocal: Bool
+    /// Antigravity 的 Claude 組，與 Gemini 分開記時間。
+    public var isAntigravityClaude: Bool
 
-    public init(service: QuotaService, capturedAt: Int64, windows: [QuotaWindow], account: QuotaAccount? = nil, isLocal: Bool) {
+    public init(
+        service: QuotaService, capturedAt: Int64, windows: [QuotaWindow], account: QuotaAccount? = nil, isLocal: Bool,
+        isAntigravityClaude: Bool = false
+    ) {
         self.service = service
         self.capturedAt = capturedAt
         self.windows = windows
         self.account = account
         self.isLocal = isLocal
+        self.isAntigravityClaude = isAntigravityClaude
     }
 
-    public var id: String { "\(service.rawValue)|\(account?.id ?? "")" }
+    public var id: String { "\(service.rawValue)|\(account?.id ?? "")\(isAntigravityClaude ? "|claude" : "")" }
     public var capturedDate: Date { Date(timeIntervalSince1970: Double(capturedAt)) }
 }
 
@@ -638,7 +660,7 @@ public enum QuotaMerge {
     public static func merge(_ readings: [QuotaReading]) -> [QuotaService: [QuotaReading]] {
         var result: [QuotaService: [QuotaReading]] = [:]
         for service in QuotaService.fetchable {
-            let candidates = readings.filter { $0.service == service }
+            let candidates = readings.filter { $0.service == service && !$0.isAntigravityClaude }
             var known: [String: QuotaReading] = [:]
             var unknown: QuotaReading?
             for reading in candidates {
@@ -656,6 +678,9 @@ public enum QuotaMerge {
             if let unknown, rows.allSatisfy({ unknown.capturedAt > $0.capturedAt }) {
                 rows.append(unknown)
             }
+            // Gemini 與 Claude 各自取最新一筆，Gemini 排前面。
+            let claude = readings.filter { $0.service == service && $0.isAntigravityClaude }
+            if let newest = claude.max(by: { isNewer($1, than: $0) }) { rows.append(newest) }
             if !rows.isEmpty { result[service] = rows }
         }
         return result
@@ -701,15 +726,21 @@ public enum QuotaMerge {
                     }
                 }
             }
-            next[service] = QuotaSyncEntry(at: at, windows: sample.windows, account: boxes)
+            // 只寫這次有讀數的組，另一組保留舊值與舊時間。
+            if !sample.windows.isEmpty {
+                next[service] = QuotaSyncEntry(at: at, windows: sample.windows, account: boxes)
+            }
+            if service == .antigravity, !sample.claudeWindows.isEmpty {
+                next.services[QuotaSyncFile.antigravityClaudeKey] = QuotaSyncEntry(at: at, windows: sample.claudeWindows)
+            }
         }
         return next
     }
 
     /// 展開各台的讀數，能解的帳號一併解開。
     public static func readings(from files: [QuotaPeerFile], localID: String, privateKey: Data?) -> [QuotaReading] {
-        files.flatMap { peer in
-            QuotaService.fetchable.compactMap { service -> QuotaReading? in
+        files.flatMap { peer -> [QuotaReading] in
+            var rows = QuotaService.fetchable.compactMap { service -> QuotaReading? in
                 guard let entry = peer.file[service] else { return nil }
                 var account: QuotaAccount?
                 if let privateKey, let box = entry.account?[localID].flatMap({ Data(base64Encoded: $0) }) {
@@ -719,6 +750,11 @@ public enum QuotaMerge {
                 return QuotaReading(service: service, capturedAt: entry.at, windows: entry.windows,
                                     account: account, isLocal: peer.deviceID == localID)
             }
+            if let entry = peer.file.services[QuotaSyncFile.antigravityClaudeKey] {
+                rows.append(QuotaReading(service: .antigravity, capturedAt: entry.at, windows: entry.windows,
+                                         isLocal: peer.deviceID == localID, isAntigravityClaude: true))
+            }
+            return rows
         }
     }
 }

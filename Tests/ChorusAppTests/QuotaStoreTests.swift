@@ -7,6 +7,7 @@ import Security
 import SwiftUI
 import Synchronization
 import Testing
+import Vision
 @testable import Chorus
 
 /// 合成帳號與暫存根目錄，不碰真的 iCloud Drive。
@@ -973,7 +974,7 @@ struct QuotaStoreTests {
     }
 
     private func checkWhitelist(_ data: Data) throws {
-        let keys: Set<String> = Set(["v", "key", "services", "at", "windows", "kind", "used", "resets", "account"])
+        let keys: Set<String> = Set(["v", "key", "services", "at", "windows", "kind", "used", "resets", "account", "antigravity-claude"])
             .union(QuotaService.fetchable.map(\.rawValue))
         let kinds = Set(QuotaWindowKind.allCases.map(\.rawValue))
         func walk(_ value: Any) {
@@ -1510,6 +1511,241 @@ struct QuotaStoreTests {
             request.url == GrokWebQuota.subscriptionsURL ? .init(body: FakeGrok.plan(heavy: true)) : .init(grpcStatus: "16")
         }
         #expect(await chrome.quota(rejected).fetch() == .failure(.notLoggedIn))
+    }
+
+    // MARK: Antigravity 多列
+
+    private static let panelNow = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let panelAt: Int64 = 1_799_999_400
+
+    private typealias PanelBucket = (window: String, left: Any?, reset: Int64?)
+
+    private func panelJSON(_ gemini: [PanelBucket]?, _ claude: [PanelBucket]?, extra: [Any] = []) -> String {
+        func bucket(_ item: PanelBucket) -> [String: Any] {
+            var object: [String: Any] = ["window": item.window]
+            if let left = item.left { object["remaining_fraction"] = left }
+            if let reset = item.reset {
+                object["reset_time"] = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(reset)))
+            }
+            return object
+        }
+        var groups = extra
+        if let gemini { groups.append(["name": "Gemini Models", "buckets": gemini.map(bucket)]) }
+        if let claude { groups.append(["name": "Claude and GPT models", "buckets": claude.map(bucket)]) }
+        let object: [String: Any] = ["status": "SUCCESS", "command": ["data": ["groups": groups]]]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    }
+
+    private func panelRows(_ text: String) -> [QuotaReading] {
+        let sample = QuotaParser.parse(.antigravity, stdout: text, now: Self.panelNow)
+        let file = QuotaMerge.update(QuotaSyncFile(), with: [.antigravity: sample], at: Self.panelAt,
+                                     localID: "00000000-0000-4000-8000-000000000001", localKey: nil, peers: [])
+        let decoded = QuotaSyncFile.decode(try! file.encoded(), now: Self.panelNow)!
+        return QuotaMerge.merge(QuotaMerge.readings(
+            from: [QuotaPeerFile(deviceID: "00000000-0000-4000-8000-000000000001", file: decoded)],
+            localID: "00000000-0000-4000-8000-000000000001", privateKey: nil
+        ))[.antigravity] ?? []
+    }
+
+    private func expectedRows(_ rows: [QuotaReading]) -> [String] {
+        rows.flatMap { reading in
+            reading.windows.map { window in
+                let name = QuotaText.window(window.kind, service: reading.service, claude: reading.isAntigravityClaude)
+                return "\(name)|\(QuotaText.percent(window.used))|\(QuotaText.reset(window.resets))"
+                    .filter { !$0.isWhitespace }
+            }
+        }
+    }
+
+    /// 畫出真正的詳情頁，塗白進度條後再辨識含百分比的列。辨識離開主執行緒，而且一次只跑一個。
+    @MainActor
+    private func renderedQuotaRows(_ rows: [QuotaReading]) async throws -> [String] {
+        let size = CGSize(width: 360, height: 900)
+        let view = QuotaPanel(
+            readings: rows.isEmpty ? [:] : [.antigravity: rows],
+            localAccounts: [:], failures: [:], isRefreshing: false, isSynced: true, now: Self.panelNow, refresh: {}
+        )
+        .padding(12)
+        .frame(width: 360, alignment: .leading)
+        .background(Color.white)
+        let host = NSHostingView(rootView: AnyView(view))
+        let window = AccessibilityRenderProbe.attachToWindow(host, size: size)
+        window.appearance = NSAppearance(named: .aqua)
+        defer { window.close() }
+        await settle(host)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1_080, pixelsHigh: 2_700, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(x: 115, y: 0, width: 84, height: size.height).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let image = try #require(rep.cgImage)
+        return try await QuotaPanelOCR.recognize(image)
+    }
+
+    @Test("A1：四列都有時，詳情頁依序顯示名稱、百分比與重置時間", .timeLimit(.minutes(3)))
+    func antigravityPanelShowsFourRows() async throws {
+        let g5: PanelBucket = ("5h", 0.89, Self.panelAt + 9_000)
+        let gw: PanelBucket = ("weekly", 0.78, Self.panelAt + 300_000)
+        let c5: PanelBucket = ("5h", 0.67, nil)
+        let cw: PanelBucket = ("weekly", 0.56, Self.panelAt + 400_000)
+        let rows = panelRows(panelJSON([gw, g5], [cw, c5]))
+        let want = expectedRows(rows)
+        #expect(want == [
+            "Gemini5小時|11%|\(QuotaText.reset(g5.reset))".filter { !$0.isWhitespace },
+            "Gemini每週|22%|\(QuotaText.reset(gw.reset))".filter { !$0.isWhitespace },
+            "Claude5小時|33%|重置時間未知",
+            "Claude每週|44%|\(QuotaText.reset(cw.reset))".filter { !$0.isWhitespace },
+        ])
+        for _ in 1...3 {
+            #expect(try await renderedQuotaRows(rows) == want)
+        }
+    }
+
+    @Test("A2：缺資料時詳情頁只少那一列，不編造", .timeLimit(.minutes(3)))
+    func antigravityPanelOmitsMissingRows() async throws {
+        let g5: PanelBucket = ("5h", 0.89, Self.panelAt + 9_000)
+        let gw: PanelBucket = ("weekly", 0.78, Self.panelAt + 300_000)
+        let c5: PanelBucket = ("5h", 0.67, nil)
+        let cw: PanelBucket = ("weekly", 0.56, Self.panelAt + 400_000)
+        let cases: [(String, [Int])] = [
+            (panelJSON([gw], [c5, cw]), [1, 2, 3]),
+            (panelJSON([g5], [c5, cw]), [0, 2, 3]),
+            (panelJSON([g5, gw], [cw]), [0, 1, 3]),
+            (panelJSON([g5, gw], [c5]), [0, 1, 2]),
+            (panelJSON(nil, [c5, cw]), [2, 3]),
+            (panelJSON([g5, gw], nil), [0, 1]),
+        ]
+        let full = expectedRows(panelRows(panelJSON([g5, gw], [c5, cw])))
+        for (text, keep) in cases {
+            let rows = panelRows(text)
+            let want = keep.map { full[$0] }
+            #expect(expectedRows(rows) == want)
+            #expect(try await renderedQuotaRows(rows) == want)
+        }
+    }
+
+    @Test("A3：假 CLI 先回四列，再只回 Claude 時保留 Gemini 並提示")
+    func antigravityFakeCLIPartialRefresh() async throws {
+        let directory = try stubDirectory()
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: directory); try? FileManager.default.removeItem(at: root) }
+        let payload = directory.appending(path: "agy.json")
+        let g5: PanelBucket = ("5h", 0.89, Self.panelAt + 9_000)
+        let gw: PanelBucket = ("weekly", 0.78, Self.panelAt + 300_000)
+        let c5: PanelBucket = ("5h", 0.67, nil)
+        let cw: PanelBucket = ("weekly", 0.56, Self.panelAt + 400_000)
+        try panelJSON([g5, gw], [c5, cw]).write(to: payload, atomically: true, encoding: .utf8)
+        let agy = try stub(directory, "agy", """
+            [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 4
+            cat '\(payload.path)'
+            """)
+        let missing = try stub(directory, "missing", "exit 1")
+        let suite = "quota-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let settings = SettingsStore(defaults: defaults)
+        let keychain = KeychainStore(service: "QuotaStoreTests.\(UUID().uuidString)")
+        defer { keychain.delete(account: QuotaKeyStorage.account); defaults.removePersistentDomain(forName: suite) }
+        let registry = AdviceEngineRegistry(settings: settings, scanOnInit: false)
+        func engine(_ id: String, _ url: URL) -> AdviceEngineRegistry.DetectedEngine {
+            .init(engine: KnownCLIEngine.catalog.first { $0.id == id }!, url: url)
+        }
+        registry.injectDetected([engine("agy", agy), engine("codex", missing), engine("claude", missing), engine("grok", missing)])
+        let clock = Mutex(Self.panelNow)
+        let store = QuotaStore(
+            settings: settings, defaults: defaults, keys: QuotaKeyStorage(keychain: keychain),
+            files: CloudBackupFiles(location: .fixed(root), deviceName: "Test", deviceID: UUID().uuidString),
+            now: { clock.withLock { $0 } }
+        ) {
+            await QuotaFetcher(timeout: .seconds(10), fetchHeavy: { .failure(.unsupported) })
+                .fetchAll(QuotaFetcher.targets(from: registry))
+        }
+        settings.quotaEnabled = true
+        await store.updateActivation()?.value
+        await store.refresh()
+        let first = try #require(store.readings[.antigravity])
+        #expect(first.count == 2)
+        #expect(first[0].windows.map(\.used) == [11, 22])
+        #expect(first[1].isAntigravityClaude)
+        #expect(store.failures[.antigravity] == nil)
+        let geminiAt = first[0].capturedAt
+        try panelJSON(nil, [("5h", 0.1, nil)]).write(to: payload, atomically: true, encoding: .utf8)
+        clock.withLock { $0 = $0.addingTimeInterval(60) }
+        await store.refresh()
+        let second = try #require(store.readings[.antigravity])
+        #expect(second[0].capturedAt == geminiAt)
+        #expect(second[0].windows.map(\.used) == [11, 22])
+        #expect(second[1].capturedAt == geminiAt + 60)
+        #expect(second[1].windows == [QuotaWindow(kind: .fiveHours, used: 90)])
+        #expect(store.failures[.antigravity] == .geminiUnreadable)
+        #expect(QuotaText.reason(.geminiUnreadable) == "Gemini · " + QuotaText.reason(.unreadable))
+        let raw = try #require(defaults.data(forKey: QuotaStore.snapshotKey))
+        try checkWhitelist(raw)
+        let file = try #require(QuotaSyncFile.decode(raw, now: Self.panelNow))
+        #expect(file.services["antigravity"]?.windows.map(\.kind) == [.fiveHours, .week])
+        #expect(file.services["antigravity-claude"]?.windows.map(\.kind) == [.fiveHours])
+    }
+
+    @Test("A4：選單列圓環只看 Gemini")
+    func antigravityRingIgnoresClaude() {
+        let high = panelRows(panelJSON([("5h", 0.9, nil)], [("5h", 0.1, nil)]))
+        #expect(QuotaRingSelection.value(for: .antigravity, readings: high, now: Self.panelNow)?.used == 10)
+        let claudeOnly = panelRows(panelJSON(nil, [("5h", 0.1, nil)]))
+        #expect(QuotaRingSelection.value(for: .antigravity, readings: claudeOnly, now: Self.panelNow) == nil)
+        let gemini = QuotaRingSelection.value(for: .antigravity, readings: high, now: Self.panelNow)
+        #expect(QuotaText.ringLabel([QuotaRing(service: .antigravity, value: gemini)]).contains("Gemini 5 小時"))
+    }
+
+    @Test("A5：Antigravity 列名帶組名，其他服務名稱不變")
+    func antigravityWindowNames() {
+        #expect(QuotaText.window(.fiveHours, service: .antigravity) == "Gemini 5 小時")
+        #expect(QuotaText.window(.week, service: .antigravity) == "Gemini 每週")
+        #expect(QuotaText.window(.fiveHours, service: .antigravity, claude: true) == "Claude 5 小時")
+        #expect(QuotaText.window(.week, service: .antigravity, claude: true) == "Claude 每週")
+        #expect(QuotaText.window(.week, service: .codex) == "每週")
+        #expect(QuotaText.window(.fiveHours, service: .claude) == "5 小時")
+        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com")
+    }
+}
+
+/// 詳情頁文字辨識：離開主執行緒，而且一次只跑一個。
+private enum QuotaPanelOCR {
+    private static let gate = Mutex(false)
+
+    static func recognize(_ image: CGImage) async throws -> [String] {
+        try await Task.detached {
+            while true {
+                let acquired = gate.withLock { busy -> Bool in
+                    if busy { return false }
+                    busy = true
+                    return true
+                }
+                if acquired { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            defer { gate.withLock { $0 = false } }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLanguages = ["zh-Hant", "en-US"]
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            var bands: [(y: CGFloat, items: [(CGFloat, String)])] = []
+            for observation in (request.results ?? []).sorted(by: { $0.boundingBox.midY > $1.boundingBox.midY }) {
+                let item = (observation.boundingBox.minX, observation.topCandidates(1).first?.string ?? "")
+                if let last = bands.indices.last, abs(bands[last].y - observation.boundingBox.midY) < 0.008 {
+                    bands[last].items.append(item)
+                } else {
+                    bands.append((observation.boundingBox.midY, [item]))
+                }
+            }
+            return bands.map { band in
+                band.items.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "|").filter { !$0.isWhitespace }
+            }.filter { $0.contains("%") }
+        }.value
     }
 }
 
