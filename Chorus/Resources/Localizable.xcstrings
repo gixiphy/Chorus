@@ -433,18 +433,18 @@
         }
       }
     },
-    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。" : {
+    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。沒有帳號資訊且較舊的讀數不會顯示，即使它可能屬於另一個帳號。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Antigravity doesn’t provide account information, and other services may not return it either. Without it, different accounts on different Macs can’t be told apart. Older readings with an unconfirmed account are hidden, even if they might belong to another account."
+            "value" : "Antigravity doesn’t provide account information, and other services may not return it either. Without it, different accounts on different Macs can’t be told apart. Older readings without account information are hidden, even if they might belong to another account."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Antigravity 不提供账号信息，其他服务也可能查不到；查不到时无法分辨各台登录的不同账号。账号未确认且较旧的读数不会显示，即使它可能属于另一个账号。"
+            "value" : "Antigravity 不提供账号信息，其他服务也可能查不到；查不到时无法分辨各台登录的不同账号。没有账号信息且较旧的读数不会显示，即使它可能属于另一个账号。"
           }
         }
       }
@@ -525,6 +525,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有可用读数"
+          }
+        }
+      }
+    },
+    "還有 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ left"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还有 %@"
           }
         }
       }

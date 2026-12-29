@@ -233,16 +233,23 @@ struct QuotaRingGlyph: View {
         var used: Double?
         /// 已過時間的整數百分比。
         var elapsed: Int?
+        /// 選單列顯示的剩餘重置時間，例如「2天」。
+        var remaining: String?
 
-        init(service: QuotaService?, used: Double?, elapsed: Int? = nil) {
+        init(service: QuotaService?, used: Double?, elapsed: Int? = nil, remaining: String? = nil) {
             self.service = service
             self.used = used
             self.elapsed = elapsed
+            self.remaining = remaining
         }
 
-        init(_ ring: QuotaRing) {
-            self.init(service: ring.service, used: ring.value?.used,
-                      elapsed: ring.value?.elapsed.map { Int($0.rounded()) })
+        init(_ ring: QuotaRing, now: Date = Date()) {
+            self.init(
+                service: ring.service,
+                used: ring.value?.used,
+                elapsed: ring.value?.elapsed.map { Int($0.rounded()) },
+                remaining: ring.value.flatMap { QuotaText.remaining($0.expiresAt, now: now) }
+            )
         }
     }
 
@@ -354,7 +361,10 @@ struct QuotaRingStrip: View {
     static let valueSpacing: CGFloat = 3
     static let valueFontSize = NetPairMetrics.fontSize
     /// 固定寬度，輪顯換服務時選單列不會跳動。
-    static let valueWidth = StatusValueMetrics.percentWidth
+    static let valueWidth = max(
+        StatusValueMetrics.percentWidth,
+        StatusValueMetrics.width(samples: ["100天", "23時", "59分"], fontSize: valueFontSize)
+    )
     static let itemWidth = QuotaRingGlyph.side + valueSpacing + valueWidth
 
     let rings: [QuotaRingGlyph.Content]
@@ -374,7 +384,7 @@ struct QuotaRingStrip: View {
                     QuotaRingGlyph(content: ring)
                     VStack(alignment: .leading, spacing: 0) {
                         value(ring.used.map(QuotaText.percent), text)
-                        value(ring.elapsed.map { QuotaText.percent(Double($0)) }, text)
+                        value(ring.remaining, text)
                     }
                 }
             }
@@ -471,10 +481,10 @@ enum QuotaText {
     static func usagePage(_ service: QuotaService, localID: String?) -> URL? {
         switch service {
         case .heavy: URL(string: "https://grok.com/?_s=usage")
-        case .cursor: URL(string: "https://cursor.com/dashboard/usage")
+        case .cursor: URL(string: "https://cursor.com/dashboard/billing")
         case .claude: URL(string: "https://claude.ai/settings/usage")
-        case .codex: URL(string: "https://chatgpt.com/codex/settings/usage")
-        case .antigravity: URL(string: "https://antigravity.google.com")
+        case .codex: URL(string: "https://chatgpt.com/settings/usage?tab=overview")
+        case .antigravity: URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")
         case .opencode:
             if let localID, Self.isOpenCodeWorkspaceID(localID) {
                 URL(string: "https://opencode.ai/console/\(localID)/usage/me")
@@ -537,6 +547,39 @@ enum QuotaText {
     static func reset(_ resets: Int64?) -> String {
         guard let resets else { return String(localized: "重置時間未知") }
         return String(localized: "\(time(resets)) 重置")
+    }
+
+    /// 選單列用的剩餘重置時間。大於一天用天，小於一天用時，小於一小時用分。
+    static func remaining(_ expiresAt: Date, now: Date) -> String? {
+        let seconds = Int(expiresAt.timeIntervalSince(now))
+        guard seconds > 0 else { return nil }
+        if seconds >= 86_400 { return "\(seconds / 86_400)天" }
+        if seconds >= 3_600 { return "\(seconds / 3_600)時" }
+        return "\(max(1, seconds / 60))分"
+    }
+
+    /// 提示用的剩餘時間。超過一天為天加時，不到一天為時加分。
+    static func remainingSpan(_ expiresAt: Date, now: Date) -> String? {
+        let seconds = Int(expiresAt.timeIntervalSince(now))
+        guard seconds > 0 else { return nil }
+        if seconds >= 86_400 {
+            let days = seconds / 86_400
+            let hours = (seconds % 86_400) / 3_600
+            return hours == 0 ? "\(days)天" : "\(days)天\(hours)時"
+        }
+        let hours = seconds / 3_600
+        let minutes = max(hours == 0 ? 1 : 0, (seconds % 3_600) / 60)
+        if hours == 0 { return "\(minutes)分" }
+        return minutes == 0 ? "\(hours)時" : "\(hours)時\(minutes)分"
+    }
+
+    /// 倒數顯示下一次要改數字的時間。天加時每小時改，時加分每分鐘改。
+    static func nextRemainingChange(_ expiresAt: Date, now: Date) -> Date? {
+        let seconds = expiresAt.timeIntervalSince(now)
+        guard seconds > 0 else { return nil }
+        let unit: TimeInterval = seconds >= 86_400 ? 3_600 : 60
+        let into = seconds.truncatingRemainder(dividingBy: unit)
+        return now.addingTimeInterval(into == 0 ? unit : into)
     }
 
     static func account(_ reading: QuotaReading) -> String? {
@@ -617,14 +660,14 @@ enum QuotaText {
     }
 
     /// 選單列提示與 VoiceOver 共用，不含帳號資訊。
-    static func ringLabel(_ rings: [QuotaRing]) -> String {
+    static func ringLabel(_ rings: [QuotaRing], now: Date = Date()) -> String {
         let lines = rings.map { ring -> String in
             var parts = ring.service.map { [name($0)] } ?? []
             if let value = ring.value {
                 parts.append(window(value.kind, service: value.service))
                 parts.append(String(localized: "已用 \(percent(value.used))"))
-                if let elapsed = value.elapsed {
-                    parts.append(String(localized: "時間已過 \(percent(elapsed))"))
+                if let span = remainingSpan(value.expiresAt, now: now) {
+                    parts.append(String(localized: "還有 \(span)"))
                 }
                 if let failure = value.failure {
                     parts.append(String(localized: "這次更新失敗：\(reason(failure))"))
@@ -673,7 +716,7 @@ struct QuotaSettingsSection: View {
             .accessibilityIdentifier("quota-display-mode-picker")
             VStack(alignment: .leading, spacing: 6) {
                 Text("按「更新額度」時，以及偵測到 CLI 工作結束後，會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
-                Text("Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
+                Text("Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。沒有帳號資訊且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
                 Text("關閉後不再讀取、寫入或查詢，已放在 iCloud Drive 的額度檔不會刪除。")
             }
             .font(.caption)

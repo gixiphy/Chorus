@@ -150,14 +150,38 @@ struct QuotaStoreTests {
             #expect(QuotaText.usagePage(service, localID: nil) != nil)
         }
         #expect(QuotaText.usagePage(.heavy, localID: nil)?.absoluteString == "https://grok.com/?_s=usage")
-        #expect(QuotaText.usagePage(.cursor, localID: "ignored")?.absoluteString == "https://cursor.com/dashboard/usage")
+        #expect(QuotaText.usagePage(.cursor, localID: "ignored")?.absoluteString == "https://cursor.com/dashboard/billing")
         #expect(QuotaText.usagePage(.claude, localID: "ignored")?.absoluteString == "https://claude.ai/settings/usage")
-        #expect(QuotaText.usagePage(.codex, localID: "ignored")?.absoluteString == "https://chatgpt.com/codex/settings/usage")
-        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com")
+        #expect(QuotaText.usagePage(.codex, localID: "ignored")?.absoluteString == "https://chatgpt.com/settings/usage?tab=overview")
+        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")
         #expect(QuotaText.usagePage(.opencode, localID: nil)?.absoluteString == generic)
         #expect(QuotaText.usagePage(.opencode, localID: "synthetic-ws-1")?.absoluteString == "https://opencode.ai/console/synthetic-ws-1/usage/me")
         #expect(QuotaText.usagePage(.opencode, localID: "bad/id")?.absoluteString == generic)
         #expect(QuotaText.usagePage(.opencode, localID: "")?.absoluteString == generic)
+        #expect(QuotaText.usagePage(.opencode, localID: nil)?.absoluteString.contains("wrk_") == false)
+    }
+
+    @Test("詳情頁重置時間維持日期，選單列用天時分")
+    func resetCountdownUsesOneUnit() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let at = Int64(now.timeIntervalSince1970)
+        #expect(QuotaText.reset(nil) == String(localized: "重置時間未知"))
+        #expect(QuotaText.reset(at + 3_600).contains("重置"))
+        #expect(!QuotaText.reset(at + 3_600).contains("時"))
+        let expires = { (offset: TimeInterval) in now.addingTimeInterval(offset) }
+        #expect(QuotaText.remaining(expires(86_400), now: now) == "1天")
+        #expect(QuotaText.remaining(expires(90_000), now: now) == "1天")
+        #expect(QuotaText.remaining(expires(86_399), now: now) == "23時")
+        #expect(QuotaText.remaining(expires(3_600), now: now) == "1時")
+        #expect(QuotaText.remaining(expires(3_599), now: now) == "59分")
+        #expect(QuotaText.remaining(expires(30), now: now) == "1分")
+        #expect(QuotaText.remaining(expires(-1), now: now) == nil)
+        #expect(QuotaText.remainingSpan(expires(90_000), now: now) == "1天1時")
+        #expect(QuotaText.remainingSpan(expires(86_400), now: now) == "1天")
+        #expect(QuotaText.remainingSpan(expires(1_209_600), now: now) == "14天")
+        #expect(QuotaText.remainingSpan(expires(9_000), now: now) == "2時30分")
+        #expect(QuotaText.remainingSpan(expires(3_600), now: now) == "1時")
+        #expect(QuotaText.remainingSpan(expires(30), now: now) == "1分")
     }
 
     @Test("用量頁只看本機 OpenCode id")
@@ -500,13 +524,16 @@ struct QuotaStoreTests {
     }
 
     @Test("Heavy 不拿 Cursor Ultra 的數字")
-    func heavyNeverBorrowsCursor() {
+    func heavyNeverBorrowsCursor() throws {
         let cursor = Self.reading(.cursor, [QuotaWindow(kind: .month, used: 70)])
         let readings: [QuotaService: [QuotaReading]] = [.cursor: [cursor]]
         let available = QuotaRingSelection.available(readings: readings, failures: [:], now: Self.fixedNow)
         #expect(available.map(\.service) == [.cursor])
         #expect(QuotaRingSelection.value(for: .heavy, readings: [cursor], now: Self.fixedNow) == nil)
-        #expect(QuotaRingSelection.value(for: .heavy, readings: [Self.reading(.heavy, cursor.windows)], now: Self.fixedNow) == nil)
+        let own = try #require(QuotaRingSelection.value(
+            for: .heavy, readings: [Self.reading(.heavy, cursor.windows)], now: Self.fixedNow
+        ))
+        #expect(own.service == .heavy && own.used == 70)
         #expect(QuotaRingSelection.value(for: .claude, readings: [cursor], now: Self.fixedNow) == nil)
     }
 
@@ -829,8 +856,8 @@ struct QuotaStoreTests {
         let next = try #require(value.nextElapsedChange)
         let later = try #require(QuotaRingSelection.value(for: .claude, readings: [half], now: next))
         #expect(QuotaRingGlyph.Content(QuotaRing(service: .claude, value: later)).elapsed == 51)
-        #expect(QuotaText.ringLabel([QuotaRing(service: .claude, value: value)])
-            .contains(String(localized: "時間已過 \(QuotaText.percent(50))")))
+        #expect(QuotaText.ringLabel([QuotaRing(service: .claude, value: value)], now: now)
+            .contains(String(localized: "還有 2時30分")))
 
         let far = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 30, resets: at + 90_000)])
         #expect(QuotaRingSelection.value(for: .claude, readings: [far], now: now)?.elapsed == 0)
@@ -842,7 +869,7 @@ struct QuotaStoreTests {
     @Test("版面尺寸沿用系統監控，並列寬度隨服務數增加")
     func sideBySideWidth() throws {
         let rings = QuotaService.fetchable.map { QuotaRingGlyph.Content(service: $0, used: 40, elapsed: 20) }
-        let item = 22 + 3 + StatusValueMetrics.percentWidth
+        let item = QuotaRingStrip.itemWidth
         #expect(try render(QuotaRingStrip(rings: Array(rings.prefix(2)))).size == NSSize(width: item * 2 + 14, height: 22))
         #expect(try render(QuotaRingStrip(rings: rings)).size == NSSize(width: QuotaRingStrip.width(count: rings.count), height: 22))
         let single = NSSize(width: item + 8, height: 22)
@@ -914,8 +941,8 @@ struct QuotaStoreTests {
         let source = try SourceText.load(repoRelative: "Chorus/Resources/Localizable.xcstrings")
         let root = try #require(try JSONSerialization.jsonObject(with: Data(source.utf8)) as? [String: Any])
         let strings = try #require(root["strings"] as? [String: Any])
-        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "時間已過 %@", "選單列外圈顯示這個視窗",
-                    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。"] {
+        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "還有 %@", "選單列外圈顯示這個視窗",
+                    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。沒有帳號資訊且較舊的讀數不會顯示，即使它可能屬於另一個帳號。"] {
             let localizations = try #require((strings[key] as? [String: Any])?["localizations"] as? [String: Any], "\(key)")
             for language in ["en", "zh-Hans"] {
                 let unit = (localizations[language] as? [String: Any])?["stringUnit"] as? [String: Any]
@@ -1710,43 +1737,8 @@ struct QuotaStoreTests {
         #expect(QuotaText.window(.week, service: .antigravity, claude: true) == "Claude 每週")
         #expect(QuotaText.window(.week, service: .codex) == "每週")
         #expect(QuotaText.window(.fiveHours, service: .claude) == "5 小時")
-        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com")
+        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")
     }
-}
-
-/// 詳情頁文字辨識：離開主執行緒，而且一次只跑一個。
-private enum QuotaPanelOCR {
-    private static let gate = Mutex(false)
-
-    static func recognize(_ image: CGImage) async throws -> [String] {
-        try await Task.detached {
-            while true {
-                let acquired = gate.withLock { busy -> Bool in
-                    if busy { return false }
-                    busy = true
-                    return true
-                }
-                if acquired { break }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            defer { gate.withLock { $0 = false } }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLanguages = ["zh-Hant", "en-US"]
-            request.usesLanguageCorrection = false
-            try VNImageRequestHandler(cgImage: image).perform([request])
-            var bands: [(y: CGFloat, items: [(CGFloat, String)])] = []
-            for observation in (request.results ?? []).sorted(by: { $0.boundingBox.midY > $1.boundingBox.midY }) {
-                let item = (observation.boundingBox.minX, observation.topCandidates(1).first?.string ?? "")
-                if let last = bands.indices.last, abs(bands[last].y - observation.boundingBox.midY) < 0.008 {
-                    bands[last].items.append(item)
-                } else {
-                    bands.append((observation.boundingBox.midY, [item]))
-                }
-            }
-            return bands.map { band in
-                band.items.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "|").filter { !$0.isWhitespace }
-            }.filter { $0.contains("%") }
-        }.value
 
     @Test("六列相同只有一處說明；兩台遠端同一秒與同分鐘不同秒都分得開")
     func captureCaptionsStayDistinct() {
@@ -1926,6 +1918,42 @@ private enum QuotaPanelOCR {
         await waitCalls(4)
         #expect(source.calls == 4)
 
+    }
+}
+
+/// 詳情頁文字辨識：離開主執行緒，而且一次只跑一個。
+private enum QuotaPanelOCR {
+    private static let gate = Mutex(false)
+
+    static func recognize(_ image: CGImage) async throws -> [String] {
+        try await Task.detached {
+            while true {
+                let acquired = gate.withLock { busy -> Bool in
+                    if busy { return false }
+                    busy = true
+                    return true
+                }
+                if acquired { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            defer { gate.withLock { $0 = false } }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLanguages = ["zh-Hant", "en-US"]
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            var bands: [(y: CGFloat, items: [(CGFloat, String)])] = []
+            for observation in (request.results ?? []).sorted(by: { $0.boundingBox.midY > $1.boundingBox.midY }) {
+                let item = (observation.boundingBox.minX, observation.topCandidates(1).first?.string ?? "")
+                if let last = bands.indices.last, abs(bands[last].y - observation.boundingBox.midY) < 0.008 {
+                    bands[last].items.append(item)
+                } else {
+                    bands.append((observation.boundingBox.midY, [item]))
+                }
+            }
+            return bands.map { band in
+                band.items.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "|").filter { !$0.isWhitespace }
+            }.filter { $0.contains("%") }
+        }.value
     }
 }
 
