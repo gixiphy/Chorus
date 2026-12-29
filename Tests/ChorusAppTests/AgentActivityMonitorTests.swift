@@ -1,5 +1,6 @@
 import ChorusCore
 import Foundation
+import SQLite3
 import Synchronization
 import Testing
 @testable import Chorus
@@ -392,6 +393,70 @@ struct AgentActivityMonitorTests {
         clock = now.addingTimeInterval(30)
         let second = monitor.sourceReport(now: clock)?.lastWorkingAt
         #expect(second == first)
+    }
+
+    @Test("db-wal 交易數：大寫入 1 筆、小寫入 12 筆、沒有 shm 讀不到、沒人訂閱不讀")
+    func walCommitCounts() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = root.appending(path: "state.db")
+        let wal = root.appending(path: "state.db-wal")
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(db.path, &handle) == SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        func exec(_ sql: String) {
+            #expect(sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK)
+        }
+        exec("PRAGMA journal_mode=WAL")
+        exec("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)")
+        exec("CREATE TABLE m(id INTEGER PRIMARY KEY, t TEXT)")
+
+        let source = ResolvedAgentLogSource(
+            engine: "OpenCode",
+            root: root,
+            source: AgentLogSource(defaultPath: root.path, extensions: ["db-wal"], maxDepth: 1)
+        )
+        let monitor = monitor([source])
+        await monitor.refresh()
+        #expect(monitor.shmReadCount == 0)
+
+        var seen: [AgentWorkScan] = []
+        monitor.onScan = { seen.append($0) }
+        await monitor.refresh()
+        // 目錄列舉會把 /var 解成 /private/var，計數要以掃描交出的路徑為準。
+        let walKey = try #require(seen.last?.logs.first { $0.id.hasSuffix("state.db-wal") }?.id)
+        let before = seen.last?.commits[walKey]
+        #expect(before != nil)
+
+        let blob = String(repeating: "x", count: 890_000)
+        exec("INSERT OR REPLACE INTO kv VALUES('catalog', '\(blob)')")
+        await monitor.refresh()
+        let afterBig = try #require(seen.last?.commits[walKey])
+        #expect(afterBig &- (before ?? 0) == 1)
+
+        for index in 0..<12 {
+            exec("INSERT INTO m(t) VALUES('row-\(index)')")
+        }
+        await monitor.refresh()
+        let afterSmall = try #require(seen.last?.commits[walKey])
+        #expect(afterSmall &- afterBig == 12)
+
+        monitor.onScan = nil
+        let reads = monitor.shmReadCount
+        await monitor.refresh()
+        #expect(monitor.shmReadCount == reads)
+
+        sqlite3_close(handle)
+        handle = nil
+        try? FileManager.default.removeItem(at: root.appending(path: "state.db-shm"))
+        monitor.onScan = { seen.append($0) }
+        // 關閉連線後 wal 可能還在；沒有 shm 時不應交出計數。
+        if FileManager.default.fileExists(atPath: wal.path) {
+            await monitor.refresh()
+            #expect(seen.last?.commits[walKey] == nil)
+        } else {
+            #expect(AgentActivityMonitor.walCommitCount(walPath: wal.path) == nil)
+        }
     }
 }
 

@@ -225,22 +225,6 @@
         }
       }
     },
-    "帳號未確認" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Account unconfirmed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "账号未确认"
-          }
-        }
-      }
-    },
     "已過重置時間，待更新" : {
       "localizations" : {
         "en" : {
@@ -301,6 +285,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每周"
+          }
+        }
+      }
+    },
+    "總計" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Total"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "总计"
+          }
+        }
+      }
+    },
+    "第三方" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Third Party"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第三方"
           }
         }
       }
@@ -385,6 +401,22 @@
         }
       }
     },
+    "其他 Mac %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other Mac %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他 Mac %lld"
+          }
+        }
+      }
+    },
     "%@ · %@ 擷取" : {
       "localizations" : {
         "en" : {
@@ -417,34 +449,34 @@
         }
       }
     },
-    "只有按「更新額度」時才會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。" : {
+    "按「更新額度」時，以及偵測到 CLI 工作結束後，會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quota is checked with this Mac’s signed-in official CLIs only when you click Refresh. Used percentages and capture times sync to other Macs through iCloud Drive. Any account information in the results is encrypted first."
+            "value" : "Quota is checked with this Mac’s signed-in official CLIs when you click Refresh and after CLI work finishes. Used percentages and capture times sync to other Macs through iCloud Drive. Any account information in the results is encrypted first."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有按“更新额度”时才会用这台已登录的官方 CLI 查询。已用百分比与获取时间会通过 iCloud Drive 同步给其他 Mac；查询结果附带的账号信息会先加密。"
+            "value" : "按“更新额度”时，以及检测到 CLI 工作结束后，会用这台已登录的官方 CLI 查询。已用百分比与获取时间会通过 iCloud Drive 同步给其他 Mac；查询结果附带的账号信息会先加密。"
           }
         }
       }
     },
-    "Claude、Antigravity 與 Cursor Ultra 不提供帳號資訊，各台登入不同帳號時無法分辨。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。" : {
+    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。沒有帳號資訊且較舊的讀數不會顯示，即使它可能屬於另一個帳號。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude, Antigravity, and Cursor Ultra don’t provide account information, so different accounts on different Macs can’t be told apart. Older readings with an unconfirmed account are hidden, even if they might belong to another account."
+            "value" : "Antigravity doesn’t provide account information, and other services may not return it either. Without it, different accounts on different Macs can’t be told apart. Older readings without account information are hidden, even if they might belong to another account."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Claude、Antigravity 与 Cursor Ultra 不提供账号信息，各台登录不同账号时无法分辨。账号未确认且较旧的读数不会显示，即使它可能属于另一个账号。"
+            "value" : "Antigravity 不提供账号信息，其他服务也可能查不到；查不到时无法分辨各台登录的不同账号。没有账号信息且较旧的读数不会显示，即使它可能属于另一个账号。"
           }
         }
       }
@@ -525,6 +557,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "没有可用读数"
+          }
+        }
+      }
+    },
+    "還有 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ left"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还有 %@"
           }
         }
       }
@@ -12586,6 +12634,7 @@
       }
     },
     "最高" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12598,10 +12647,17 @@
             "state" : "translated",
             "value" : "最高"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最高"
+          }
         }
       }
     },
     "最高 %@" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12610,6 +12666,12 @@
           }
         },
         "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最高 %@"
+          }
+        },
+        "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "最高 %@"
@@ -13605,6 +13667,7 @@
       }
     },
     "此 Mac 無法讀取，已停用" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13616,6 +13679,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此 Mac 无法读取，已停用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 無法讀取，已停用"
           }
         }
       }
@@ -14174,6 +14243,7 @@
       }
     },
     "溫度" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -14185,6 +14255,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "温度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "溫度"
           }
         }
       }

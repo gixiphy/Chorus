@@ -166,6 +166,64 @@ struct OrcaActivitySourceTests {
         await sleeper.releaseAll()
     }
 
+    @Test("工作中列出 CLI；閒置、逾時、失敗、關閉、停用時是空的")
+    func workingEnginesFollowCurrentReport() async {
+        let workingAgents = """
+        {"ok":true,"result":{"worktrees":[{"worktreeId":"w1","status":"working","agents":[{"agentType":"claude","state":"working"},{"agentType":"codex","state":"idle"}]}],"truncated":false}}
+        """
+        let idle = """
+        {"ok":true,"result":{"worktrees":[],"truncated":false}}
+        """
+        let runner = FakeRunner()
+        runner.results = [
+            OrcaCommandRunResult(exitCode: 0, stdout: Data(workingAgents.utf8), stderr: Data(), timedOut: false, killed: false),
+        ]
+        let presence = FakePresence()
+        let source = OrcaActivitySource(runner: runner, workspaceCenter: NotificationCenter(), presence: presence)
+        source.cliPathResolver = { "/opt/homebrew/bin/orca" }
+        source.start(schedulePolling: false)
+        await source.pollOnce()
+        #expect(source.workingEngines == ["Claude Code"])
+
+        runner.results = [
+            OrcaCommandRunResult(exitCode: 0, stdout: Data(idle.utf8), stderr: Data(), timedOut: false, killed: false),
+        ]
+        await source.pollOnce()
+        #expect(source.workingEngines.isEmpty)
+
+        runner.results = [
+            OrcaCommandRunResult(exitCode: 0, stdout: Data(workingAgents.utf8), stderr: Data(), timedOut: false, killed: false),
+            OrcaCommandRunResult(exitCode: nil, stdout: Data(), stderr: Data(), timedOut: true, killed: true),
+        ]
+        await source.pollOnce()
+        #expect(source.workingEngines == ["Claude Code"])
+        await source.pollOnce()
+        #expect(source.isWorkingNow == false)
+        #expect(source.workingEngines.isEmpty)
+
+        runner.results = [
+            OrcaCommandRunResult(exitCode: 0, stdout: Data(workingAgents.utf8), stderr: Data(), timedOut: false, killed: false),
+            OrcaCommandRunResult(exitCode: 1, stdout: Data(), stderr: Data(), timedOut: false, killed: false),
+        ]
+        await source.pollOnce()
+        await source.pollOnce()
+        #expect(source.workingEngines.isEmpty)
+
+        runner.results = [
+            OrcaCommandRunResult(exitCode: 0, stdout: Data(workingAgents.utf8), stderr: Data(), timedOut: false, killed: false),
+        ]
+        await source.pollOnce()
+        presence.running = false
+        await source.pollOnce()
+        #expect(source.workingEngines.isEmpty)
+
+        presence.running = true
+        source.configure(enabled: false, countPermissionAsWorking: true, cliPathOverride: nil)
+        source.stop()
+        #expect(source.workingEngines.isEmpty)
+        source.stop()
+    }
+
     @Test("V-C07-2 Orca not running does not execute CLI")
     func noOrcaNoCLI() async {
         let presence = FakePresence()

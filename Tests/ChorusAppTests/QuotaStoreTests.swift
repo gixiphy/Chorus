@@ -7,6 +7,7 @@ import Security
 import SwiftUI
 import Synchronization
 import Testing
+import Vision
 @testable import Chorus
 
 /// 合成帳號與暫存根目錄，不碰真的 iCloud Drive。
@@ -135,15 +136,129 @@ struct QuotaStoreTests {
             service: .opencode, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 1)],
             account: QuotaAccount(id: id, name: "Default"), isLocal: true
         )
-        #expect(QuotaText.account(named) == "Default")
+        #expect(QuotaText.account(named) == id)
+        let missingOpenCode = QuotaReading(
+            service: .opencode, capturedAt: 0, windows: [QuotaWindow(kind: .week, used: 1)], isLocal: true
+        )
+        #expect(QuotaText.account(missingOpenCode) == nil)
     }
 
     @Test("每一列標題都有用量頁")
     func everyServiceOpensUsagePage() {
+        let generic = "https://opencode.ai/console/go"
         for service in QuotaService.allCases {
-            #expect(QuotaText.usagePage(service) != nil)
+            #expect(QuotaText.usagePage(service, localID: nil) != nil)
         }
-        #expect(QuotaText.usagePage(.heavy)?.host == "grok.com")
+        #expect(QuotaText.usagePage(.heavy, localID: nil)?.absoluteString == "https://grok.com/?_s=usage")
+        #expect(QuotaText.usagePage(.cursor, localID: "ignored")?.absoluteString == "https://cursor.com/dashboard/billing")
+        #expect(QuotaText.usagePage(.claude, localID: "ignored")?.absoluteString == "https://claude.ai/settings/usage")
+        #expect(QuotaText.usagePage(.codex, localID: "ignored")?.absoluteString == "https://chatgpt.com/settings/usage?tab=overview")
+        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")
+        #expect(QuotaText.usagePage(.opencode, localID: nil)?.absoluteString == generic)
+        #expect(QuotaText.usagePage(.opencode, localID: "synthetic-ws-1")?.absoluteString == "https://opencode.ai/console/synthetic-ws-1/usage/me")
+        #expect(QuotaText.usagePage(.opencode, localID: "bad/id")?.absoluteString == generic)
+        #expect(QuotaText.usagePage(.opencode, localID: "")?.absoluteString == generic)
+        #expect(QuotaText.usagePage(.opencode, localID: nil)?.absoluteString.contains("wrk_") == false)
+    }
+
+    @Test("詳情頁重置時間維持日期，選單列用天時分")
+    func resetCountdownUsesOneUnit() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let at = Int64(now.timeIntervalSince1970)
+        #expect(QuotaText.reset(nil) == String(localized: "重置時間未知"))
+        #expect(QuotaText.reset(at + 3_600).contains("重置"))
+        #expect(!QuotaText.reset(at + 3_600).contains("時"))
+        let expires = { (offset: TimeInterval) in now.addingTimeInterval(offset) }
+        #expect(QuotaText.remaining(expires(86_400), now: now) == "1天")
+        #expect(QuotaText.remaining(expires(90_000), now: now) == "1天")
+        #expect(QuotaText.remaining(expires(86_399), now: now) == "23時")
+        #expect(QuotaText.remaining(expires(3_600), now: now) == "1時")
+        #expect(QuotaText.remaining(expires(3_599), now: now) == "59分")
+        #expect(QuotaText.remaining(expires(30), now: now) == "1分")
+        #expect(QuotaText.remaining(expires(-1), now: now) == nil)
+        #expect(QuotaText.remainingSpan(expires(90_000), now: now) == "1天1時")
+        #expect(QuotaText.remainingSpan(expires(86_400), now: now) == "1天")
+        #expect(QuotaText.remainingSpan(expires(1_209_600), now: now) == "14天")
+        #expect(QuotaText.remainingSpan(expires(9_000), now: now) == "2時30分")
+        #expect(QuotaText.remainingSpan(expires(3_600), now: now) == "1時")
+        #expect(QuotaText.remainingSpan(expires(30), now: now) == "1分")
+    }
+
+    @Test("用量頁只看本機 OpenCode id")
+    func usagePageUsesLocalOpenCodeId() async throws {
+        let generic = "https://opencode.ai/console/go"
+        func page(_ store: QuotaStore) -> String? {
+            QuotaText.usagePage(.opencode, localID: store.localAccounts[.opencode])?.absoluteString
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10)])
+            let remote = device(root, results: [.opencode: Self.sample(20, QuotaAccount(id: "synthetic-ws-remote"))], offset: 60)
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await local.store.refresh()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.store.localAccounts[.opencode] == nil)
+            #expect(page(local.store) == generic)
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10, QuotaAccount(id: "synthetic-ws-a"))])
+            let remote = device(root, results: [.opencode: Self.sample(20, QuotaAccount(id: "synthetic-ws-b"))], offset: 60)
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await local.store.refresh()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.store.localAccounts[.opencode] == "synthetic-ws-a")
+            #expect(page(local.store) == "https://opencode.ai/console/synthetic-ws-a/usage/me")
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10, QuotaAccount(id: "synthetic-ws-same"))])
+            let remote = device(root, results: [.opencode: Self.sample(30, QuotaAccount(id: "synthetic-ws-same"))], offset: 60)
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await local.store.refresh()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.reading(.opencode)?.isLocal == false)
+            #expect(local.store.localAccounts[.opencode] == "synthetic-ws-same")
+            #expect(page(local.store) == "https://opencode.ai/console/synthetic-ws-same/usage/me")
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [:])
+            let remote = device(root, results: [.opencode: Self.sample(20, QuotaAccount(id: "synthetic-ws-only-remote"))])
+            defer { local.cleanUp(); remote.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await remote.enable()
+            await remote.store.refresh()
+            await local.store.reload()
+            #expect(local.store.localAccounts[.opencode] == nil)
+            #expect(page(local.store) == generic)
+        }
+
+        do {
+            let root = makeRoot()
+            let local = device(root, results: [.opencode: Self.sample(10, QuotaAccount(id: "synthetic-ws-clear"))])
+            defer { local.cleanUp(); try? FileManager.default.removeItem(at: root) }
+            await local.enable()
+            await local.store.refresh()
+            #expect(local.store.localAccounts[.opencode] == "synthetic-ws-clear")
+            local.settings.quotaEnabled = false
+            local.store.updateActivation()
+            #expect(local.store.localAccounts.isEmpty)
+            #expect(page(local.store) == generic)
+        }
     }
 
     private func settle(_ view: NSView) async {
@@ -409,13 +524,16 @@ struct QuotaStoreTests {
     }
 
     @Test("Heavy 不拿 Cursor Ultra 的數字")
-    func heavyNeverBorrowsCursor() {
+    func heavyNeverBorrowsCursor() throws {
         let cursor = Self.reading(.cursor, [QuotaWindow(kind: .month, used: 70)])
         let readings: [QuotaService: [QuotaReading]] = [.cursor: [cursor]]
         let available = QuotaRingSelection.available(readings: readings, failures: [:], now: Self.fixedNow)
         #expect(available.map(\.service) == [.cursor])
         #expect(QuotaRingSelection.value(for: .heavy, readings: [cursor], now: Self.fixedNow) == nil)
-        #expect(QuotaRingSelection.value(for: .heavy, readings: [Self.reading(.heavy, cursor.windows)], now: Self.fixedNow) == nil)
+        let own = try #require(QuotaRingSelection.value(
+            for: .heavy, readings: [Self.reading(.heavy, cursor.windows)], now: Self.fixedNow
+        ))
+        #expect(own.service == .heavy && own.used == 70)
         #expect(QuotaRingSelection.value(for: .claude, readings: [cursor], now: Self.fixedNow) == nil)
     }
 
@@ -738,8 +856,8 @@ struct QuotaStoreTests {
         let next = try #require(value.nextElapsedChange)
         let later = try #require(QuotaRingSelection.value(for: .claude, readings: [half], now: next))
         #expect(QuotaRingGlyph.Content(QuotaRing(service: .claude, value: later)).elapsed == 51)
-        #expect(QuotaText.ringLabel([QuotaRing(service: .claude, value: value)])
-            .contains(String(localized: "時間已過 \(QuotaText.percent(50))")))
+        #expect(QuotaText.ringLabel([QuotaRing(service: .claude, value: value)], now: now)
+            .contains(String(localized: "還有 2時30分")))
 
         let far = Self.reading(.claude, [QuotaWindow(kind: .fiveHours, used: 30, resets: at + 90_000)])
         #expect(QuotaRingSelection.value(for: .claude, readings: [far], now: now)?.elapsed == 0)
@@ -751,7 +869,7 @@ struct QuotaStoreTests {
     @Test("版面尺寸沿用系統監控，並列寬度隨服務數增加")
     func sideBySideWidth() throws {
         let rings = QuotaService.fetchable.map { QuotaRingGlyph.Content(service: $0, used: 40, elapsed: 20) }
-        let item = 22 + 3 + StatusValueMetrics.percentWidth
+        let item = QuotaRingStrip.itemWidth
         #expect(try render(QuotaRingStrip(rings: Array(rings.prefix(2)))).size == NSSize(width: item * 2 + 14, height: 22))
         #expect(try render(QuotaRingStrip(rings: rings)).size == NSSize(width: QuotaRingStrip.width(count: rings.count), height: 22))
         let single = NSSize(width: item + 8, height: 22)
@@ -808,7 +926,7 @@ struct QuotaStoreTests {
         #expect(marked.kind == .week)
         #expect(QuotaPanel.markedRing(service: .claude, readings: [row], mode: .service(.codex), now: now) == nil)
         func panel(_ mode: QuotaDisplayMode) -> some View {
-            QuotaPanel(readings: [.claude: [row]], failures: [:], isRefreshing: false, isSynced: true,
+            QuotaPanel(readings: [.claude: [row]], localAccounts: [:], failures: [:], isRefreshing: false, isSynced: true,
                        now: now, displayMode: mode, refresh: {})
                 .background(Color.white)
         }
@@ -823,7 +941,8 @@ struct QuotaStoreTests {
         let source = try SourceText.load(repoRelative: "Chorus/Resources/Localizable.xcstrings")
         let root = try #require(try JSONSerialization.jsonObject(with: Data(source.utf8)) as? [String: Any])
         let strings = try #require(root["strings"] as? [String: Any])
-        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "時間已過 %@", "選單列外圈顯示這個視窗"] {
+        for key in ["圖示顯示方式", "輪顯（多模型）", "並列（多模型）", "沒有可用讀數", "已用 %@", "還有 %@", "選單列外圈顯示這個視窗",
+                    "Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。沒有帳號資訊且較舊的讀數不會顯示，即使它可能屬於另一個帳號。"] {
             let localizations = try #require((strings[key] as? [String: Any])?["localizations"] as? [String: Any], "\(key)")
             for language in ["en", "zh-Hans"] {
                 let unit = (localizations[language] as? [String: Any])?["stringUnit"] as? [String: Any]
@@ -882,9 +1001,9 @@ struct QuotaStoreTests {
     }
 
     private func checkWhitelist(_ data: Data) throws {
-        let keys: Set<String> = Set(["v", "key", "services", "at", "windows", "kind", "used", "resets", "account"])
+        let keys: Set<String> = Set(["v", "key", "services", "at", "windows", "extras", "lane", "kind", "used", "resets", "account", "antigravity-claude"])
             .union(QuotaService.fetchable.map(\.rawValue))
-        let kinds = Set(QuotaWindowKind.allCases.map(\.rawValue))
+        let kinds = Set(QuotaWindowKind.allCases.map(\.rawValue)).union(QuotaExtraLane.allCases.map(\.rawValue))
         func walk(_ value: Any) {
             if let object = value as? [String: Any] {
                 for (key, child) in object {
@@ -1133,6 +1252,92 @@ struct QuotaStoreTests {
         #expect(claude.contains(#"{"disableAllHooks":true}"#))
         #expect(claude.contains("--no-session-persistence"))
         #expect(await QuotaFetcher().fetch(.heavy, target: .executable(URL(fileURLWithPath: "/bin/echo"))) == .failure(.unsupported))
+        #expect(QuotaFetcher.identityArguments(for: .claude) == ["auth", "status", "--json"])
+        #expect(QuotaFetcher.identityArguments(for: .cursor) == ["whoami", "--format", "json"])
+        #expect(QuotaFetcher.identityArguments(for: .opencode) == nil)
+    }
+
+    @Test("假 CLI 帶回 Claude 與 Cursor 帳號，失敗時額度仍成功")
+    func fakeCLIIdentity() async throws {
+        let directory = try stubDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let org = "00000000-0000-4000-8000-0000000000AA"
+        let other = "00000000-0000-4000-8000-0000000000BB"
+        let claudeQuota = #"{"num_turns":0,"is_error":false,"result":"Current week (all models): 10% used"}"#
+        let cursorQuota = #"{"status":"ok","plan":"Ultra","period":"monthly","usedPercent":12,"resetsAt":"2030-01-01T00:00:00Z"}"#
+
+        let claude = try stub(directory, "claude", """
+            if [ "$1" = "auth" ]; then
+              echo '{"loggedIn":true,"authMethod":"claude.ai","orgId":"\(org)","subscriptionType":"pro"}'
+              exit 0
+            fi
+            echo '\(claudeQuota)'
+            """)
+        let grok = try stub(directory, "grok", """
+            if [ "$1" = "whoami" ]; then
+              echo '{"isAuthenticated":true,"userInfo":{"userId":123456}}'
+              exit 0
+            fi
+            echo '\(cursorQuota)'
+            """)
+        let fetcher = QuotaFetcher(timeout: .seconds(10), fetchHeavy: { .failure(.unsupported) })
+        let claudeSample = try await fetcher.fetch(.claude, target: .executable(claude)).get()
+        #expect(claudeSample.account?.id == org)
+        #expect(claudeSample.windows.first?.used == 10)
+        let cursorSample = try await fetcher.fetch(.cursor, target: .executable(grok)).get()
+        #expect(cursorSample.account?.id == "123456")
+        #expect(cursorSample.windows.first?.used == 12)
+
+        let mismatchCount = directory.appending(path: "claude-id-count").path
+        let claudeMismatch = try stub(directory, "claude-mismatch", """
+            if [ "$1" = "auth" ]; then
+              n=0
+              [ -f '\(mismatchCount)' ] && n=$(cat '\(mismatchCount)')
+              echo $((n+1)) > '\(mismatchCount)'
+              if [ "$n" = "0" ]; then
+                echo '{"loggedIn":true,"authMethod":"claude.ai","orgId":"\(org)","subscriptionType":"pro"}'
+              else
+                echo '{"loggedIn":true,"authMethod":"claude.ai","orgId":"\(other)","subscriptionType":"pro"}'
+              fi
+              exit 0
+            fi
+            echo '\(claudeQuota)'
+            """)
+        let mismatched = try await fetcher.fetch(.claude, target: .executable(claudeMismatch)).get()
+        #expect(mismatched.windows.first?.used == 10)
+        #expect(mismatched.account == nil)
+
+        let failCount = directory.appending(path: "claude-fail-count").path
+        let claudeFail = try stub(directory, "claude-fail", """
+            if [ "$1" = "auth" ]; then
+              n=0
+              [ -f '\(failCount)' ] && n=$(cat '\(failCount)')
+              echo $((n+1)) > '\(failCount)'
+              exit 1
+            fi
+            echo '\(claudeQuota)'
+            """)
+        let failedIdentity = try await fetcher.fetch(.claude, target: .executable(claudeFail)).get()
+        #expect(failedIdentity.windows.first?.used == 10)
+        #expect(failedIdentity.account == nil)
+        #expect(try String(contentsOfFile: failCount, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+
+        let hangCount = directory.appending(path: "grok-hang-count").path
+        let grokHang = try stub(directory, "grok-hang", """
+            if [ "$1" = "whoami" ]; then
+              n=0
+              [ -f '\(hangCount)' ] && n=$(cat '\(hangCount)')
+              echo $((n+1)) > '\(hangCount)'
+              sleep 8
+              echo '{"isAuthenticated":true,"userInfo":{"userId":123456}}'
+              exit 0
+            fi
+            echo '\(cursorQuota)'
+            """)
+        let hung = try await fetcher.fetch(.cursor, target: .executable(grokHang)).get()
+        #expect(hung.windows.first?.used == 12)
+        #expect(hung.account == nil)
+        #expect(try String(contentsOfFile: hangCount, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "1")
     }
 
     // MARK: SuperGrok Heavy
@@ -1333,6 +1538,422 @@ struct QuotaStoreTests {
             request.url == GrokWebQuota.subscriptionsURL ? .init(body: FakeGrok.plan(heavy: true)) : .init(grpcStatus: "16")
         }
         #expect(await chrome.quota(rejected).fetch() == .failure(.notLoggedIn))
+    }
+
+
+    // MARK: Antigravity 多列
+
+    private static let panelNow = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let panelAt: Int64 = 1_799_999_400
+
+    private typealias PanelBucket = (window: String, left: Any?, reset: Int64?)
+
+    private func panelJSON(_ gemini: [PanelBucket]?, _ claude: [PanelBucket]?, extra: [Any] = []) -> String {
+        func bucket(_ item: PanelBucket) -> [String: Any] {
+            var object: [String: Any] = ["window": item.window]
+            if let left = item.left { object["remaining_fraction"] = left }
+            if let reset = item.reset {
+                object["reset_time"] = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(reset)))
+            }
+            return object
+        }
+        var groups = extra
+        if let gemini { groups.append(["name": "Gemini Models", "buckets": gemini.map(bucket)]) }
+        if let claude { groups.append(["name": "Claude and GPT models", "buckets": claude.map(bucket)]) }
+        let object: [String: Any] = ["status": "SUCCESS", "command": ["data": ["groups": groups]]]
+        return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    }
+
+    private func panelRows(_ text: String) -> [QuotaReading] {
+        let sample = QuotaParser.parse(.antigravity, stdout: text, now: Self.panelNow)
+        let file = QuotaMerge.update(QuotaSyncFile(), with: [.antigravity: sample], at: Self.panelAt,
+                                     localID: "00000000-0000-4000-8000-000000000001", localKey: nil, peers: [])
+        let decoded = QuotaSyncFile.decode(try! file.encoded(), now: Self.panelNow)!
+        return QuotaMerge.merge(QuotaMerge.readings(
+            from: [QuotaPeerFile(deviceID: "00000000-0000-4000-8000-000000000001", file: decoded)],
+            localID: "00000000-0000-4000-8000-000000000001", privateKey: nil
+        ))[.antigravity] ?? []
+    }
+
+    private func expectedRows(_ rows: [QuotaReading]) -> [String] {
+        rows.flatMap { reading in
+            reading.windows.map { window in
+                let name = QuotaText.window(window.kind, service: reading.service, claude: reading.isAntigravityClaude)
+                return "\(name)|\(QuotaText.percent(window.used))|\(QuotaText.reset(window.resets))"
+                    .filter { !$0.isWhitespace }
+            }
+        }
+    }
+
+    /// 畫出真正的詳情頁，塗白進度條後再辨識含百分比的列。辨識離開主執行緒，而且一次只跑一個。
+    @MainActor
+    private func renderedQuotaRows(_ rows: [QuotaReading]) async throws -> [String] {
+        let size = CGSize(width: 360, height: 900)
+        let view = QuotaPanel(
+            readings: rows.isEmpty ? [:] : [.antigravity: rows],
+            localAccounts: [:], failures: [:], isRefreshing: false, isSynced: true, now: Self.panelNow, refresh: {}
+        )
+        .padding(12)
+        .frame(width: 360, alignment: .leading)
+        .background(Color.white)
+        let host = NSHostingView(rootView: AnyView(view))
+        let window = AccessibilityRenderProbe.attachToWindow(host, size: size)
+        window.appearance = NSAppearance(named: .aqua)
+        defer { window.close() }
+        await settle(host)
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1_080, pixelsHigh: 2_700, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(x: 115, y: 0, width: 84, height: size.height).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let image = try #require(rep.cgImage)
+        return try await QuotaPanelOCR.recognize(image)
+    }
+
+    @Test("A1：四列都有時，詳情頁依序顯示名稱、百分比與重置時間", .timeLimit(.minutes(3)))
+    func antigravityPanelShowsFourRows() async throws {
+        let g5: PanelBucket = ("5h", 0.89, Self.panelAt + 9_000)
+        let gw: PanelBucket = ("weekly", 0.78, Self.panelAt + 300_000)
+        let c5: PanelBucket = ("5h", 0.67, nil)
+        let cw: PanelBucket = ("weekly", 0.56, Self.panelAt + 400_000)
+        let rows = panelRows(panelJSON([gw, g5], [cw, c5]))
+        let want = expectedRows(rows)
+        #expect(want == [
+            "Gemini5小時|11%|\(QuotaText.reset(g5.reset))".filter { !$0.isWhitespace },
+            "Gemini每週|22%|\(QuotaText.reset(gw.reset))".filter { !$0.isWhitespace },
+            "Claude5小時|33%|重置時間未知",
+            "Claude每週|44%|\(QuotaText.reset(cw.reset))".filter { !$0.isWhitespace },
+        ])
+        for _ in 1...3 {
+            #expect(try await renderedQuotaRows(rows) == want)
+        }
+    }
+
+    @Test("A2：缺資料時詳情頁只少那一列，不編造", .timeLimit(.minutes(3)))
+    func antigravityPanelOmitsMissingRows() async throws {
+        let g5: PanelBucket = ("5h", 0.89, Self.panelAt + 9_000)
+        let gw: PanelBucket = ("weekly", 0.78, Self.panelAt + 300_000)
+        let c5: PanelBucket = ("5h", 0.67, nil)
+        let cw: PanelBucket = ("weekly", 0.56, Self.panelAt + 400_000)
+        let cases: [(String, [Int])] = [
+            (panelJSON([gw], [c5, cw]), [1, 2, 3]),
+            (panelJSON([g5], [c5, cw]), [0, 2, 3]),
+            (panelJSON([g5, gw], [cw]), [0, 1, 3]),
+            (panelJSON([g5, gw], [c5]), [0, 1, 2]),
+            (panelJSON(nil, [c5, cw]), [2, 3]),
+            (panelJSON([g5, gw], nil), [0, 1]),
+        ]
+        let full = expectedRows(panelRows(panelJSON([g5, gw], [c5, cw])))
+        for (text, keep) in cases {
+            let rows = panelRows(text)
+            let want = keep.map { full[$0] }
+            #expect(expectedRows(rows) == want)
+            #expect(try await renderedQuotaRows(rows) == want)
+        }
+    }
+
+    @Test("A3：假 CLI 先回四列，再只回 Claude 時保留 Gemini 並提示")
+    func antigravityFakeCLIPartialRefresh() async throws {
+        let directory = try stubDirectory()
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: directory); try? FileManager.default.removeItem(at: root) }
+        let payload = directory.appending(path: "agy.json")
+        let g5: PanelBucket = ("5h", 0.89, Self.panelAt + 9_000)
+        let gw: PanelBucket = ("weekly", 0.78, Self.panelAt + 300_000)
+        let c5: PanelBucket = ("5h", 0.67, nil)
+        let cw: PanelBucket = ("weekly", 0.56, Self.panelAt + 400_000)
+        try panelJSON([g5, gw], [c5, cw]).write(to: payload, atomically: true, encoding: .utf8)
+        let agy = try stub(directory, "agy", """
+            [ "$AGY_CLI_DISABLE_AUTO_UPDATE" = true ] || exit 4
+            cat '\(payload.path)'
+            """)
+        let missing = try stub(directory, "missing", "exit 1")
+        let suite = "quota-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let settings = SettingsStore(defaults: defaults)
+        let keychain = KeychainStore(service: "QuotaStoreTests.\(UUID().uuidString)")
+        defer { keychain.delete(account: QuotaKeyStorage.account); defaults.removePersistentDomain(forName: suite) }
+        let registry = AdviceEngineRegistry(settings: settings, scanOnInit: false)
+        func engine(_ id: String, _ url: URL) -> AdviceEngineRegistry.DetectedEngine {
+            .init(engine: KnownCLIEngine.catalog.first { $0.id == id }!, url: url)
+        }
+        registry.injectDetected([engine("agy", agy), engine("codex", missing), engine("claude", missing), engine("grok", missing)])
+        let clock = Mutex(Self.panelNow)
+        let store = QuotaStore(
+            settings: settings, defaults: defaults, keys: QuotaKeyStorage(keychain: keychain),
+            files: CloudBackupFiles(location: .fixed(root), deviceName: "Test", deviceID: UUID().uuidString),
+            now: { clock.withLock { $0 } }
+        ) {
+            await QuotaFetcher(timeout: .seconds(10), fetchHeavy: { .failure(.unsupported) })
+                .fetchAll(QuotaFetcher.targets(from: registry))
+        }
+        settings.quotaEnabled = true
+        await store.updateActivation()?.value
+        await store.refresh()
+        let first = try #require(store.readings[.antigravity])
+        #expect(first.count == 2)
+        #expect(first[0].windows.map(\.used) == [11, 22])
+        #expect(first[1].isAntigravityClaude)
+        #expect(store.failures[.antigravity] == nil)
+        let geminiAt = first[0].capturedAt
+        try panelJSON(nil, [("5h", 0.1, nil)]).write(to: payload, atomically: true, encoding: .utf8)
+        clock.withLock { $0 = $0.addingTimeInterval(60) }
+        await store.refresh()
+        let second = try #require(store.readings[.antigravity])
+        #expect(second[0].capturedAt == geminiAt)
+        #expect(second[0].windows.map(\.used) == [11, 22])
+        #expect(second[1].capturedAt == geminiAt + 60)
+        #expect(second[1].windows == [QuotaWindow(kind: .fiveHours, used: 90)])
+        #expect(store.failures[.antigravity] == .geminiUnreadable)
+        #expect(QuotaText.reason(.geminiUnreadable) == "Gemini · " + QuotaText.reason(.unreadable))
+        let raw = try #require(defaults.data(forKey: QuotaStore.snapshotKey))
+        try checkWhitelist(raw)
+        let file = try #require(QuotaSyncFile.decode(raw, now: Self.panelNow))
+        #expect(file.services["antigravity"]?.windows.map(\.kind) == [.fiveHours, .week])
+        #expect(file.services["antigravity-claude"]?.windows.map(\.kind) == [.fiveHours])
+    }
+
+    @Test("A4：選單列圓環只看 Gemini")
+    func antigravityRingIgnoresClaude() {
+        let high = panelRows(panelJSON([("5h", 0.9, nil)], [("5h", 0.1, nil)]))
+        #expect(QuotaRingSelection.value(for: .antigravity, readings: high, now: Self.panelNow)?.used == 10)
+        let claudeOnly = panelRows(panelJSON(nil, [("5h", 0.1, nil)]))
+        #expect(QuotaRingSelection.value(for: .antigravity, readings: claudeOnly, now: Self.panelNow) == nil)
+        let gemini = QuotaRingSelection.value(for: .antigravity, readings: high, now: Self.panelNow)
+        #expect(QuotaText.ringLabel([QuotaRing(service: .antigravity, value: gemini)]).contains("Gemini 5 小時"))
+    }
+
+    @Test("A5：Antigravity 列名帶組名，其他服務名稱不變")
+    func antigravityWindowNames() {
+        #expect(QuotaText.window(.fiveHours, service: .antigravity) == "Gemini 5 小時")
+        #expect(QuotaText.window(.week, service: .antigravity) == "Gemini 每週")
+        #expect(QuotaText.window(.fiveHours, service: .antigravity, claude: true) == "Claude 5 小時")
+        #expect(QuotaText.window(.week, service: .antigravity, claude: true) == "Claude 每週")
+        #expect(QuotaText.window(.week, service: .codex) == "每週")
+        #expect(QuotaText.window(.fiveHours, service: .claude) == "5 小時")
+        #expect(QuotaText.usagePage(.antigravity, localID: "ignored")?.absoluteString == "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")
+    }
+
+    @Test("六列相同只有一處說明；兩台遠端同一秒與同分鐘不同秒都分得開")
+    func captureCaptionsStayDistinct() {
+        let at: Int64 = 1_798_000_020
+        func row(_ service: QuotaService, local: Bool, device: String, captured: Int64) -> QuotaReading {
+            QuotaReading(
+                service: service, capturedAt: captured,
+                windows: [QuotaWindow(kind: .week, used: 10)],
+                isLocal: local, deviceID: device
+            )
+        }
+        let same = QuotaService.allCases.map { row($0, local: true, device: "local", captured: at) }
+        let shared = QuotaText.captureCaptions(same)
+        #expect(shared.shared != nil)
+        #expect(shared.rows.isEmpty)
+        #expect(same.allSatisfy { shared.rowCaption(for: $0) == nil })
+
+        let remoteA = row(.claude, local: false, device: "mac-b", captured: at)
+        let remoteB = row(.codex, local: false, device: "mac-c", captured: at)
+        let remotes = QuotaText.captureCaptions([remoteA, remoteB])
+        let captionA = remotes.rowCaption(for: remoteA) ?? remotes.shared
+        let captionB = remotes.rowCaption(for: remoteB) ?? remotes.shared
+        #expect(captionA != nil && captionB != nil && captionA != captionB)
+
+        let earlier = row(.claude, local: true, device: "local", captured: at)
+        let later = row(.codex, local: true, device: "local", captured: at + 46)
+        let seconds = QuotaText.captureCaptions([earlier, later])
+        let laterCaption = seconds.rowCaption(for: later) ?? seconds.shared
+        let earlierCaption = seconds.rowCaption(for: earlier) ?? seconds.shared
+        #expect(earlierCaption != laterCaption)
+        #expect(QuotaText.time(at) == QuotaText.time(at + 46))
+        #expect((earlierCaption ?? "").contains(QuotaText.timeWithSeconds(at)))
+    }
+
+    @Test("設定頁與字串目錄沒有帳號未確認，新字串有英文與簡中")
+    func settingsCopyDropsUnconfirmedAccount() throws {
+        let section = try SourceText.load(repoRelative: "Chorus/UI/QuotaSection.swift")
+        let catalog = try SourceText.load(repoRelative: "Chorus/Resources/Localizable.xcstrings")
+        for text in [section, catalog] {
+            #expect(!text.contains("帳號未確認"))
+            #expect(!text.contains("Account unconfirmed"))
+            #expect(!text.contains("账号未确认"))
+        }
+        #expect(section.contains("更新額度"))
+        #expect(catalog.contains("\"其他 Mac %lld\""))
+        #expect(catalog.contains("Other Mac %lld"))
+        #expect(catalog.contains("沒有帳號資訊且較舊的讀數不會顯示"))
+        #expect(catalog.contains("Older readings without account information are hidden"))
+        #expect(catalog.contains("没有账号信息且较旧的读数不会显示"))
+        #expect(catalog.contains("when you click Refresh and after CLI work finishes"))
+        #expect(catalog.contains("以及检测到 CLI 工作结束后"))
+    }
+
+    @Test("防睡眠關閉時工作結束才更新一次；途中收工會補一次；切模式與清租約不更新；閒置不查")
+    func refreshOnceAfterWorkEnds() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let logs = root.appending(path: "sessions")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+
+        final class Clock: @unchecked Sendable {
+            var uptime = 1_000.0
+            var now = Date()
+        }
+        let clock = Clock()
+        let leases = KeepAwakeLeaseSource(
+            wallNow: { clock.now },
+            uptimeNow: { clock.uptime }
+        )
+        let hub = KeepAwakeSourceHub(
+            agentActivity: AgentActivityMonitor(
+                sources: [ResolvedAgentLogSource(engine: "Codex", root: logs)],
+                processSampler: nil,
+                now: { clock.now }
+            ),
+            orca: OrcaActivitySource(
+                runner: KeepAwakeSourceHubTests.FakeRunner(),
+                workspaceCenter: NotificationCenter(),
+                presence: KeepAwakeSourceHubTests.FakePresence(),
+                now: { clock.now }
+            ),
+            leases: leases,
+            tickInterval: .seconds(3_600),
+            now: { clock.now }
+        )
+        hub.agentActivity.chromiumThrottleWarningOverride = false
+        hub.configure(KeepAwakeSourceSettings(orcaEnabled: false, desktopAgentsEnabled: false, grokBotEnabled: false))
+
+        let suite = "quota-follow-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let settings = SettingsStore(defaults: defaults)
+        let keychain = KeychainStore(service: "QuotaStoreTests.\(UUID().uuidString)")
+        let files = CloudBackupFiles(location: .fixed(root), deviceName: "Test Mac", deviceID: UUID().uuidString)
+        let source = Source(Self.full)
+        let store = QuotaStore(
+            settings: settings, defaults: defaults, keys: QuotaKeyStorage(keychain: keychain),
+            files: files, now: { clock.now }
+        ) {
+            source.calls += 1
+            if source.hold { await withCheckedContinuation { source.gate = $0 } }
+            return source.results
+        }
+        defer {
+            keychain.delete(account: QuotaKeyStorage.account)
+            defaults.removePersistentDomain(forName: suite)
+            hub.setWorkObserved(false)
+        }
+
+        store.follow(hub)
+        settings.quotaEnabled = true
+        await store.updateActivation()?.value
+        #expect(hub.agentActivity.isPolling)
+        #expect(!hub.isRunning)
+
+        func writeLog(_ date: Date) throws {
+            let url = logs.appending(path: "rollout.jsonl")
+            try Data("{}\n".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        func waitCalls(_ count: Int) async {
+            for _ in 0..<80 {
+                if source.calls >= count, !store.isRefreshing { return }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 0)
+
+        clock.now = clock.now.addingTimeInterval(1)
+        let start = clock.now
+        try writeLog(start)
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 0)
+        clock.now = start.addingTimeInterval(180)
+        await hub.agentActivity.refresh()
+        await waitCalls(1)
+        #expect(source.calls == 1)
+
+        // 更新途中收工：手動更新卡住時寫入並收工，結束後再掃一次要補更新。
+        source.hold = true
+        let manual = Task { await store.refresh() }
+        for _ in 0..<50 where source.gate == nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let second = clock.now.addingTimeInterval(10)
+        clock.now = second
+        try writeLog(second)
+        await hub.agentActivity.refresh()
+        clock.now = second.addingTimeInterval(180)
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 2)
+        source.hold = false
+        source.gate?.resume()
+        source.gate = nil
+        await manual.value
+        await hub.agentActivity.refresh()
+        await waitCalls(3)
+        #expect(source.calls == 3)
+
+        // 清租約與切模式不是收工。
+        hub.start()
+        leases.start()
+        _ = leases.hold(id: "job", ttl: 600)
+        leases.clearImmediately()
+        clock.now = clock.now.addingTimeInterval(200)
+        await hub.agentActivity.refresh()
+        await waitCalls(3)
+        #expect(source.calls == 3)
+        hub.stop()
+        await hub.agentActivity.refresh()
+        #expect(source.calls == 3)
+        clock.uptime += 600
+        clock.now = clock.now.addingTimeInterval(1)
+        await hub.agentActivity.refresh()
+        await waitCalls(4)
+        #expect(source.calls == 4)
+
+    }
+}
+
+/// 詳情頁文字辨識：離開主執行緒，而且一次只跑一個。
+private enum QuotaPanelOCR {
+    private static let gate = Mutex(false)
+
+    static func recognize(_ image: CGImage) async throws -> [String] {
+        try await Task.detached {
+            while true {
+                let acquired = gate.withLock { busy -> Bool in
+                    if busy { return false }
+                    busy = true
+                    return true
+                }
+                if acquired { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            defer { gate.withLock { $0 = false } }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLanguages = ["zh-Hant", "en-US"]
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            var bands: [(y: CGFloat, items: [(CGFloat, String)])] = []
+            for observation in (request.results ?? []).sorted(by: { $0.boundingBox.midY > $1.boundingBox.midY }) {
+                let item = (observation.boundingBox.minX, observation.topCandidates(1).first?.string ?? "")
+                if let last = bands.indices.last, abs(bands[last].y - observation.boundingBox.midY) < 0.008 {
+                    bands[last].items.append(item)
+                } else {
+                    bands.append((observation.boundingBox.midY, [item]))
+                }
+            }
+            return bands.map { band in
+                band.items.sorted { $0.0 < $1.0 }.map(\.1).joined(separator: "|").filter { !$0.isWhitespace }
+            }.filter { $0.contains("%") }
+        }.value
     }
 }
 

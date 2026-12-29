@@ -18,6 +18,7 @@ struct QuotaDetailView: View {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     QuotaPanel(
                         readings: store.readings,
+                        localAccounts: store.localAccounts,
                         failures: store.failures,
                         isRefreshing: store.isRefreshing,
                         isSynced: store.isSynced,
@@ -54,6 +55,7 @@ private struct QuotaPanelLayout: Layout {
 
 struct QuotaPanel: View {
     let readings: [QuotaService: [QuotaReading]]
+    let localAccounts: [QuotaService: String]
     let failures: [QuotaService: QuotaFailure]
     let isRefreshing: Bool
     let isSynced: Bool?
@@ -69,6 +71,8 @@ struct QuotaPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            let flat = QuotaService.allCases.flatMap { readings[$0] ?? [] }
+            let captions = QuotaText.captureCaptions(flat)
             HStack {
                 Label("AI 額度", systemImage: QuotaDetailView.symbolName)
                     .font(.headline)
@@ -83,14 +87,22 @@ struct QuotaPanel: View {
                     .disabled(isRefreshing)
                     .accessibilityIdentifier("quota-refresh")
             }
+            if let shared = captions.shared {
+                Text(verbatim: shared)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityIdentifier("quota-capture-shared")
+            }
             ForEach(QuotaService.allCases, id: \.self) { service in
                 Divider()
                 QuotaServiceRow(
                     service: service,
                     readings: readings[service] ?? [],
+                    localID: localAccounts[service],
                     failure: failures[service],
                     now: now,
-                    displayMode: displayMode
+                    displayMode: displayMode,
+                    captions: captions
                 )
             }
         }
@@ -100,9 +112,11 @@ struct QuotaPanel: View {
 private struct QuotaServiceRow: View {
     let service: QuotaService
     let readings: [QuotaReading]
+    let localID: String?
     let failure: QuotaFailure?
     let now: Date
     let displayMode: QuotaDisplayMode
+    let captions: QuotaText.CaptureCaptions
 
     var body: some View {
         let accounts = QuotaText.accountCount(readings)
@@ -110,7 +124,7 @@ private struct QuotaServiceRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Button {
-                    if let page = QuotaText.usagePage(service) {
+                    if let page = QuotaText.usagePage(service, localID: localID) {
                         NSWorkspace.shared.open(page)
                     }
                 } label: {
@@ -129,14 +143,14 @@ private struct QuotaServiceRow: View {
                 if let ring {
                     HStack(spacing: 2) {
                         Image(systemName: "circle.circle")
-                        Text(verbatim: QuotaText.window(ring.kind))
+                        Text(verbatim: QuotaText.rowLabel(service: service, kind: ring.kind, lane: nil))
                             .lineLimit(1)
                     }
                     .font(.caption2)
                     .foregroundStyle(ChorusPanelChrome.secondaryText)
                     .help(Text("選單列外圈顯示這個視窗"))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: QuotaText.window(ring.kind)))
+                    .accessibilityLabel(Text(verbatim: QuotaText.rowLabel(service: service, kind: ring.kind, lane: nil)))
                     .accessibilityHint(Text("選單列外圈顯示這個視窗"))
                     .accessibilityIdentifier("quota-ring-window-\(service.rawValue)")
                 }
@@ -164,7 +178,8 @@ private struct QuotaServiceRow: View {
                         QuotaReadingView(
                             reading: reading,
                             now: now,
-                            ringWindow: ring?.rowIndex == index ? ring?.kind : nil
+                            ringWindow: ring?.rowIndex == index ? ring?.kind : nil,
+                            caption: captions.rowCaption(for: reading)
                         )
                     }
                     if let failure, failure != .unsupported {
@@ -218,16 +233,23 @@ struct QuotaRingGlyph: View {
         var used: Double?
         /// 已過時間的整數百分比。
         var elapsed: Int?
+        /// 選單列顯示的剩餘重置時間，例如「2天」。
+        var remaining: String?
 
-        init(service: QuotaService?, used: Double?, elapsed: Int? = nil) {
+        init(service: QuotaService?, used: Double?, elapsed: Int? = nil, remaining: String? = nil) {
             self.service = service
             self.used = used
             self.elapsed = elapsed
+            self.remaining = remaining
         }
 
-        init(_ ring: QuotaRing) {
-            self.init(service: ring.service, used: ring.value?.used,
-                      elapsed: ring.value?.elapsed.map { Int($0.rounded()) })
+        init(_ ring: QuotaRing, now: Date = Date()) {
+            self.init(
+                service: ring.service,
+                used: ring.value?.used,
+                elapsed: ring.value?.elapsed.map { Int($0.rounded()) },
+                remaining: ring.value.flatMap { QuotaText.remaining($0.expiresAt, now: now) }
+            )
         }
     }
 
@@ -339,7 +361,10 @@ struct QuotaRingStrip: View {
     static let valueSpacing: CGFloat = 3
     static let valueFontSize = NetPairMetrics.fontSize
     /// 固定寬度，輪顯換服務時選單列不會跳動。
-    static let valueWidth = StatusValueMetrics.percentWidth
+    static let valueWidth = max(
+        StatusValueMetrics.percentWidth,
+        StatusValueMetrics.width(samples: ["100天", "23時", "59分"], fontSize: valueFontSize)
+    )
     static let itemWidth = QuotaRingGlyph.side + valueSpacing + valueWidth
 
     let rings: [QuotaRingGlyph.Content]
@@ -359,7 +384,7 @@ struct QuotaRingStrip: View {
                     QuotaRingGlyph(content: ring)
                     VStack(alignment: .leading, spacing: 0) {
                         value(ring.used.map(QuotaText.percent), text)
-                        value(ring.elapsed.map { QuotaText.percent(Double($0)) }, text)
+                        value(ring.remaining, text)
                     }
                 }
             }
@@ -384,6 +409,7 @@ private struct QuotaReadingView: View {
     let reading: QuotaReading
     let now: Date
     let ringWindow: QuotaWindowKind?
+    var caption: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -393,31 +419,31 @@ private struct QuotaReadingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(reading.windows, id: \.kind) { window in
+            ForEach(Array(QuotaText.rows(reading).enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 6) {
-                    if window.kind == ringWindow {
-                        Text(verbatim: QuotaText.window(window.kind))
+                    if row.window.kind == ringWindow, row.lane == nil {
+                        Text(verbatim: row.label)
                             .fontWeight(.semibold)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: reading.service == .antigravity ? 78 : 60, alignment: .leading)
                             .help(Text("選單列外圈顯示這個視窗"))
                             .accessibilityHint(Text("選單列外圈顯示這個視窗"))
                     } else {
-                        Text(verbatim: QuotaText.window(window.kind))
+                        Text(verbatim: row.label)
                             .lineLimit(1)
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: reading.service == .antigravity ? 78 : 60, alignment: .leading)
                     }
-                    if window.isExpired(capturedAt: reading.capturedAt, now: now) {
+                    if row.window.isExpired(capturedAt: reading.capturedAt, now: now) {
                         Text("已過重置時間，待更新")
                             .foregroundStyle(.secondary)
                     } else {
-                        ProgressView(value: window.used, total: 100)
+                        ProgressView(value: row.window.used, total: 100)
                             .controlSize(.small)
-                        Text(verbatim: QuotaText.percent(window.used))
+                        Text(verbatim: QuotaText.percent(row.window.used))
                             .monospacedDigit()
                             .frame(width: 32, alignment: .trailing)
-                        Text(verbatim: QuotaText.reset(window.resets))
+                        Text(verbatim: QuotaText.reset(row.window.resets))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -427,9 +453,11 @@ private struct QuotaReadingView: View {
                 }
                 .font(.caption2)
             }
-            Text(verbatim: QuotaText.captured(reading))
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            if let caption {
+                Text(verbatim: caption)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 }
@@ -450,14 +478,27 @@ enum QuotaText {
         Set(readings.compactMap { $0.account?.id }).count
     }
 
-    static func usagePage(_ service: QuotaService) -> URL? {
+    static func usagePage(_ service: QuotaService, localID: String?) -> URL? {
         switch service {
         case .heavy: URL(string: "https://grok.com/?_s=usage")
-        case .cursor: URL(string: "https://cursor.com/dashboard/usage")
+        case .cursor: URL(string: "https://cursor.com/dashboard/billing")
         case .claude: URL(string: "https://claude.ai/settings/usage")
-        case .codex: URL(string: "https://chatgpt.com/codex/settings/usage")
-        case .antigravity: URL(string: "https://antigravity.google.com")
-        case .opencode: URL(string: "https://opencode.ai/console/go")
+        case .codex: URL(string: "https://chatgpt.com/settings/usage?tab=overview")
+        case .antigravity: URL(string: "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Usage")
+        case .opencode:
+            if let localID, Self.isOpenCodeWorkspaceID(localID) {
+                URL(string: "https://opencode.ai/console/\(localID)/usage/me")
+            } else {
+                URL(string: "https://opencode.ai/console/go")
+            }
+        }
+    }
+
+    /// 只接受 ASCII 英數字、`-`、`_`，避免把不合格字串組進網址。
+    static func isOpenCodeWorkspaceID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { byte in
+            (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+                || byte == 45 || byte == 95
         }
     }
 
@@ -471,6 +512,7 @@ enum QuotaText {
         case .unreadable: String(localized: "沒有可讀的額度")
         case .unrecognizedPlan: String(localized: "方案無法辨識")
         case .unsupported: String(localized: "沒有可用的 CLI")
+        case .geminiUnreadable: "Gemini · " + reason(.unreadable)
         }
     }
 
@@ -488,6 +530,46 @@ enum QuotaText {
         }
     }
 
+    struct Row: Equatable {
+        var label: String
+        var window: QuotaWindow
+        var lane: QuotaExtraLane?
+    }
+
+    /// 畫面與測試共用。先列 windows，再依序 Cursor、第三方、Grok Bot。沒有值的列不出現。
+    static func rows(_ reading: QuotaReading) -> [Row] {
+        var rows = reading.windows.map { window in
+            Row(
+                label: rowLabel(service: reading.service, kind: window.kind, lane: nil, claude: reading.isAntigravityClaude),
+                window: window, lane: nil
+            )
+        }
+        let order: [QuotaExtraLane] = [.cursor, .thirdParty, .grokBot]
+        for lane in order {
+            guard let extra = reading.extras?.first(where: { $0.lane == lane }) else { continue }
+            rows.append(Row(label: rowLabel(service: reading.service, kind: extra.kind, lane: lane), window: extra.window, lane: lane))
+        }
+        return rows
+    }
+
+    /// Antigravity 的兩組共用視窗長度，要帶組名才分得出來。
+    static func window(_ kind: QuotaWindowKind, service: QuotaService, claude: Bool = false) -> String {
+        rowLabel(service: service, kind: kind, lane: nil, claude: claude)
+    }
+
+    static func rowLabel(service: QuotaService?, kind: QuotaWindowKind, lane: QuotaExtraLane?, claude: Bool = false) -> String {
+        if let lane {
+            switch lane {
+            case .cursor: return "Cursor"
+            case .thirdParty: return String(localized: "第三方")
+            case .grokBot: return "Grok Bot"
+            }
+        }
+        if service == .cursor, kind == .month { return String(localized: "總計") }
+        if service == .antigravity { return (claude ? "Claude " : "Gemini ") + window(kind) }
+        return window(kind)
+    }
+
     static func percent(_ used: Double) -> String { "\(Int(used.rounded()))%" }
 
     static func time(_ seconds: Int64) -> String {
@@ -502,26 +584,125 @@ enum QuotaText {
         return String(localized: "\(time(resets)) 重置")
     }
 
+    /// 選單列用的剩餘重置時間。大於一天用天，小於一天用時，小於一小時用分。
+    static func remaining(_ expiresAt: Date, now: Date) -> String? {
+        let seconds = Int(expiresAt.timeIntervalSince(now))
+        guard seconds > 0 else { return nil }
+        if seconds >= 86_400 { return "\(seconds / 86_400)天" }
+        if seconds >= 3_600 { return "\(seconds / 3_600)時" }
+        return "\(max(1, seconds / 60))分"
+    }
+
+    /// 提示用的剩餘時間。超過一天為天加時，不到一天為時加分。
+    static func remainingSpan(_ expiresAt: Date, now: Date) -> String? {
+        let seconds = Int(expiresAt.timeIntervalSince(now))
+        guard seconds > 0 else { return nil }
+        if seconds >= 86_400 {
+            let days = seconds / 86_400
+            let hours = (seconds % 86_400) / 3_600
+            return hours == 0 ? "\(days)天" : "\(days)天\(hours)時"
+        }
+        let hours = seconds / 3_600
+        let minutes = max(hours == 0 ? 1 : 0, (seconds % 3_600) / 60)
+        if hours == 0 { return "\(minutes)分" }
+        return minutes == 0 ? "\(hours)時" : "\(hours)時\(minutes)分"
+    }
+
+    /// 倒數顯示下一次要改數字的時間。天加時每小時改，時加分每分鐘改。
+    static func nextRemainingChange(_ expiresAt: Date, now: Date) -> Date? {
+        let seconds = expiresAt.timeIntervalSince(now)
+        guard seconds > 0 else { return nil }
+        let unit: TimeInterval = seconds >= 86_400 ? 3_600 : 60
+        let into = seconds.truncatingRemainder(dividingBy: unit)
+        return now.addingTimeInterval(into == 0 ? unit : into)
+    }
+
     static func account(_ reading: QuotaReading) -> String? {
-        guard let account = reading.account else { return nil }
-        if reading.service == .opencode, let name = account.name { return name }
-        return account.id
+        reading.account?.id
     }
 
     static func captured(_ reading: QuotaReading) -> String {
-        let source = reading.isLocal ? String(localized: "這台") : String(localized: "其他 Mac")
-        return String(localized: "\(source) · \(time(reading.capturedAt)) 擷取")
+        captureCaptions([reading]).shared ?? ""
+    }
+
+    /// 面板的擷取說明。比較來源與實際擷取秒數，不比較格式化後的分鐘文字。
+    struct CaptureCaptions: Equatable {
+        var shared: String?
+        var rows: [String: String]
+
+        func rowCaption(for reading: QuotaReading) -> String? {
+            rows[QuotaText.captureKey(reading)]
+        }
+    }
+
+    static func captureKey(_ reading: QuotaReading) -> String {
+        "\(reading.service.rawValue)|\(reading.deviceID)|\(reading.capturedAt)|\(reading.account?.id ?? "")|\(reading.isLocal)"
+    }
+
+    static func captureCaptions(_ readings: [QuotaReading]) -> CaptureCaptions {
+        guard !readings.isEmpty else { return CaptureCaptions(shared: nil, rows: [:]) }
+
+        struct Identity: Hashable {
+            var isLocal: Bool
+            var deviceID: String
+            var capturedAt: Int64
+        }
+
+        let remoteIDs = Array(Set(readings.filter { !$0.isLocal }.map(\.deviceID))).sorted()
+        func source(_ reading: QuotaReading) -> String {
+            if reading.isLocal { return String(localized: "這台") }
+            if remoteIDs.count >= 2, let index = remoteIDs.firstIndex(of: reading.deviceID) {
+                return String(localized: "其他 Mac \(index + 1)")
+            }
+            return String(localized: "其他 Mac")
+        }
+        func identity(_ reading: QuotaReading) -> Identity {
+            Identity(isLocal: reading.isLocal, deviceID: reading.isLocal ? "" : reading.deviceID, capturedAt: reading.capturedAt)
+        }
+        func caption(_ reading: QuotaReading, seconds: Bool) -> String {
+            let stamp = seconds ? timeWithSeconds(reading.capturedAt) : time(reading.capturedAt)
+            return String(localized: "\(source(reading)) · \(stamp) 擷取")
+        }
+
+        var counts: [Identity: Int] = [:]
+        var representatives: [Identity: QuotaReading] = [:]
+        for reading in readings {
+            let key = identity(reading)
+            counts[key, default: 0] += 1
+            if representatives[key] == nil { representatives[key] = reading }
+        }
+        let sharedIdentity = counts.max { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value < rhs.value }
+            if lhs.key.capturedAt != rhs.key.capturedAt { return lhs.key.capturedAt < rhs.key.capturedAt }
+            return !lhs.key.isLocal && rhs.key.isLocal
+        }!.key
+
+        let minuteTexts = representatives.values.map { caption($0, seconds: false) }
+        let showSeconds = Set(minuteTexts).count < representatives.count
+        var rows: [String: String] = [:]
+        for reading in readings where identity(reading) != sharedIdentity {
+            rows[captureKey(reading)] = caption(reading, seconds: showSeconds)
+        }
+        let sharedReading = representatives[sharedIdentity]!
+        return CaptureCaptions(shared: caption(sharedReading, seconds: showSeconds), rows: rows)
+    }
+
+    static func timeWithSeconds(_ seconds: Int64) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "M/d HH:mm:ss"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(seconds)))
     }
 
     /// 選單列提示與 VoiceOver 共用，不含帳號資訊。
-    static func ringLabel(_ rings: [QuotaRing]) -> String {
+    static func ringLabel(_ rings: [QuotaRing], now: Date = Date()) -> String {
         let lines = rings.map { ring -> String in
             var parts = ring.service.map { [name($0)] } ?? []
             if let value = ring.value {
-                parts.append(window(value.kind))
+                parts.append(rowLabel(service: ring.service, kind: value.kind, lane: nil))
                 parts.append(String(localized: "已用 \(percent(value.used))"))
-                if let elapsed = value.elapsed {
-                    parts.append(String(localized: "時間已過 \(percent(elapsed))"))
+                if let span = remainingSpan(value.expiresAt, now: now) {
+                    parts.append(String(localized: "還有 \(span)"))
                 }
                 if let failure = value.failure {
                     parts.append(String(localized: "這次更新失敗：\(reason(failure))"))
@@ -569,8 +750,8 @@ struct QuotaSettingsSection: View {
             .disabled(!settings.quotaEnabled)
             .accessibilityIdentifier("quota-display-mode-picker")
             VStack(alignment: .leading, spacing: 6) {
-                Text("只有按「更新額度」時才會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
-                Text("Claude、Antigravity 與 Cursor Ultra 不提供帳號資訊，各台登入不同帳號時無法分辨。帳號未確認且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
+                Text("按「更新額度」時，以及偵測到 CLI 工作結束後，會用這台已登入的官方 CLI 查詢。已用百分比與擷取時間會透過 iCloud Drive 同步給其他 Mac；查詢結果附帶的帳號資訊會先加密。")
+                Text("Antigravity 不提供帳號資訊，其他服務也可能查不到；查不到時無法分辨各台登入的不同帳號。沒有帳號資訊且較舊的讀數不會顯示，即使它可能屬於另一個帳號。")
                 Text("關閉後不再讀取、寫入或查詢，已放在 iCloud Drive 的額度檔不會刪除。")
             }
             .font(.caption)
@@ -591,7 +772,18 @@ struct QuotaSettingsSection: View {
             .claude: [QuotaReading(service: .claude, capturedAt: at, windows: [
                 QuotaWindow(kind: .fiveHours, used: 80, resets: at + 60),
             ], isLocal: false)],
+            .antigravity: [
+                QuotaReading(service: .antigravity, capturedAt: at, windows: [
+                    QuotaWindow(kind: .fiveHours, used: 11, resets: at + 9_000),
+                    QuotaWindow(kind: .week, used: 22, resets: at + 300_000),
+                ], isLocal: true),
+                QuotaReading(service: .antigravity, capturedAt: at, windows: [
+                    QuotaWindow(kind: .fiveHours, used: 33),
+                    QuotaWindow(kind: .week, used: 44, resets: at + 400_000),
+                ], isLocal: true, isAntigravityClaude: true),
+            ],
         ],
+        localAccounts: [.codex: "sample-1234"],
         failures: [.cursor: .unrecognizedPlan, .claude: .timedOut],
         isRefreshing: false,
         isSynced: true,

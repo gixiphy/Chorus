@@ -6,12 +6,13 @@ import Observation
 ///
 /// 兩層跡證，理由見 `AgentSessionSample`：
 /// 1. **session log 有沒有在長**——認得的 agent 走 `AgentRegistry` 的根目錄表。
-///    讀的是目錄列表與 mtime，**不開檔、不讀內容**，也不需要任何權限：
+///    讀的是目錄列表與 mtime，**不開對話檔、不讀內容**，也不需要任何權限：
 ///    `~/.claude`、`~/.codex` 都不在 TCC 保護的目錄裡（Chorus 也沒有沙箱）。
+///    額度有訂閱時，才額外讀 `db-wal` 旁邊 `-shm` 標頭的前 12 bytes 交易計數。
 /// 2. **有終端機的行程樹有沒有在燒 CPU**——涵蓋沒有全域 log 的 agent 與使用者
 ///    自訂的 CLI（`AgentProcessScanner`）。可在設定頁關掉。
 ///
-/// 只在 Agent 模式啟用時輪詢。實測第一層約 50 ms、第二層 ≤ 10 ms，30 秒一次
+/// Agent 模式或額度開啟時輪詢。實測第一層約 50 ms、第二層 ≤ 10 ms，30 秒一次
 /// 約是單核的 0.2%；兩層都丟到背景 utility 佇列，不佔 main actor。
 /// 週期抓 30 秒是因為它只需要比「系統待機倒數」快——那是以分鐘計的。
 @MainActor
@@ -34,6 +35,15 @@ final class AgentActivityMonitor {
     /// 「工作中／收工」翻面時通知控制器重新評估。中間的成員變動不通知——
     /// assertion 只看有沒有，多一個少一個不影響。
     @ObservationIgnored var onWorkingChanged: (() -> Void)?
+
+    /// 額度訂閱：每輪掃描結束交出 log、`db-wal` 交易數與終端機樣本。沒人訂閱就不讀交易數。
+    @ObservationIgnored var onScan: ((AgentWorkScan) -> Void)?
+
+    /// 測試觀察：這一輪實際讀了幾次 `-shm`。
+    @ObservationIgnored private(set) var shmReadCount = 0
+
+    /// 測試觀察：輪詢是否在跑。
+    var isPolling: Bool { pollTask != nil }
 
     /// 第二層 TTY／行程偵測是否啟用（C7-7 hub 同步 Orca fallback 用）。
     var isProcessDetectionEnabled: Bool { processDetectionEnabled }
@@ -155,7 +165,8 @@ final class AgentActivityMonitor {
         let matcher = matcher
         // 兩層互不相干：目錄 IO 與 syscall 同時跑，一輪的長度是慢的那一半。
         // Chromium 節流檢查獨立、便宜，跟它們一起跑。
-        async let logScan = Self.scanLogs(sources)
+        let readCommits = onScan != nil
+        async let logScan = Self.scanLogs(sources, readCommits: readCommits)
         async let processScan = Self.scanProcesses(sampler, matcher: matcher)
         async let chromiumWarn = Self.scanChromiumThrottle(
             override: chromiumThrottleWarningOverride
@@ -164,6 +175,7 @@ final class AgentActivityMonitor {
         // C7-2／§14.3：stop／configure 後丟棄晚到的結果（generation 已作廢）。
         guard scanGeneration == gen else { return }
         chromiumThrottleWarning = warn
+        shmReadCount += logs.shmReads
 
         var processSamples: [AgentSessionSample] = []
         if let snapshot = processes.snapshot {
@@ -195,6 +207,14 @@ final class AgentActivityMonitor {
                 processSamples: processSamples,
                 now: now(),
                 graceSeconds: graceSeconds
+            )
+        )
+        onScan?(
+            AgentWorkScan(
+                logs: logs.samples,
+                commits: logs.commits,
+                terminals: processSamples,
+                at: now()
             )
         )
     }
@@ -247,6 +267,8 @@ final class AgentActivityMonitor {
 
     private struct LogScan: Sendable {
         var samples: [AgentSessionSample] = []
+        var commits: [String: UInt32] = [:]
+        var shmReads = 0
         var rootCount = 0
         var elapsed: Duration = .zero
         var slowest: (engine: String, elapsed: Duration)?
@@ -254,13 +276,13 @@ final class AgentActivityMonitor {
 
     /// 目錄掃描。丟到背景 executor：`FileManager` 走的是同步 IO，
     /// 檔案再少也不該在 main actor 上做。
-    private static func scanLogs(_ sources: [ResolvedAgentLogSource]) async -> LogScan {
-        await Task.detached(priority: .utility) { collect(sources) }.value
+    private static func scanLogs(_ sources: [ResolvedAgentLogSource], readCommits: Bool) async -> LogScan {
+        await Task.detached(priority: .utility) { collect(sources, readCommits: readCommits) }.value
     }
 
     /// 同步的那一半。`DirectoryEnumerator` 的迭代器在 async 情境下不可用，
     /// 所以走訪必須留在同步函式裡，由上面那支丟進背景。
-    private nonisolated static func collect(_ sources: [ResolvedAgentLogSource]) -> LogScan {
+    private nonisolated static func collect(_ sources: [ResolvedAgentLogSource], readCommits: Bool) -> LogScan {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isDirectoryKey]
         let started = ContinuousClock.now
@@ -296,6 +318,12 @@ final class AgentActivityMonitor {
                 scan.samples.append(
                     AgentSessionSample(id: url.path, engine: source.engine, lastWrite: lastWrite)
                 )
+                if readCommits, url.pathExtension == "db-wal" {
+                    scan.shmReads += 1
+                    if let total = walCommitCount(walPath: url.path) {
+                        scan.commits[url.path] = total
+                    }
+                }
             }
             let rootElapsed = ContinuousClock.now - rootStarted
             if rootElapsed > (scan.slowest?.elapsed ?? .zero) {
@@ -304,6 +332,18 @@ final class AgentActivityMonitor {
         }
         scan.elapsed = ContinuousClock.now - started
         return scan
+    }
+
+    /// `db-wal` 同名的 `-shm` 標頭 offset 8 是已提交交易數。只讀前 12 bytes；讀不到回 nil。
+    nonisolated static func walCommitCount(walPath: String) -> UInt32? {
+        guard walPath.hasSuffix("-wal") else { return nil }
+        let shmPath = String(walPath.dropLast(4)) + "-shm"
+        guard let handle = FileHandle(forReadingAtPath: shmPath) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 12), data.count == 12 else { return nil }
+        return data.withUnsafeBytes { raw in
+            raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
+        }
     }
 
     // MARK: - 第二層：行程樹
@@ -329,6 +369,14 @@ final class AgentActivityMonitor {
             AgentProcessScanner.chromiumThrottleWarning()
         }.value
     }
+}
+
+/// 一輪既有掃描交給額度的樣本。
+struct AgentWorkScan: Sendable {
+    var logs: [AgentSessionSample]
+    var commits: [String: UInt32]
+    var terminals: [AgentSessionSample]
+    var at: Date
 }
 
 private extension String {

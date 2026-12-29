@@ -15,6 +15,24 @@ struct QuotaFetcher: Sendable {
 
     var timeout: Duration = .seconds(30)
     var fetchHeavy: @Sendable () async -> Result<QuotaSample, QuotaFailure> = { await GrokWebQuota().fetch() }
+    /// 預設不查網頁，既有假 CLI 測試不會碰到真的登入。
+    var fetchCursorWeb: (@Sendable (String, String?, Duration) async -> CursorWebQuotaState?)? = nil
+
+    /// 正式更新才走這裡：Chrome 登入與 Heavy 共用一次讀取，並查 Cursor 網頁列。
+    static func live() -> QuotaFetcher {
+        let chrome = ChromeSharedLogins()
+        var fetcher = QuotaFetcher()
+        fetcher.fetchHeavy = {
+            var quota = GrokWebQuota()
+            quota.loadLogins = { chrome.grokLogins() }
+            return await quota.fetch()
+        }
+        let web = CursorWebQuota(chrome: chrome)
+        fetcher.fetchCursorWeb = { id, email, limit in
+            await web.fetch(cliID: id, cliEmail: email, limit: limit)
+        }
+        return fetcher
+    }
 
     static func engineID(for service: QuotaService) -> String? {
         switch service {
@@ -77,7 +95,14 @@ struct QuotaFetcher: Sendable {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let invocation = Self.invocation(for: service)
+        if service == .cursor, let fetchCursorWeb {
+            return await fetchCursor(
+                executable: executable, directory: directory, environment: invocation.environment, web: fetchCursorWeb
+            )
+        }
         let isCodex = service == .codex
+        // 帳號指令失敗只是不顯示帳號；第一次失敗就不跑第二次。
+        let beforeID = await identity(service, executable: executable, directory: directory, environment: invocation.environment)
         do {
             let output = try await CLIProcessRunner.run(
                 executable: executable,
@@ -89,14 +114,130 @@ struct QuotaFetcher: Sendable {
                 isComplete: { isCodex ? QuotaParser.codexResponseComplete($0) : AdviceOutputCodec.looksLikeCompleteJSONObject($0) },
                 keepStdinOpen: isCodex
             )
-            let parsed = QuotaParser.parse(service, stdout: output.stdout, now: Date())
-            if isCodex, QuotaParser.codexResponseComplete(output.stdout) { return parsed }
+            var parsed = QuotaParser.parse(service, stdout: output.stdout, now: Date())
+            if isCodex, QuotaParser.codexResponseComplete(output.stdout) {
+                return await attachIdentity(parsed, beforeID: beforeID, service: service, executable: executable,
+                                            directory: directory, environment: invocation.environment)
+            }
             if output.status != 0 { return .failure(Self.failure(for: output)) }
+            parsed = await attachIdentity(parsed, beforeID: beforeID, service: service, executable: executable,
+                                          directory: directory, environment: invocation.environment)
             return parsed
         } catch AdviceError.timedOut {
             return .failure(.timedOut)
         } catch {
             return .failure(.commandFailed)
+        }
+    }
+
+    /// 第一次帳號查詢沒有答案就不查網頁。額度與網頁各有自己的期限。
+    private func fetchCursor(
+        executable: URL, directory: URL, environment: [String: String],
+        web: @escaping @Sendable (String, String?, Duration) async -> CursorWebQuotaState?
+    ) async -> Result<QuotaSample, QuotaFailure> {
+        let before = await cursorWhoami(executable: executable, directory: directory, environment: environment)
+        guard let before else {
+            return await cliCursor(executable: executable, directory: directory, environment: environment, attach: false)
+        }
+        async let cli = cliCursor(executable: executable, directory: directory, environment: environment, attach: false)
+        async let page = web(before.id, before.email, timeout)
+        let (cliResult, webState) = await (cli, page)
+        let after = await cursorWhoami(executable: executable, directory: directory, environment: environment)
+        return CursorQuotaParser.assemble(
+            cli: cliResult, firstID: before.id, secondID: after?.id, web: webState, now: Date()
+        )
+    }
+
+    private func cliCursor(
+        executable: URL, directory: URL, environment: [String: String], attach: Bool
+    ) async -> Result<QuotaSample, QuotaFailure> {
+        do {
+            let output = try await CLIProcessRunner.run(
+                executable: executable,
+                arguments: Self.invocation(for: .cursor).arguments,
+                stdin: nil,
+                timeout: timeout,
+                extraEnvironment: environment,
+                session: AIMemoryMarker.Session(directory: directory, project: "chorus-quota"),
+                isComplete: { AdviceOutputCodec.looksLikeCompleteJSONObject($0) }
+            )
+            let parsed = QuotaParser.parse(.cursor, stdout: output.stdout, now: Date())
+            if output.status != 0 { return .failure(Self.failure(for: output)) }
+            if attach {
+                return await attachIdentity(parsed, beforeID: nil, service: .cursor, executable: executable,
+                                            directory: directory, environment: environment)
+            }
+            return parsed
+        } catch AdviceError.timedOut {
+            return .failure(.timedOut)
+        } catch {
+            return .failure(.commandFailed)
+        }
+    }
+
+    private func cursorWhoami(
+        executable: URL, directory: URL, environment: [String: String]
+    ) async -> (id: String, email: String?)? {
+        do {
+            let output = try await CLIProcessRunner.run(
+                executable: executable,
+                arguments: ["whoami", "--format", "json"],
+                stdin: nil,
+                timeout: .seconds(5),
+                extraEnvironment: environment,
+                session: AIMemoryMarker.Session(directory: directory, project: "chorus-quota"),
+                isComplete: { AdviceOutputCodec.looksLikeCompleteJSONObject($0) }
+            )
+            guard output.status == 0, let id = QuotaParser.identity(.cursor, stdout: output.stdout) else { return nil }
+            return (id, QuotaParser.cursorEmail(output.stdout))
+        } catch {
+            return nil
+        }
+    }
+
+    /// 查額度前後各取一次 id，兩次相同才採用。
+    private func attachIdentity(
+        _ parsed: Result<QuotaSample, QuotaFailure>,
+        beforeID: String?,
+        service: QuotaService,
+        executable: URL,
+        directory: URL,
+        environment: [String: String]
+    ) async -> Result<QuotaSample, QuotaFailure> {
+        guard case var .success(sample) = parsed, let beforeID else { return parsed }
+        guard let afterID = await identity(service, executable: executable, directory: directory, environment: environment),
+              afterID == beforeID
+        else { return parsed }
+        sample.account = QuotaAccount(id: beforeID)
+        return .success(sample)
+    }
+
+    private func identity(
+        _ service: QuotaService, executable: URL, directory: URL, environment: [String: String]
+    ) async -> String? {
+        guard let arguments = Self.identityArguments(for: service) else { return nil }
+        do {
+            let output = try await CLIProcessRunner.run(
+                executable: executable,
+                arguments: arguments,
+                stdin: nil,
+                timeout: .seconds(5),
+                extraEnvironment: environment,
+                session: AIMemoryMarker.Session(directory: directory, project: "chorus-quota"),
+                isComplete: { AdviceOutputCodec.looksLikeCompleteJSONObject($0) }
+            )
+            guard output.status == 0 else { return nil }
+            return QuotaParser.identity(service, stdout: output.stdout)
+        } catch {
+            return nil
+        }
+    }
+
+    static func identityArguments(for service: QuotaService) -> [String]? {
+        switch service {
+        case .claude: ["auth", "status", "--json"]
+        case .cursor: ["whoami", "--format", "json"]
+        default: nil
         }
     }
 
@@ -143,6 +284,8 @@ struct GrokWebQuota: Sendable {
     var chromeRoot = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Application Support/Google/Chrome", directoryHint: .isDirectory)
     var readPassword: @Sendable () -> Data? = { GrokWebQuota.chromeSafeStorage() }
+    /// 正式更新與 Cursor 共用同一次 Chrome 讀取。測試不設，維持原本只讀 grok.com。
+    var loadLogins: (@Sendable () -> Result<Logins, QuotaFailure>)? = nil
     var worker = GrokWebQuota.worker
     var readDeadline: Duration = .seconds(20)
     var retryDelay: useconds_t = 200_000
@@ -153,7 +296,7 @@ struct GrokWebQuota: Sendable {
     func fetch() async -> Result<QuotaSample, QuotaFailure> {
         guard worker.isIdle else { return .failure(.timedOut) }
         let quota = self
-        let outcome = await worker.run(deadline: readDeadline) { _ in quota.readLogins() }
+        let outcome = await worker.run(deadline: readDeadline) { _ in quota.loadLogins?() ?? quota.readLogins() }
         let logins: Logins
         switch outcome {
         case let .completed(.success(.success(found))): logins = found

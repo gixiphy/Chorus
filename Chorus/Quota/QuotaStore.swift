@@ -52,7 +52,7 @@ private final class QuotaWriteGate: Sendable {
     }
 }
 
-/// 額度的本機快照、手動更新與 iCloud 讀寫。不背景輪詢。
+/// 額度的本機快照、手動更新與 iCloud 讀寫。閒置不查；CLI 收工後由既有掃描觸發一次更新。
 @MainActor
 @Observable
 final class QuotaStore {
@@ -61,6 +61,8 @@ final class QuotaStore {
     static let snapshotKey = "chorus.quota.snapshot"
 
     private(set) var readings: [QuotaService: [QuotaReading]] = [:]
+    /// 合併前本機各服務的帳號 id。用量頁只用這裡的值，不拿其他 Mac 的 id。
+    private(set) var localAccounts: [QuotaService: String] = [:]
     private(set) var failures: [QuotaService: QuotaFailure] = [:]
     private(set) var isRefreshing = false
     /// nil 表示還沒確認。
@@ -82,6 +84,9 @@ final class QuotaStore {
     @ObservationIgnored private var peers: [QuotaPeerFile] = []
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private weak var workHub: KeepAwakeSourceHub?
+    @ObservationIgnored private var workTracker: QuotaWorkTracker?
+    @ObservationIgnored private var autoRefreshTask: Task<Void, Never>?
 
     init(
         settings: SettingsStore,
@@ -106,6 +111,13 @@ final class QuotaStore {
 
     private func isCurrent(_ value: Int) -> Bool { enabled && value == generation }
 
+    /// 接上既有工作來源。測試主機 `active` 為 false 時不啟動掃描。
+    func follow(_ hub: KeepAwakeSourceHub) {
+        guard active else { return }
+        workHub = hub
+        if isOn { startFollowing() }
+    }
+
     /// 啟動或切換開關後呼叫。
     @discardableResult
     func updateActivation() -> Task<Void, Never>? {
@@ -122,11 +134,14 @@ final class QuotaStore {
         isSynced = nil
         isOn = settings.quotaEnabled
         guard isOn else {
+            stopFollowing()
             privateKey = nil
             snapshot = QuotaSyncFile()
             readings = [:]
+            localAccounts = [:]
             return nil
         }
+        startFollowing()
         privateKey = keys.loadOrCreate()
         snapshot = defaults.data(forKey: Self.snapshotKey).flatMap { QuotaSyncFile.decode($0, now: now()) } ?? QuotaSyncFile()
         snapshot.key = publicKey?.base64EncodedString()
@@ -200,6 +215,10 @@ final class QuotaStore {
         for (service, result) in results {
             if case let .failure(reason) = result { nextFailures[service] = reason }
         }
+        // 只拿到 Claude 時，Gemini 舊數字仍在，但要讓使用者看得出這次沒更新。
+        if case let .success(sample)? = results[.antigravity], sample.windows.isEmpty, !sample.claudeWindows.isEmpty {
+            nextFailures[.antigravity] = .geminiUnreadable
+        }
         failures = nextFailures
         snapshot = QuotaMerge.update(
             snapshot, with: results, at: Int64(now().timeIntervalSince1970),
@@ -240,7 +259,55 @@ final class QuotaStore {
     }
 
     private func publish() {
+        let local = QuotaMerge.readings(
+            from: [QuotaPeerFile(deviceID: deviceID, file: snapshot)],
+            localID: deviceID, privateKey: privateKey
+        )
+        var accounts: [QuotaService: String] = [:]
+        for reading in local {
+            if let id = reading.account?.id { accounts[reading.service] = id }
+        }
+        localAccounts = accounts
         let files = [QuotaPeerFile(deviceID: deviceID, file: snapshot)] + peers
         readings = QuotaMerge.merge(QuotaMerge.readings(from: files, localID: deviceID, privateKey: privateKey))
+    }
+
+    private func startFollowing() {
+        guard active, let hub = workHub else { return }
+        workTracker = QuotaWorkTracker(start: now())
+        hub.setWorkObserved(true)
+        hub.agentActivity.onScan = { [weak self] scan in
+            self?.handleWorkScan(scan)
+        }
+    }
+
+    private func stopFollowing() {
+        autoRefreshTask?.cancel()
+        autoRefreshTask = nil
+        workHub?.agentActivity.onScan = nil
+        workHub?.setWorkObserved(false)
+        workTracker = nil
+    }
+
+    private func handleWorkScan(_ scan: AgentWorkScan) {
+        guard enabled, var tracker = workTracker, let hub = workHub else { return }
+        let fire = tracker.scan(
+            logs: scan.logs,
+            commits: scan.commits,
+            terminals: scan.terminals,
+            orca: hub.orca.workingEngines,
+            held: hub.orca.isWorkingNow || hub.leases.hasOpenWork,
+            isRefreshing: isRefreshing,
+            at: scan.at
+        )
+        workTracker = tracker
+        guard fire, !isRefreshing else { return }
+        autoRefreshTask?.cancel()
+        autoRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refresh()
+            guard self.enabled else { return }
+            self.workTracker?.refreshed(at: self.now())
+        }
     }
 }

@@ -102,6 +102,8 @@ final class KeepAwakeSourceHub {
     @ObservationIgnored private var settings: KeepAwakeSourceSettings = .default
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var running = false
+    /// 額度開啟時，log／行程與 Orca 不隨防睡眠關閉而停。
+    @ObservationIgnored private var workObserved = false
     @ObservationIgnored private let graceSeconds: Double
     @ObservationIgnored private let tickInterval: Duration
     @ObservationIgnored private let now: () -> Date
@@ -148,22 +150,40 @@ final class KeepAwakeSourceHub {
     }
 
     /// 離開 Agent 模式：全部停止並清空，**不**回呼 `onBusyChanged`。
+    /// 額度仍在觀察時，log／行程與 Orca 繼續跑；`isBusy` 與 `reports` 照舊清空。
     func stop() {
         running = false
         tickTask?.cancel()
         tickTask = nil
-        agentActivity.stop()
-        orca.stop()
+        if !workObserved {
+            agentActivity.stop()
+            orca.stop()
+        }
         desktop.stop()
         leases.stop()
         appPresence.stop()
         // Fi A4：離開 Agent 立即清租約、不延長 grace。leases 已 stop → clear 不通知。
         leases.clearImmediately()
-        agentActivity.clearMtimeClamp()
+        if !workObserved {
+            agentActivity.clearMtimeClamp()
+        }
         desktop.clearMtimeClamp()
         reports = []
         busy = .init(isBusy: false, contributing: [], releaseAt: nil)
         notifyStats = NotifyStats()
+    }
+
+    /// 額度開關。防睡眠關閉時仍讓既有掃描與 Orca 查詢繼續，閒置不因此查額度。
+    func setWorkObserved(_ observed: Bool) {
+        workObserved = observed
+        guard !running else { return }
+        if observed {
+            applyObservationLifecycle()
+        } else {
+            agentActivity.stop()
+            orca.stop()
+            agentActivity.clearMtimeClamp()
+        }
     }
 
     func configure(_ settings: KeepAwakeSourceSettings) {
@@ -182,7 +202,11 @@ final class KeepAwakeSourceHub {
         appPresence.configure(enabled: settings.grokBotEnabled)
         syncOrcaFallbackCapability()
 
-        guard running else { return }
+        // 防睡眠關閉時 configure 會提早返回；額度需要來源時，Orca 開關仍要在這之前處理。
+        guard running else {
+            if workObserved { applyObservationLifecycle() }
+            return
+        }
         applySourceLifecycle()
         if previous.grokBotEnabled, !settings.grokBotEnabled {
             appPresence.clearEvidence()
@@ -248,6 +272,12 @@ final class KeepAwakeSourceHub {
         if settings.desktopAgentsEnabled { desktop.start() } else { desktop.stop() }
         leases.start()
         if settings.grokBotEnabled { appPresence.start() } else { appPresence.stop() }
+    }
+
+    /// 額度只要 log／行程與 Orca；桌面 App、租約與存在偵測仍跟防睡眠走。
+    private func applyObservationLifecycle() {
+        agentActivity.start()
+        if settings.orcaEnabled { orca.start() } else { orca.stop() }
     }
 
     /// C7-7：TTY／行程偵測開關決定是否可宣稱「改用行程偵測」（M-6 未驗證 → unverified）。

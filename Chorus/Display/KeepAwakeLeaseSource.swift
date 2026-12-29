@@ -8,6 +8,8 @@ final class KeepAwakeLeaseSource: KeepAwakeSource {
     var onChange: (() -> Void)?
 
     private var table = KeepAwakeLeaseTable()
+    /// 額度用：防睡眠表已接受的租約 id → 到期 uptime。`clearImmediately()` 不動它。
+    private var acceptedLeases: [String: Double] = [:]
     private var running = false
     private let graceSeconds: Double
     private let wallNow: () -> Date
@@ -101,6 +103,9 @@ final class KeepAwakeLeaseSource: KeepAwakeSource {
         }
         // Table purges at the same `now` before capacity (V1-9).
         let result = table.hold(id: id, ttl: ttl, now: now)
+        if case let .held(expiresAt, _) = result {
+            acceptedLeases[id] = expiresAt
+        }
         refreshReports(notify: true)
         return result
     }
@@ -112,8 +117,31 @@ final class KeepAwakeLeaseSource: KeepAwakeSource {
             return false
         }
         let released = table.release(id: id, now: now)
+        // 防睡眠表被 clearImmediately 清掉後，release 會回 false；額度紀錄仍要拿掉，否則會一直當成還在工作。
+        acceptedLeases.removeValue(forKey: id)
         refreshReports(notify: true)
         return released
+    }
+
+    /// 還有未到期、已被防睡眠表接受的租約。清除防睡眠表不算收工。
+    /// 只讀時鐘，不因讀取失敗去清防睡眠表。
+    var hasOpenWork: Bool {
+        let sampled = continuousNow()
+        let now: Double?
+        if let sampled, sampled.isFinite, sampled >= 0, sampled >= (lastGoodContinuous ?? 0) {
+            now = sampled
+        } else {
+            now = lastGoodContinuous
+        }
+        guard let now else { return !acceptedLeases.isEmpty }
+        acceptedLeases = acceptedLeases.filter { $0.value > now }
+        return !acceptedLeases.isEmpty
+    }
+
+    /// 測試觀察：額度記下的租約 id。
+    var recordedLeaseIDs: Set<String> {
+        _ = hasOpenWork
+        return Set(acceptedLeases.keys)
     }
 
     /// 供 C09／C08 組裝 status；會先 purge 過期項並同步 report。

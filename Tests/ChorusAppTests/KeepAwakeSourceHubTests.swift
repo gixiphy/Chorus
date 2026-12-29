@@ -444,6 +444,42 @@ struct KeepAwakeSourceHubTests {
         #expect(KeepAwakeSourceSettings.default.grokBotEnabled == false)
         #expect(GrokBotPresence.bundleIDs == ["com.anysphere.sand"])
     }
+
+    @Test("防睡眠關閉時額度仍持續掃描，isBusy 與 reports 維持空的")
+    func quotaObservationSurvivesKeepAwakeOff() {
+        let clock = Date(timeIntervalSince1970: 4_000_000)
+        let (hub, _) = makeHub(now: { clock })
+        hub.configure(
+            KeepAwakeSourceSettings(orcaEnabled: true, desktopAgentsEnabled: false, grokBotEnabled: false)
+        )
+        hub.setWorkObserved(true)
+        #expect(!hub.isRunning)
+        #expect(hub.agentActivity.isPolling)
+        #expect(hub.orca.isRunning)
+        #expect(!hub.isBusy)
+        #expect(hub.reports.isEmpty)
+
+        hub.configure(
+            KeepAwakeSourceSettings(orcaEnabled: false, desktopAgentsEnabled: false, grokBotEnabled: false)
+        )
+        #expect(!hub.orca.isRunning)
+        hub.configure(
+            KeepAwakeSourceSettings(orcaEnabled: true, desktopAgentsEnabled: false, grokBotEnabled: false)
+        )
+        #expect(hub.orca.isRunning)
+
+        hub.start()
+        hub.stop()
+        #expect(!hub.isRunning)
+        #expect(hub.agentActivity.isPolling)
+        #expect(hub.orca.isRunning)
+        #expect(!hub.isBusy)
+        #expect(hub.reports.isEmpty)
+
+        hub.setWorkObserved(false)
+        #expect(!hub.agentActivity.isPolling)
+        #expect(!hub.orca.isRunning)
+    }
 }
 
 // MARK: - Shared fakes for C07 tests

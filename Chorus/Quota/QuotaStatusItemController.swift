@@ -78,9 +78,7 @@ enum QuotaRingSelection {
         failure: QuotaFailure? = nil,
         now: Date
     ) -> QuotaRingValue? {
-        // Heavy 沒有可用來源，也不借用其他服務的數字。
-        guard service != .heavy else { return nil }
-        for (index, reading) in readings.enumerated() where reading.service == service {
+        for (index, reading) in readings.enumerated() where reading.service == service && !reading.isAntigravityClaude {
             let valid = reading.windows.filter { window in
                 window.used.isFinite && (0...100).contains(window.used)
                     && !window.isExpired(capturedAt: reading.capturedAt, now: now)
@@ -318,6 +316,7 @@ final class QuotaStatusItemController: NSObject, NSPopoverDelegate {
         apply(to: handle)
         let deadlines = expiring.map(\.expiresAt)
             + rings.compactMap { $0.value?.nextElapsedChange }
+            + expiring.compactMap { QuotaText.nextRemainingChange($0.expiresAt, now: date) }
             + (rotation.nextChange.map { [$0] } ?? [])
         schedule(screensAsleep ? nil : deadlines.min(), from: date)
     }
@@ -353,7 +352,7 @@ final class QuotaStatusItemController: NSObject, NSPopoverDelegate {
         let appearance = button.effectiveAppearance
         let backing = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let key = ImageKey(
-            rings: rings.map(QuotaRingGlyph.Content.init),
+            rings: rings.map { QuotaRingGlyph.Content($0, now: now()) },
             dark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
             scale: backing <= 1.5 ? 1 : 2
         )
