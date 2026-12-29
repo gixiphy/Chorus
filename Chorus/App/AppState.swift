@@ -530,7 +530,7 @@ final class AppState {
                 deviceID: instance.peerID
             ),
             active: !underTestHost,
-            fetch: { await QuotaFetcher().fetchAll(QuotaFetcher.targets(from: quotaRegistry)) }
+            fetch: { await QuotaFetcher.live().fetchAll(QuotaFetcher.targets(from: quotaRegistry)) }
         )
 
         timeline.mark("cloudBackup")

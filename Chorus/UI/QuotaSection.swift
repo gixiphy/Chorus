@@ -143,14 +143,14 @@ private struct QuotaServiceRow: View {
                 if let ring {
                     HStack(spacing: 2) {
                         Image(systemName: "circle.circle")
-                        Text(verbatim: QuotaText.window(ring.kind, service: service))
+                        Text(verbatim: QuotaText.rowLabel(service: service, kind: ring.kind, lane: nil))
                             .lineLimit(1)
                     }
                     .font(.caption2)
                     .foregroundStyle(ChorusPanelChrome.secondaryText)
                     .help(Text("選單列外圈顯示這個視窗"))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: QuotaText.window(ring.kind, service: service)))
+                    .accessibilityLabel(Text(verbatim: QuotaText.rowLabel(service: service, kind: ring.kind, lane: nil)))
                     .accessibilityHint(Text("選單列外圈顯示這個視窗"))
                     .accessibilityIdentifier("quota-ring-window-\(service.rawValue)")
                 }
@@ -419,31 +419,31 @@ private struct QuotaReadingView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(reading.windows, id: \.kind) { window in
+            ForEach(Array(QuotaText.rows(reading).enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 6) {
-                    if window.kind == ringWindow {
-                        Text(verbatim: QuotaText.window(window.kind, service: reading.service, claude: reading.isAntigravityClaude))
+                    if row.window.kind == ringWindow, row.lane == nil {
+                        Text(verbatim: row.label)
                             .fontWeight(.semibold)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
-                            .frame(width: reading.service == .antigravity ? 78 : 44, alignment: .leading)
+                            .frame(width: reading.service == .antigravity ? 78 : 60, alignment: .leading)
                             .help(Text("選單列外圈顯示這個視窗"))
                             .accessibilityHint(Text("選單列外圈顯示這個視窗"))
                     } else {
-                        Text(verbatim: QuotaText.window(window.kind, service: reading.service, claude: reading.isAntigravityClaude))
+                        Text(verbatim: row.label)
                             .lineLimit(1)
-                            .frame(width: reading.service == .antigravity ? 78 : 44, alignment: .leading)
+                            .frame(width: reading.service == .antigravity ? 78 : 60, alignment: .leading)
                     }
-                    if window.isExpired(capturedAt: reading.capturedAt, now: now) {
+                    if row.window.isExpired(capturedAt: reading.capturedAt, now: now) {
                         Text("已過重置時間，待更新")
                             .foregroundStyle(.secondary)
                     } else {
-                        ProgressView(value: window.used, total: 100)
+                        ProgressView(value: row.window.used, total: 100)
                             .controlSize(.small)
-                        Text(verbatim: QuotaText.percent(window.used))
+                        Text(verbatim: QuotaText.percent(row.window.used))
                             .monospacedDigit()
                             .frame(width: 32, alignment: .trailing)
-                        Text(verbatim: QuotaText.reset(window.resets))
+                        Text(verbatim: QuotaText.reset(row.window.resets))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -530,9 +530,44 @@ enum QuotaText {
         }
     }
 
+    struct Row: Equatable {
+        var label: String
+        var window: QuotaWindow
+        var lane: QuotaExtraLane?
+    }
+
+    /// 畫面與測試共用。先列 windows，再依序 Cursor、第三方、Grok Bot。沒有值的列不出現。
+    static func rows(_ reading: QuotaReading) -> [Row] {
+        var rows = reading.windows.map { window in
+            Row(
+                label: rowLabel(service: reading.service, kind: window.kind, lane: nil, claude: reading.isAntigravityClaude),
+                window: window, lane: nil
+            )
+        }
+        let order: [QuotaExtraLane] = [.cursor, .thirdParty, .grokBot]
+        for lane in order {
+            guard let extra = reading.extras?.first(where: { $0.lane == lane }) else { continue }
+            rows.append(Row(label: rowLabel(service: reading.service, kind: extra.kind, lane: lane), window: extra.window, lane: lane))
+        }
+        return rows
+    }
+
     /// Antigravity 的兩組共用視窗長度，要帶組名才分得出來。
     static func window(_ kind: QuotaWindowKind, service: QuotaService, claude: Bool = false) -> String {
-        service == .antigravity ? (claude ? "Claude " : "Gemini ") + window(kind) : window(kind)
+        rowLabel(service: service, kind: kind, lane: nil, claude: claude)
+    }
+
+    static func rowLabel(service: QuotaService?, kind: QuotaWindowKind, lane: QuotaExtraLane?, claude: Bool = false) -> String {
+        if let lane {
+            switch lane {
+            case .cursor: return "Cursor"
+            case .thirdParty: return String(localized: "第三方")
+            case .grokBot: return "Grok Bot"
+            }
+        }
+        if service == .cursor, kind == .month { return String(localized: "總計") }
+        if service == .antigravity { return (claude ? "Claude " : "Gemini ") + window(kind) }
+        return window(kind)
     }
 
     static func percent(_ used: Double) -> String { "\(Int(used.rounded()))%" }
@@ -664,7 +699,7 @@ enum QuotaText {
         let lines = rings.map { ring -> String in
             var parts = ring.service.map { [name($0)] } ?? []
             if let value = ring.value {
-                parts.append(window(value.kind, service: value.service))
+                parts.append(rowLabel(service: ring.service, kind: value.kind, lane: nil))
                 parts.append(String(localized: "已用 \(percent(value.used))"))
                 if let span = remainingSpan(value.expiresAt, now: now) {
                     parts.append(String(localized: "還有 \(span)"))

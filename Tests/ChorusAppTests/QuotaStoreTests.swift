@@ -1001,9 +1001,9 @@ struct QuotaStoreTests {
     }
 
     private func checkWhitelist(_ data: Data) throws {
-        let keys: Set<String> = Set(["v", "key", "services", "at", "windows", "kind", "used", "resets", "account", "antigravity-claude"])
+        let keys: Set<String> = Set(["v", "key", "services", "at", "windows", "extras", "lane", "kind", "used", "resets", "account", "antigravity-claude"])
             .union(QuotaService.fetchable.map(\.rawValue))
-        let kinds = Set(QuotaWindowKind.allCases.map(\.rawValue))
+        let kinds = Set(QuotaWindowKind.allCases.map(\.rawValue)).union(QuotaExtraLane.allCases.map(\.rawValue))
         func walk(_ value: Any) {
             if let object = value as? [String: Any] {
                 for (key, child) in object {

@@ -49,6 +49,36 @@ public struct QuotaWindow: Equatable, Codable, Sendable {
     }
 }
 
+/// Cursor 月額度以外的三列。rawValue 是同步檔裡的列代號。
+public enum QuotaExtraLane: String, CaseIterable, Codable, Sendable {
+    case cursor, thirdParty, grokBot
+
+    var order: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+/// 不放進 `windows` 的額度列。三列都可能是每月視窗，不能用 `kind` 去重。
+public struct QuotaExtra: Equatable, Codable, Sendable {
+    public var lane: QuotaExtraLane
+    public var kind: QuotaWindowKind
+    /// 已用百分比，0–100。
+    public var used: Double
+    /// 重置時間（Unix 秒）。
+    public var resets: Int64?
+
+    public init(lane: QuotaExtraLane, kind: QuotaWindowKind, used: Double, resets: Int64? = nil) {
+        self.lane = lane
+        self.kind = kind
+        self.used = used
+        self.resets = resets
+    }
+
+    public init(lane: QuotaExtraLane, window: QuotaWindow) {
+        self.init(lane: lane, kind: window.kind, used: window.used, resets: window.resets)
+    }
+
+    public var window: QuotaWindow { QuotaWindow(kind: kind, used: used, resets: resets) }
+}
+
 /// 帳號明文。只存在記憶體，不直接編碼進任何檔案。
 public struct QuotaAccount: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public let id: String
@@ -74,11 +104,15 @@ public struct QuotaSample: Equatable, Sendable {
     public var windows: [QuotaWindow]
     /// Antigravity 的 Claude 組；其他服務為空。
     public var claudeWindows: [QuotaWindow]
+    public var extras: [QuotaExtra]?
     public var account: QuotaAccount?
 
-    public init(windows: [QuotaWindow], claudeWindows: [QuotaWindow] = [], account: QuotaAccount? = nil) {
+    public init(
+        windows: [QuotaWindow], claudeWindows: [QuotaWindow] = [], extras: [QuotaExtra]? = nil, account: QuotaAccount? = nil
+    ) {
         self.windows = windows
         self.claudeWindows = claudeWindows
+        self.extras = extras?.isEmpty == true ? nil : extras
         self.account = account
     }
 }
@@ -120,6 +154,12 @@ public enum QuotaParser {
             return Int64(exactly: id).flatMap { $0 > 0 ? String($0) : nil }
         default: return nil
         }
+    }
+
+    /// `grok whoami` 的 email。只給網頁登入在記憶體比對，不放進 `QuotaAccount`。
+    public static func cursorEmail(_ stdout: String) -> String? {
+        guard let object = JSON.object(stdout), JSON.bool(object["isAuthenticated"]) == true else { return nil }
+        return JSON.text((object["userInfo"] as? [String: Any])?["email"])
     }
 
     /// Heavy 讀數的唯一來源。兩份回應必須來自同一個 grok.com 登入。
@@ -517,12 +557,15 @@ enum JSON {
 public struct QuotaSyncEntry: Equatable, Codable, Sendable {
     public var at: Int64
     public var windows: [QuotaWindow]
+    /// Cursor 的額外列。沒有資料時為 nil，不寫出這個鍵。
+    public var extras: [QuotaExtra]?
     /// 收件裝置 ID → 密文 base64。沒有帳號時為 nil，不寫出這個鍵。
     public var account: [String: String]?
 
-    public init(at: Int64, windows: [QuotaWindow], account: [String: String]? = nil) {
+    public init(at: Int64, windows: [QuotaWindow], extras: [QuotaExtra]? = nil, account: [String: String]? = nil) {
         self.at = at
         self.windows = windows
+        self.extras = extras?.isEmpty == true ? nil : extras
         self.account = account?.isEmpty == true ? nil : account
     }
 }
@@ -594,7 +637,8 @@ public struct QuotaSyncFile: Equatable, Codable, Sendable {
                 else { return nil }
                 return QuotaWindow(kind: kind, used: used, resets: JSON.seconds(window["resets"]))
             })
-            guard !windows.isEmpty else { continue }
+            let extras = key == QuotaService.cursor.rawValue ? decodedExtras(raw["extras"]) : nil
+            guard !windows.isEmpty || extras != nil else { continue }
             var account: [String: String] = [:]
             if carriesAccount, let map = raw["account"] as? [String: Any] {
                 for (recipient, value) in map.sorted(by: { $0.key < $1.key }) where account.count < maxRecipients {
@@ -604,9 +648,29 @@ public struct QuotaSyncFile: Equatable, Codable, Sendable {
                     account[id] = box
                 }
             }
-            file.services[key] = QuotaSyncEntry(at: at, windows: windows, account: account)
+            if key == antigravityClaudeKey {
+                file.services[key] = QuotaSyncEntry(at: at, windows: windows, account: account)
+            } else if let service = QuotaService(rawValue: key) {
+                file[service] = QuotaSyncEntry(at: at, windows: windows, extras: extras, account: account)
+            }
         }
         return file
+    }
+
+    /// 只讀 Cursor 的 extras；壞掉的項只丟該項，同 lane 只留第一筆。
+    private static func decodedExtras(_ raw: Any?) -> [QuotaExtra]? {
+        guard let items = raw as? [Any] else { return nil }
+        var seen = Set<QuotaExtraLane>()
+        let extras = items.compactMap { item -> QuotaExtra? in
+            guard let extra = item as? [String: Any],
+                  let lane = (extra["lane"] as? String).flatMap(QuotaExtraLane.init(rawValue:)),
+                  let kind = (extra["kind"] as? String).flatMap(QuotaWindowKind.init(rawValue:)),
+                  let used = JSON.percent(extra["used"]),
+                  seen.insert(lane).inserted
+            else { return nil }
+            return QuotaExtra(lane: lane, kind: kind, used: used, resets: JSON.seconds(extra["resets"]))
+        }.sorted { $0.lane.order < $1.lane.order }
+        return extras.isEmpty ? nil : extras
     }
 
     static func normalized(_ windows: [QuotaWindow]) -> [QuotaWindow] {
@@ -634,6 +698,7 @@ public struct QuotaReading: Equatable, Sendable, Identifiable {
     public var service: QuotaService
     public var capturedAt: Int64
     public var windows: [QuotaWindow]
+    public var extras: [QuotaExtra]?
     public var account: QuotaAccount?
     public var isLocal: Bool
     /// Antigravity 的 Claude 組，與 Gemini 分開記時間。
@@ -642,12 +707,13 @@ public struct QuotaReading: Equatable, Sendable, Identifiable {
     public var deviceID: String
 
     public init(
-        service: QuotaService, capturedAt: Int64, windows: [QuotaWindow], account: QuotaAccount? = nil, isLocal: Bool,
-        isAntigravityClaude: Bool = false, deviceID: String = ""
+        service: QuotaService, capturedAt: Int64, windows: [QuotaWindow], extras: [QuotaExtra]? = nil,
+        account: QuotaAccount? = nil, isLocal: Bool, isAntigravityClaude: Bool = false, deviceID: String = ""
     ) {
         self.service = service
         self.capturedAt = capturedAt
         self.windows = windows
+        self.extras = extras?.isEmpty == true ? nil : extras
         self.account = account
         self.isLocal = isLocal
         self.isAntigravityClaude = isAntigravityClaude
@@ -729,12 +795,16 @@ public enum QuotaMerge {
                     }
                 }
             }
-            // 只寫這次有讀數的組，另一組保留舊值與舊時間。
-            if !sample.windows.isEmpty {
-                next[service] = QuotaSyncEntry(at: at, windows: sample.windows, account: boxes)
-            }
-            if service == .antigravity, !sample.claudeWindows.isEmpty {
-                next.services[QuotaSyncFile.antigravityClaudeKey] = QuotaSyncEntry(at: at, windows: sample.claudeWindows)
+            if service == .antigravity {
+                // 只寫這次有讀數的組，另一組保留舊值與舊時間。
+                if !sample.windows.isEmpty {
+                    next[service] = QuotaSyncEntry(at: at, windows: sample.windows, account: boxes)
+                }
+                if !sample.claudeWindows.isEmpty {
+                    next.services[QuotaSyncFile.antigravityClaudeKey] = QuotaSyncEntry(at: at, windows: sample.claudeWindows)
+                }
+            } else if !sample.windows.isEmpty || sample.extras != nil {
+                next[service] = QuotaSyncEntry(at: at, windows: sample.windows, extras: sample.extras, account: boxes)
             }
         }
         return next
@@ -751,7 +821,8 @@ public enum QuotaMerge {
                     account = QuotaAccountCrypto.open(box, with: privateKey, binding: binding)
                 }
                 return QuotaReading(service: service, capturedAt: entry.at, windows: entry.windows,
-                                    account: account, isLocal: peer.deviceID == localID, deviceID: peer.deviceID)
+                                    extras: entry.extras, account: account, isLocal: peer.deviceID == localID,
+                                    deviceID: peer.deviceID)
             }
             if let entry = peer.file.services[QuotaSyncFile.antigravityClaudeKey] {
                 rows.append(QuotaReading(service: .antigravity, capturedAt: entry.at, windows: entry.windows,
@@ -760,5 +831,259 @@ public enum QuotaMerge {
             }
             return rows
         }
+    }
+}
+
+// MARK: - Cursor 網頁額度
+
+/// 一列查詢結果。優先順序：完整 > 不完整 > 確認沒有 > 查詢失敗。
+public enum CursorQuotaRow: Equatable, Sendable {
+    case failed
+    case absent
+    case partial(QuotaWindow)
+    case complete(QuotaWindow)
+
+    var rank: Int {
+        switch self {
+        case .failed: 0
+        case .absent: 1
+        case .partial: 2
+        case .complete: 3
+        }
+    }
+
+    public var window: QuotaWindow? {
+        switch self {
+        case let .partial(window), let .complete(window): window
+        case .failed, .absent: nil
+        }
+    }
+
+    /// 完整或不需要再查的「確認沒有」。
+    var settled: Bool { self == .absent || rank == 3 }
+}
+
+/// 一次網頁查詢累積的列。統一週額度另記一格，不跟 Grok Bot 列比優先順序。
+public struct CursorWebQuotaState: Equatable, Sendable {
+    public var total: CursorQuotaRow
+    public var cursor: CursorQuotaRow
+    public var thirdParty: CursorQuotaRow
+    public var grokBot: CursorQuotaRow
+    public var unifiedWeek: QuotaWindow?
+    public var membershipType: String?
+
+    public init(
+        total: CursorQuotaRow = .failed,
+        cursor: CursorQuotaRow = .failed,
+        thirdParty: CursorQuotaRow = .failed,
+        grokBot: CursorQuotaRow = .failed,
+        unifiedWeek: QuotaWindow? = nil,
+        membershipType: String? = nil
+    ) {
+        self.total = total
+        self.cursor = cursor
+        self.thirdParty = thirdParty
+        self.grokBot = grokBot
+        self.unifiedWeek = unifiedWeek
+        self.membershipType = membershipType
+    }
+
+    public var settled: Bool {
+        unifiedWeek != nil || (total.settled && cursor.settled && thirdParty.settled && grokBot.settled)
+    }
+
+    public var hasValue: Bool {
+        total.window != nil || cursor.window != nil || thirdParty.window != nil || grokBot.window != nil
+            || unifiedWeek != nil
+    }
+
+    public mutating func merge(_ other: CursorWebQuotaState) {
+        if other.total.rank > total.rank { total = other.total }
+        if other.cursor.rank > cursor.rank { cursor = other.cursor }
+        if other.thirdParty.rank > thirdParty.rank { thirdParty = other.thirdParty }
+        if other.grokBot.rank > grokBot.rank { grokBot = other.grokBot }
+        if unifiedWeek == nil { unifiedWeek = other.unifiedWeek }
+        if membershipType == nil { membershipType = other.membershipType }
+    }
+}
+
+public enum CursorQuotaParser {
+    /// `usage-summary` 與 `get-sand-usage-status` 可分開到達；缺的那份維持查詢失敗。
+    public static func state(summary: Data?, sand: Data?, now: Date) -> CursorWebQuotaState {
+        var state = CursorWebQuotaState()
+        if let summary { state.merge(parseSummary(summary, now: now)) }
+        if let sand { state.merge(parseSand(sand, now: now)) }
+        return state
+    }
+
+    public static func parseSummary(_ data: Data, now: Date) -> CursorWebQuotaState {
+        guard let object = jsonObject(data) else { return CursorWebQuotaState() }
+        var state = CursorWebQuotaState(membershipType: JSON.text(object["membershipType"]))
+        guard let usage = object["individualUsage"] as? [String: Any],
+              let plan = usage["plan"] as? [String: Any]
+        else { return state }
+        let reset = JSON.iso(object["billingCycleEnd"])
+        state.total = row(plan["totalPercentUsed"], reset: reset, kind: .month, now: now)
+        state.cursor = row(plan["autoPercentUsed"], reset: reset, kind: .month, now: now)
+        state.thirdParty = row(plan["apiPercentUsed"], reset: reset, kind: .month, now: now)
+        return state
+    }
+
+    public static func parseSand(_ data: Data, now: Date) -> CursorWebQuotaState {
+        guard let object = jsonObject(data) else { return CursorWebQuotaState() }
+        let paid = sandPaid(object)
+        let trialEnd = JSON.iso(object["sandTrialExpiresAt"])
+        let trial = paid != true && (trialEnd ?? 0) > Int64(now.timeIntervalSince1970)
+        var state = CursorWebQuotaState()
+        if paid == true {
+            let reset = JSON.iso(object["nextResetTimestampUtc"])
+            let grok = row(object["usagePercent"], reset: reset, kind: .week, now: now)
+            // 有額度卻沒有百分比，或百分比欄位缺失，都算查詢失敗，好讓下一個登入補上。
+            state.grokBot = grok == .absent ? .failed : grok
+            if JSON.bool(object["isUnified"]) == true, case let .complete(window) = state.grokBot {
+                state.unifiedWeek = window
+            }
+        } else if trial {
+            if let used = cursorPercent(object["usagePercent"]) {
+                state.grokBot = .complete(QuotaWindow(kind: .week, used: used, resets: nil))
+            } else {
+                state.grokBot = .failed
+            }
+        } else if paid == false {
+            state.grokBot = .absent
+        }
+        return state
+    }
+
+    /// 組成一次 Cursor 樣本。`secondID` 為 nil 表示第二次帳號查詢沒有答案。
+    public static func assemble(
+        cli: Result<QuotaSample, QuotaFailure>,
+        firstID: String?,
+        secondID: String?,
+        web: CursorWebQuotaState?,
+        now: Date
+    ) -> Result<QuotaSample, QuotaFailure> {
+        let confirmed = firstID != nil && secondID == firstID
+        let mismatched = firstID != nil && secondID != nil && secondID != firstID
+        guard firstID != nil, !mismatched, let web else { return withoutAccount(cli, keep: confirmed) }
+
+        // 第二次沒有答案時，未再確認的 CLI 成功結果不能證明方案，也不能和網頁列放在同一筆。
+        let cliForWeb: Result<QuotaSample, QuotaFailure>
+        if confirmed {
+            cliForWeb = cli
+        } else if case .success = cli {
+            cliForWeb = .failure(.timedOut)
+        } else {
+            cliForWeb = cli
+        }
+
+        guard planAccepted(cli: cliForWeb, membership: web.membershipType) else {
+            return withoutAccount(cli, keep: false)
+        }
+        if let week = web.unifiedWeek {
+            return .success(QuotaSample(
+                windows: [week],
+                account: confirmed ? firstID.map { QuotaAccount(id: $0) } : nil
+            ))
+        }
+
+        let cliRow = cliTotal(cliForWeb, now: now)
+        let total = pick(cliRow, web.total, preferCLIOnTie: confirmed)
+        var extras: [QuotaExtra] = []
+        if let window = web.cursor.window { extras.append(QuotaExtra(lane: .cursor, window: window)) }
+        if let window = web.thirdParty.window { extras.append(QuotaExtra(lane: .thirdParty, window: window)) }
+        if let window = web.grokBot.window { extras.append(QuotaExtra(lane: .grokBot, window: window)) }
+        guard total.window != nil || !extras.isEmpty else { return withoutAccount(cli, keep: false) }
+        return .success(QuotaSample(
+            windows: total.window.map { [$0] } ?? [],
+            extras: extras,
+            account: confirmed ? firstID.map { QuotaAccount(id: $0) } : nil
+        ))
+    }
+
+    public static func sameSubject(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let lhs, let rhs, !lhs.isEmpty, !rhs.isEmpty else { return false }
+        if lhs == rhs { return true }
+        guard lhs.contains("|") != rhs.contains("|") else { return false }
+        return lhs.split(separator: "|").last == rhs.split(separator: "|").last
+    }
+
+    public static func sameEmail(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let lhs = normalizedEmail(lhs), let rhs = normalizedEmail(rhs) else { return false }
+        return lhs == rhs
+    }
+
+    /// 有可用的設定檔就比 id；否則比 email。
+    public static func acceptsLogin(
+        cliID: String,
+        cliEmail: String?,
+        configUserID: String?,
+        configAuthID: String?,
+        tokenSubject: String?,
+        meSubject: String?,
+        meEmail: String?
+    ) -> Bool {
+        if let configUserID, configUserID == cliID, let configAuthID, !configAuthID.isEmpty {
+            return sameSubject(tokenSubject, configAuthID) || sameSubject(meSubject, configAuthID)
+        }
+        return sameEmail(cliEmail, meEmail)
+    }
+
+    private static func withoutAccount(
+        _ cli: Result<QuotaSample, QuotaFailure>, keep: Bool
+    ) -> Result<QuotaSample, QuotaFailure> {
+        guard case var .success(sample) = cli else { return cli }
+        if !keep { sample.account = nil }
+        return .success(sample)
+    }
+
+    private static func planAccepted(cli: Result<QuotaSample, QuotaFailure>, membership: String?) -> Bool {
+        if case .success = cli { return true }
+        var plan = membership?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let value = plan, value.hasPrefix("unified_") { plan = String(value.dropFirst("unified_".count)) }
+        if plan == "ultra" { return true }
+        if plan == nil, case let .failure(reason) = cli, reason != .unrecognizedPlan { return true }
+        return false
+    }
+
+    private static func cliTotal(_ cli: Result<QuotaSample, QuotaFailure>, now: Date) -> CursorQuotaRow {
+        guard case let .success(sample) = cli, let window = sample.windows.first else { return .failed }
+        if let reset = window.resets, reset > Int64(now.timeIntervalSince1970) { return .complete(window) }
+        return .partial(window)
+    }
+
+    private static func pick(_ cli: CursorQuotaRow, _ web: CursorQuotaRow, preferCLIOnTie: Bool) -> CursorQuotaRow {
+        if web.rank > cli.rank { return web }
+        if cli.rank > web.rank { return cli }
+        return preferCLIOnTie ? cli : (web.window != nil ? web : cli)
+    }
+
+    private static func row(_ value: Any?, reset: Int64?, kind: QuotaWindowKind, now: Date) -> CursorQuotaRow {
+        if value == nil || value is NSNull { return .absent }
+        guard let used = cursorPercent(value) else { return .failed }
+        let window = QuotaWindow(kind: kind, used: used, resets: reset)
+        if let reset, reset > Int64(now.timeIntervalSince1970) { return .complete(window) }
+        return .partial(window)
+    }
+
+    /// 有限且不小於 0；超過 100 以 100 計。
+    static func cursorPercent(_ value: Any?) -> Double? {
+        guard let used = JSON.number(value), used >= 0 else { return nil }
+        return min(used, 100)
+    }
+
+    private static func sandPaid(_ object: [String: Any]) -> Bool? {
+        if let zero = JSON.bool(object["includedLimitZero"]) { return !zero }
+        return JSON.bool(object["hasNonZeroIncludedLimit"])
+    }
+
+    private static func jsonObject(_ data: Data) -> [String: Any]? {
+        try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private static func normalizedEmail(_ value: String?) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !text.isEmpty
+        else { return nil }
+        return text
     }
 }
